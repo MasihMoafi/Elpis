@@ -6,7 +6,7 @@ import { ListTree } from "lucide-react";
 import { BrowserIcon, FileEditIcon, FolderIcon, LoveSpotIcon, TerminalIcon } from "@/components/elpis-icons";
 import { type Browser } from "@/components/browser-panel";
 import { endTerminal } from "@/components/terminal-view";
-import { onRequest, useHasActiveFile } from "@/lib/files-pane";
+import { onRequest } from "@/lib/files-pane";
 import { mergeOrder, neighbour } from "@/lib/panel-tabs";
 import type { BrowserTab } from "@/lib/desktop";
 import { SIDEBAR } from "@/lib/use-appearance";
@@ -42,23 +42,17 @@ export const sideMinWidth = (shown: { kind: string } | null) => (shown?.kind ===
  * The panel follows the browser: a page that opens or comes forward opens the panel on it, and the page stays
  * hidden whenever the panel is closed or shows a terminal. Full view makes it fill the work area; the chat then floats
  * over it as a card (`chatCollapsed`: a pill instead). */
-export function useSidePanel(browser: Browser, cwd = "") {
-  const hasActiveFile = useHasActiveFile(cwd);
-  const [emptyFilesWidth, setEmptyFilesWidth] = useState<number | null>(null);
+export function useSidePanel(browser: Browser) {
   const [open, setOpen] = useState(false);
   const [prune, setPrune] = useState<PruneTarget | null>(null);
   const [terminals, setTerminals] = useState<TerminalTab[]>([]),
     [changes, setChanges] = useState(false),
     [filesTab, setFilesTab] = useState(false);
-  const [drawingWidth, setDrawingWidth] = useState<number | null>(null);
   const [drawingTab, setDrawingTab] = useState(false);
   const [contextTab, setContextTab] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [full, setFull] = useState(false),
     [chatCollapsed, setChatCollapsed] = useState(false);
-  /** The panel's width in pixels once its edge has been dragged; until then it is as wide as the sidebar (app/globals.css). */
-  const [width, setWidth] = useState<number | null>(null),
-    [emptyWidth, setEmptyWidth] = useState<number | null>(null);
   const order = useRef<string[]>([]);
   const pages = browser.state?.tabs ?? [];
   order.current = mergeOrder(
@@ -242,12 +236,9 @@ export function useSidePanel(browser: Browser, cwd = "") {
     if (seen.current !== null && presses !== seen.current) toggleFull();
     seen.current = presses;
   }, [presses, toggleFull]);
-  const emptyFiles = shown?.kind === "files" && !hasActiveFile;
   return {
     open,
     full,
-    width: shown?.kind === "drawing" ? (drawingWidth ?? 600) : emptyFiles ? emptyFilesWidth : shown ? (width ?? (shown.kind === "files" ? 640 : null)) : emptyWidth,
-    setWidth: shown?.kind === "drawing" ? setDrawingWidth : emptyFiles ? setEmptyFilesWidth : shown ? setWidth : setEmptyWidth,
     chatCollapsed,
     setChatCollapsed,
     toggleFull,

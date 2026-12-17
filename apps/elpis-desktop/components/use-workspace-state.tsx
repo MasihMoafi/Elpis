@@ -175,7 +175,6 @@ export function useWorkspaceState() {
   const capabilities = useDesktopCapabilities();
   const workspacePanels = useWorkspacePanels({
     selected,
-    cwd,
     activeTabId: tabs.activeId,
     desktop: capabilities.desktop,
     pages,

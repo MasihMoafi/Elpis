@@ -10,7 +10,6 @@ import type { Thread } from "@/lib/api";
 
 type Inputs = {
   selected: Thread | null;
-  cwd: string;
   activeTabId: string;
   desktop: boolean;
   pages: ReturnType<typeof useWorkspacePagesState>;
@@ -21,7 +20,6 @@ type Inputs = {
 
 export function useWorkspacePanels({
   selected,
-  cwd,
   activeTabId,
   desktop,
   pages,
@@ -31,7 +29,7 @@ export function useWorkspacePanels({
 }: Inputs) {
   const { view, setView } = pages;
   const browser = useBrowser(selected?.id ?? `draft:${activeTabId}`);
-  const side = useSidePanel(browser, selected?.cwd || cwd);
+  const side = useSidePanel(browser);
   const browserPins = useBrowserPins(setError);
   useEffect(
     () =>

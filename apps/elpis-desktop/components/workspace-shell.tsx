@@ -19,7 +19,8 @@ import { DocumentReviewProvider } from "@/components/document-review";
 import { ResumeConversation } from "@/components/resume-conversation";
 import { isLoadingFirstModelList } from "@/lib/model-catalog";
 import { agentState } from "@/lib/agents";
-import { SidePanel, sideMinWidth } from "@/components/side-panel";
+import { WorkspaceLayout } from "./workspace-layout";
+import { SidePanel } from "@/components/side-panel";
 import { FloatChatBar, FloatChatPill } from "@/components/float-chat";
 import { title } from "@/lib/api";
 import { WorkspaceAlertArea } from "@/components/workspace-alert-area";
@@ -261,22 +262,13 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
               worktree={workspace.notices.worktreeNotice}
               onDismissWorktree={() => workspace.notices.setWorktreeNotice("")}
             />
-            <main
+            <WorkspaceLayout
+              shown={workspace.side.shown}
+              split={panelShown && !fullView}
+              cwd={workspace.selected?.cwd || workspace.cwd}
               className={`workspace${workspace.view === "chat" && workspace.selectedLoveChat ? " love-chat accent-scope" : ""}${
                 workspace.view === "chat" && workspace.selected?.motherAgent ? " elpis-chat" : ""
               }`}
-              style={
-                panelShown && !fullView
-                  ? ({
-                      "--side-min": `${sideMinWidth(workspace.side.shown)}px`,
-                      ...(workspace.side.width
-                        ? {
-                            "--side-w": `clamp(${sideMinWidth(workspace.side.shown)}px, ${workspace.side.width}px, 70%)`,
-                          }
-                        : {}),
-                    } as CSSProperties)
-                  : undefined
-              }
             >
               <WorkspaceHeader
                 pages={workspace.pages}
@@ -443,7 +435,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                   src={`/?pane=1&session=${encodeURIComponent(workspace.split.thread.id)}`}
                 />
               )}
-            </main>
+            </WorkspaceLayout>
           </div>
           </AgentTasks>
           </ImprovementActivityProvider>

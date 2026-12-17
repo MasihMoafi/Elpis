@@ -114,6 +114,10 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
     await side.getByRole('button', { name: 'New side panel tab', exact: true }).click();
     await f.page.getByRole('menuitem', { name: 'Files', exact: true }).click();
     await widenSidePanel(f.page, 700);
+    const panelWidth = () => side.evaluate((element: HTMLElement) => Math.round(element.getBoundingClientRect().width));
+    const treeWidth = await panelWidth();
+    const divider = side.getByRole('separator', { name: 'Resize side panel' });
+    let viewerWidth: number | undefined;
     const tree = side.getByRole('tree', { name: 'Project files' });
     await tree.getByRole('treeitem', { name: 'src', exact: true }).click();
     const item = (name: string) => tree.getByRole('treeitem', { name, exact: true });
@@ -142,7 +146,10 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
       await progress(`opening ${name}`);
       // Close the previous document so the probe cannot mistake it for the new file.
       const close = side.getByRole('button', { name: /^Close .*\.rs$/ });
-      if (await close.count()) await close.first().click();
+      if (await close.count()) {
+        await close.first().click();
+        assert.equal(await panelWidth(), treeWidth, 'closing the last file restores the file list width');
+      }
       await cdp.send('HeapProfiler.collectGarbage');
       await arm(f.page);
       await tree.getByRole('treeitem', { name, exact: true }).click();
@@ -151,6 +158,14 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
       await side.locator('.cm-content [class*="hljs-"]').first().waitFor();
       const { elapsedMs: paintMs, ...measured } = await finish(f.page);
       samples.push({ name, paintMs, ...measured, heapBytes: (await cdp.send('Runtime.getHeapUsage')).usedSize - initial });
+      if (viewerWidth === undefined) {
+        const before = await panelWidth();
+        await divider.press('ArrowRight');
+        viewerWidth = await panelWidth();
+        assert.equal(viewerWidth, before - 32, 'the divider narrows the file viewer');
+      } else {
+        assert.equal(await panelWidth(), viewerWidth, 'a new file restores the chosen viewer width');
+      }
       await progress(`painted ${name}: ${JSON.stringify(samples.at(-1))}`);
     }
     await measure('jump-paged', 'click', async () => {

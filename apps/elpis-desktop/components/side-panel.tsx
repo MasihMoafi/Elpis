@@ -2,7 +2,7 @@
 
 import { sideMinWidth, kindsOf } from "./use-side-panel";
 import type { Item, SidePanelState } from "./use-side-panel";
-export { sideMinWidth, useSidePanel } from "./use-side-panel";
+export { useSidePanel } from "./use-side-panel";
 export type { TerminalTab, SidePanelState } from "./use-side-panel";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { SmartPruneDetail } from "@/components/smart-prune";
@@ -28,9 +28,8 @@ import { resolveRef } from "@/lib/file-refs";
 
 import { api } from "@/lib/api";
 import type { BrowserTab } from "@/lib/desktop";
-import { ResizeEdge } from "@/components/resize-edge";
+import { SidePanelDivider } from "./workspace-layout";
 import { useBrowserPins } from "@/lib/browser-pins";
-import { SIDEBAR } from "@/lib/use-appearance";
 
 type Props = {
   panel: SidePanelState;
@@ -201,18 +200,7 @@ export function SidePanel({
       aria-label="Side panel"
       style={{ "--side-min": `${minWidth}px` } as CSSProperties}
     >
-      <ResizeEdge
-        className="side-resize"
-        label="Resize side panel"
-        width={panel.width}
-        min={minWidth}
-        initial={SIDEBAR.initial}
-        grows="left"
-        step={32}
-        onResize={panel.setWidth}
-        onClose={panel.closePanel}
-        onDraggingChange={setResizing}
-      />
+      <SidePanelDivider onClose={panel.closePanel} onDraggingChange={setResizing} />
       <div className="side-header">
         <TabStrip
           multiple
