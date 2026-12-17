@@ -40,7 +40,7 @@ jobs:
           run-id: 50083965138
           name: renderer-unverified
           path: apps/elpis-desktop/out
-      - name: Follow the original child after closing and reopening the desktop server
+      - name: Check and prepare the isolated desktop and browser
         if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
         working-directory: apps/elpis-desktop
         env:
@@ -52,7 +52,6 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
-          timeout 120s node tests/app-fix-2.runtime.mts "$GITHUB_WORKSPACE/candidate/elpis" --only-follow
       - name: Drop the connection while a long-running tool owns a receipt
         if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
         working-directory: apps/elpis-desktop

@@ -124,7 +124,7 @@ await fs.writeFile(path.join(home, 'config.toml'), `model="gpt-5.5"
 model_provider="fixture"
 model_catalog_json=${JSON.stringify(path.join(home, 'models.json'))}
 approval_policy="on-request"
-sandbox_mode="workspace-write"
+sandbox_mode="${process.env.CHECK_LONG_TRANSFER === "1" ? "danger-full-access" : "workspace-write"}"
 [features]
 code_mode=false
 multi_agent=true
@@ -220,6 +220,10 @@ export async function check(name: string, run: () => Promise<void>) {
     const message = error instanceof Error ? error.message : String(error);
     if (followOnly) {
       console.log("FOLLOW", message.slice(0, 380), error instanceof Error ? error.stack?.split("\n").filter(line => line.includes("runtime.mts")).slice(0, 2) : "");
+      if (process.env.CHECK_LONG_TRANSFER) {
+        const toolReturns = requestsOf('child').flatMap(req => req.body.input?.filter(e => e.type === 'function_call_output') ?? []);
+        console.log("LONG trace", JSON.stringify({ error: fixture.error?.message, calls: requestsOf('child').length, toolReturns }).slice(0, 480));
+      }
       console.log("FOLLOW view", await page.evaluate(() => ({
         rows: document.querySelectorAll(".thread-row").length,
         parents: document.querySelectorAll(".thread-disclosure").length,

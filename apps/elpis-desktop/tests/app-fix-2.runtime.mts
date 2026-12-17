@@ -18,8 +18,8 @@ try {
   const release = path.join(root, "workspace", "release-transfer");
   const effect = async () => fs.readFile(receipt, "utf8").catch(() => "");
   if (long) fixture.child.push(request => {
-    const call = exec("long_transfer", "printf started >> transfer-receipt; for i in $(seq 1 400); do if test -f release-transfer; then printf finished >> transfer-receipt; exit 0; fi; sleep 0.1; done; exit 1")(request);
-    if (call.name === "exec_command") call.arguments = JSON.stringify({ ...JSON.parse(call.arguments), yield_time_ms: 50000 });
+    const call = exec("long_transfer", `printf started >> '${receipt}'; for i in $(seq 1 400); do if test -f '${release}'; then printf finished >> '${receipt}'; exit 0; fi; sleep 0.1; done; exit 1`)(request);
+    if (call.name === "exec_command") call.arguments = JSON.stringify({ ...JSON.parse(call.arguments), yield_time_ms: 50000, login: false });
     return call;
   });
   if (followOnly) fixture.child.push({ gate: new Promise<void>(resolve => { followGate(resolve); }), item: message('CHILD_FOLLOW_LIVE_4242') });
