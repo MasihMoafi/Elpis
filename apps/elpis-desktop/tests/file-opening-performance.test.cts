@@ -81,7 +81,7 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
   const f: { page: Page; errors: string[]; open(id: string): Promise<void>; close(): Promise<void> } = await fixture({
     cwd: root, width: 1440, height: 900,
     ...(process.env.ELPIS_TEST_STATIC_DIR ? { staticDir: process.env.ELPIS_TEST_STATIC_DIR } : {}),
-    chat: [['file-perf', 'Show the Rust', '`src/generated.rs:19000` and `src/paged.rs:39000`'], ['tail', 'Ready', 'Ready.']],
+    chat: [['file-perf', 'Show the Rust', '`src/generated.rs:19000`, `src/paged.rs:39000` and `src/z-sibling-499.ts`'], ['tail', 'Ready', 'Ready.']],
     routes: {
       '/api/files/dir': (_body: unknown, url: URL) => files.listDirectory(root, url.searchParams.get('dir') ?? ''),
       '/api/file': async (body: unknown, url: URL) => {
@@ -211,5 +211,27 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
       assert.ok(sample.longestTaskMs < 50, `${sample.name}: main-thread task ${sample.longestTaskMs} ms exceeds 50 ms`);
       assert.ok(sample.rows <= 240, `${sample.name}: ${sample.rows} DOM rows must depend on the viewport`);
     }
+    await f.page.locator('.message.agent').getByRole('button', { name: 'src/z-sibling-499.ts', exact: true }).click();
+    await last.waitFor();
+    const visible = () => last.evaluate(el => {
+      const area = el.closest('[role="tree"]')!.getBoundingClientRect();
+      const bounds = el.getBoundingClientRect();
+      return el.getAttribute('aria-selected') === 'true' && bounds.top >= area.top - 1 && bounds.bottom <= area.bottom + 1;
+    });
+    await f.page.waitForFunction(() => {
+      const tree = document.querySelector('[role="tree"][aria-label="Project files"]')!;
+      return tree.scrollTop > 0 && tree.scrollHeight - tree.scrollTop - tree.clientHeight < 12;
+    }, null, { timeout: 3500 });
+    assert.ok(await visible(), 'the chat link reveals the last file');
+    const before = await tree.evaluate(el => el.clientHeight);
+    await f.page.setViewportSize({ width: 1440, height: 740 });
+    await f.page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.ok(await tree.evaluate(el => el.clientHeight) < before);
+    assert.ok(await visible(), 'a shorter pane keeps the revealed file in view');
+    await tree.evaluate(el => { el.scrollTop = 0; });
+    await f.page.setViewportSize({ width: 1440, height: 680 });
+    await f.page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await tree.evaluate(el => el.scrollTop), 0, 'resizing after scrolling away respects that position');
+    assert.deepEqual(f.errors, []);
   } finally { await f.close(); await fs.rm(root, { recursive: true, force: true }); }
 });

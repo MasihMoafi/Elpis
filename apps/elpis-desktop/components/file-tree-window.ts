@@ -18,8 +18,9 @@ export function useTreeWindow(
   useLayoutEffect(() => {
     const list = box.current;
     const first = list?.firstElementChild;
-    if (!enabled || !list || !first) return;
-    let height = first.getBoundingClientRect().height;
+    if (!list || !first) return;
+    let viewport = list.clientHeight;
+    let height = enabled ? first.getBoundingClientRect().height : 0;
     const update = () => {
       if (!height) return;
       const start = Math.max(0, Math.floor(list.scrollTop / height) - overscan);
@@ -27,13 +28,28 @@ export function useTreeWindow(
       setRange(old => old.start === start && old.end === end ? old : { start, end });
     };
     const observer = new ResizeObserver(() => {
-      height = first.getBoundingClientRect().height;
-      update();
+      // Full view can shorten the list just after a link reveals its file.
+      // Keep that row visible only if the user hasn't scrolled away from it.
+      const next = list.clientHeight;
+      if (next && next < viewport) {
+        const active = list.querySelector('[role="treeitem"]:focus') ?? list.querySelector('[aria-selected="true"]');
+        if (active) {
+          const bottom = active.getBoundingClientRect().bottom - list.getBoundingClientRect().top;
+          if (bottom > next && bottom <= viewport + 1) list.scrollTop += Math.ceil(bottom - next);
+        }
+      }
+      viewport = next;
+      if (enabled) {
+        height = first.getBoundingClientRect().height;
+        update();
+      }
     });
-    observer.observe(first);
     observer.observe(list);
-    list.addEventListener("scroll", update, { passive: true });
-    update();
+    if (enabled) {
+      observer.observe(first);
+      list.addEventListener("scroll", update, { passive: true });
+      update();
+    }
     return () => {
       observer.disconnect();
       list.removeEventListener("scroll", update);
