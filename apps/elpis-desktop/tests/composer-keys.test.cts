@@ -138,11 +138,12 @@ test('typing around math keeps unchanged formulas painted and still edits a powe
   await composer.evaluate(box => box.setSelectionRange(0, 0));
   await page.keyboard.type('A ');
   assert.deepEqual(await retained(), [true, true, true]);
-  await composer.evaluate(box => {
-    const index = box.value.indexOf('2');
-    box.setSelectionRange(index, index + 1);
-  });
-  await eventually(async () => assert.equal(await page.locator(selector).count(), 0, 'selection exposes editable source'));
+  await page.keyboard.press('Control+Home');
+  for (let i = 0; i < 'A Try n**2'.length; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowLeft');
+  assert.equal(await composer.evaluate(box => box.value.slice(box.selectionStart, box.selectionEnd)), '2');
+  await eventually(async () => assert.equal(await composer.evaluate(box => getComputedStyle(box).opacity), '1', 'selection exposes editable source'));
+  assert.equal(await page.locator(selector).count(), 0);
   await page.keyboard.type('3');
   await eventually(async () => assert.deepEqual(await retained(), [false, true, true]));
   assert.equal(await page.locator('.draft-ink math annotation').first().evaluate(node => node.textContent), 'n^{3}');
