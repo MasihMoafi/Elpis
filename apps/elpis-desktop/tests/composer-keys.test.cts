@@ -138,7 +138,8 @@ test('typing around math keeps unchanged formulas painted and still edits a powe
   await composer.evaluate(box => box.setSelectionRange(0, 0));
   await page.keyboard.type('A ');
   assert.deepEqual(await retained(), [true, true, true]);
-  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('Home');
+  assert.equal(await composer.evaluate(box => box.selectionStart), 0);
   for (let i = 0; i < 'A Try n**2'.length; i++) await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Shift+ArrowLeft');
   assert.equal(await composer.evaluate(box => box.value.slice(box.selectionStart, box.selectionEnd)), '2');
