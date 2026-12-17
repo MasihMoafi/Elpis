@@ -59,7 +59,7 @@ html { font-size:var(--interface-size, 16px); }
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
   --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
-  --chat-content-inset:17px; --chat-content-block:15px; --chat-control-gap:8px;
+  --chat-content-inset:13px; --chat-content-block:11px; --chat-control-gap:8px;
   --chat-message-gap:calc(7 * var(--spacing)); --chat-action-gap:calc(3 * var(--spacing)); --chat-step-gap:calc(2 * var(--spacing));
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
@@ -219,7 +219,7 @@ button:disabled { cursor:not-allowed; }
   background:var(--shell-ground); color:var(--foreground);
 }
 /* The two sidebars share the primary reading size. Keep shortcuts and status lines secondary. */
-.sidebar, .team-panel { --navigation-label-size:1rem; --text-sm:var(--navigation-label-size); }
+.sidebar, .team-panel { --navigation-label-size:var(--text-base); --text-sm:var(--navigation-label-size); }
 .sidebar .thread-link .thread-title, .team-panel .team-title { font-size:var(--navigation-label-size); line-height:1.35; }
 /* Align the last icon with the edge of the shortcut hints. The two ghost button sizes
    scale with the interface while the navigation glyphs keep their fixed size. */
@@ -266,7 +266,7 @@ button:disabled { cursor:not-allowed; }
 .sidebar > :is(.nav-list, .thread-list) { margin-inline-end:calc(-1 * var(--scrollbar-size)); }
 .nav-list > * { max-inline-size:100cqi; }
 .thread-list > * { max-inline-size:calc(100cqi - var(--sidebar-action-inset)); }
-.thread-list { --row-h:calc(8 * var(--spacing) + 10px); overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin-inline-start:calc(-1 * var(--sidebar-inset)); padding-inline-start:var(--sidebar-inset); scroll-snap-type:y mandatory; }
+.thread-list { --row-h:calc(8 * var(--spacing) + 6px); overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin-inline-start:calc(-1 * var(--sidebar-inset)); padding-inline-start:var(--sidebar-inset); scroll-snap-type:y mandatory; }
 /* Rows, the "More …" buttons and every section heading (Agent runs too) are snap points, so scrolling to the end can
    always reach the last of them, even when its section is folded. */
 .thread-list :is(.thread-row, .sidebar-group-row, .sidebar-group-empty, .thread-more, .section-label-row, section > :first-child) { scroll-snap-align:start; scroll-snap-stop:always; }

@@ -76,8 +76,8 @@ for (const colorScheme of ['light', 'dark']) test(`agent model remains visible i
       '.sidebar .nav-list button', '.sidebar .search-field input', '.sidebar .thread-title',
       '.team-panel .team-row.root .team-title', '.team-panel .team-list .team-title',
     ].map(selector => getComputedStyle(document.querySelector(selector)!).fontSize));
-    const base = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
-    assert.deepEqual([...new Set(sizes)], [base], 'both sidebars use one full-size label at the chosen scale');
+    const base = await page.evaluate(() => getComputedStyle(document.querySelector('.composer textarea')!).fontSize);
+    assert.deepEqual([...new Set(sizes)], [base], 'both sidebars match the default message text size');
     assert.equal(await panel.locator('[data-thread-id="exec-run"] .agent-model').count(), 0, 'unknown model is not guessed');
     await known.click();
     await page.getByText(notice, { exact: true }).waitFor();
