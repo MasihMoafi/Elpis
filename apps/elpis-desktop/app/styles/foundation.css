@@ -269,7 +269,7 @@ button:disabled { cursor:not-allowed; }
 .sidebar > :is(.nav-list, .thread-list) { margin-inline-end:calc(-1 * var(--scrollbar-size)); }
 .nav-list > * { max-inline-size:100cqi; }
 .thread-list > * { max-inline-size:calc(100cqi - var(--sidebar-action-inset)); }
-.thread-list { --row-h:calc(8 * var(--spacing) + 6px); overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin-inline-start:calc(-1 * var(--sidebar-inset)); padding-inline-start:var(--sidebar-inset); scroll-snap-type:y mandatory; }
+.thread-list { --row-h:calc(8 * var(--spacing) + 12px); overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin-inline-start:calc(-1 * var(--sidebar-inset)); padding-inline-start:var(--sidebar-inset); scroll-snap-type:y mandatory; }
 /* Rows, the "More …" buttons and every section heading (Agent runs too) are snap points, so scrolling to the end can
    always reach the last of them, even when its section is folded. */
 .thread-list :is(.thread-row, .sidebar-group-row, .sidebar-group-empty, .thread-more, .section-label-row, section > :first-child) { scroll-snap-align:start; scroll-snap-stop:always; }
