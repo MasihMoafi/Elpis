@@ -370,8 +370,8 @@ test("only Matilda can write short sidebar summaries for ordinary chats across d
   assert.deepEqual(await call({}), { chats: [{ id, topic: chat.preview }], untrusted: true });
   for (const blocked of chats.slice(1))
     await assert.rejects(call({ id: blocked.id, summary: "Private details" }), /ordinary user chat/);
-  for (const summary of ["", "a b c d e f", "x".repeat(41), "one\ntwo", "File: private.txt", "sk-fakecredential"])
-    await assert.rejects(call({ id, summary }), /five words/);
+  for (const summary of ["", "a b c d", "x".repeat(41), "one\ntwo", "File: private.txt", "sk-fakecredential"])
+    await assert.rejects(call({ id, summary }), /three words/);
   const changes: string[] = [];
   workspace.subscribe(change => changes.push(change.key));
   await call({ id, summary: "Repair sidebar scrolling" });

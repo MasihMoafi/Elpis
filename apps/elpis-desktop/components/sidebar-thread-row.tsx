@@ -8,7 +8,7 @@ import { WorkingMark } from "@/components/working-mark";
 import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
 import { modelLogo } from "@/lib/model-logos";
-import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
+import { isAgent, isAgentRun, type Thread } from "@/lib/api";
 import { chatOrigin, originLabel } from "@/lib/love-activity";
 import type { useLoveActivity } from "@/lib/use-love-activity";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -142,7 +142,7 @@ export function createSidebarThreadRow({
     const runParent = find(thread.parentThreadId);
     const parentLabel =
       isAgentRun(thread) && thread.parentThreadId && !workflowSteps.has(thread.id)
-        ? `from ${runParent ? title(runParent) : "parent conversation"}`
+        ? `from ${(runParent && !model.privateChat(runParent) && runParent.name?.trim()) || "parent conversation"}`
         : null;
     const subtitle = model.privateChat(thread) ? undefined : attentionLine(
       approvals.find(approval => (approval.params.threadId ?? approval.ownerThreadId) === thread.id),
@@ -231,7 +231,7 @@ export function createSidebarThreadRow({
                 className="thread-disclosure"
                 aria-label={`${open ? "Collapse" : "Expand"} ${branchName} in ${name}`}
                 aria-expanded={!!open}
-                title={`${open ? "Collapse" : "Expand"} ${branchName} in ${name}`}
+                title={`${open ? "Collapse" : "Expand"} ${branchName}`}
                 onClick={() => {
                   if (open) setExpanded(previous => ({ ...previous, [expandId]: false }));
                   else {
@@ -288,12 +288,12 @@ export function createSidebarThreadRow({
                 )}
               </>
               {!depth && parentLabel && (
-                <span className="text-xs text-muted-foreground" title={parentLabel}>
+                <span className="text-xs text-muted-foreground">
                   {parentLabel}
                 </span>
               )}
               {subtitle && (
-                <span className="thread-subtitle" title={subtitle}>
+                <span className="thread-subtitle">
                   {subtitle}
                 </span>
               )}

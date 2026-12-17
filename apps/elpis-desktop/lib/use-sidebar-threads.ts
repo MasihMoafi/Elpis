@@ -5,7 +5,7 @@ import { appStorage } from "@/lib/projects";
 import { useChatListOrder } from "@/components/chat-groups";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { agentState, mergeListedThreads } from "@/lib/agents";
-import { isAgent, isAgentRun, taskOf, title, type Thread } from "@/lib/api";
+import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
 import { groupSections, prioritizeChats, sidebarParents, sortChats, type ChatGroups } from "@/lib/chat-groups";
 import { chatTopics } from "@/lib/chat-topics";
 import { errorText } from "@/lib/error-text.mts";
@@ -444,9 +444,7 @@ export function useSidebarThreads({
     privateChat,
     chatSummary: (thread: Thread) => {
       if (privateChat(thread)) return undefined;
-      const line = summaries.get(thread.id);
-      if (line) return line;
-      return isAgent(thread) ? thread.workflowTaskTitle?.trim() || taskOf(thread) || undefined : undefined;
+      return summaries.get(thread.id);
     },
     workflowCatalog,
     workflowRuns,

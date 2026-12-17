@@ -22,7 +22,7 @@ function saved(values: Record<string, string>) {
   if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("Invalid saved chat summaries.");
   const summaries: Record<string, string> = {};
   for (const [id, label] of Object.entries(data)) {
-    if (!isChatSummary(label)) throw Error("Invalid saved chat summary.");
+    if (!isChatSummary(label)) continue;
     summaries[threadId(id)] = label;
   }
   return summaries;
@@ -45,7 +45,7 @@ export function matildaSummaries(options: {
     const label = "summary" in args ? args.summary : undefined;
     const cursor = "cursor" in args ? args.cursor : undefined;
     if (id ? !isChatSummary(label) || cursor !== undefined : label !== undefined || (cursor !== undefined && typeof cursor !== "string"))
-      throw Error("Use one plain line of at most five words and forty characters.");
+      throw Error("Use one plain line of at most three words and forty characters.");
     const page = id ? { data: [await options.read(id)], nextCursor: null }
       : await options.list(typeof cursor === "string" ? cursor : undefined);
     const outreach = await options.outreach();
