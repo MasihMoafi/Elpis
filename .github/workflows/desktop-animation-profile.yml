@@ -1,4 +1,4 @@
-name: Measure file click layout on the current renderer
+name: Compare repeated file clicks before and after the workspace change
 on:
   workflow_dispatch:
 permissions:
@@ -28,7 +28,13 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 50109667216
           name: renderer-unverified
-          path: candidate/apps/elpis-desktop/out
+          path: before
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50114277110
+          name: renderer-unverified
+          path: after
       - name: Record layout reads during the file click
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
@@ -36,7 +42,8 @@ jobs:
           ELPIS_SPEED_LARGE: '1'
           ELPIS_SPEED_EVIDENCE: ${{ runner.temp }}/measure
         run: |
-          test "$(cat out/.commit)" = 5373bba8d58a21ebc05d3ab3acac265f56b125ce
+          test "$(cat "$GITHUB_WORKSPACE/before/.commit")" = 5373bba8d58a21ebc05d3ab3acac265f56b125ce
+          test "$(cat "$GITHUB_WORKSPACE/after/.commit")" = cce597e571c6f37128940b1852bc9492c5c9ee76
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
@@ -51,34 +58,20 @@ jobs:
           assert s.count(anchor)==1
           s=s.replace(anchor,"""
               await f.page.evaluate(()=>{
-                const record=(el,key,at)=>{
-                  const time=performance.now()-at, probe=window.fileProbe;
-                  if(!probe?.start || time<1.5 || at<probe.start) return;
-                  const owner=el.closest('.files-pane,.sidebar,.chat-scroll,.composer,.app-shell');
-                  (probe.cost ??= []).push([key,el.localName,String(el.className).slice(0,49),String(owner?.className).slice(0,25),Math.round(time*10)/10,Math.round(at-probe.start)]);
-                };
-                for(const proto of [HTMLElement.prototype,Element.prototype]){
-                  for(const key of ['getBoundingClientRect','getClientRects','scrollIntoView','focus','offsetWidth','offsetHeight','clientWidth','clientHeight','scrollTop','scrollHeight','scrollWidth','offsetLeft','offsetTop']){
-                    const def=Object.getOwnPropertyDescriptor(proto,key);
-                    if(!def?.configurable) continue;
-                    const entry=def.get ? 'get':'value', base=def[entry];
-                    if(typeof base!=='function') continue;
-                    Object.defineProperty(proto,key,{...def,[entry]:function(...args){
-                      const at=performance.now();
-                      const result=Reflect.apply(base,this,args);
-                      record(this,key,at);return result;
-                    }});
-                  }
-                }
                 document.addEventListener('click',()=>{const probe=window.fileProbe;if(probe?.start)probe.bubble=performance.now()-probe.start});
               });
           """+anchor)
-          s=s.replace('      rows: document.querySelectorAll','      cost: probe.cost, bubble: probe.bubble, tasks: tasks.map(x=>[Math.round(x.start-probe.start),x.duration]), rows: document.querySelectorAll')
+          s=s.replace('      rows: document.querySelectorAll','      bubble: probe.bubble, tasks: tasks.map(x=>[Math.round(x.start-probe.start),x.duration]), rows: document.querySelectorAll')
           Path('tests/diagnose-file.cts').write_text(s)
           PY
           failed=0
-          for n in 1 2 3 4 5; do
-            export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files-$n.json"
+          for n in 1 2 3 4 5 6; do
+            pair="before after"
+            if (( n % 2 == 0 )); then pair="after before"; fi
+            for pass in $pair; do
+            export PHASE="$pass"
+            ln -sfn "$GITHUB_WORKSPACE/$pass" out
+            export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files-$pass-$n.json"
             if ! node --test tests/diagnose-file.cts > "$RUNNER_TEMP/file.tap" 2>&1; then
               tail -19 "$RUNNER_TEMP/file.tap" | cut -c1-180
               failed=1
@@ -87,7 +80,8 @@ jobs:
           import json,os
           d=json.load(open(os.environ["ELPIS_PERF_REPORT"]))
           for s in d['samples']:
-              print('probe',s['name'],round(s['paintMs'],1),round(s.get('bubble',-1),1),s['tasks'],s.get('cost',[]))
+              print('probe',os.environ['PHASE'],s['name'],round(s['paintMs'],1),round(s.get('bubble',-1),1),s['tasks'],s.get('cost',[]))
           PYTHON
+            done
           done
           exit "$failed"
