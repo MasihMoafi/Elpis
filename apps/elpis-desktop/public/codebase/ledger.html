@@ -6,14 +6,14 @@
 :root{color-scheme:dark;--bg:#10131c;--panel:#171c28;--hilite:#212b40;--line:#293043;--fg:#edf1fb;--sub:#adb8cf;--tint:#95acff;--good:#68d7b4;--red:#ff717c;--orange:#ffb558;--blue:#85aeff;--gray:#a8aaca}
 @media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#fafbff;--panel:#fff;--hilite:#eef2ff;--line:#dae0ef;--fg:#1a253b;--sub:#536180;--tint:#4454b0;--good:#037357;--red:#c32b40;--orange:#a04a00;--blue:#245ca2;--gray:#696684}}
 /* Saved ledgers run without a desktop host. */
-:root{--ui-font:Inter,system-ui,sans-serif;--mono:ui-monospace,monospace;--text-xs:.75rem;--text-sm:.8125rem;--text-base:.875rem;--text-heading:1.125rem;--text-title:1.75rem;--label-track:.14em;--cut-sm:4px;--cut:7px;--cut-lg:10px}
+:root{--ui-font:Inter,system-ui,sans-serif;--mono:ui-monospace,monospace;--text-xs:.75rem;--text-sm:.8125rem;--text-base:.875rem;--text-heading:1.125rem;--text-title:1.75rem;--label-track:.14em}
 body{margin:0;background:var(--bg);color:var(--fg);font:var(--text-base)/1.5 var(--ui-font)}
 button,input,select{color:inherit;font:inherit}button,select{cursor:pointer;background:none;border:0;padding:7px 10px}
-button,select,.search,.nav,.card,.board,aside,.flag,kbd{corner-shape:var(--corner-shape,round);border-radius:var(--corner-radius,var(--cut))}
-.card,.board,aside{border-radius:var(--corner-radius-lg,var(--cut-lg))}
-.flag,kbd{border-radius:var(--corner-radius-sm,var(--cut-sm))}
+button,select,.search,.nav,.card,.board,aside,.flag,kbd,summary,.line,.track{corner-shape:var(--corner-shape);border-radius:var(--corner-radius)}
+.card,.board,aside{border-radius:var(--corner-radius-lg)}
+.flag,kbd{border-radius:var(--corner-radius-sm)}
 button:hover,select:hover,.card:hover{background:var(--hilite)}
-button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--tint);outline-offset:2px}
+button:focus-visible,select:focus-visible,:where(input:not([type=search])):focus-visible,summary:focus-visible,.search:focus-within{outline:2px solid var(--tint);outline-offset:2px}
 button[aria-pressed=true]{color:var(--tint);background:var(--hilite)}
 label{cursor:pointer}select,option{background:var(--panel)}[hidden]{display:none!important}
 .app{max-width:1530px;margin:auto;padding:26px clamp(14px,3vw,48px) 36px}
@@ -33,13 +33,13 @@ button.edge,.nav,.toolbar select,.search{border:1px solid var(--line);background
 .card strong{font:600 var(--text-title)/1.3 var(--ui-font);letter-spacing:-.045em;display:block;margin:4px 0}
 .card small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ruler{display:flex;gap:2px;height:7px;margin:12px 0 0}.ruler span{background:var(--line);flex:1}.ruler .lit{background:var(--accent)}
-.toolbar>*{height:var(--project-control-h,32px);font-size:var(--text-base);padding-block:0}
+.toolbar>*{min-width:0;height:var(--project-control-h);font-size:var(--text-base);padding-block:0}
 .toolbar{gap:8px;flex-wrap:wrap;margin:20px 0 10px}
-.search{display:flex;align-items:center;gap:6px;flex:1;padding:0 10px;min-width:145px;color:var(--sub)}
-.search input{background:none;border:0;min-width:45px;height:100%;padding:0 2px;flex:1;color:var(--fg)}
+.search{display:flex;align-items:center;gap:6px;flex:1;padding:0 10px;min-width:min(100%,14rem);color:var(--sub)}
+.search input{background:none;border:0;outline:none;min-height:0;min-width:45px;height:100%;padding:0 2px;flex:1;color:var(--fg)}
 .search input::placeholder{color:var(--sub)}
 kbd{font:var(--text-xs)/1 var(--mono);padding:3px 6px;border:1px solid var(--line)}
-.toolbar select{padding-inline:8px;max-width:min(100%,200px)}
+.toolbar select{padding-inline:12px;max-width:min(100%,200px)}
 .legend{font-size:var(--text-xs);color:var(--sub);flex-wrap:wrap;gap:14px;padding:3px 0 12px}
 .dot{display:inline-block;width:8px;height:8px;background:var(--accent);border-radius:50%;margin-right:5px}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(274px,25vw,354px);align-items:start;gap:14px}
@@ -48,7 +48,8 @@ kbd{font:var(--text-xs)/1 var(--mono);padding:3px 6px;border:1px solid var(--lin
 .meter{height:4px;background:var(--line);width:80px;overflow:hidden}.meter i{height:100%;display:block;background:var(--good)}
 .line{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;border-bottom:1px solid var(--line)}
 .line:last-child{border-bottom:0}.line input{margin:0 0 0 13px;width:15px;height:15px;accent-color:var(--good);cursor:default}
-.line button,.track button{display:flex;align-items:center;gap:10px;text-align:left;padding:11px 14px 11px 6px;min-height:51px;overflow:hidden;border-radius:0}
+.line button,.track button{display:flex;align-items:center;gap:10px;text-align:left;padding:11px 14px 11px 6px;min-height:51px;overflow:hidden}
+.line button:focus-visible,.track button:focus-visible{outline-offset:-3px}
 .line:hover,.track:hover,.chosen{background:var(--hilite)}.chosen{box-shadow:inset 3px 0 var(--tint)}
 .pr{color:var(--accent);font:650 var(--text-xs)/1.2 var(--mono);white-space:nowrap;letter-spacing:.01em}
 .title{font-size:var(--text-base);font-weight:490;flex:1;min-width:0;overflow-wrap:anywhere}
@@ -77,6 +78,59 @@ footer{padding:18px 0}details{margin-top:12px}summary{cursor:pointer}
 @media(max-width:1040px){.app{padding:16px}.card{padding:12px}.line button{gap:7px}.layout{grid-template-columns:minmax(0,1fr) 265px}.track .area{display:none}}
 @media(max-width:820px){.layout{display:flex;flex-direction:column}.board,aside{width:100%}aside{position:static;max-height:none}.totals{gap:7px;grid-template-columns:repeat(2,1fr)}.ruler{height:4px}.toolbar{margin-top:12px}.line button{padding-right:7px}.line .title{font-size:var(--text-sm)}.nav{margin-left:0}header{gap:10px}.search{flex-basis:100%}.app{padding:12px}}
 @media print{body{--panel:white;--bg:white;--fg:#111;--sub:#444;--line:#ddd}.toolbar,.nav,aside,.edge,footer{display:none}.layout{display:block}.line{break-inside:avoid}.ruler{display:none}}
+
+/* A saved copy has no workspace shell to supply the rounded theme. */
+:root {
+  --project-control-h: var(--control-height, 32px);
+  --corner-radius: var(--radius, 10px);
+  --corner-radius-sm: calc(var(--radius, 10px) - var(--spacing, 4px));
+  --corner-radius-lg: calc(var(--radius, 10px) + var(--spacing, 4px));
+  --corner-shape: round;
+  --thumb: color-mix(in srgb, var(--fg) 34%, var(--bg));
+}
+@media (prefers-color-scheme: light) { :root { --thumb: #ced1da } }
+*::-webkit-scrollbar { width: 10px; height: 10px }
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--thumb) 90%, transparent) content-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover { box-shadow: inset 0 0 0 1px var(--thumb) }
+*::-webkit-scrollbar-button { display: none }
+.nav button { border-radius: var(--corner-radius-sm) }
+@supports (appearance: base-select) {
+  .toolbar select, .toolbar select::picker(select) { appearance: base-select }
+  .toolbar select { gap: 14px; align-items: center }
+  .toolbar select::picker(select) {
+    margin-block: 4px;
+    background: var(--panel);
+    color: var(--fg);
+    border: 1px solid var(--line);
+    border-radius: var(--corner-radius);
+    padding: var(--spacing, 4px);
+    box-shadow: 0 4px 18px #0002;
+  }
+  .toolbar option { padding: 6px 10px; border-radius: var(--corner-radius-sm) }
+  .toolbar option:is(:hover, :focus-visible) { background: var(--hilite) }
+  .toolbar option:checked { color: var(--tint) }
+}
+.line input[type=checkbox] {
+  appearance: none;
+  min-height: 0;
+  border-radius: 5px;
+  border: 1px solid var(--sub);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.line input:checked::before {
+  content: "";
+  width: 4px;
+  height: 8px;
+  transform: translateY(-1px) rotate(45deg);
+  border: solid var(--good);
+  border-width: 0 2px 2px 0;
+}
 </style></head>
 <body><main id="overview">Opening the project ledger…</main>
 <main class="app" id="app" hidden>

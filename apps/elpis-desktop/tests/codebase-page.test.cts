@@ -670,6 +670,11 @@ test('a saved checklist opened over the local preview server reads its own task 
     const seed = { tasks: [{ id: 'proof', title: 'Verify release', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }] };
     await page.setContent(template.replace('id="seed">null', 'id="seed">' + JSON.stringify(seed)));
     await page.locator('#rows [data-mark=proof]:disabled').waitFor();
+    await page.locator('#find').focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.search')!).outlineStyle), 'solid');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#find')!).outlineStyle), 'none');
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), colorScheme);
