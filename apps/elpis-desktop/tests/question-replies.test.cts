@@ -208,6 +208,24 @@ test('an async choice sends only on Submit, steering the running chat without cl
   assert.deepEqual(f.errors, []);
 });
 
+for (const width of [1280, 480]) test('different option lengths keep aligned number columns at ' + width, async t => {
+  const f = await using(t, { width, height: 900 });
+  emitItem(f, { ...ask, questions: [{ title: 'Choose a destination', options: [
+    'Near the park', 'Across the street from the station', 'A little further along the river',
+  ] }] });
+  const card = cardOf(f);
+  await card.getByRole('radio', { name: 'Other' }).waitFor();
+  const keys = await card.evaluate(node => [...node.querySelectorAll('.choice-key')].map(key => {
+    const rect = key.getBoundingClientRect();
+    return [Math.round(rect.left), Math.round(rect.top)];
+  }));
+  assert.equal(keys.length, 4);
+  assert.equal(keys[0]![0], keys[2]![0]);
+  assert.equal(keys[1]![0], keys[3]![0]);
+  assert.equal(keys[0]![1] === keys[1]![1], width > 500);
+  assert.equal(keys[0]![0] === keys[1]![0], width <= 500);
+});
+
 test('short questions fit above the draft and pointer choices keep the reading position', async t => {
   const f = await using(t, { width: 1024, height: 660, colorScheme: 'dark' });
   await f.composer.fill('Unrelated draft');

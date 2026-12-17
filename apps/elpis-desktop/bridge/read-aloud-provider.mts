@@ -142,7 +142,7 @@ export function createReadAloudProvider({
     writing = task;
     return task;
   }
-  async function status() {
+  async function status(savedVoice?: () => Promise<string | null>) {
     const choice = await read();
     if (choice.source === "local") {
       if (!kokoro.available())
@@ -152,10 +152,17 @@ export function createReadAloudProvider({
           available: false,
           reason: "The local GPU voice is unavailable on this computer.",
         };
+      // Only the shared ChatGPT alias follows the saved chat voice. An explicit
+      // alias keeps the installed reader, including its independent pin voices.
+      const sharedChatGPT = kokoro.defaultVoice === "af_ChatGPT" && (!choice.voice || choice.voice === "af_ChatGPT");
+      const chatReader = sharedChatGPT && !choice.voice && savedVoice
+        ? await savedVoice().catch(() => ({ unavailable: true }))
+        : null;
       // Status runs when a reply becomes visible. Enumerating some voice libraries
       // starts their GPU worker; playback and explicit voice selection own that work.
       return {
         ...choice, revision: revision(choice), available: true,
+        ...(sharedChatGPT ? { chatReader } : {}),
         streaming: !!kokoro.stream && !!kokoro.canStream?.(choice.voice),
         ...(kokoro.hasJessica && (choice.voice ?? kokoro.defaultVoice) === "af_ChatGPT" ? { pinVoiceChoice: true } : {}),
         ...(kokoro.nativeTempo ? { nativeTempo: true, preferredSpeed: kokoro.preferredSpeed } : {}),

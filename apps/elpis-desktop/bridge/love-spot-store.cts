@@ -517,6 +517,7 @@ function createLoveSpotImpl({
   });
   const { start, watch, close, screenshotsList, chooseScreenshot } = watcher;
   return {
+    directory,
     onNotice: watcher.onNotice,
     noticeText,
     displayNotice,

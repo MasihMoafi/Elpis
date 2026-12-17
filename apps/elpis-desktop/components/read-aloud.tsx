@@ -58,9 +58,9 @@ export function ReadAloud({
     try { appStorage().setItem(speedKey, String(value)); } catch { /* Applies for this session. */ }
   }
   const call = useRef<Playback | null>(null);
-  const voice = useMatildaSpeech(!!call.current);
+  const voice = useMatildaSpeech(call.current?.chatReader === null);
   useEffect(() => {
-    if (call.current && voice.muted && !voice.pending) stop();
+    if (call.current?.chatReader === null && voice.muted && !voice.pending) stop();
   }, [voice]);
   const [replay] = useState(replayBuffer);
   const local = useRef<{
@@ -271,18 +271,28 @@ export function ReadAloud({
     if ((!enabled || unavailableReason) && call.current) stop();
   }, [enabled, unavailableReason]);
 
+  const chatReader = matilda || threadId === "love-spot" ? null : source.chatReader;
+  useEffect(() => {
+    if (call.current?.chatReader && call.current.chatReader !== chatReader) stop();
+    if (chatReader && local.current && !matilda && local.current.threadId === threadId) stop();
+  }, [chatReader]);
+
   async function play(id: string, text?: string, literal = false) {
     if (unavailableReason) return;
-    // A reply's text uses the selected source; only Matilda's live board voice uses the call below.
-    if (text !== undefined) {
+    if (text !== undefined && !chatReader) {
       if (source.available) return speakFile(id, text, literal);
       setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
       return;
     }
-    if (!available) return;
+    if (text === undefined && !available) return;
+    if (text !== undefined && typeof chatReader !== "string") {
+      setError({ id, message: "Couldn’t load the saved voice. Check Settings → Voice." });
+      return;
+    }
+    const selected = text !== undefined && typeof chatReader === "string" ? chatReader : null;
     const open = call.current;
     // A call kept open after a read takes this reply's text; it reads it as soon as it arrives.
-    if (open?.idle && open.session && text !== undefined && enabled && threadId) {
+    if (open?.idle && open.chatReader === selected && open.session && text !== undefined && enabled && threadId) {
       if (open.timer) clearTimeout(open.timer);
       Object.assign(open, { idle: false, complete: false, audible: false, draining: false, timer: null, reply: id });
       setError(null);
@@ -305,6 +315,7 @@ export function ReadAloud({
       return;
     }
     const current: Playback = {
+      chatReader: selected,
       controller: new AbortController(),
       peer: null,
       audio: null,
@@ -439,6 +450,7 @@ export function ReadAloud({
         },
       );
       current.audio = audio;
+      audio.playbackRate = speedRef.current;
       peer.onconnectionstatechange = () => {
         if (call.current !== current) return;
         if (peer.connectionState === "connected") {

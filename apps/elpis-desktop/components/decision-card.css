@@ -46,10 +46,16 @@
 .async-questions .decision-card { display:flex; flex-direction:column; max-height:35vh; margin:0; }
 .async-questions .decision-title { padding:8px 12px 0; }
 .async-questions .decision-body { padding:0 12px; overflow-y:auto; overscroll-behavior:contain; }
-.async-questions .decision-question { display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; }
+.async-questions .decision-question { container-type:inline-size; display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; }
 .async-questions .decision-question-text { width:100%; padding:0; }
-.async-questions .decision-choices { flex:1 1 max-content; min-width:0; display:flex; flex-wrap:wrap; align-items:flex-start; padding:4px 0 0; }
-.async-questions .choice { flex:1 1 max-content; width:auto; min-width:min(100%,8rem); max-width:100%; grid-template-columns:20px minmax(0,1fr) var(--icon-size); }
+.async-questions .decision-choices { width:100%; grid-template-columns:minmax(0,1fr); align-items:start; gap:2px 8px; padding:4px 0 0; }
+.async-questions .choice { min-width:0; grid-template-columns:20px minmax(0,1fr) var(--icon-size); }
+@container (min-width: 28rem) {
+  .async-questions .decision-choices { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .async-questions .decision-choices:has(> :nth-child(3):last-child) {
+    grid-template-columns:repeat(3,minmax(0,1fr)); flex:2 1 24rem;
+  }
+}
 .async-questions .decision-free { width:100%; grid-template-columns:minmax(0,1fr); gap:8px; margin:0; padding:0 0 4px; }
 .async-questions .decision-other { flex:1 1 11rem; min-width:0; padding:4px 0; }
 /* Keyboard navigation can place the answer flush against the scrolling edge. */

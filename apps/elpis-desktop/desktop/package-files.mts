@@ -3,6 +3,8 @@
 /** Every file the packaged app loads besides the renderer; package.test.mjs checks it against their imports. */
 export const productionFiles = [
   "bridge/matilda-companion.mts",
+  "bridge/matilda-summaries.mts",
+  "lib/matilda-summary.mts",
   "desktop/app-menu.cts",
   "lib/app-menu-commands.cts",
   "lib/theme-palettes.ts",

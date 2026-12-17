@@ -199,7 +199,7 @@ export async function handleThreadRoutes(
         const listed = await (page.archived && client.listArchivedThreads
           ? client.listArchivedThreads(page)
           : client.listThreads(page));
-        const background = await state.automations?.backgroundThreadIds(listed.data);
+        const background = await state.automations?.discoveryThreadIds(listed.data);
         // Keep a page of private reviews from leaving Recents empty when ordinary chats follow it.
         const next = listed.nextCursor;
         if (next && listed.data.length && listed.data.every(row => background?.has(row.id))) {

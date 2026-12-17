@@ -223,8 +223,8 @@ export function WorkspaceHeader({
         ) : metadata}
       </div>
       {(view === "canvas" || view === "observability" || view === "ledger") && (
-        <Button type="button" variant="ghost" size="sm" className="shrink-0"
-          title={selected ? title(selected) : "Back to chat"} onClick={() => show("chat")}>
+        <Button type="button" variant="ghost" size="sm" className="order-2 shrink-0"
+          title="Back to chat" onClick={() => show("chat")}>
           <ChatIcon size={16} aria-hidden="true" />Back to chat
         </Button>
       )}

@@ -88,6 +88,7 @@ function createSession({
     thread: Thread | null = null,
     entries: Entry[] = [],
     activeTurnId: string | null = null,
+    pinnedTurnId: string | null = null,
     finishedTurnId: string | null = null,
     error = "",
     loaded = false,
@@ -446,6 +447,7 @@ function createSession({
   }
   return {
     busy: () => !!sending || !!activeTurnId,
+    pinnedThread: () => !closed && bb && activeTurnId && activeTurnId === pinnedTurnId ? threadId : null,
     startFresh,
     async callTarget(id: string, persona: string, selected = false) {
       // A selected board agent can have its own chat. Never redirect it into Matilda's.
@@ -555,6 +557,7 @@ function createSession({
           if (result.compacting) throw new BridgeError("Matilda is shortening the conversation. Try again shortly.", 409);
           // The normal steer path starts a new turn if the old one finished in transit.
           if (result.turn && result.turn.id !== finishedTurnId) activeTurnId = result.turn.id;
+          pinnedTurnId = activeTurnId;
           return { ...snapshot(), busy: !!activeTurnId };
         }
         if (activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
@@ -644,6 +647,7 @@ function createSession({
           turnPages.set(result.turn.id, { page: sendingPage, boardQuestion: sendingBoardQuestion });
         // Some local providers finish before send returns; do not revive their completed turn.
         if (finishedTurnId !== result.turn.id) activeTurnId = result.turn.id;
+        pinnedTurnId = pinned ? activeTurnId : null;
         if (!entries.some(e => e.turnId === result.turn.id && e.item.type === "userMessage"))
           upsert(result.turn.id, {
             id: `love-prompt-${result.turn.id}`,

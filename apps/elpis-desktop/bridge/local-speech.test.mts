@@ -127,7 +127,7 @@ test("Matilda keeps a selected feminine voice and uses a file-only alternative o
   let installed = ["qwen_aiden", "qwen_serena", "qwen_vivian", "af_heart"];
   const reader = createReadAloudProvider({ home, kokoro: {
     available: () => true, voices: async () => installed, canStream: voice => !!voice?.startsWith("qwen_"),
-    stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
+    stream: async (_text, voice) => { spoken.push(voice ?? "af_ChatGPT"); return Readable.from([]); },
     speak: async (_text, voice) => { spoken.push(voice); return Buffer.from("audio"); },
   }, provider: async () => { throw Error("No provider expected"); } });
   const reply = { text: "Hello.", speaker: "matilda" };
@@ -179,11 +179,19 @@ test("a pin can stream Jessica even when the shared ChatGPT reader uses an af_ a
     stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
     speak: async () => { throw Error("Must stream"); },
   }, provider: async () => { throw Error("No provider expected"); } });
-  const status = await reader.status();
+  const status = await reader.status(async () => "juniper");
+  assert.ok("chatReader" in status && status.chatReader === "juniper");
   assert.ok("pinVoiceChoice" in status && status.pinVoiceChoice);
   for (const request of [{ text: "One.", speaker: "matilda" }, { text: "Two." }]) {
     const ticket = await reader.prepare(request);
     await reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal);
   }
   assert.deepEqual(spoken, ["af_jessica", "af_ChatGPT"]);
+  const unsaved = await reader.status(async () => null);
+  assert.ok("chatReader" in unsaved && unsaved.chatReader === null);
+  await reader.save({ source: "local", model: null, voice: "af_ChatGPT" });
+  const installed = await reader.status(async () => "sol");
+  assert.ok("chatReader" in installed && installed.chatReader === null);
+  await reader.save({ source: "local", model: null, voice: "af_jessica" });
+  assert.equal("chatReader" in await reader.status(async () => "sol"), false);
 });

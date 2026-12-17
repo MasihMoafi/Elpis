@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { MenuAction } from "@/components/action-menu";
+import { summaryKey, isChatSummary } from "@/lib/matilda-summary.mts";
+import { appStorage } from "@/lib/projects";
 import { useChatListOrder } from "@/components/chat-groups";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { agentState, mergeListedThreads } from "@/lib/agents";
-import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
+import { isAgent, isAgentRun, taskOf, title, type Thread } from "@/lib/api";
 import { groupSections, prioritizeChats, sidebarParents, sortChats, type ChatGroups } from "@/lib/chat-groups";
 import { chatTopics } from "@/lib/chat-topics";
 import { errorText } from "@/lib/error-text.mts";
-import { chatOrigin } from "@/lib/love-activity";
+import { chatOrigin, publicChatPreview } from "@/lib/love-activity";
 import type { useLoveChatCharacters } from "@/lib/use-love-chat-characters";
 import { savePreferences, type useAppPreferences } from "@/lib/preferences";
 import { rankBySearch } from "@/lib/search-rank";
@@ -18,6 +20,19 @@ import type { useSidebarSearch } from "@/lib/use-sidebar-search";
 import type { useChatAttention } from "@/lib/use-sidebar-state";
 import { workflowMembers, type WorkflowRun } from "@/lib/workflow-identity";
 import { useWorkflowSidebar } from "@/lib/use-workflow-sidebar";
+
+function readChatSummaries() {
+  const summaries = new Map<string, string>();
+  try {
+    const saved: unknown = JSON.parse(appStorage().getItem(summaryKey) || "{}");
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      for (const [id, value] of Object.entries(saved)) {
+        if (isChatSummary(value)) summaries.set(id, value);
+      }
+    }
+  } catch { /* Missing or invalid summaries leave hints blank. */ }
+  return summaries;
+}
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type Inputs = {
@@ -81,6 +96,16 @@ export function useSidebarThreads({
   checkedChildren,
   agentRunsOpen,
 }: Inputs) {
+  const [summaries, setSummaries] = useState(readChatSummaries);
+  useEffect(() => {
+    const refresh = (key: string | null) => {
+      if (!key || key === summaryKey) setSummaries(readChatSummaries());
+    };
+    const storage = (event: StorageEvent) => refresh(event.key);
+    const stop = window.elpisDesktop?.storage?.onChange?.(refresh);
+    window.addEventListener("storage", storage);
+    return () => { stop?.(); window.removeEventListener("storage", storage); };
+  }, []);
   const pins = manualPins;
   const searchTerm = search.searchTerm;
   const {
@@ -193,6 +218,13 @@ export function useSidebarThreads({
   const searchedThreads = search.results
     ? mergeListedThreads(sidebarThreads, search.results.data, hidden.current)
     : sidebarThreads;
+  const privateChats = new Set(searchedThreads.filter(thread =>
+    chatOrigin(thread, loveActivity.threads) === "Love Spot" || speakerFor(thread).kind !== "agent",
+  ).map(thread => thread.id));
+  const privateChat = (thread: Thread) => privateChats.has(thread.id) ||
+    !!(thread.parentThreadId && privateChats.has(thread.parentThreadId)) ||
+    !!(thread.forkedFromId && privateChats.has(thread.forkedFromId));
+  const searchPreview = (thread: Thread) => privateChat(thread) ? "" : publicChatPreview(thread);
   const matchedOnServer = new Set(search.results?.data.map(thread => thread.id) ?? []);
   const unreadIds = new Set(attention.unread);
   const sidebarState = (thread: Thread) => agentState(thread, waitingIds, unreadIds);
@@ -292,8 +324,8 @@ export function useSidebarThreads({
     // The Elpis router chat is listed like any chat, as DSH lists its main Session (specs/router-chats.md R1).
     t =>
       isTreeChat(t) &&
-      (matchedOnServer.has(t.id) ||
-        `${title(t)} ${t.preview || ""} ${t.agentNickname || ""} ${t.model || ""} ${t.id}`
+      ((matchedOnServer.has(t.id) && !privateChat(t)) ||
+        `${title(t)} ${searchPreview(t)} ${t.agentNickname || ""} ${t.model || ""} ${t.id}`
           .toLowerCase()
           .includes(searchTerm.toLowerCase())),
   );
@@ -321,7 +353,7 @@ export function useSidebarThreads({
         roots,
         searchTerm,
         title,
-        thread => `${thread.preview || ""} ${thread.agentNickname || ""} ${thread.cwd || ""}`,
+        thread => `${searchPreview(thread)} ${thread.agentNickname || ""} ${thread.cwd || ""}`,
       )
     : ordinaryThreads.filter(thread => rootIds.has(thread.id));
   // A search shows one ranked list: a pinned hit takes its rank among the others.
@@ -400,7 +432,8 @@ export function useSidebarThreads({
   );
   const sidebarTitle = (thread: Thread) => {
     const speaker = speakerFor(thread);
-    return speaker.kind === "agent" ? workflowTitle(thread) : speaker.name;
+    if (speaker.kind !== "agent") return speaker.name;
+    return privateChat(thread) && !thread.name?.trim() ? "Private chat" : workflowTitle(thread);
   };
   const displayTitle = (thread: Thread, name = sidebarTitle(thread)) => {
     const topic = topics.get(thread.id);
@@ -408,6 +441,13 @@ export function useSidebarThreads({
   };
   return {
     displayTitle,
+    privateChat,
+    chatSummary: (thread: Thread) => {
+      if (privateChat(thread)) return undefined;
+      const line = summaries.get(thread.id);
+      if (line) return line;
+      return isAgent(thread) ? thread.workflowTaskTitle?.trim() || taskOf(thread) : undefined;
+    },
     workflowCatalog,
     workflowRuns,
     workflowRoots,

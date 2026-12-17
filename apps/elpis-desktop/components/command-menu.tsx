@@ -1,5 +1,6 @@
 "use client";
 
+import { publicChatPreview } from "@/lib/love-activity";
 import { useEffect, useId, useRef, useState, type ComponentType, type RefObject } from "react";
 import { ArrowRight, X } from "lucide-react";
 import { ChatIcon, FolderIcon, NewChatIcon } from "@/components/elpis-icons";
@@ -73,7 +74,7 @@ export function CommandMenu({
   const found = new Map(
     threads
       .filter(thread =>
-        matches(`${title(thread)} ${thread.preview ?? ""} ${thread.cwd ?? ""} ${thread.agentNickname ?? ""}`),
+        matches(`${title(thread)} ${publicChatPreview(thread)} ${thread.cwd ?? ""} ${thread.agentNickname ?? ""}`),
       )
       .map(thread => [thread.id, thread]),
   );
@@ -84,7 +85,7 @@ export function CommandMenu({
         [...found.values()],
         term,
         title,
-        thread => `${thread.preview ?? ""} ${thread.cwd ?? ""} ${thread.agentNickname ?? ""}`,
+        thread => `${publicChatPreview(thread)} ${thread.cwd ?? ""} ${thread.agentNickname ?? ""}`,
       )
     : threads.filter(thread => !thread.parentThreadId).slice(0, 8);
   const chatRows: Command[] = chats.map(thread => ({

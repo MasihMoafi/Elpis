@@ -1,4 +1,5 @@
 "use client";
+import { publicChatPreview } from "@/lib/love-activity";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "@/components/ui/button";
@@ -96,7 +97,7 @@ export function ResumeConversation({
     loadedQuery === query
       ? rows
       : rows.filter(
-          chat => !term || `${title(chat)} ${chat.cwd ?? ""} ${chat.preview ?? ""}`.toLocaleLowerCase().includes(term),
+          chat => !term || `${title(chat)} ${chat.cwd ?? ""} ${publicChatPreview(chat)}`.toLocaleLowerCase().includes(term),
         );
   return (
     <Dialog.Root

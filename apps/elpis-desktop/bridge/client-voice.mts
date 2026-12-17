@@ -45,6 +45,7 @@ export async function impl_setVoice(this: DesktopClient, clientState: ClientStat
     edits: [{ keyPath: "realtime.voice", value: body.voice, mergeStrategy: "replace" }],
     reloadUserConfig: true,
   });
+  internal_dropWarmSpeech.call(this, clientState);
   return this.voiceStatus();
 }
 

@@ -395,14 +395,13 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* Sent and edited messages keep the compact inset. The draft gets an extra spacing step. */
 .message.user { padding:var(--chat-content-block) var(--chat-content-inset); }
 .composer {
-  --draft-inset:calc(var(--chat-content-inset) + var(--spacing));
   --toolbar-inset:var(--chat-control-gap);
-  padding:calc(var(--chat-content-block) + var(--spacing)) var(--toolbar-inset) var(--toolbar-inset) var(--draft-inset);
+  padding:var(--draft-block) var(--toolbar-inset) var(--toolbar-inset) var(--draft-inset);
 }
 /* Scroll long attachment lists independently so the draft and toolbar stay in view. */
 .composer > [data-slot="attachment-chips"] {
   padding:0 calc(var(--draft-inset) - var(--toolbar-inset)) 0 0;
-  margin-bottom:calc(var(--chat-action-gap) + var(--spacing));
+  margin-bottom:var(--draft-attachment-gap);
   max-height:min(25dvh, 12.5rem); overflow-y:auto; scroll-padding-block:var(--chat-control-gap);
 }
 .message.user.editing > textarea { border:0; padding-block:0; background:transparent; }
@@ -650,18 +649,22 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 
 .companion-reply {
   --portrait-gap:var(--chat-action-gap);
-  column-gap:var(--portrait-gap);
+  font-size:inherit;
+  gap:0 var(--portrait-gap);
   container-type:inline-size;
 }
 .companion-reply:not(:has([data-slot="message-avatar"] > *)) { column-gap:0; }
+.companion-reply [data-slot="message-avatar"] { translate:none; }
 .companion-reply [data-slot="bubble"] {
   max-width:min(100%, 80cqi);
-  padding:var(--chat-content-block) var(--chat-content-inset);
-  background:var(--composer);
-  border:1px solid var(--hud-edge);
   box-shadow:var(--chat-box-glow);
-  overflow-wrap:anywhere;
 }
+.companion-reply [data-slot="bubble-content"] {
+  width:100%; padding:var(--chat-content-block) var(--chat-content-inset);
+  background:var(--composer); border-color:var(--hud-edge);
+  border-radius:inherit; corner-shape:inherit; font-size:inherit; line-height:inherit; overflow-wrap:anywhere;
+}
+.companion-reply [data-slot="message-footer"] { font-size:inherit; font-weight:inherit; }
 .companion-reply [data-slot="bubble"] > * { min-width:0; }
 .companion-reply .markdown > :first-child { margin-block-start:0; }
 .companion-reply .markdown > :last-child { margin-block-end:0; }

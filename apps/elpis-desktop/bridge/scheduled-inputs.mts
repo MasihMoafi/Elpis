@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { ragMessage } from "./rag-command.mts";
 import type { EngineItem } from "./client-thread-decorate.mts";
 
+// Survives bridge object spreads but never crosses the JSON boundary.
+export const scheduledFirstInput = Symbol("scheduled first input");
+
 const digest = (text: string) => createHash("sha256").update(text.trim()).digest("base64url");
 
 // The active provider preview is clipped before the first turn is saved.
@@ -82,7 +85,7 @@ export class ScheduledInputs {
     const hidden = preview && [...turns.values()].some(hash => hash.split(".").includes(preview));
     return {
       ...thread,
-      ...(hidden ? { preview: "", ...(thread.name === thread.preview ? { name: null } : {}) } : {}),
+      ...(hidden ? { [scheduledFirstInput]: true, preview: "", ...(thread.name === thread.preview ? { name: null } : {}) } : {}),
       ...(thread.turns ? { turns: thread.turns.map(turn => ({
         ...turn, items: turn.items.filter(item => !this.hidden(thread.id, turn.id, item)),
       })) } : {}),

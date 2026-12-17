@@ -21,6 +21,7 @@ import { handleCharacterRoutes } from "./server-characters.mts";
 import { createTrash } from "./trash.mts";
 import { createLoveSpot } from "./love-spot-store.cts";
 import { createLoveSpotTalk } from "./love-spot-talk.mts";
+import { matildaSummaries } from "./matilda-summaries.mts";
 import { createMatildaCompanion } from "./matilda-companion.mts";
 import { createLoveAgents } from "./love-agents.mts";
 import { createDevServers } from "./dev-servers.mts";
@@ -152,6 +153,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     ? createSchedule({
         client,
         file: automationsFile,
+        boardDirectory: loveSpot.directory,
         queueNotice: loveSpot.queueNotice,
         // The local service respects Study Mode and writes important previews to Matilda's inbox.
         // Never execute the task's prompt or use its fields as command arguments.
@@ -369,6 +371,21 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     get automationAccess() {
       return automations ? { url: origin, key: automationKey } : null;
     },
+    matildaSummaries: matildaSummaries({
+      workspace: options.workspaceStore,
+      companion: async () => (await loveSpot.chat()) === loveTalk.pinnedThread() ? loveTalk.pinnedThread() : null,
+      outreach: loveSpot.outreachChat,
+      list: cursor => client.listThreads({ cursor, limit: 25 }),
+      read: id => client.readThreadMetadata(id),
+      async hidden(chats) {
+        const ids = await automations?.discoveryThreadIds(chats) ?? new Set<string>();
+        for (const chat of chats)
+          if (trash.has(chat.id) || mother.owns(chat.id) || chat.cwd === loveSpot.directory ||
+            chat.cwd === path.join(options.elpisHome ?? elpisHome(), "router"))
+            ids.add(chat.id);
+        return ids;
+      },
+    }),
     restartBlocker,
     canRestart() {
       return restartBlocker() === null;

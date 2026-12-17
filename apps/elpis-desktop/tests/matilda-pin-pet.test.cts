@@ -361,7 +361,7 @@ test('pinned chat accepts text and images during a reply', async (t: import('nod
     const style = getComputedStyle(box);
     return [parseFloat(style.paddingLeft), parseFloat(style.paddingTop)];
   });
-  assert.deepEqual(insets, [...editor, 0, 12], 'the pinned composer shares the editor inset and image gap');
+  assert.deepEqual(insets, [...editor, 0, 16], 'the pinned composer shares the editor inset and image gap');
   const second = post();
   await send.click();
   const body = (await second).postDataJSON();
@@ -594,8 +594,8 @@ test('both pinned assistants keep the chat controls reachable with and without a
   assert.deepEqual(f.errors, []);
 });
 
-test('pinned chat holds its size while typing, remembers resizing and fits a smaller window', async (t: import('node:test').TestContext) => {
-  const f = await fixture({ width: 1440, height: 1000, routes: {
+test('double-clicking the pin opens one phone-sized chat that keeps its draft while the window changes', async (t: import('node:test').TestContext) => {
+  const f = await fixture({ width: 1440, height: 1100, routes: {
     '/api/love-spot/companion': legacyPin,
     '/api/love-spot/talk': () => ({ busy: false, entries: [] }),
   } });
@@ -603,26 +603,27 @@ test('pinned chat holds its size while typing, remembers resizing and fits a sma
   const page: import('playwright-core').Page = f.page;
   await f.open('chat-a');
   const face = page.getByRole('button', { name: 'Chat with Matilda', exact: true });
-  await face.click();
+  await face.dblclick();
   const panel = page.locator('.matilda-mini-popup');
-  const size = () => panel.evaluate(node => [node.clientWidth, node.clientHeight]);
+  const size = () => panel.evaluate(node => [node.getBoundingClientRect().width, node.getBoundingClientRect().height]);
   const start = await size();
+  assert.deepEqual(start, [390, 780]);
   await panel.locator('textarea').fill('A draft\nwith three\nlines');
   assert.deepEqual(await size(), start);
-  const grip = panel.getByRole('button', { name: 'Resize chat', exact: true });
-  await grip.press('ArrowRight');
-  await grip.press('ArrowDown');
-  const enlarged = start.map(n => n + 16);
-  assert.deepEqual(await size(), enlarged);
+  assert.equal(await panel.getByRole('button', { name: 'Resize chat' }).count(), 0);
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
   await face.click();
-  assert.deepEqual(await size(), enlarged);
+  assert.deepEqual(await size(), start);
   await page.setViewportSize({ width: 360, height: 600 });
-  await page.waitForFunction(() => document.querySelector('.matilda-mini-popup')!.getBoundingClientRect().right <= innerWidth);
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.waitForFunction(w => document.querySelector('.matilda-mini-popup')!.clientWidth === w, enlarged[0]);
-  assert.deepEqual(await size(), enlarged);
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.matilda-mini-popup')!.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+  });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.waitForFunction(() => document.querySelector('.matilda-mini-popup')!.getBoundingClientRect().width === 390);
+  assert.deepEqual(await size(), start);
+  assert.equal(await panel.locator('textarea').inputValue(), 'A draft\nwith three\nlines');
 });
 
 test('Matilda fits short replies, wraps long messages and leaves an empty draft one line tall', async (t: import('node:test').TestContext) => {
@@ -676,8 +677,8 @@ test('Matilda fits short replies, wraps long messages and leaves an empty draft 
   assert.ok(outgoing.width > width * 0.7 && outgoing.width <= width * 0.8 + 1);
   assert.ok(reply.width < width / 2);
   assert.deepEqual([outgoing.size, reply.size, outgoing.overflow, reply.overflow], [size, size, 0, 0]);
-  const grip = panel.getByRole('button', { name: 'Resize chat' });
-  for (let i = 0; i < 6; i++) await grip.press('ArrowLeft');
+  await page.setViewportSize({ width: 304, height: 720 });
+  await page.waitForFunction(() => document.querySelector('.matilda-mini-popup')!.getBoundingClientRect().right <= innerWidth);
   await page.evaluate(async () => { await document.fonts.ready; });
   assert.ok(await field.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'no horizontal scrollbar for the empty hint');
   const height = () => field.evaluate(e => e.clientHeight);

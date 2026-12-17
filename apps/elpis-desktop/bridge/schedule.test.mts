@@ -228,6 +228,32 @@ test("only the privately designated review and its recorded chats stay in the ba
   }
 });
 
+test("only a dedicated board job leaves chat discovery, and Scheduled keeps the run", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-board-job-"));
+  const schedule = createSchedule({
+    ...harness(at(2026, 11, 4)), file: path.join(dir, "tasks.json"), boardDirectory: dir,
+  });
+  t.after(async () => {
+    await schedule.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const fields = { title: "Check", prompt: "Check", cwd: dir, target: "reuse", rule: rule("20261104T200000", "FREQ=DAILY") };
+  const existing = "12345678-4321-4321-8321-000000000001";
+  const reminder = await schedule.create({ ...fields, threadId: existing });
+  const watch = await schedule.create(fields);
+  await schedule.runNow(reminder.id);
+  await schedule.runNow(watch.id);
+  const rows = [{ id: existing }, { id: "chat-1" }];
+  assert.deepEqual(await schedule.discoveryThreadIds(rows), new Set(["chat-1"]));
+  assert.deepEqual(await schedule.backgroundThreadIds(rows), new Set());
+  assert.equal((await schedule.list()).find(task => task.id === watch.id)?.threadId, "chat-1");
+  const status = (threadId: string) => ({ type: "message", data: { method: "thread/status/changed", params: { threadId } } });
+  assert.equal(schedule.hidesDiscoveryEvent(status("chat-1")), true);
+  assert.equal(schedule.hidesDiscoveryEvent(status(existing)), false);
+  await schedule.remove(watch.id);
+  assert.deepEqual(await schedule.discoveryThreadIds(rows), new Set());
+});
+
 test("a pin reminder fires once after reopening, without a model, chat or Telegram check", async t => {
   const { callTool } = await import("./schedule-mcp.mts");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-notice-"));

@@ -137,7 +137,8 @@ export default function ReportPage() {
     const controller = new AbortController();
     const { signal } = controller;
     async function read() {
-      const first = await api<CodebaseReport | SavedReport | { overview: CodebaseOverview }>(path + (!attempt ? (path.includes("?") ? "&" : "?") + "preferSaved=1&overview=1" : ""), undefined, signal);
+      const initial = attempt ? path : path + (path.includes("?") ? "&" : "?") + "preferSaved=1&overview=1";
+      const first = await api<CodebaseReport | SavedReport | { overview: CodebaseOverview }>(initial, undefined, signal);
       if (signal.aborted) return;
       if ("savedAt" in first || "overview" in first) {
         if ("savedAt" in first) {

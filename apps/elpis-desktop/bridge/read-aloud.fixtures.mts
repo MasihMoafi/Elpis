@@ -111,6 +111,10 @@ export async function fixture(t: TestContext, { loveSpotAudio }: { loveSpotAudio
     queueMicrotask(() => {
       if (request.method === "account/read")
         return answer({ account: state.account === null ? null : { type: state.account } });
+      if (request.method === "config/batchWrite" && Array.isArray(request.params.edits)) {
+        state.voice = request.params.edits[0].value;
+        return answer({});
+      }
       if (request.method === "config/read")
         return answer({
           config: { realtime: { voice: state.voice }, model: state.configModel, model_provider: "openai" },
@@ -118,7 +122,7 @@ export async function fixture(t: TestContext, { loveSpotAudio }: { loveSpotAudio
       if (request.method === "model/list")
         return answer({ data: state.listed.map(model => ({ id: model, model })), nextCursor: null });
       if (request.method === "thread/realtime/listVoices")
-        return answer({ voices: { v1: ["cove", "juniper"], defaultV1: "cove" } });
+        return answer({ voices: { v1: ["cove", "juniper", "sol"], defaultV1: "cove" } });
       if (request.method === "thread/read") {
         answer({
           thread: {

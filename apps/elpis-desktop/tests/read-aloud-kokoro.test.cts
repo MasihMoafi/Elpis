@@ -5,6 +5,28 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 
+test('a saved ChatGPT reader uses the speech connection and reports failure without trying the installed reader', async () => {
+  const f = await fixture({ chat: [['t1', 'Listen.', 'Read this reply.']] });
+  const requests: string[] = [];
+  try {
+    await f.page.route('**/api/read-aloud', (route: import('playwright-core').Route) => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, chatReader: 'juniper' } });
+      requests.push('installed');
+      return route.fulfill({ contentType: 'audio/wav', body: silentWav() });
+    });
+    await f.page.route('**/api/voice/read-aloud', (route: import('playwright-core').Route) => {
+      requests.push(route.request().postDataJSON().text);
+      return route.fulfill({ status: 403, json: { error: 'Sign in to ChatGPT to read aloud.' } });
+    });
+    await f.page.reload();
+    await f.open('chat-a');
+    const reply = f.page.locator('.message.agent').filter({ hasText: 'Read this reply.' }).first();
+    await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
+    await reply.getByRole('alert').filter({ hasText: 'Sign in to ChatGPT' }).waitFor();
+    assert.deepEqual(requests, ['Read this reply.']);
+  } finally { await f.close(); }
+});
+
 test('switch chats mid-reading, pause and resume away, and replay using the same voice only', async () => {
   const f = await fixture({ chat: [['t1', 'Listen.', 'Keep reading this reply.']] });
   let requests = 0, revision = 'first';

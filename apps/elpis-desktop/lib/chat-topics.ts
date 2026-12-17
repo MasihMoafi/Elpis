@@ -1,3 +1,4 @@
+import { publicChatPreview } from "./love-activity.ts";
 import type { Thread } from "./api";
 
 const fold = (text: string) => text.normalize("NFKC").toLowerCase();
@@ -29,7 +30,7 @@ export function chatTopics(chats: readonly Thread[]) {
     if (group.length < 2) continue;
     const counts = new Map<string, number>();
     const candidates = group.map(chat => {
-      const words = topicWords(chat.preview ?? "", fold(name));
+      const words = topicWords(publicChatPreview(chat), fold(name));
       for (const key of new Set(words.map(fold))) counts.set(key, (counts.get(key) ?? 0) + 1);
       return { chat, words };
     });

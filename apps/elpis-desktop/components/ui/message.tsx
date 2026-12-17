@@ -1,20 +1,64 @@
-import type { ComponentProps } from "react";
+// shadcn/ui base-nova · message (https://ui.shadcn.com/r/styles/base-nova/message.json)
+import type * as React from "react";
 import { cn } from "@/lib/utils";
 
-// shadcn/ui Message. The avatar belongs to the row, so neither prose nor its
-// footer can wrap underneath it. Bubble owns the visible message surface.
-export function Message({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="message" className={cn("grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-end gap-x-3", className)} {...props} />;
+function Message({
+  className,
+  align = "start",
+  ...props
+}: React.ComponentProps<"div"> & { align?: "start" | "end" }) {
+  return (
+    <div
+      data-slot="message"
+      data-align={align}
+      className={cn(
+        "group/message relative flex w-full min-w-0 gap-2 text-sm data-[align=end]:flex-row-reverse",
+        className
+      )}
+      {...props}
+    />
+  );
 }
 
-export function MessageAvatar({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="message-avatar" className={cn("col-start-1 row-start-1 self-end empty:hidden", className)} {...props} />;
+function MessageAvatar({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="message-avatar"
+      className={cn(
+        "flex w-fit min-w-8 shrink-0 items-center justify-center self-end overflow-hidden rounded-full bg-muted " +
+          "group-has-data-[slot=message-footer]/message:-translate-y-8",
+        className
+      )}
+      {...props}
+    />
+  );
 }
 
-export function MessageContent({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="message-content" className={cn("col-start-2 row-start-1 min-w-0", className)} {...props} />;
+function MessageContent({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="message-content"
+      className={cn(
+        "flex w-full min-w-0 flex-col gap-2.5 wrap-break-word group-data-[align=end]/message:*:data-slot:self-end",
+        className
+      )}
+      {...props}
+    />
+  );
 }
 
-export function MessageFooter({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="message-footer" className={cn("col-start-2 row-start-2 min-w-0", className)} {...props} />;
+function MessageFooter({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="message-footer"
+      className={cn(
+        "flex max-w-full min-w-0 items-center px-3 text-xs font-medium text-muted-foreground " +
+          "group-has-data-[variant=ghost]/message:px-0 group-data-[align=end]/message:justify-end",
+        className
+      )}
+      {...props}
+    />
+  );
 }
+
+export { Message, MessageAvatar, MessageContent, MessageFooter };

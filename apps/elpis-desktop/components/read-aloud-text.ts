@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, sessionReady } from "@/lib/api";
 
 export type Playback = {
+  chatReader: string | null;
   controller: AbortController;
   peer: RTCPeerConnection | null;
   audio: HTMLAudioElement | null;
@@ -165,10 +166,15 @@ export function replayBuffer() {
 }
 
 /** The chosen read-aloud source; refresh after Settings changes it. */
-type ReaderStatus = { pinVoiceChoice?: boolean; available: boolean; pending?: boolean; revision?: string; streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number };
-export function useReadAloudSource() {
+type ReaderStatus = {
+  chatReader?: string | null | { unavailable: boolean }; voice?: string | null;
+  pinVoiceChoice?: boolean; available: boolean; pending?: boolean; revision?: string;
+  streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number;
+};
+export function useReadAloudSource(enabled = true) {
   const [source, setSource] = useState<ReaderStatus>({ available: false, pending: true });
   useEffect(() => {
+    if (!enabled) return;
     let active = true,
       request = 0;
     const load = () => {
@@ -192,6 +198,6 @@ export function useReadAloudSource() {
       window.removeEventListener("elpis-read-aloud-settings", load);
       window.removeEventListener("focus", load);
     };
-  }, []);
+  }, [enabled]);
   return source;
 }

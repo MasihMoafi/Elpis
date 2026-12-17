@@ -47,7 +47,6 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     act,
     side,
     chatPlace,
-    panelGrip,
     panelHeight,
     mini,
     profile,
@@ -117,10 +116,11 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
               onPointerMove={pull}
               onPointerUp={release}
               onLostPointerCapture={release}
-              onClick={() => {
+              onClick={event => {
                 if (suppressClick.current) return;
                 if (important) selectMatildaProfile("bb");
-                setChatOpen(open => !open);
+                const double = event.detail > 1;
+                setChatOpen(open => double || !open);
               }}
               onPointerCancel={() => {
                 const start = drag.current;
@@ -213,9 +213,6 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
       </ContextMenu>
       {chatOpen ? (
         <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} style={{ ...panel, height: panelHeight }}>
-          <Tooltip content="Resize chat" detail="Drag or use arrow keys. Double-click to reset.">
-            <Button type="button" variant="ghost" className="matilda-chat-grip" aria-label="Resize chat" {...panelGrip} />
-          </Tooltip>
           {alert}
           <MatildaMiniChat key={profile} chat={mini} onNavigate={() => setChatOpen(false)} />
         </div>

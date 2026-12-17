@@ -395,6 +395,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
       | Promise<{ call: (name: string, args: unknown) => unknown } | null>
       | { call: (name: string, args: unknown) => unknown }
       | null = () => null,
+    summaries: ToolHandler | null = null,
     mail: ToolHandler | null = null,
     schedules: ToolHandler | null = null,
     documents: ToolHandler | null = null,
@@ -447,7 +448,10 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
           if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(id))
             throw Error("Invalid browser session metadata.");
           let result;
-          if (request.name === "session_message" || request.name === "session_inbox") {
+          if (request.name === "matilda_chat_summaries") {
+            if (!summaries || id !== owner) throw Error("Chat summaries are unavailable for this session.");
+            result = await summaries(owner, request.name, request.arguments);
+          } else if (request.name === "session_message" || request.name === "session_inbox") {
             if (!mail || id !== owner) throw Error("A chat can only use its own mailbox.");
             result = await mail(owner, request.name, request.arguments);
           } else if (typeof request.name === "string" && request.name.startsWith("automation_")) {
@@ -486,6 +490,9 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
     setSchedules(value: ToolHandler) {
       schedules = value;
     },
+    setSummaries(value: ToolHandler) {
+      summaries = value;
+    },
     setMail(value: ToolHandler) {
       mail = value;
     },
@@ -520,6 +527,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
     },
     async close() {
       resolveAgent = () => null;
+      summaries = null;
       mail = null;
       schedules = null;
       documents = null;

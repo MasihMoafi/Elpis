@@ -33,11 +33,19 @@ export function chatOrigin(
   if (
     typeof loveThreads[thread.id] === "string" ||
     /^Love Spot(?:\s*[·:]|$)/i.test(thread.name ?? "") ||
-    /(?:^|\/)love-spot$/i.test(thread.cwd ?? "") ||
-    (thread.preview ?? "").includes("File: Love Spot notes.txt")
+    /(?:^|\/)love-spot\/?$/i.test(thread.cwd ?? "") ||
+    /(?:File:\s*Love Spot notes\.txt|Current Love Spot board notes)/i.test(thread.preview ?? "")
   )
     return "Love Spot";
   if (/^Workflows\s*[·:]/i.test(thread.name ?? "")) return "Workflows";
+}
+
+/** Non-chat surfaces must never inherit companion conversations or attachment bodies. */
+export function publicChatPreview(thread: Parameters<typeof chatOrigin>[0]) {
+  if (chatOrigin(thread) === "Love Spot") return "";
+  const preview = thread.preview ?? "";
+  if (/(?:File: |<environment_context>|<INSTRUCTIONS>|^# AGENTS\.md|^## Open tabs:)/iu.test(preview)) return "";
+  return preview.trim();
 }
 
 export function originLabel(origin: string | null | undefined, name: string): string | undefined {

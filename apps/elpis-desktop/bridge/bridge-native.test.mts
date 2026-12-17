@@ -190,7 +190,14 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
   const owner = "10000000-0000-0000-0000-000000000001";
   await fs.mkdir(path.join(home, "matilda-review"));
   await fs.writeFile(path.join(home, "matilda-review", "owner.json"), JSON.stringify({ automationId: owner }));
+  const watchId = "20000000-0000-0000-0000-000000000003";
+  const directory = path.join(home, "love-spot");
+  const watch = {
+    ...task, id: "10000000-0000-0000-0000-000000000003", threadId: watchId, cwd: directory,
+    createdAt: 100_000, prompt: "Background delivery", runs: [{ threadId: watchId, turnId: "watch", at: 110_000 }],
+  };
   const tasks = [
+    watch,
     { ...task, id: owner, threadId: ROOT },
     { ...task, id: "10000000-0000-0000-0000-000000000002", threadId: scheduledId },
   ];
@@ -199,9 +206,11 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
   await client.initialize();
   const reviewer = required(threads.get(ROOT));
   Object.assign(reviewer, { name: task.title, preview: "Private review instructions" });
-  threads.set(ordinaryId, { ...reviewer, id: ordinaryId, preview: "Ordinary chat" });
+  const watcher = { ...reviewer, id: watchId, cwd: directory, createdAt: 111, preview: watch.prompt };
+  threads.set(watchId, watcher);
+  threads.set(ordinaryId, { ...reviewer, id: ordinaryId, cwd: directory, preview: "Ordinary chat" });
   threads.set(scheduledId, { ...reviewer, id: scheduledId, preview: "Another schedule" });
-  const app = await startDesktopServer({ client, elpisHome: home, automationsFile });
+  const app = await startDesktopServer({ client, elpisHome: home, automationsFile, loveSpot: { directory } });
   t.after(async () => {
     await app.close();
     await fs.rm(home, { recursive: true, force: true });
@@ -236,6 +245,12 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
   }
   assert.deepEqual(Object.keys(await (await get(ordinaryId + "/prompts")).json()), ["data"]);
   assert.equal((await (await get(ordinaryId)).json()).thread.id, ordinaryId);
+  watcher.createdAt = 90;
+  assert.ok((await list("")).ids.includes(watchId), "a reminder in a pre-existing chat keeps its chat");
+  watcher.createdAt = 111;
+  watcher.preview = "Human first message";
+  assert.ok((await list("")).ids.includes(watchId), "a run receipt alone cannot claim a human conversation");
+  watcher.preview = watch.prompt;
   const first = await list("limit=1");
   assert.deepEqual(first.ids, [ordinaryId]);
   assert.ok(first.next);
@@ -246,9 +261,10 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
   assert.deepEqual((await list("ancestorThreadId=" + ROOT)).ids, []);
   assert.equal(threads.get(ordinaryId)?.name, task.title, "the ordinary namesake keeps its title");
   const matches = await client.listThreads({ searchTerm: "Matilda" });
-  assert.deepEqual(matches.data.map(row => row.id), [ROOT, ordinaryId, scheduledId], "the engine supplies both ordinary matches and the reviewer");
+  assert.deepEqual(matches.data.map(row => row.id), [ROOT, watchId, ordinaryId, scheduledId], "the engine supplies both ordinary matches and the background jobs");
   assert.deepEqual((await list("searchTerm=Matilda")).ids, [ordinaryId, scheduledId]);
   assert.deepEqual((await list("searchTerm=Private")).ids, []);
+  assert.equal((await (await get(watchId)).json()).thread.id, watchId, "Scheduled can still open the run");
   reviewer.archived = true;
   assert.deepEqual((await list("archived=true")).ids, []);
   assert.equal((await client.readThreadMetadata(ROOT)).id, ROOT);

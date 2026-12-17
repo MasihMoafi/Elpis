@@ -1,3 +1,4 @@
+import { publicChatPreview } from "./love-activity.ts";
 import { agentParentId, agentSpawn, hasAgentSource, recordedAgentName, taskFromPath } from "./agent-runs.mts";
 import { BRIDGED_PROVIDERS as SUBSCRIPTIONS, bridgedProviderOf as subscriptionOf } from "./bridged-models.mts";
 import { errorText } from "./error-text.mts";
@@ -279,7 +280,7 @@ export function title(thread: Thread) {
     if (named) return named;
     if (thread.workflowTaskTitle?.trim()) return thread.workflowTaskTitle.trim();
   }
-  const preview = thread.preview?.trim().split(/\r?\n/)[0]?.slice(0, 80);
+  const preview = publicChatPreview(thread).split(/\r?\n/)[0]?.slice(0, 80);
   return preview || "Untitled conversation";
 }
 

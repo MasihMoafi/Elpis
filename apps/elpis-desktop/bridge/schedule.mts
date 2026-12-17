@@ -6,6 +6,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { scheduledFirstInput } from "./scheduled-inputs.mts";
 import { agentParentId } from "../lib/agent-runs.mts";
 import { DEFAULT_SCHEDULE_TARGET, type ScheduledRun as Run, type ScheduleTarget } from "../lib/scheduled-run.mts";
 import { BridgeError, object, projectFolder, text, threadId as chatId } from "./validate.mts";
@@ -93,6 +94,7 @@ async function reviewOwner(file: string) {
 export function createSchedule({
   client,
   file,
+  boardDirectory,
   now = Date.now,
   timers = { set: setTimeout, clear: clearTimeout } as Timers,
   dispatchWorkflow,
@@ -102,6 +104,7 @@ export function createSchedule({
 }: {
   client: Client;
   file: string;
+  boardDirectory?: string;
   now?: () => number;
   timers?: Timers;
   dispatchWorkflow?: (job: object) => Promise<{ threadId: string }>;
@@ -115,6 +118,9 @@ export function createSchedule({
     writing = Promise.resolve();
   let review: Task | undefined;
   const reviewThreads = new Set<string>();
+  const boardJobs = new Map<string, { task: Task; created: boolean }>();
+  const boardTask = (task: Task) => !!boardDirectory && task.cwd === boardDirectory &&
+    task.target === "reuse" && !task.workflow;
   // Only follow recorded parent links. A title, a reminder's source or a matching project never establishes ownership.
   function rememberChildren(threads: readonly ListedThread[]) {
     if (!reviewThreads.size || !threads.length) return;
@@ -158,6 +164,9 @@ export function createSchedule({
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
         throw new BridgeError(`Automations could not be read from ${file}: ${(error as Error).message}`, 500);
     }
+    for (const task of tasks)
+      if (boardTask(task) && task.threadId && task.runs?.some(run => run.threadId === task.threadId && run.turnId))
+        boardJobs.set(task.threadId, { task, created: false });
     const owner = await reviewOwner(file);
     review = owner ? tasks.find(task => task.id === owner) : undefined;
     if (review) {
@@ -345,6 +354,7 @@ export function createSchedule({
       threadId = made?.thread?.id;
       if (typeof threadId !== "string") throw new Error("Elpis did not start a chat for it");
       if (task.target === "reuse") task.threadId = threadId;
+      if (boardTask(task)) boardJobs.set(threadId, { task, created: true });
     }
     if (task === review) reviewThreads.add(threadId);
     record.threadId = threadId;
@@ -493,15 +503,29 @@ export function createSchedule({
       rememberChildren(threads);
       return new Set(reviewThreads);
     },
+    async discoveryThreadIds(threads: readonly ListedThread[]) {
+      const hidden = await this.backgroundThreadIds(threads);
+      for (const row of threads) {
+        const job = boardJobs.get(row.id);
+        // Existing chats can receive reminders. Require a later creation time and a receipt
+        // for the original input before treating an older saved job as scheduler-created.
+        if (!job) continue;
+        if (!job.created && "cwd" in row && row.cwd === boardDirectory &&
+          "createdAt" in row && typeof row.createdAt === "number" && row.createdAt * 1000 > job.task.createdAt &&
+          scheduledFirstInput in row && row[scheduledFirstInput] === true) job.created = true;
+        if (job.created) hidden.add(row.id);
+      }
+      return hidden;
+    },
     hidesDiscoveryEvent(value: { type: string; data: unknown }) {
-      if (value.type !== "message" || !reviewThreads.size) return false;
+      if (value.type !== "message" || (!reviewThreads.size && !boardJobs.size)) return false;
       const data = value.data as { method?: string; params?: { thread?: ListedThread; threadId?: string } } | null;
       const thread = data?.params?.thread;
       if (data?.method === "thread/started" && thread?.id) rememberChildren([thread]);
       // These notifications can create a sidebar row before the next list refresh. Keep approvals and turn results live.
       else if (data?.method !== "item/completed" && data?.method !== "thread/status/changed") return false;
       const id = thread?.id ?? data.params?.threadId;
-      return !!id && reviewThreads.has(id);
+      return !!id && (reviewThreads.has(id) || boardJobs.get(id)?.created === true);
     },
     async list() {
       await loaded;
@@ -566,6 +590,7 @@ export function createSchedule({
       revisions.set(task, (revisions.get(task) ?? 0) + 1);
       cancelWorkflow?.(id);
       tasks = tasks.filter(task => task.id !== id);
+      for (const [thread, job] of boardJobs) if (job.task === task) boardJobs.delete(thread);
       if (task === review) {
         review = undefined;
         reviewThreads.clear();

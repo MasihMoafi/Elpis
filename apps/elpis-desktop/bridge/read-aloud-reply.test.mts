@@ -24,6 +24,21 @@ test("a speech thread warmed when a chat's reply actions show is used by its nex
   assert.equal((await f.post("voice/read-aloud/warm", { threadId: "not a thread" })).status, 400);
 });
 
+test("saving another voice retires a warmed reader before the next reply", async t => {
+  const f = await fixture(t);
+  await f.post("voice/read-aloud/warm", { threadId: CHAT });
+  assert.equal(await f.client.savedReadingVoice(), "juniper");
+  assert.equal((await f.post("voice/choice", { voice: "sol" })).status, 200);
+  assert.equal(await f.client.savedReadingVoice(), "sol");
+  await until(() => f.methods("thread/unsubscribe").length === 1);
+  const { controller, reader, next } = await f.open("Read with Sol.");
+  await next();
+  assert.equal((await next()).type, "sdp");
+  assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "sol");
+  controller.abort();
+  await reader.cancel().catch(() => {});
+});
+
 test("an open Read aloud call reads a further reply without a new call; a finished call refuses it", async t => {
   const f = await fixture(t);
   const { controller, reader, next } = await f.open("First reply.");

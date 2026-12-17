@@ -51,7 +51,7 @@ export async function handleVoiceRoutes(
   }
   // Read aloud returns only the chosen source's audio; an API failure never starts Kokoro.
   if (url.pathname === "/api/read-aloud" && method === "GET") {
-    json(response, 200, await readAloud.status());
+    json(response, 200, await readAloud.status(() => client.savedReadingVoice()));
     return true;
   }
   if (url.pathname === "/api/read-aloud" && method === "POST") {

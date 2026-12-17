@@ -6,10 +6,10 @@ import { errorText } from "@/lib/error-text.mts";
 import type { CompanionState } from "./matilda-companion-state";
 import { savedPlace, chromeBottom, BEHIND, sized, FLOAT_KEY, SIZE, watchSavedPlace } from "./matilda-companion-shared";
 
-import { initialPanel, minPanelWidth, panelSize } from "./matilda-place";
+const phone = { width: 390, height: 780 };
 
 const PANEL_HEIGHT = 180, GAP = 12, EDGE = 4;
-const sideRoom = () => minPanelWidth + GAP + EDGE;
+const sideRoom = () => 280 + GAP + EDGE;
 const reserved = '.composer > [role="alert"], .composer-controls';
 
 export function useCompanionPlacement(previous: CompanionState) {
@@ -20,7 +20,6 @@ export function useCompanionPlacement(previous: CompanionState) {
     [shown, setShown] = useState({ left: 0, top: 0 });
   const placeRef = useRef(place);
   const [, refreshWindow] = useState(0);
-  const sizing = useRef<{ x: number; y: number; width: number; height: number; original: typeof initialPanel } | null>(null);
   placeRef.current = place;
   const shownRef = useRef(shown);
   // A Workflows side panel goes over her: she stays where she was put and is cut off at its edge, so its Done and Run
@@ -221,9 +220,8 @@ export function useCompanionPlacement(previous: CompanionState) {
     () =>
       watchSavedPlace(next => {
         const now = placeRef.current;
-        if (drag.current || sizing.current) return;
-        const samePanel = next.panel.width === now.panel.width && next.panel.height === now.panel.height;
-        if (samePanel && next.right === now.right && next.bottom === now.bottom && next.size === now.size) return;
+        if (drag.current) return;
+        if (next.right === now.right && next.bottom === now.bottom && next.size === now.size) return;
         placeRef.current = next;
         setPlace(next);
         fit();
@@ -266,10 +264,10 @@ export function useCompanionPlacement(previous: CompanionState) {
     chrome = chromeBottom();
   const above = shown.top - chrome,
     below = typeof window === "undefined" ? 0 : (chatBottom ?? innerHeight) - shown.top - size;
-  const side = heldSide ?? (above < 300 && below > above ? "bottom" : "top");
+  const side = heldSide ?? (above < phone.height + GAP + EDGE && below > above ? "bottom" : "top");
   // Her chat sits above her (below her near the top), right edges together, inside the window and below the title bar.
   const chatPlace = () => {
-    const width = Math.min(place.panel.width, innerWidth - 24), gap = GAP, edge = EDGE;
+    const width = Math.min(phone.width, innerWidth - 24), gap = GAP, edge = EDGE;
     if (chatBottom !== null && side === "top" && above < PANEL_HEIGHT + gap + edge) {
       const room = sideRoom();
       const right = innerWidth - shown.left - size;
@@ -285,43 +283,5 @@ export function useCompanionPlacement(previous: CompanionState) {
       ? { left, width, bottom: size + gap, maxHeight: above - gap - edge }
       : { left, width, top: size + gap, maxHeight: below - gap - edge };
   };
-  const resizePanel = (panel: typeof initialPanel, persist = false) => {
-    placeRef.current = { ...placeRef.current, panel };
-    setPlace(placeRef.current);
-    if (persist) void save();
-  };
-  const panelGrip = {
-    onPointerDown(event: PointerEvent<HTMLButtonElement>) {
-      if (event.button !== 0) return;
-      const box = event.currentTarget.closest(".matilda-mini-popup")!.getBoundingClientRect();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      sizing.current = { x: event.clientX, y: event.clientY, width: box.width, height: box.height, original: placeRef.current.panel };
-    },
-    onPointerMove(event: PointerEvent<HTMLButtonElement>) {
-      const start = sizing.current;
-      if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-      const dx = event.clientX - start.x, dy = event.clientY - start.y;
-      resizePanel(panelSize(start.width - dx, start.height + (side === "top" ? -dy : dy)));
-    },
-    onPointerCancel() {
-      if (sizing.current) resizePanel(sizing.current.original);
-      sizing.current = null;
-    },
-    onLostPointerCapture() {
-      if (!sizing.current) return;
-      sizing.current = null;
-      void save();
-    },
-    onDoubleClick() { resizePanel(initialPanel, true); },
-    onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-      const { width, height } = placeRef.current.panel;
-      const dx = event.key === "ArrowRight" ? 16 : event.key === "ArrowLeft" ? -16 : 0;
-      const dy = event.key === "ArrowDown" ? 16 : event.key === "ArrowUp" ? -16 : 0;
-      if (!dx && !dy && event.key !== "Enter") return;
-      event.stopPropagation();
-      event.preventDefault();
-      resizePanel(dx || dy ? panelSize(width + dx, height + dy) : initialPanel, true);
-    },
-  };
-  return { ...previous, panelGrip, panelHeight: place.panel.height, shown, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
+  return { ...previous, panelHeight: phone.height, shown, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
 }

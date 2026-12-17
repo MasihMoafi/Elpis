@@ -65,7 +65,7 @@ import { reasoningOf, stepLabel, summarize } from "@/lib/steps";
 import { isPortraitInstruction, replyPortrait } from "@/bridge/matilda-face.cts";
 import { loveSpotContextIndices } from "@/lib/love-spot-context.mts";
 import type { ConversationSpeaker } from "@/lib/use-love-chat-characters";
-import { Bubble } from "@/components/ui/bubble";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Message, MessageAvatar, MessageContent, MessageFooter } from "@/components/ui/message";
 import { ReplyFace } from "@/components/matilda-face";
 import { runCard } from "@/lib/run-card";
@@ -412,18 +412,18 @@ export function ChatMessage({
         }
       >
         {speaker.kind === "agent" ? <>{body}{footer}</> : (
-          <Message className="companion-reply">
-            <MessageAvatar>
+          <Message className="companion-reply grid grid-cols-[auto_minmax(0,1fr)] items-end">
+            <MessageAvatar className="col-start-1 row-start-1 empty:hidden">
               <ReplyFace
                 character={speaker.kind === "character" ? speaker : null}
                 expression={portrait?.expression}
                 size={40}
               />
             </MessageAvatar>
-            <MessageContent>
-              <Bubble>{body}</Bubble>
+            <MessageContent className="col-start-2 row-start-1">
+              <Bubble variant="outline"><BubbleContent>{body}</BubbleContent></Bubble>
             </MessageContent>
-            <MessageFooter>{footer}</MessageFooter>
+            <MessageFooter className="col-start-2 row-start-2 px-0">{footer}</MessageFooter>
           </Message>
         )}
       </RightClickMenu>

@@ -1,11 +1,7 @@
-/* The saved chat size stays fixed. Only the conversation scrolls. */
+/* The chat keeps its phone dimensions when space permits. Only the conversation scrolls. */
 :root { --matilda-panel:var(--recessed); }
 .dark { --matilda-panel:var(--card); }
 .hud-popover.matilda-mini-popup { container:mini-panel / size; --mini-gap:var(--chat-control-gap); --mini-section:var(--chat-action-gap); position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
-.matilda-mini-popup .matilda-chat-grip { position:absolute; inset:4px auto auto 4px; width:24px; height:24px; padding:0; cursor:nwse-resize; touch-action:none; color:var(--muted-foreground); }
-.matilda-chat-grip::after { content:""; width:11px; height:11px; border:2px solid currentColor; border-width:2px 0 0 2px; border-start-start-radius:var(--radius-sm); }
-.matilda-mini-popup[data-side="bottom"] .matilda-chat-grip { cursor:nesw-resize; }
-.matilda-mini-popup[data-side="bottom"] .matilda-chat-grip::after { transform:scaleY(-1); }
 .matilda-mini-chat:not(:has(.matilda-mini-messages)) .matilda-mini-bar { margin-bottom:auto; }
 .matilda-mini-chat { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; font-size:min(var(--text-sm), var(--transcript-size, 14px)); }
 .matilda-mini-bar { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
@@ -21,7 +17,7 @@
 .matilda-mini-composer:has(textarea:focus-visible) { border-color:var(--primary); box-shadow:var(--composer-shadow); }
 .matilda-mini-composer > [data-slot="attachment-chips"] {
   grid-column:1 / -1; min-width:0; max-height:min(20cqh, 6rem); overflow:auto;
-  padding:0; margin-bottom:var(--chat-action-gap);
+  padding:0; margin-bottom:var(--draft-attachment-gap);
 }
 .matilda-mini-composer .dictation-control { margin-top:0; }
 .matilda-mini-composer .dictation-buttons > button { width:var(--control-h); height:var(--control-h); }
@@ -47,11 +43,11 @@
     --toolbar-inset:var(--chat-control-gap);
     grid-template-columns: minmax(0, 1fr) auto auto;
     column-gap:var(--toolbar-inset);
-    padding:var(--chat-content-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset);
-    & > [data-slot="attachment-chips"] { margin-right:calc(var(--chat-content-inset) - var(--toolbar-inset)); }
+    padding:var(--draft-block) var(--toolbar-inset) var(--toolbar-inset) var(--draft-inset);
+    & > [data-slot="attachment-chips"] { margin-right:calc(var(--draft-inset) - var(--toolbar-inset)); }
     & > textarea {
       grid-column:1 / -1; grid-row:1; padding:0;
-      margin:0 calc(var(--chat-content-inset) - var(--toolbar-inset)) var(--chat-control-gap) 0;
+      margin:0 calc(var(--draft-inset) - var(--toolbar-inset)) var(--chat-control-gap) 0;
       max-height:min(24cqh, 96px);
     }
     & > button:first-of-type { justify-self:start; }
@@ -69,17 +65,16 @@
 .matilda-mini-messages > :first-child { margin-block-start:auto; }
 .matilda-mini-message, .matilda-mini-status, .matilda-mini-error { flex:none; }
 .matilda-mini-chat .matilda-mini-message { margin-bottom:0; }
-.matilda-mini-message { display:flex; flex-direction:column; align-items:flex-start; }
-.matilda-mini-message > [data-slot="bubble"] {
-  margin-bottom:0; padding:calc(2 * var(--spacing)) calc(3 * var(--spacing));
-  gap:var(--mini-gap); line-height:1.5; overflow-wrap:anywhere; word-break:normal;
-  background:var(--card); border:1px solid var(--hairline);
+.matilda-mini-message { font-size:inherit; }
+.matilda-mini-message [data-slot="bubble-content"] {
+  display:flex; flex-direction:column; width:100%; min-width:0;
+  gap:var(--mini-gap); font-size:inherit; line-height:1.5; overflow-wrap:anywhere; word-break:normal;
+  border-radius:inherit; corner-shape:inherit; border-color:var(--hairline); color:inherit;
 }
-.matilda-mini-message[data-speaker="you"] > [data-slot="bubble"] { white-space:pre-wrap; }
-.matilda-mini-message > [data-slot="bubble"]:has(> img) { gap:var(--mini-section); }
-.matilda-mini-message[data-speaker="matilda"] > [data-slot="bubble"] {
-  background:var(--composer); border-color:var(--hud-edge); box-shadow:var(--chat-box-glow);
-}
+.matilda-mini-message[data-speaker="you"] [data-slot="bubble-content"] { white-space:pre-wrap; background:var(--card); }
+.matilda-mini-message [data-slot="bubble-content"]:has(> img) { gap:var(--mini-section); }
+.matilda-mini-message[data-speaker="matilda"] [data-slot="bubble"] { box-shadow:var(--chat-box-glow); }
+.matilda-mini-message[data-speaker="matilda"] [data-slot="bubble-content"] { background:var(--composer); border-color:var(--hud-edge); }
 .matilda-mini-message .markdown > :first-child { margin-block-start:0; }
 .matilda-mini-message .markdown > :last-child { margin-block-end:0; }
 .matilda-mini-message[data-speaker="you"] .markdown > :is(p,ul,ol,pre) { margin-block:0; }

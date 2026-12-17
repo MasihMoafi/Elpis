@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bubble } from "@/components/ui/bubble";
+import { Message, MessageContent } from "@/components/ui/message";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Choice } from "@/components/settings/rows";
 import { appStorage } from "@/lib/projects";
@@ -521,34 +522,39 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         >
           {moreEarlier && <LoadOnScroll label="Loading earlier messages" onLoad={reveal} />}
           {entries.map(entry => (
-            <div
+            <Message
+              align={entry.item.type === "userMessage" ? "end" : "start"}
               key={`${entry.turnId}:${entry.item.id}`}
               className={entry.item.type === "userMessage" ? "matilda-mini-message" : "matilda-mini-message message agent matilda-message"}
               data-speaker={entry.item.type === "userMessage" ? "you" : "matilda"}
             >
-              <NoticeSource
-                source={bb && notice(entry) && typeof entry.item.noticeSource === "string" ? entry.item.noticeSource : undefined}
-                close={onNavigate}
-              >
-                <Bubble align={entry.item.type === "agentMessage" ? "start" : "end"}>
-                  <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
-                  {messageImages(entry).map((src, index) => (
-                    <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
-                  ))}
-                  {messageFiles(entry).map(({ name, text }, index) => (
-                    <Disclosure key={index}>
-                      <DisclosureSummary className="cursor-pointer wrap-anywhere">{name}</DisclosureSummary>
-                      <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-start" dir="auto">{text}</pre>
-                    </Disclosure>
-                  ))}
-                  <MarkdownText
-                    reply={entry.item.type === "agentMessage"}
-                    text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
-                    allowImages={false}
-                  />
-                </Bubble>
-              </NoticeSource>
-            </div>
+              <MessageContent>
+                <NoticeSource
+                  source={bb && notice(entry) && typeof entry.item.noticeSource === "string" ? entry.item.noticeSource : undefined}
+                  close={onNavigate}
+                >
+                  <Bubble variant={entry.item.type === "agentMessage" ? "outline" : "secondary"}>
+                    <BubbleContent>
+                      <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
+                      {messageImages(entry).map((src, index) => (
+                        <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
+                      ))}
+                      {messageFiles(entry).map(({ name, text }, index) => (
+                        <Disclosure key={index}>
+                          <DisclosureSummary className="cursor-pointer wrap-anywhere">{name}</DisclosureSummary>
+                          <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-start" dir="auto">{text}</pre>
+                        </Disclosure>
+                      ))}
+                      <MarkdownText
+                        reply={entry.item.type === "agentMessage"}
+                        text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
+                        allowImages={false}
+                      />
+                    </BubbleContent>
+                  </Bubble>
+                </NoticeSource>
+              </MessageContent>
+            </Message>
           ))}
         </div>
       )}

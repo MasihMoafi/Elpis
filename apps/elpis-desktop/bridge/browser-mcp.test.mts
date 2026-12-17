@@ -329,3 +329,53 @@ test("existing chats exchange attributed mail through the desktop without starti
   assert.equal(wake.length, 3);
   assert.equal((await messagePage(home)).messages.length, 10, "a lost notice never duplicates a note");
 });
+
+test("only Matilda can write short sidebar summaries for ordinary chats across desktop restarts", async t => {
+  const { matildaSummaries } = await import("./matilda-summaries.mts");
+  const { summaryKey } = await import("../lib/matilda-summary.mts");
+  const { createStateStore }: typeof import("../desktop/state.cts") = createRequire(import.meta.url)("../desktop/state.cts");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "chat-summaries-"));
+  const file = path.join(root, "workspace.json");
+  const workspace = createStateStore(file);
+  const endpoint = await startBrowserAgentSocket();
+  t.after(async () => {
+    await endpoint.close();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const id = "11111111-1111-4111-8111-111111111110";
+  const chat = { id, source: "vscode", preview: "Fix the scrolling bug", desktopAccess: { mode: "direct" } };
+  const chats = [
+    chat,
+    { ...chat, id: id.slice(0, -1) + "1", name: "Love Spot" },
+    { ...chat, id: id.slice(0, -1) + "2", preview: "File: private.txt\nprivate note" },
+    { ...chat, id: id.slice(0, -1) + "3", parentThreadId: id },
+    { ...chat, id: id.slice(0, -1) + "4", source: "exec" },
+    { ...chat, id: id.slice(0, -1) + "5" },
+    { ...chat, id: id.slice(0, -1) + "6" },
+    { ...chat, id: id.slice(0, -1) + "7" },
+  ];
+  await workspace.set("elpis-preferences-v1", JSON.stringify({ loveChatCharacters: JSON.stringify({ [chats[7]!.id]: "custom-one" }) }));
+  endpoint.setSummaries(matildaSummaries({
+    workspace,
+    companion: async () => "pin",
+    outreach: async () => chats[5]!.id,
+    hidden: async () => new Set([chats[6]!.id]),
+    list: async () => ({ data: chats }),
+    read: async target => chats.find(row => row.id === target)!,
+  }));
+  const call = (args: object, owner = "pin", from = owner) =>
+    callBrowser(endpoint.path, "matilda_chat_summaries", args, endpoint.scope(owner), from);
+  await assert.rejects(call({}, "other"), /Only Matilda/);
+  await assert.rejects(call({}, "pin", "child"), /unavailable/);
+  assert.deepEqual(await call({}), { chats: [{ id, topic: chat.preview }], untrusted: true });
+  for (const blocked of chats.slice(1))
+    await assert.rejects(call({ id: blocked.id, summary: "Private details" }), /ordinary user chat/);
+  for (const summary of ["", "a b c d e f", "x".repeat(41), "one\ntwo", "File: private.txt", "sk-fakecredential"])
+    await assert.rejects(call({ id, summary }), /five words/);
+  const changes: string[] = [];
+  workspace.subscribe(change => changes.push(change.key));
+  await call({ id, summary: "Repair sidebar scrolling" });
+  await call({ id, summary: "اصلاح پیمایش" });
+  assert.deepEqual(changes, [summaryKey, summaryKey]);
+  assert.deepEqual(JSON.parse(createStateStore(file).snapshot().values![summaryKey]!), { [id]: "اصلاح پیمایش" });
+});

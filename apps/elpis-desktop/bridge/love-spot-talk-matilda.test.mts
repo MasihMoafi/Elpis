@@ -14,6 +14,7 @@ import type { Update } from "./love-spot-talk.fixtures.mts";
 test("the pinned chat can reconnect mid-sentence and keep reading the same reply", async t => {
   const f = await fixture(t);
   await f.talk.send({ text: "Tell me a story", pinned: true });
+  assert.equal(f.talk.pinnedThread(), "chat");
   delta(f, "Once upon");
   const updates: Update[] = [];
   const stop = await f.talk.watch(update => updates.push(update));
@@ -29,6 +30,7 @@ test("the pinned chat can reconnect mid-sentence and keep reading the same reply
   delta(f, " a time.");
   assert.deepEqual(latest(), { busy: true, replies: [["turn-1", "reply", "Once upon a time."]] });
   f.finish("turn-1", "completed", "Once upon a time. The end.");
+  assert.equal(f.talk.pinnedThread(), null);
   assert.deepEqual(latest(), { busy: false, replies: [["turn-1", "reply", "Once upon a time. The end."]] });
 });
 
@@ -36,6 +38,7 @@ test("Matilda sends a heart reaction only with a fresh completed kiss reply", as
   const f = await fixture(t),
     updates: Update[] = [];
   await f.talk.send({ text: "Hello" });
+  assert.equal(f.talk.pinnedThread(), null);
   await f.talk.watch(update => updates.push(update));
   f.finish("turn-1", "completed", "<!--matilda:kissSoft--> Hello.");
   const reactions = () => updates.flatMap(update => (update.heartReaction ? [update.heartReaction] : []));

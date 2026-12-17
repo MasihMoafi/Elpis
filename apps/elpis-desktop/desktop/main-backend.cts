@@ -13,6 +13,7 @@ const { createSleepBlocker }: typeof import("./sleep-blocker.cts") = require("./
 export type MainServer = {
   url: string;
   automationAccess?: unknown;
+  matildaSummaries?: (id: string, name: string, args: unknown) => unknown;
   restartBlocker?: () => Promise<string | null> | string | null;
   close: () => Promise<void> | void;
 };
@@ -20,6 +21,7 @@ export type BrowserAgentSocket = {
   path: string;
   connectionFile: string;
   setSchedules: (handler: (id: string, name: string, args: unknown) => unknown) => void;
+  setSummaries: (handler: NonNullable<MainServer["matildaSummaries"]>) => void;
   setMail: (handler: (id: string, name: string, args: unknown) => unknown) => void;
   scope: (id: string) => unknown;
   rebind: (from: string, to: string) => void;
@@ -191,6 +193,8 @@ function createMainBackendImpl({
               automations: true,
             }),
           );
+          const summaries = state.getServer()?.matildaSummaries;
+          if (summaries) browserAgentSocket.setSummaries(summaries);
           const access = state.getServer()?.automationAccess;
           if (access) browserAgentSocket.setSchedules(scheduleHandler(access));
         } catch (error) {

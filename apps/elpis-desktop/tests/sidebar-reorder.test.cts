@@ -176,13 +176,35 @@ test('the first move from a sorted list switches Sort by to Manual from the orde
   } finally { await f.close(); }
 });
 
+test('private, missing and malformed chat summaries never reveal raw prompts or files', async () => {
+  const chats = LISTED.map(chat => chat.id === 'chat-a'
+    ? { ...chat, cwd: '/tmp/love-spot', preview: 'Private promptFile: Love Spot notes.txt synthetic notes' }
+    : chat);
+  const saved = { 'chat-a': 'Obsolete private summary', 'chat-f': 'An invalid summary with too many words to show' };
+  const f = await open({}, { storage: { ...storage(), 'elpis-matilda-summaries-v1': JSON.stringify(saved) },
+    routes: { '/api/threads': () => ({ data: chats, nextCursor: null }) } });
+  try {
+    const page: import('playwright-core').Page = f.page;
+    for (const id of ['chat-a', 'chat-d', 'chat-f']) {
+      const link = page.locator('aside.sidebar [data-thread-id="' + id + '"] .thread-link').first();
+      await link.hover();
+      await link.focus();
+      await page.waitForTimeout(500);
+      assert.equal(await page.getByRole('tooltip').count(), 0);
+      assert.doesNotMatch(await link.evaluate(node => node.outerHTML), /private summary|Private prompt|synthetic notes|First prompt|invalid summary/);
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Alt+Up/Down reorders the focused chat inside its section and keeps focus; plain arrows, F2 and the context menu are unaffected', async () => {
-  const f = await open(), { page } = f;
+  const f = await open({}, { storage: { ...storage(), 'elpis-matilda-summaries-v1': JSON.stringify({ 'chat-e': 'Compare launch plans' }) } });
+  const { page } = f;
   try {
     const link = (id: string) => row(page, id).locator('.thread-link');
     await row(page, 'chat-e').waitFor();
     await page.locator('aside.sidebar [data-thread-id="chat-e"] .thread-title').first().hover();
-    await page.getByRole('tooltip').filter({ hasText: 'First prompt for E' }).waitFor();
+    await page.getByRole('tooltip').filter({ hasText: 'Compare launch plans' }).waitFor();
     await link('chat-e').click();
     await eventually(async () => assert.ok(await page.evaluate(() => document.activeElement?.matches('.composer textarea'))));
     await page.keyboard.press('Alt+ArrowUp');
