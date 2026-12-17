@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { BridgeError } from "./validate.mts";
-import { projectDirectory, skipped } from "./folders.mts";
+import { projectDirectory, projectScan, skipped } from "./folders.mts";
 import { ATTACHMENT_LIMITS, imageMime } from "./attachments.mts";
 import { BoundedCache } from "./bounded-cache.mts";
 import { docxPage, docxText } from "./docx.mts";
@@ -12,31 +12,30 @@ const MAX_ENTRIES = 2000;
 /** Breadth-first: the project's files (never directories, dot entries or symlinks) as repository-relative paths, each
  * level in name order, so the shallow files survive the cap. */
 async function walkFiles(cwd: string, maxDepth: number, maxEntries: number) {
-  const found = [];
+  const scan = projectScan(cwd);
+  const data: string[] = [];
   let level = [""];
-  for (let depth = 0; depth <= maxDepth && level.length && found.length < maxEntries; depth++) {
-    const next = [];
+  for (let depth = 0; depth <= maxDepth && level.length; depth++) {
+    const next: string[] = [];
     for (const relative of level) {
-      const entries = await fs.readdir(path.join(cwd, relative), { withFileTypes: true }).catch(() => {
-        if (!relative) throw new BridgeError("cwd cannot be read");
-        return [];
-      });
-      for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-        if (skipped(entry.name)) continue;
+      if (scan.exhausted) return { data, truncated: true };
+      for (const entry of await scan.read(relative)) {
         const child = relative ? `${relative}/${entry.name}` : entry.name;
-        if (entry.isFile()) found.push(child);
-        else if (entry.isDirectory()) next.push(child);
+        if (entry.isFile()) {
+          data.push(child);
+          if (data.length === maxEntries) return { data, truncated: true };
+        } else if (depth < maxDepth && entry.isDirectory()) next.push(child);
       }
     }
     level = next;
   }
-  return found.slice(0, maxEntries);
+  return { data, ...(scan.exhausted && { truncated: true }) };
 }
 
 /** Read-only: the project's files as repository-relative paths, the @-mention picker's list and the Files pane's find. */
 export async function listFiles(cwd: unknown) {
   const root = await projectDirectory(cwd);
-  return { data: await walkFiles(root, MAX_DEPTH, MAX_ENTRIES) };
+  return walkFiles(root, MAX_DEPTH, MAX_ENTRIES);
 }
 
 // The Files pane (components/files-pane.tsx): a tree of one folder at a time, a viewer and editor of one file, a
@@ -318,7 +317,8 @@ export async function searchFiles(cwd: unknown, query: unknown) {
     throw new BridgeError("Search must contain 1 through 200 characters");
   const needle = query.toLowerCase(),
     rows = [];
-  const files = (await walkFiles(root, SEARCH_DEPTH, SEARCH_FILES)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const scan = await walkFiles(root, SEARCH_DEPTH, SEARCH_FILES);
+  const files = scan.data.sort();
   let truncated = false;
   for (let at = 0; at < files.length && !truncated; at += 16) {
     const texts = await Promise.all(
@@ -350,5 +350,5 @@ export async function searchFiles(cwd: unknown, query: unknown) {
       if (truncated) break;
     }
   }
-  return { data: rows, truncated };
+  return { data: rows, truncated: truncated || !!scan.truncated };
 }

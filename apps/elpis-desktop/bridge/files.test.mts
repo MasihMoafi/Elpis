@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BridgeError } from "./client.mts";
-import { listFiles } from "./files.mts";
+import { listDirectory, listFiles, searchFiles } from "./files.mts";
 import { startDesktopServer } from "./server.mts";
 
 const files = [
@@ -88,6 +88,21 @@ test("caps the list at 2000 files, keeping the shallow ones", async t => {
   assert.equal(data.length, 2000);
   assert.equal(data[0], "top.txt");
   assert.equal(data[1], "a/b/c/f0000");
+});
+
+test("empty folders consume the discovery budget while skipped folders do not, and direct browsing still works", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-files-wide-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.mkdir(path.join(root, ".hidden"));
+  await fs.mkdir(path.join(root, "build"));
+  for (let i = 0; i < 1024; i++) await fs.mkdir(path.join(root, `d${String(i).padStart(4, "0")}`));
+  await fs.writeFile(path.join(root, "d1022", "last.txt"), "needle");
+  await fs.writeFile(path.join(root, "d1023", "manual.txt"), "needle");
+  assert.deepEqual(await listFiles(root), { data: ["d1022/last.txt"], truncated: true });
+  const result = await searchFiles(root, "needle");
+  assert.equal(result.truncated, true);
+  assert.deepEqual(result.data.map(row => row.path), ["d1022/last.txt"]);
+  assert.deepEqual((await listDirectory(root, "d1023")).data, [{ name: "manual.txt", dir: false }]);
 });
 
 test("accepts a project path that is itself a symlink without following links inside it", async t => {

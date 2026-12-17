@@ -1,8 +1,8 @@
+import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { BridgeError } from "./validate.mts";
 
-const MAX_DEPTH = 2;
 const MAX_ENTRIES = 400;
 const SKIPPED = new Set(["node_modules", "target", "dist", "build", "out", ".next", "__pycache__", "venv"]);
 /** The project directories this bridge lists (folders.mts, files.mts) skip: dot entries (unless `hidden` asks for them,
@@ -35,22 +35,45 @@ export async function workflowWorkspace(home: string) {
   return { cwd };
 }
 
-/** Read-only: the project's directories (never files, never symlinks) as sorted repository-relative paths. */
-export async function listFolders(cwd: unknown) {
-  const root = await projectDirectory(cwd);
-  const found: string[] = [];
-  const walk = async (relative: string, depth: number): Promise<void> => {
-    const entries = await fs.readdir(path.join(root, relative), { withFileTypes: true }).catch(() => {
-      if (!relative) throw new BridgeError("cwd cannot be read");
-      return [];
-    });
-    for (const entry of entries) {
-      if (!entry.isDirectory() || skipped(entry.name)) continue;
-      const child = relative ? `${relative}/${entry.name}` : entry.name;
-      found.push(child);
-      if (depth < MAX_DEPTH) await walk(child, depth + 1);
-    }
+// Automatic discovery has a work limit independent of matches. A wide tree of empty
+// directories costs opens, and a single directory can contain millions of entries.
+export function projectScan(root: string) {
+  let directories = 1024, remaining = 32_768;
+  return {
+    get exhausted() {
+      return directories === 0 || remaining === 0;
+    },
+    async read(relative: string) {
+      const entries: Dirent[] = [];
+      if (directories === 0 || remaining === 0) return entries;
+      directories--;
+      try {
+        const directory = await fs.opendir(path.join(root, relative));
+        for await (const entry of directory) {
+          if (!skipped(entry.name)) entries.push(entry);
+          if (--remaining === 0) break;
+        }
+      } catch {
+        if (!relative) throw new BridgeError("cwd cannot be read");
+      }
+      return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    },
   };
-  await walk("", 1);
-  return { data: found.sort().slice(0, MAX_ENTRIES) };
+}
+
+/** Read-only: the project's directories to depth two, sorted by repository-relative path. */
+export async function listFolders(cwd: unknown) {
+  const scan = projectScan(await projectDirectory(cwd));
+  const roots = (await scan.read("")).filter(entry => entry.isDirectory()).map(entry => entry.name);
+  let found = roots.slice(0, MAX_ENTRIES);
+  for (const root of roots) {
+    // Every descendant sorts after its parent. A sibling like a-b can still precede a/b.
+    if (found.length === MAX_ENTRIES && root >= found[MAX_ENTRIES - 1]!) break;
+    if (scan.exhausted) break;
+    for (const entry of await scan.read(root)) {
+      if (entry.isDirectory()) found.push(`${root}/${entry.name}`);
+    }
+    found = found.sort().slice(0, MAX_ENTRIES);
+  }
+  return { data: found, ...(scan.exhausted && { truncated: true }) };
 }

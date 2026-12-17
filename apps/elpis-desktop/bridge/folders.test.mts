@@ -78,10 +78,13 @@ test("caps the list at 400 entries after sorting", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-folders-many-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   for (let i = 0; i < 450; i++) await fs.mkdir(path.join(root, `d${String(i).padStart(3, "0")}`));
+  await fs.mkdir(path.join(root, "d000", "nested"));
+  await fs.mkdir(path.join(root, "d000-extra"));
   const { data } = await listFolders(root);
   assert.equal(data.length, 400);
   assert.equal(data[0], "d000");
-  assert.equal(data[399], "d399");
+  assert.deepEqual(data.slice(1, 4), ["d000-extra", "d000/nested", "d001"]);
+  assert.equal(data[399], "d397");
 });
 
 test("accepts a project path that is itself a symlink to a directory without following links inside it", async t => {
