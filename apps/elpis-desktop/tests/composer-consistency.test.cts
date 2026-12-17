@@ -2,6 +2,24 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 
+test('the draft has space above and beside its first line, including inline math', async () => {
+  const f = await fixture();
+  try {
+    await f.open('chat-a');
+    for (const text of ['A short thought', 'A longer thought that wraps. '.repeat(12), 'I reached n**2 and sqrt2']) {
+      await f.composer.fill(text);
+      if (text.includes('sqrt')) await f.page.locator('.composer .draft-ink .katex').first().waitFor();
+      const gaps = await f.page.locator('.composer').evaluate((form: HTMLElement) => {
+        const field = form.querySelector<HTMLElement>('.draft-ink') ?? form.querySelector('textarea')!;
+        const box = form.getBoundingClientRect(), ink = field.getBoundingClientRect(), style = getComputedStyle(field);
+        return [ink.left - box.left + parseFloat(style.paddingLeft), box.right - ink.right + parseFloat(style.paddingRight),
+          ink.top - box.top + parseFloat(style.paddingTop)].map(Math.round);
+      });
+      assert.ok(gaps[0] >= 24 && Math.abs(gaps[0] - gaps[1]) <= 1 && gaps[2] >= 22, JSON.stringify(gaps));
+    }
+  } finally { await f.close(); }
+});
+
 test('composer keeps native typing and selection-replacement undo groups', async () => {
   const f = await fixture();
   try {
