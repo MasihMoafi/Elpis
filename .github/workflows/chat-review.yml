@@ -1,0 +1,92 @@
+name: Review chat controls
+on:
+  push:
+    branches: [check/elpis-direct-answer-1217]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    env:
+      ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+      ELPIS_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          github-token: ${{ github.token }}
+          run-id: 50041982532
+          path: apps/elpis-desktop/before
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          github-token: ${{ github.token }}
+          run-id: 50047741408
+          path: apps/elpis-desktop/out
+      - name: Compare original and revised chat controls
+        run: |
+          node <<'JS'
+          const {fixture}=require('./tests/parity-fixture.cts')
+          const assert=require('node:assert/strict')
+          const path=require('node:path')
+          const fs=require('node:fs')
+          ;(async()=>{
+            for(const [dir,theme,width] of [['before','light',1280],['out','light',1280],['out','dark',820]]){
+              console.log('SOURCE',fs.readFileSync(dir+'/.commit','utf8').trim())
+              const f=await fixture({staticDir:path.resolve(dir),width,height:800,colorScheme:theme,
+                storage:{'elpis-preferences-v1':JSON.stringify({cornerStyle:'rounded'})},
+                routes:{'/api/threads/chat-a/rewind':()=>({action:'undo'})}})
+              try {
+                await f.open('chat-a')
+                const page=f.page
+                const notice=page.getByRole('button',{name:'Undo rewind',exact:true})
+                await notice.waitFor()
+                const metrics=await page.evaluate(()=>{
+                  const style=s=>getComputedStyle(document.querySelector(s))
+                  const n=style('.workspace-notices .error-banner.notice')
+                  return [n.borderRadius,style('.composer').borderRadius,style('.composer textarea').fontSize,style('.thread-title').fontSize,style('.message.user').padding]
+                })
+                console.log('SIZES',JSON.stringify(metrics))
+                const shot=async(name,el)=>{
+                  const data=await el.screenshot({type:'jpeg',quality:81,animations:'disabled'})
+                  console.log('FRAME',dir,theme,name,data.toString('base64'))
+                }
+                await shot('rewind',page.locator('.workspace-notices .error-banner.notice'))
+                await f.composer.fill('Unrelated draft')
+                const title='Where would you like to work?'
+                f.emit('message',{method:'item/completed',params:{threadId:'chat-a',turnId:'t4',item:{id:'ask',type:'agentMessage',delivery:'async',phase:'final_answer',text:title,questions:[{title,options:['From the office','From home','At a shared workspace']}]}}})
+                const card=page.locator('.async-questions [data-decision-card]')
+                await card.waitFor()
+                await shot('question',card)
+                const input=card.getByRole('textbox')
+                console.log('VISIBLE',await input.isVisible())
+                if(dir==='before'){assert.equal(await input.isVisible(),false);assert.notEqual(metrics[0],metrics[1]);continue}
+                assert.equal(metrics[0],metrics[1])
+                assert.equal(metrics[2],metrics[3])
+                assert.equal(await input.isVisible(),true)
+                await input.fill('خانه and office')
+                await card.getByRole('button',{name:'Later'}).click()
+                await page.getByRole('button',{name:'Answer question',exact:true}).click()
+                assert.equal(await input.inputValue(),'خانه and office')
+                assert.equal(await f.composer.inputValue(),'Unrelated draft')
+                assert.deepEqual(f.errors,[])
+              } finally {await f.close()}
+            }
+          })()
+          JS
+      - name: Check answer forms and chat sizing
+        if: always()
+        run: |
+          node --test --test-concurrency=1 --test-name-pattern='a transient launch sign-in|draft, sent message|agent model remains|short questions|long questions|number keys reveal|a late question|an async choice' tests/{workflow,message-edit,agent-runs,question-replies}.test.cts
