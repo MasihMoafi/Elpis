@@ -22,7 +22,7 @@ export function ReadAloudVoice({ voices, active = true }: { voices?: string[]; a
   }, [active, voices, reader.source]);
 
   if (!reader.source) return null;
-  const options = (voices ?? catalog).filter(name => name === "sol" || name === "juniper");
+  const options: string[] = (voices ?? catalog).filter(name => name === "sol" || name === "juniper");
   const selected = reader.source === "chatgpt" ? reader.voice ?? ""
     : reader.source === "local" ? reader.voice ?? "installed" : "provider";
   const jessica = reader.hasJessica || selected === "af_jessica";

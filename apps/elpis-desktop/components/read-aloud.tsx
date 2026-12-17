@@ -436,10 +436,10 @@ export function ReadAloud({
       current.silence = silence;
       const quiet = silence.createGain();
       quiet.gain.value = 0;
-      const source = silence.createOscillator(),
+      const oscillator = silence.createOscillator(),
         sink = silence.createMediaStreamDestination();
-      source.connect(quiet).connect(sink);
-      source.start();
+      oscillator.connect(quiet).connect(sink);
+      oscillator.start();
       // The cue loads while the call is set up; it is first needed once the call is connected.
       const cueBuffer = fetch("/read-aloud-cue.ogg", { signal: current.controller.signal }).then(async response => {
         if (!response.ok) throw new Error("The voice playback cue could not load.");
