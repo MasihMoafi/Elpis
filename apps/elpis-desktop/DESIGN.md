@@ -1,6 +1,6 @@
 # Elpis desktop: the design system
 
-Desktop tokens, components and layout. See [interaction requirements](SPEC.md#interaction-feedback) and [installed checks](TESTING.md#definition-of-done).
+See the [chat glossary](GLOSSARY.md), [interaction requirements](SPEC.md#interaction-feedback) and [installed checks](TESTING.md#definition-of-done).
 
 ## 1. Stack
 
