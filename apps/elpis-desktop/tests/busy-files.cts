@@ -126,7 +126,32 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
     await f.page.waitForTimeout(420);
     const count=await tree.locator('[role="treeitem"]').count();
     console.log("TREE",siblings,count);
-    assert.ok(count>=siblings+names.length);
+    if (!siblings) assert.equal(count,names.length + 1);
+    else {
+      const row = (name:string) => tree.getByRole('treeitem',{name,exact:true});
+      const last = row('z-neighbor-'+(siblings-1)+'.ts');
+      await row('src').press('End');
+      await last.waitFor({timeout:3000});
+      assert.ok(await last.evaluate(el=>el === document.activeElement));
+      if (process.env.ELPIS_TEST_STATIC_DIR!.endsWith('candidate')) {
+        assert.equal(await last.getAttribute('aria-setsize'),String(siblings + names.length));
+        assert.ok(count < 100);
+      } else assert.equal(count,siblings+names.length+1);
+      await last.press('Home');
+      assert.ok(await row('src').evaluate(el=>el === document.activeElement));
+      await row('generated.rs').waitFor({timeout:3000});
+      await tree.hover();
+      await f.page.mouse.wheel(0,90000);
+      await f.page.waitForFunction(()=> {
+        const tree=document.querySelector('[aria-label="Project files"][role="tree"]')!;
+        return tree.scrollHeight - tree.clientHeight - tree.scrollTop < 2;
+      },null,{timeout:3500});
+      await last.waitFor({timeout:3000});
+      await f.page.mouse.wheel(0,-90000);
+      await f.page.waitForFunction(()=>document.querySelector('[aria-label="Project files"][role="tree"]')!.scrollTop===0,null,{timeout:3500});
+      await row('generated.rs').waitFor({timeout:3000});
+      await f.page.waitForTimeout(420);
+    }
     for (const name of ['real-0.rs','generated.rs','paged.rs']) {
       await progress(`opening ${name}`);
       // Close the previous document so the probe cannot mistake it for the new file.

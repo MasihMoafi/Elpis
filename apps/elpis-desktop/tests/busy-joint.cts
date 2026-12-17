@@ -17,8 +17,13 @@ test('plain text while a long chat streams with Files beside it', {timeout: 1000
     await page.getByRole('menuitem',{name:'Files',exact:true}).click();
     await widenSidePanel(page,590);
     const tree=page.getByRole('tree',{name:'Project files'});
-    await tree.getByRole('treeitem',{name:'neighbor-499.ts',exact:true}).waitFor();
-    assert.equal(await tree.locator('[role="treeitem"]').count(),500);
+    const first = tree.getByRole('treeitem',{name:'neighbor-0.ts',exact:true});
+    const last = tree.getByRole('treeitem',{name:'neighbor-499.ts',exact:true});
+    await first.press('End');
+    await last.waitFor({timeout:3000});
+    assert.ok(await last.evaluate(el=>el === document.activeElement));
+    await last.press('Home');
+    assert.ok(await first.evaluate(el=>el === document.activeElement));
     await composer.focus();
     await page.waitForTimeout(460);
     await page.evaluate(()=>{
@@ -54,7 +59,11 @@ test('plain text while a long chat streams with Files beside it', {timeout: 1000
     f.emit('message',{method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
     await page.getByText(body.trim(),{exact:true}).waitFor();
     assert.equal(await composer.inputValue(),suffix);
-    assert.equal(await tree.locator('[role="treeitem"]').count(),500);
+    assert.ok(await first.isVisible());
+    await first.press('End');
+    await last.waitFor({timeout:3000});
+    assert.ok(await last.evaluate(el=>el === document.activeElement));
+    assert.equal(await composer.inputValue(),suffix);
     assert.deepEqual(f.errors,[]);
     console.log("JOINT",JSON.stringify({keys:sorted.length,deltas:sent,elapsed:Math.round(end-start),p95:sorted[Math.ceil(.95*sorted.length)-1],max:sorted.at(-1),longTasks:ms.length,maxLong:Math.max(0,...ms)}));
   } finally {await f.close()}
