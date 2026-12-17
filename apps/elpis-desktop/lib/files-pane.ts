@@ -113,6 +113,14 @@ export function useFiles() {
     () => state,
   );
 }
+/** The surrounding workspace only needs to resize when a file appears or the last file closes. */
+export function useHasActiveFile(cwd: string) {
+  const hasActiveFile = () => {
+    const pane = paneOf(cwd);
+    return pane.open.some(file => file.path === pane.active);
+  };
+  return useSyncExternalStore(subscribe, hasActiveFile, hasActiveFile);
+}
 /** Whether there is a Files tab to open files in, and the folder of the open chat: changes only when those do. */
 export function useHost() {
   return useSyncExternalStore(

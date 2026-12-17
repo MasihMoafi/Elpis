@@ -6,7 +6,7 @@ import { ListTree } from "lucide-react";
 import { BrowserIcon, FileEditIcon, FolderIcon, TerminalIcon } from "@/components/elpis-icons";
 import { type Browser } from "@/components/browser-panel";
 import { endTerminal } from "@/components/terminal-view";
-import { onRequest, useFiles, paneIn } from "@/lib/files-pane";
+import { onRequest, useHasActiveFile } from "@/lib/files-pane";
 import { mergeOrder, neighbour } from "@/lib/panel-tabs";
 import type { BrowserTab } from "@/lib/desktop";
 import { SIDEBAR } from "@/lib/use-appearance";
@@ -41,8 +41,7 @@ export const sideMinWidth = (shown: { kind: string } | null) => (shown?.kind ===
  * hidden whenever the panel is closed or shows a terminal. Full view makes it fill the work area; the chat then floats
  * over it as a card (`chatCollapsed`: a pill instead). */
 export function useSidePanel(browser: Browser, cwd = "") {
-  const fileState = useFiles(),
-    filePane = paneIn(fileState, cwd);
+  const hasActiveFile = useHasActiveFile(cwd);
   const [emptyFilesWidth, setEmptyFilesWidth] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const [prune, setPrune] = useState<PruneTarget | null>(null);
@@ -232,7 +231,7 @@ export function useSidePanel(browser: Browser, cwd = "") {
     if (seen.current !== null && presses !== seen.current) toggleFull();
     seen.current = presses;
   }, [presses, toggleFull]);
-  const emptyFiles = shown?.kind === "files" && !filePane.open.some(file => file.path === filePane.active);
+  const emptyFiles = shown?.kind === "files" && !hasActiveFile;
   return {
     open,
     full,
