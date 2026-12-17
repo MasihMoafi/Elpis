@@ -1,18 +1,13 @@
-name: Desktop animation profile
+name: Check typing and file opening on the packaged renderer
 on:
   workflow_dispatch:
-  push:
-    branches: ['profile/elpis-animation']
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: desktop-animation-profile-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  profile:
+  interactions:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 12
     defaults:
       run:
         working-directory: apps/elpis-desktop
@@ -23,27 +18,60 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
-          cache: npm
-          cache-dependency-path: apps/elpis-desktop/package-lock.json
-      - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: renderer
-          run-id: 44066984171
           github-token: ${{ github.token }}
-          path: apps/elpis-desktop
-      - name: Compare the approved renderer's two animation implementations
+          run-id: 50095711220
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+      - name: Trace the same release with test data
         env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
-          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
-          ELPIS_PROFILE_OUTPUT: ${{ runner.temp }}/wordmark-profile
+          ELPIS_SPEED_LARGE: '1'
+          ELPIS_SPEED_EVIDENCE: ${{ runner.temp }}/measure
         run: |
-          test "$(cat out/.commit)" = 586ca0a5b2147a755ebc8f1ff54fc754b4bb908b
-          node scripts/profile-wordmark.cts
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ always() }}
-        with:
-          name: wordmark-profile
-          path: ${{ runner.temp }}/wordmark-profile
-          if-no-files-found: warn
-          retention-days: 14
+          test "$(cat out/.commit)" = 7854fbf5a7fbd5753f7c3926ff3d555ea18526c8
+          npm ci --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts
+          npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          mkdir -p "$ELPIS_SPEED_EVIDENCE"
+          export ELPIS_HOME="$RUNNER_TEMP/fixture-home"
+          export ELPIS_PERF_TRACE="$ELPIS_SPEED_EVIDENCE/files.trace"
+          export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files.json"
+          mkdir -p "$ELPIS_HOME"
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('tests/file-opening-performance.test.cts').read_text()
+          def inject(anchor, extra):
+              global source
+              assert source.count(anchor)==1
+              source=source.replace(anchor,extra+'\n'+anchor)
+          inject("    await cdp.send('HeapProfiler.collectGarbage');\n    const initial", """
+              await cdp.send('Performance.enable');
+              const origin = (await cdp.send('Performance.getMetrics')).metrics.find(m=>m.name==='NavigationStart').value*1e6;
+              await cdp.send('Profiler.enable');
+              await cdp.send('Profiler.start');""")
+          inject("      rows: document.querySelectorAll", "      start: probe.start, tasks,")
+          inject("      await fs.writeFile(process.env.ELPIS_PERF_TRACE,", """
+                const {profile} = await cdp.send('Profiler.stop');
+                await fs.writeFile(process.env.ELPIS_PERF_TRACE+'.cpu',JSON.stringify({profile,origin}));""")
+          Path('tests/diagnose-file.cts').write_text(source)
+          PY
+          failed=0
+          for n in 1 2 3 4 5 6; do
+            export ELPIS_SPEED_LABEL="chat-$n"
+            export ELPIS_SPEED_LARGE=$((n % 2))
+            if (( n < 3 )); then testfile=file-opening-performance.test.cts; else testfile=diagnose-file.cts; fi
+            rm -f "$ELPIS_PERF_REPORT" "$ELPIS_PERF_TRACE" "$ELPIS_PERF_TRACE.cpu"
+            if ! node --test "tests/$testfile" > "$RUNNER_TEMP/file.tap" 2>&1; then
+              grep -E '^not ok|^  error: |^  failureType:' "$RUNNER_TEMP/file.tap" | cut -c1-160 || true
+              failed=1
+            fi
+            if ! node --test tests/speed-chat.test.cts > "$RUNNER_TEMP/chat.tap" 2>&1; then
+              grep -E 'not ok|^  error: |^  failureType:' "$RUNNER_TEMP/chat.tap" | cut -c1-160 || true
+              failed=1
+            fi
+            python3 "$GITHUB_WORKSPACE/.github/trace-summary.py"
+          done
+          exit "$failed"
