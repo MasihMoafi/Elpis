@@ -214,6 +214,7 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
           states={view.states}
           selected={view.selection}
           onSelect={view.setSelection}
+          onMotherChat={view.openMotherChat}
           onOpen={view.setDashboardId}
           onRename={view.renameAgent}
           onWireClick={openWire}

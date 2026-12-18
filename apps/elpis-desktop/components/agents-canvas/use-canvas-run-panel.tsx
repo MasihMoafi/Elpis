@@ -456,7 +456,8 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
               if (line.agent) {
                 setSelection([line.agent]);
                 setDashboardId(line.agent);
-              } else setSelection([MOTHER]);
+              } else if (previous.openMotherChat) previous.openMotherChat();
+              else setSelection([MOTHER]);
             }}
           >
             {line.at !== undefined && <time>+{clock(line.at - run.startedAt)}</time>}

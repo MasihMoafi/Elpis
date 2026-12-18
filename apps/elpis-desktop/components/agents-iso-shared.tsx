@@ -93,6 +93,7 @@ export type Props = {
   states: States;
   selected: string[];
   onSelect: (ids: string[]) => void;
+  onMotherChat?: (() => void) | undefined;
   onOpen: (id: string) => void;
   dark: boolean;
 };

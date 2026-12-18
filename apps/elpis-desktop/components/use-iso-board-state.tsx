@@ -43,6 +43,7 @@ export function useIsoBoardState({
   states,
   selected,
   onSelect,
+  onMotherChat,
   onOpen,
   dark,
   modelLabel,
@@ -244,6 +245,7 @@ export function useIsoBoardState({
   const singleSelection = selected.length === 1 ? selected[0] : undefined;
   const subject = hot ?? (singleSelection && byId.has(singleSelection) ? singleSelection : null);
   const pick = (id: string, add: boolean) => {
+    if (!add && id === MOTHER && onMotherChat) return onMotherChat();
     setFocusId(id);
     onSelect(
       add && id !== FATHER ? (selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id]) : [id],

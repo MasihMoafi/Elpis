@@ -30,6 +30,7 @@ export function MotherSettingsPanel({
   split,
   runState,
   liveTeam,
+  openMotherChat,
   onOpenChat,
   setSelection,
 }: Pick<
@@ -53,12 +54,13 @@ export function MotherSettingsPanel({
   | "split"
   | "runState"
   | "liveTeam"
+  | "openMotherChat"
   | "onOpenChat"
   | "setSelection"
 >) {
   return (
     <aside className="canvas-side" aria-label="Mother agent">
-      <p className="hud-menu-title">Mother agent · the run&rsquo;s chat</p>
+      <p className="hud-menu-title">Mother settings</p>
       <p className="canvas-help">
         Every agent is her child: she starts the ones that wait for no one, and every report comes back to her. These
         settings apply to the whole run.
@@ -169,7 +171,7 @@ export function MotherSettingsPanel({
       />
       <div className="canvas-inspector-actions">
         {run && (
-          <Button variant="outline" size="sm" onClick={() => onOpenChat(liveTeam.motherId ?? run.rootThreadId)}>
+          <Button variant="outline" size="sm" onClick={openMotherChat}>
             <ExternalLink size={14} />
             Open her chat
           </Button>

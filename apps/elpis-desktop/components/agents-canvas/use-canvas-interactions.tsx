@@ -84,8 +84,14 @@ export function useCanvasInteractions(previous: CanvasBoardModel) {
   // inside a selection; Shift or Ctrl adds or removes it; a press moves nodes only past 5 px, so a hand's wobble is a
   // click. React Flow's Shift-to-box key is off: it turned every Shift+click into an empty box that dropped the selection.
   const dragged = useRef(false);
+  const openMotherChat = run
+    ? () => previous.onOpenChat(previous.liveTeam.motherId ?? run.rootThreadId, {
+        id: run.graphId, rootThreadId: run.rootThreadId,
+      })
+    : undefined;
   const onNodeClick = (event: ReactMouseEvent, node: Node) => {
     if (dragged.current || event.shiftKey || event.ctrlKey || event.metaKey) return;
+    if (node.id === MOTHER && openMotherChat) return openMotherChat();
     const frame = graph.frames?.find(frame => frame.id === node.id);
     setSelection(frame ? [...frame.nodeIds, frame.id] : [node.id]);
   };
@@ -294,6 +300,7 @@ export function useCanvasInteractions(previous: CanvasBoardModel) {
   forward.fitAll = fitAll;
   return {
     ...previous,
+    openMotherChat,
     onNodeClick,
     editFlow,
     onNodeContextMenu,

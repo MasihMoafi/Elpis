@@ -180,6 +180,18 @@ test('a saved workflow restores its editable request and shows the supervisor as
     const draft = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     await draft.fill('Keep this question');
     await button('Back to workflow').click();
+    for (const iso of [false, true]) {
+      if (iso) await board.getByRole('radio', { name: 'Isometric' }).click();
+      await board.locator(iso ? '.iso-label[data-for="mother"]' : '.mother-node').click();
+      await transcript.getByText('The writer checked the notes.', { exact: true }).first().waitFor();
+      assert.equal(await draft.inputValue(), 'Keep this question');
+      await button('Back to workflow').click();
+    }
+    await button('Mother settings').click();
+    const settings = board.getByRole('complementary', { name: 'Mother agent' });
+    await settings.getByRole('textbox', { name: 'Goal', exact: true }).waitFor();
+    await settings.getByRole('button', { name: 'Open her chat' }).click();
+    await button('Back to workflow').click();
     await board.getByRole('button', { name: 'Edit request', exact: true }).click();
     const input = board.getByRole('textbox', { name: 'Workflow request', exact: true });
     await input.waitFor();

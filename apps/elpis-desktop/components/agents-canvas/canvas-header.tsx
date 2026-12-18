@@ -299,7 +299,7 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
       <div className="canvas-view-tools" role="group" aria-label="Board controls">
         <ViewToggle iso={view.iso} onChange={view.setIso} />
         {run && !view.recordedRun && (
-          <Button variant="outline" size="sm" onClick={() => view.onOpenChat(view.liveTeam.motherId ?? run.rootThreadId, { id: run.graphId, rootThreadId: run.rootThreadId })}>
+          <Button variant="outline" size="sm" onClick={view.openMotherChat}>
             Mother chat
           </Button>
         )}
