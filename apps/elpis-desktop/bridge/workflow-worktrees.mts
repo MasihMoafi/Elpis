@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -9,6 +10,8 @@ export class WorkflowScopeError extends BridgeError {}
 
 type Review = { path: string; source: string; base: string; branch: string; commit: string };
 type Task = {
+  kind?: string;
+  repairFindings?: string[];
   ledgerRevision?: string;
   ledgerTaskId?: string;
   ledgerFiles?: string[];
@@ -191,7 +194,9 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
       if (!place.taskId || !Number.isSafeInteger(place.round)) continue;
       const task = saved.tasks.find(task => task.id === place.taskId),
         key = `${place.taskId}-r${place.round}`;
-      if (!task || place.path !== path.join(home, key) || place.branch !== `elpis/${id}/${key}`)
+      const dir = path.basename(place.path);
+      const retry = task?.kind === "verify" && dir.startsWith(key) && /^-check-[0-9a-f]{16}$/.test(dir.slice(key.length));
+      if (!task || (dir !== key && !retry) || place.path !== path.join(home, dir) || place.branch !== `elpis/${id}/${dir}`)
         throw new BridgeError("Saved workflow workspace could not be verified. Existing work was preserved.", 409);
       const actual = await fs.realpath(place.path);
       if (actual !== place.path || (await git(actual, ["branch", "--show-current"])) !== place.branch)
@@ -235,9 +240,12 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
     base,
     async prepare(task: Task, round: number) {
       const key = `${task.id}-r${round}`;
-      if (places.has(key)) return places.get(key)!.cwd;
-      const made = await create(key);
-      places.set(key, made);
+      const prior = places.get(key);
+      // A repair replaces the writer's candidate in this round. Recheck its current bytes
+      // in a fresh checkout. Keep interrupted writers and unfinished report drafts intact.
+      const recheck = task.kind === "verify" && (!task.writeScopes.length || task.repairFindings?.length);
+      if (prior && !recheck) return prior.cwd;
+      const made = await create(prior ? key + "-check-" + randomBytes(8).toString("hex") : key);
       const needed = new Set<string>();
       for (const [key, value] of places) {
         const at = Number(key.match(/-r(\d+)$/)?.[1]);
@@ -248,6 +256,7 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
       }
       for (const [key, sha] of commits)
         if (needed.has(key)) await git(made.root, ["cherry-pick", "--no-gpg-sign", sha]);
+      places.set(key, made);
       made.inherited = needed;
       made.start = await git(made.root, ["rev-parse", "HEAD"]);
       return made.cwd;
@@ -271,7 +280,7 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
       // 1 Nov live runs: Haiku saved answer-3.md at the project root instead of in answer-3/, even after a correction. A file
       // that is new and outside the agent's folders cannot touch anyone's work, so Elpis moves it into the agent's first folder;
       // a change to a file that already exists outside them still fails below.
-      const relocated = [];
+      const relocated: { from: string; to: string }[] = [];
       const untracked = new Set(files(await git(made.root, ["ls-files", "--others", "--exclude-standard", "-z"])));
       const outside = changed.filter(name => !allowed(name));
       // Ledger writers and their checks must preserve the exact paths reviewed for this assignment.
@@ -309,10 +318,16 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
         );
       // An agent may create a commit itself. Rebuild the candidate's own patch from its prerequisite HEAD, without
       // resetting any checkout or discarding files. This also prevents unrelated agent commits reaching the source.
-      if (!changed.length) return { commits: [], diff: "", stat: "", ...(relocated.length ? { relocated } : {}) };
+      const unchanged = () => {
+        commits.delete(key);
+        made.inherited.delete(key);
+        return { commits: [], diff: "", stat: "", ...(relocated.length ? { relocated } : {}) };
+      };
+      if (!changed.length) return unchanged();
       const original = await git(made.root, ["log", "--format=%H %s", `${made.start}..HEAD`]);
       await git(made.root, ["add", "--", ...changed]);
       const tree = await git(made.root, ["write-tree"]);
+      if (commits.has(key) && tree === await git(made.root, ["rev-parse", made.start + "^{tree}"])) return unchanged();
       const sha = await git(made.root, [
         "commit-tree",
         tree,

@@ -91,6 +91,10 @@ test("a step completed again in the same round replaces its candidate instead of
   const cwd = await isolation.prepare(writer, 1);
   fs.writeFileSync(path.join(cwd, "src/answer.md"), "first");
   await isolation.complete(writer, 1);
+  const check = { ...task("check"), kind: "verify", dependsOn: [writer.id] };
+  const readAnswer = (root: string) => fs.readFileSync(path.join(root, "src/answer.md"), "utf8");
+  const original = await isolation.prepare(check, 1);
+  assert.equal(readAnswer(original), "first");
   fs.writeFileSync(path.join(cwd, "src/answer.md"), "fixed after its check");
   const second = await isolation.complete(writer, 1);
   assert.match(second.stat ?? "", /answer\.md/);
@@ -98,6 +102,23 @@ test("a step completed again in the same round replaces its candidate instead of
     git(f.dir, "show", "elpis/second-completion/candidate-writer-r1:src/answer.md"),
     "fixed after its check",
   );
+  assert.equal(readAnswer(await isolation.prepare(check, 1)), "fixed after its check");
+  assert.equal(readAnswer(original), "first");
+  assert.ok("candidateCommit" in second && second.candidateCommit);
+  const saved = {
+    worktreeBase: isolation.base,
+    worktrees: isolation.paths(),
+    tasks: [{ ...writer, status: "succeeded", result: { candidateCommit: second.candidateCommit } }, check],
+  };
+  const resumed = await workflowWorktrees(f.dir, "second-completion", saved);
+  assert.equal(readAnswer(await resumed.prepare(check, 1)), "fixed after its check");
+  assert.equal(fs.existsSync(path.join(f.dir, "src/answer.md")), false);
+
+  // A later correction can also withdraw the entire change.
+  fs.unlinkSync(path.join(cwd, "src/answer.md"));
+  await resumed.complete(writer, 1);
+  assert.equal(fs.existsSync(path.join(await resumed.prepare(check, 1), "src/answer.md")), false);
+  assert.equal((await resumed.review()).status, "empty");
 });
 
 // A review stopped after its integration worktree was made (a cancel, a cherry-pick conflict) leaves
