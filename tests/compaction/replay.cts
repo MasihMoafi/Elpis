@@ -1,7 +1,7 @@
 // Feed both app servers exactly the same conversation. Only the fixture can answer.
 // Usage: node tests/compaction/replay.cts /absolute/path/to/elpis-or-codex
 import type { RpcApi } from '../../scripts/lib/rpc.cts';
-type Mode = 'remote' | 'local' | 'auto' | 'retained' | 'pressure' | 'budget' | 'progress' | 'partial' | 'failed' | 'latest' | 'reset' | 'goal' | 'interrupts';
+type Mode = 'remote' | 'local' | 'auto' | 'retained' | 'pressure' | 'budget' | 'progress' | 'partial' | 'failed' | 'latest' | 'reset' | 'goal' | 'interrupts' | 'desktop';
 type Fields = Record<string, unknown>;
 function fields(value: unknown): Fields {
   assert(value && typeof value === 'object' && !Array.isArray(value));
@@ -23,7 +23,9 @@ const { AppServer }: RpcApi = require('../../scripts/lib/rpc.cts');
 const binary = process.argv[2];
 assert(binary && path.isAbsolute(binary));
 const model = 'gpt-5.6-terra';
-const markers = ['AMBER_OLD', 'CEDAR_NEW', 'PENDING_JOB', 'POLICY_A', 'POLICY_B',
+const enabled = 'Subagents are enabled and optional.';
+const disabled = 'Subagents are disabled.';
+const markers = [enabled, disabled, 'AMBER_OLD', 'CEDAR_NEW', 'PENDING_JOB', 'POLICY_A', 'POLICY_B',
   'NOTE_1', 'NOTE_2', 'BASE_RULE', 'TOOL_PROOF', 'ABORTED_TASK', 'ONCE_ONLY', 'GOAL_OLD', 'GOAL_NEW', 'AFTER_SWITCH', 'LATEST_CHOICE', 'WITHDRAWN', 'NOT_A_SUMMARY', 'DRAFT_END', 'STALE_TASK', '<turn_aborted>', 'interrupted on purpose'];
 const count = (text: string, value: string) => text.split(value).length - 1;
 const message = (text: string) => ({ type: 'message', role: 'assistant', status: 'completed',
@@ -178,6 +180,50 @@ async function replay(mode: Mode) {
     const created = await client.request('thread/start', opts);
     threadId = threadIdOf(created);
     await client.request('thread/name/set', { threadId, name: 'Replay' });
+    if (mode === 'desktop') {
+      // Capture real DesktopClient values from its in-memory socket, then
+      // forward each value to a real engine backed only by this provider.
+      const { fixture, ROOT, CREATED, required } = await import('../../apps/elpis-desktop/bridge/bridge.fixtures.mts');
+      const connect = async () => {
+        const desktop = fixture();
+        desktop.threads.set(CREATED, { ...required(desktop.threads.get(ROOT)), id: CREATED });
+        await desktop.client.initialize();
+        return desktop;
+      };
+      let desktop = await connect();
+      const send = async (label: string, id = ROOT) => {
+        required(desktop.threads.get(id)).status = { type: 'idle' };
+        await desktop.client.send(id, { text: label, effort: 'medium' });
+        const params = required(desktop.socket.sent.findLast(row => row.method === 'turn/start')?.params);
+        assert(params.additionalContext?.['elpis.subagents']);
+        await complete(label, 'turn/start', { input: params.input, additionalContext: params.additionalContext });
+      };
+      try {
+        await send('original');
+        await send('steady');
+        desktop.client.close();
+        await stop();
+        await start();
+        await client.request('thread/resume', { threadId, ...opts });
+        desktop = await connect();
+        await send('reopened');
+        threadId = threadIdOf(await client.request('thread/fork', { threadId, ...opts }));
+        await send('forked', CREATED);
+        desktop.configRead.config.features.multi_agent = false;
+        await send('disabled', CREATED);
+        await complete('condense', 'thread/compact/start', {});
+        desktop.socket.emit('message', JSON.stringify({
+          method: 'item/completed',
+          params: { threadId: CREATED, turnId: 'new-turn', item: { type: 'contextCompaction', id: 'compact' } },
+        }));
+        await send('still-disabled', CREATED);
+        desktop.configRead.config.features.multi_agent = true;
+        await send('enabled', CREATED);
+        await complete('condense-again', 'thread/compact/start', {});
+        await send('still-enabled', CREATED);
+        return frames;
+      } finally { desktop.client.close(); }
+    }
     await turn('seed', 'Choose AMBER_OLD. Keep PENDING_JOB open.', false);
     if (mode === 'goal') {
       for (const objective of ['GOAL_OLD', 'GOAL_NEW']) {
@@ -277,7 +323,7 @@ async function replay(mode: Mode) {
     return frames;
   } finally { await stop(); server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
-const modes: Mode[] = ['remote', 'local', 'auto', 'retained', 'budget', 'pressure', 'progress',
+const modes: Mode[] = process.argv.includes('--desktop') ? ['desktop'] : ['remote', 'local', 'auto', 'retained', 'budget', 'pressure', 'progress',
   'partial', 'failed', 'latest', 'reset', 'goal', 'interrupts'];
 (async () => {
   for (const mode of modes) {
@@ -289,6 +335,16 @@ const modes: Mode[] = ['remote', 'local', 'auto', 'retained', 'budget', 'pressur
   }
 })();
 function verify(mode: Mode, frames: Frame[]) {
+  if (mode === 'desktop') {
+    for (const phase of ['original', 'steady', 'reopened', 'forked', 'still-disabled', 'still-enabled']) {
+      const row = frames.find(frame => frame.phase === phase);
+      assert(row, phase);
+      assert.equal(row.counts[enabled], phase === 'still-disabled' ? 0 : 1, phase);
+      assert.equal(row.counts[disabled], phase === 'still-disabled' ? 1 : 0, phase);
+    }
+    console.log(mode, 'verified');
+    return;
+  }
   const phaseNames = {
     goal: [], interrupts: ['next', 'last'], auto: ['auto-next'], pressure: ['pressure-next'], latest: ['next'], reset: ['default'],
     failed: ['recover'], partial: ['recover'], progress: ['recover'],
