@@ -42,7 +42,6 @@ jobs:
       run:
         working-directory: apps/elpis-desktop
     env:
-      ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/pw/node_modules/playwright-core
       ELPIS_CHROMIUM: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -69,5 +68,6 @@ jobs:
         run: npm run -s build
       - name: Inspect navigation and captured surfaces
         run: |
+          export ELPIS_PLAYWRIGHT_PACKAGE="$RUNNER_TEMP/pw/node_modules/playwright-core"
           cp ../../.github/workflows/inspect-desktop.cjs tests/inspect-desktop.cjs
           ELPIS_UI_HEADED=1 xvfb-run -a -s '-screen 0 1536x960x24' node tests/inspect-desktop.cjs
