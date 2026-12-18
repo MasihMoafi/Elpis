@@ -17,6 +17,7 @@ The run owns its original request, dependencies, attempts, decisions and deliver
 5. Where the catalog offers Astra Persistent, use it for the Mother of a new Astra plan. Preserve saved choices. Mother waits for dependencies and independent checks, revises failed work and reviews the complete set of results before accepting delivery. A report, missing check or failed handoff cannot stand in for a delivered change.
 6. A finished assignment does not establish that its changes reached the project. History, the Board and the conversation must agree when approval is missing. A declined review stays linked to its exact candidate.
 7. When a Persistent review identifies one isolated writer with no dependent work beyond its checks, offer **Fix with Mother**. Reopen that writer and its checks in the same run. Retain the previous finding and every chat. Refuse stale or edited work. Only a fresh review of the revised files may apply them.
+8. Before Mother checks the completed work, combine the latest writer revisions in an isolated folder. Give Mother that folder, its revision and the models that handled each assignment. Keep the candidate private until the check passes. If the combined files change during this check, withhold approval. A retry of the final check must reuse completed assignments.
 
 ## Out of scope
 

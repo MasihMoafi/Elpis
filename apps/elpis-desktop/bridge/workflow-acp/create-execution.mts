@@ -73,6 +73,7 @@ export function createExecution({
 }) {
   async function execute(record: WorkflowRecord, root: Root, controller: AbortController, resuming = false) {
     let isolation: Awaited<ReturnType<typeof workflowWorktrees>> | null = null;
+    let prepared: WorkflowRecord["review"];
     const inflight = new Set<Promise<void>>();
     const childLimit = Math.min(record.maxConcurrency ?? PER_PARENT, PER_PARENT);
     // When the run deadline expires, stop all agents and record the reason.
@@ -362,7 +363,13 @@ export function createExecution({
             const repeatable = new Set(record.tasks.filter(t => t.status === "succeeded" && !repeated.has(t.id) &&
               (t.kind === "explore" || t.kind === "verify") && !t.writeScopes.length && !paid(t) && !t.ledgerTaskId &&
               !isolation && !record.tasks.some(other => other.dependsOn.includes(t.id))).map(t => t.id));
-            const retry = await reviewCompletion(record, root, controller, repeatable);
+            // A previous refusal can leave an obsolete integration checkout. Build the new one
+            // before Mother reads it, and keep it private until she accepts the evidence.
+            if (isolation) prepared = await isolation.review(controller.signal);
+            const candidate = prepared?.path && prepared.commit
+              ? { path: prepared.path, commit: prepared.commit, base: prepared.base }
+              : undefined;
+            const retry = await reviewCompletion(record, root, controller, repeatable, candidate);
             if (!retry) break;
             const task = byId.get(retry.taskId)!;
             repeated.add(task.id);
@@ -432,7 +439,7 @@ export function createExecution({
       const status = controller.signal.aborted ? "cancelled" : record.tasks.every(settled) ? "succeeded" : "failed";
       if (status === "failed") record.error = record.tasks.find(task => task.failureReason)?.failureReason;
       if (status === "succeeded" && isolation) {
-        record.review = await isolation.review(controller.signal);
+        record.review = prepared ?? await isolation.review(controller.signal);
         if ((record.autoMerge || record.next) && record.review.status === "ready")
           await reviewAndMerge(record, controller.signal);
         // Freed before the run shows as ended, so nothing it made outlives it.

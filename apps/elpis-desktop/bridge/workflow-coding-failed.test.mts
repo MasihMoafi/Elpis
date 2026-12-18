@@ -76,6 +76,7 @@ test(
 );
 
 test("a declined candidate returns to its writer and checker without repeating the rest or applying new bytes", { timeout: 30000 }, async t => {
+  let declineCompletion = false;
   const env: Record<string, NodeJS.ProcessEnv> = {
     writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "Type a question." }) },
     check: { FAKE_ACP_ANSWER: JSON.stringify({ passed: true, summary: "Read src/result." }) },
@@ -83,7 +84,8 @@ test("a declined candidate returns to its writer and checker without repeating t
   const f = fixture(t, { env, nodeSpec(node, spec) {
     if (node.name !== "Mother agent") return spec;
     const answer = node.prompt.includes("every result and its acceptance criteria")
-      ? { decision: "approve", checked: ["writer", "check", "reader"], why: "All three reports present" }
+      ? declineCompletion ? { decision: "reject", why: "Recheck the combined guide" }
+        : { decision: "approve", checked: ["writer", "check", "reader"], why: "All three reports present" }
       : { decision: "continue", why: "Checks cover the changes" };
     return { ...spec, env: { FAKE_ACP_ANSWER: JSON.stringify(answer), ...spec.env, FAKE_ACP_EFFORTS: "high,persistent" } };
   } });
@@ -109,7 +111,19 @@ test("a declined candidate returns to its writer and checker without repeating t
   fs.writeFileSync(writerFile, "Type a question.");
   delete env["Mother agent"];
   env.writer = { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "Send your question." }) };
+  declineCompletion = true;
   await f.runs.resume(graphId, root, { repairCommit: commit });
+  const held = await f.finished(graphId);
+  assert.equal(held.status, "failed");
+  assert.match(held.error ?? "", /Recheck the combined guide/);
+  assert.equal(held.review, undefined);
+  const reviewFolder = () => required(f.log("Mother agent").filter(row => row.method === "session/new").at(-1)?.params?.cwd);
+  assert.equal(reviewFolder(), run.review?.path);
+  assert.equal(fs.readFileSync(path.join(reviewFolder(), "src/result"), "utf8"), "Send your question.");
+  assert.equal(f.git("rev-parse", "HEAD"), baseline);
+  await assert.rejects(f.runs.merge(graphId));
+  declineCompletion = false;
+  await f.runs.resume(graphId, root);
   const revised = await f.finished(graphId);
   assert.equal(revised.status, "succeeded", revised.error ?? undefined);
   assert.equal(revised.review?.status, "ready");
@@ -117,11 +131,48 @@ test("a declined candidate returns to its writer and checker without repeating t
   assert.equal(revised.rootThreadId, run.rootThreadId);
   assert.ok(revised.mother?.decisions.some(item => item.decision === "repair" && item.reviewedCommit === commit));
   const calls = (name: string) => f.log(name).filter(entry => entry.method === "session/prompt");
+  const evidence = required(calls("Mother agent").at(-1)?.params?.prompt?.[0]?.text);
+  assert.equal(reviewFolder(), revised.review?.path);
+  assert.ok(evidence.includes(required(revised.review?.commit)));
+  assert.equal(revised.mother?.decisions.at(-1)?.reviewedCommit, revised.review?.commit);
+  for (const role of revised.tasks) {
+    const route = required(role.routing?.actual);
+    assert.ok(evidence.includes(JSON.stringify({ id: role.id, actual: route, candidate: role.result?.candidateCommit })));
+  }
   assert.deepEqual(["writer", "check", "reader"].map(name => calls(name).length), [2, 2, 1]);
   assert.match(JSON.stringify(calls("writer").at(-1)), /missing send step/);
   assert.equal(f.git("rev-parse", "HEAD"), baseline);
   await f.runs.merge(graphId);
   assert.equal(fs.readFileSync(path.join(f.cwd, "src/result"), "utf8"), "Send your question.");
+});
+
+test("a completion check cannot change the files and then certify them", { timeout: 20000 }, async t => {
+  const f = fixture(t, { env: {
+    writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "Submitted by writer" }) },
+    check: { FAKE_ACP_ANSWER: JSON.stringify({ passed: true, summary: "Checked src/result." }) },
+  }, nodeSpec(node, spec) {
+    if (node.name !== "Mother agent") return spec;
+    const completion = node.prompt.includes("every result and its acceptance criteria");
+    return { ...spec, env: {
+      ...spec.env, FAKE_ACP_EFFORTS: "high,persistent",
+      FAKE_ACP_ANSWER: JSON.stringify(completion
+        ? { decision: "approve", checked: ["writer", "check"], why: "Both reports present." }
+        : { decision: "continue", why: "Check the change." }),
+      ...(completion ? { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "Changed after check" }) } : {}),
+    } };
+  } });
+  const { graphId } = await f.start([
+    task("writer", { kind: "implement", writeScopes: ["src"] }),
+    task("check", { kind: "verify", dependsOn: ["writer"] }),
+  ], { isolation: "worktree", replan: true, motherModel: { model: "m-fast", provider: "openai", reasoningEffort: "persistent" } });
+  const stopped = await f.finished(graphId);
+  assert.equal(stopped.status, "failed");
+  assert.match(stopped.error ?? "", /candidate changed during the completion check/);
+  assert.equal(stopped.review, undefined);
+  assert.ok(!stopped.mother?.decisions.some(item => item.decision === "approve"));
+  await assert.rejects(f.runs.merge(graphId));
+  assert.equal(f.git("status", "--porcelain"), "");
+  assert.equal(fs.existsSync(path.join(f.cwd, "src/result")), false);
 });
 
 test("empty, summary-only or stale approval leaves the candidate ready and the project untouched", { timeout: 20000 }, async t => {

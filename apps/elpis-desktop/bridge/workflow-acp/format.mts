@@ -1,3 +1,14 @@
+import type { WorkflowRecord } from "./types.mts";
+
+/** Evidence for both the completion decision and the later application of the reviewed files. */
+export function assignmentEvidence(record: WorkflowRecord) {
+  const workers = record.tasks.map(task => ({
+    id: task.id, actual: task.routing?.actual ?? null, candidate: task.result?.candidateCommit,
+  }));
+  return "Recorded routes and writer commits (null means no recorded route): " +
+    JSON.stringify({ mother: record.mother?.routing?.actual ?? null, workers });
+}
+
 /** Inline and spill (1 Nov): a later agent and the Mother get a child's summary and the file with its whole answer. */
 export const SUMMARY = 1500;
 

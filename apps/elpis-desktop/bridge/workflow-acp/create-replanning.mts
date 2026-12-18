@@ -7,9 +7,10 @@ import type { createRunProgress } from "./create-run-progress.mts";
 import { randomUUID } from "node:crypto";
 import { BridgeError } from "../validate.mts";
 import { checkPlan } from "../canvas-plan.mts";
-import type { StoredTask, WorkflowRecord, Root } from "./types.mts";
+import type { ReadyReview, StoredTask, WorkflowRecord, Root } from "./types.mts";
+import { workflowCandidateChanged } from "../workflow-worktrees.mts";
 import { ended } from "./status.mts";
-import { slug } from "./format.mts";
+import { assignmentEvidence, slug } from "./format.mts";
 import { validateWorkflow, withStepChecks } from "./validation.mts";
 import { REPLAN_LIMIT, ADD_LIMIT } from "./limits.mts";
 
@@ -264,10 +265,21 @@ Prefer continue. Add missing work only. Cancel obsolete work with its check, nev
       await save(record);
     }
   }
-  async function reviewCompletion(record: WorkflowRecord, root: Root, controller: AbortController, repeatable: Set<string>) {
+  async function reviewCompletion(
+    record: WorkflowRecord, root: Root, controller: AbortController, repeatable: Set<string>,
+    candidate?: Pick<ReadyReview, "path" | "commit" | "base">,
+  ) {
     const route = motherRoute(record, { model: root.model ?? "", provider: root.modelProvider ?? "" });
     const mother = motherOf(record, route);
-    const prefix = "Workflow: " + record.name + ". Goal: " + (record.goal || record.name) + ".\nFinal evidence for Mother:\n";
+    const prefix = [
+      "Workflow: " + record.name + ". Goal: " + (record.goal || record.name) + ".",
+      ...(candidate ? [
+        "Your working directory is the current combined candidate " + candidate.commit + " based on " + candidate.base + ".",
+        "Inspect that revision. The original project stays unchanged until a separate approval to apply it.",
+      ] : []),
+      assignmentEvidence(record),
+      "Final evidence for Mother:\n",
+    ].join("\n");
     const evidence = record.tasks.map(task => ({
       id: task.id, title: task.title, status: task.status, criteria: task.acceptanceCriteria,
       answer: task.result?.summary ?? "", file: task.result?.file, canRepeat: repeatable.has(task.id),
@@ -293,8 +305,10 @@ Prefer continue. Add missing work only. Cancel obsolete work with its check, nev
     try {
       const result = await askMother(record, route, instructions, {
         task: prefix + reports,
-      }, motherRunOptions({ record, mother, controls, progress, permission, timeoutMs }, root.cwd, controller.signal));
+      }, motherRunOptions({ record, mother, controls, progress, permission, timeoutMs }, candidate?.path ?? root.cwd, controller.signal));
       controller.signal.throwIfAborted();
+      if (candidate && await workflowCandidateChanged(candidate))
+        throw new BridgeError("The candidate changed during the completion check. Nothing was approved.", 409);
       const answer = JSON.parse(result.answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
       const reason = typeof answer?.why === "string" ? answer.why.trim().slice(0, 1000) : "";
       if (!reason) throw new BridgeError("Mother did not explain her final decision.");
@@ -305,6 +319,7 @@ Prefer continue. Add missing work only. Cancel obsolete work with its check, nev
       const summary = approved ? "Approved · " + reason : retry ? "Checking again · " + reason : "Not approved · " + reason;
       mother.decisions.push({
         at: Date.now(), kind: "completion", decision, summary,
+        ...(candidate ? { reviewedCommit: candidate.commit } : {}),
         ...(mother.assignedThreadId ? { threadId: mother.assignedThreadId } : {}),
         ...(retry ? { taskId: answer.taskId } : {}),
       });

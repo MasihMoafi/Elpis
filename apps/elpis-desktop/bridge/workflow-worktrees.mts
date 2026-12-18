@@ -68,7 +68,7 @@ const git = async (cwd: string, args: string[]) => {
 const files = (text: string) => text.split("\0").filter(Boolean);
 const inScope = (name: string, scopes: string[]) =>
   scopes.some(scope => scope === "." || name === scope || name.startsWith(`${scope.replace(/\/$/, "")}/`));
-export async function workflowCandidateChanged(review: Review) {
+export async function workflowCandidateChanged(review: Pick<Review, "path" | "commit">) {
   return (
     (await git(review.path, ["rev-parse", "HEAD"])) !== review.commit ||
     Boolean(await git(review.path, ["status", "--porcelain"]))
