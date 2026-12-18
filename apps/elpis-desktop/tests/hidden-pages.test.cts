@@ -6,7 +6,7 @@ const workflowChat = { id: 'chat-w', name: 'Workflows · demo', preview: 'Workfl
 const nav = (page: { locator: (selector: string) => { getByRole: (role: string) => { allTextContents: () => Promise<string[]> } } }) => page.locator('aside.sidebar nav[aria-label="Workspace"]');
 
 for (const hideMother of [false, true]) test(`hidden pages leave the sidebar, the command menu and the Workflows chat group; Elpis ${hideMother ? 'hidden' : 'visible'}`, async () => {
-  const storage = { 'elpis-preferences-v1': JSON.stringify({ hiddenPages: `experimentLab,canvas${hideMother ? ',mother' : ''}` }) };
+  const storage = { 'elpis-preferences-v1': JSON.stringify({ hiddenPages: `canvas${hideMother ? ',mother' : ''}` }) };
   const f = await fixture({ storage, threads: [workflowChat, { ...workflowChat, id: 'chat-a', name: 'Fix the parser', preview: 'Fix the parser' }] });
   try {
     await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
@@ -14,7 +14,7 @@ for (const hideMother of [false, true]) test(`hidden pages leave the sidebar, th
       ['New chat', 'Love Spot', 'Ledger', ...(hideMother ? [] : ['Elpis']), 'Observability', 'Customize']);
     await f.page.keyboard.press('Control+k');
     const search = f.page.getByRole('combobox', { name: 'Search or start a chat' });
-    for (const name of ['Lab', 'Workflows', 'Guide to managing agents', ...(hideMother ? ['Elpis'] : [])]) {
+    for (const name of ['Workflows', 'Guide to managing agents', ...(hideMother ? ['Elpis'] : [])]) {
       await search.fill(name);
       assert.equal(await f.page.getByRole('option', { name: new RegExp(`^${name}$`) }).count(), 0, `${name} is not in the command menu`);
     }
@@ -37,7 +37,7 @@ test('with hiddenPages empty, every page shows, as before', async () => {
     await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
     const buttons = nav(f.page).getByRole('button');
     assert.deepEqual(await buttons.allTextContents(),
-      ['New chat', 'Lab', 'Workflows', '', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize']);
+      ['New chat', 'Workflows', '', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize']);
     assert.equal(await f.page.getByRole('button', { name: 'Schedule', exact: true }).count(), 1);
   } finally { await f.close(); }
 });

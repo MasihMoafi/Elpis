@@ -43,10 +43,10 @@ test('dragging a settings page previews only its label and releases the preview 
       };
       return snapshot;
     });
-    await drag(page, titles.filter({ hasText: 'Workflows' }), titles.filter({ hasText: 'Lab' }));
-    await eventually(async () => assert.equal(await titles.first().innerText(), 'Workflows'));
+    await drag(page, titles.filter({ hasText: 'Love Spot' }), titles.filter({ hasText: 'Workflows' }));
+    await eventually(async () => assert.equal(await titles.first().innerText(), 'Love Spot'));
     const image = await preview.evaluate(({ text, width, height, children }) => ({ text, width, height, children }));
-    assert.equal(image.text, 'Workflows');
+    assert.equal(image.text, 'Love Spot');
     assert.equal(image.children, 0);
     assert.ok(image.width > 0 && image.width < 300 && image.height > 0 && image.height < 50, JSON.stringify(image));
     await eventually(async () => assert.equal(await preview.evaluate(state => state.element?.isConnected), false));

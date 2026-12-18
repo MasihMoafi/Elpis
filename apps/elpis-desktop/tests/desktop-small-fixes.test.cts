@@ -211,7 +211,7 @@ test('a refused delete restores the optimistically hidden row and reports the fa
   assert.equal(await f.composer.inputValue(), 'Keep this draft');
 });
 
-const defaultPages = ['Lab', 'Workflows', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize'];
+const defaultPages = ['Workflows', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize'];
 
 for (const colorScheme of ['light']) test(`sidebar arrows cover navigation, Search, projects and Recents with Enter activation (${colorScheme})`, async t => {
   const f = await fixture({ colorScheme, storage: { 'elpis-projects-v1': JSON.stringify({ projects: [{ id: 'parser', name: 'Parser project', cwd: CWD }], selectedId: null }) } });
@@ -233,7 +233,7 @@ for (const colorScheme of ['light']) test(`sidebar arrows cover navigation, Sear
   assert.equal(await page.evaluate(() => (document.activeElement?.closest('.thread-row') as HTMLElement | null)?.dataset.threadId), 'chat-c');
   await page.keyboard.press('Enter'); await page.locator('.thread-row.active[data-thread-id="chat-c"]').first().waitFor();
   await page.keyboard.press('Home'); assert.equal(await start.evaluate(node => node === document.activeElement), true);
-  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
   await page.getByRole('textbox', { name: 'Workflow request', exact: true }).waitFor();
   await start.click();
   await nav.getByLabel('Search conversations').fill('parser'); await page.keyboard.press('Home');
@@ -303,22 +303,22 @@ test('sidebar pages reorder by drag and drop and by Alt+Arrow, and keep their or
   const order = () => nav.locator('.new-chat, [data-nav-page]').allInnerTexts().then(names => names.map(name => name.trim()));
   assert.deepEqual(await order(),
       ['New chat', ...defaultPages]);
-  await nav.getByRole('button', { name: 'Love Spot', exact: true }).dragTo(nav.getByRole('button', { name: 'Lab', exact: true }), { targetPosition: { x: 20, y: 4 } });
+  await nav.getByRole('button', { name: 'Love Spot', exact: true }).dragTo(nav.getByRole('button', { name: 'Workflows', exact: true }), { targetPosition: { x: 20, y: 4 } });
   assert.deepEqual(await order(),
-      ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Elpis', 'Observability', 'Customize'], 'dropped on the top half of Lab, it goes above Lab');
+      ['New chat', 'Love Spot', 'Workflows', 'Ledger', 'Elpis', 'Observability', 'Customize'], 'dropped on the top half of Workflows, it goes above Workflows');
   await nav.getByRole('button', { name: 'Customize', exact: true }).focus();
   await page.keyboard.press('Alt+ArrowUp'); await page.keyboard.press('Alt+ArrowUp');
   assert.deepEqual(await order(),
-      ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Customize', 'Elpis', 'Observability'], 'Alt+Up moves the focused page up');
+      ['New chat', 'Love Spot', 'Workflows', 'Ledger', 'Customize', 'Elpis', 'Observability'], 'Alt+Up moves the focused page up');
   // Moving the button drops its focus; components/reorder.tsx puts it back a frame after the move is saved.
   await untilTrue(async () => (await page.evaluate(() => String(document.activeElement?.textContent).trim())) === 'Customize', 'focus stays on the moved page');
   await nav.getByRole('button', { name: 'Elpis', exact: true }).focus();
   await page.keyboard.press('Alt+ArrowDown');
   assert.deepEqual(await order(),
-      ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Customize', 'Observability', 'Elpis'], 'Elpis reorders with the same keys');
+      ['New chat', 'Love Spot', 'Workflows', 'Ledger', 'Customize', 'Observability', 'Elpis'], 'Elpis reorders with the same keys');
   await page.reload(); await page.locator('.startup-splash').waitFor({ state: 'detached' });
   assert.deepEqual(await order(),
-      ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Customize', 'Observability', 'Elpis'], 'the order, including Elpis, is saved');
+      ['New chat', 'Love Spot', 'Workflows', 'Ledger', 'Customize', 'Observability', 'Elpis'], 'the order, including Elpis, is saved');
 });
 
 // P6: during a turn the bridge sends account events (usage updates); each reloads the model list. A "Loading models…"

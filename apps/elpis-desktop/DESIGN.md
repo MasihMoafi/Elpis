@@ -110,7 +110,7 @@ The table below tracks outstanding measurements in `ui-check.known.json`. Static
 | Rule | File or page | Why it stays; what would change it |
 | --- | --- | --- |
 | R2 | `/` brand row | The 73×36 wordmark and the 28 px Close sidebar button share a centre line; equal boxes means clipping the wordmark or a 38 px hover box on Close |
-| R2 | `/` sidebar nav rows (7 keys) | New chat, Lab, Workflows, Love Spot, Elpis, Observability and Customize are 34 px. Rule R2 arrived on 12 Nov 2026 from the shared system; Elpis's pass to the shared heights (32, 36, 40 px) is a design change Masih sees first |
+| R2 | `/` sidebar nav rows (7 keys) | New chat, Workflows, Love Spot, Ledger, Elpis, Observability and Customize are 34 px. Rule R2 arrived on 12 Nov 2026 from the shared system; Elpis's pass to the shared heights (32, 36, 40 px) is a design change Masih sees first |
 | R2 | `/` sidebar chat rows (3 keys) | Chat rows use [the thread list height](app/styles/foundation.css). Section headings and rows share a scroll snap interval. |
 | R2 | `/` usage summary (1 key) | "Usage unavailable" at the sidebar foot is 34 px. Same reason |
 | R2 | `/` composer chips and triggers (7 keys) | Local, Work in a project, Full access, the permissions chip on the phone (icon only), the model picker, Add files and the context gauge are 28 px. Same reason |

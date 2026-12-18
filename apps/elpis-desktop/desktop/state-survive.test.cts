@@ -125,7 +125,7 @@ test("sidebar icons persist independently of saved page order and hidden pages",
   const file = path.join(folder, "workspace.json");
   const key = "elpis-preferences-v1";
   const store = createStateStore(file);
-  const original = { navOrder: "ledger,canvas", hiddenPages: "experimentLab" };
+  const original = { navOrder: "ledger,canvas", hiddenPages: "observability" };
   await store.set(key, JSON.stringify(original));
   await store.patch({ key, baseRevision: 1, changes: { sidebarIconPages: "ledger,canvas" } });
   await assert.rejects(store.patch({ key, baseRevision: 2, changes: { sidebarIconPages: false } }), /Unsupported/);

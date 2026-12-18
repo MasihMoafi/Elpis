@@ -1,7 +1,6 @@
 "use strict";
 
 // The allowed values of each multiple-choice preference, read by both the renderer and the desktop store.
-const defaultHiddenPages = "experimentLab";
 const fonts = ["sans", "serif", "mono", "system", "custom"] as const;
 const widthRange = { min: 480, max: 1600, step: 10 } as const;
 // -1 uses the available space. Zero preserves the existing preset or page default.
@@ -27,5 +26,4 @@ const choices = {
 
 export declare const PREFERENCE_CHOICES: typeof choices;
 export declare const WIDTH_RANGE: typeof widthRange;
-export declare const DEFAULT_HIDDEN_PAGES: typeof defaultHiddenPages;
-module.exports = { PREFERENCE_CHOICES: choices, WIDTH_RANGE: widthRange, DEFAULT_HIDDEN_PAGES: defaultHiddenPages };
+module.exports = { PREFERENCE_CHOICES: choices, WIDTH_RANGE: widthRange };

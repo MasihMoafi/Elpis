@@ -22,7 +22,6 @@ function load<T>(file: string): T {
   return exports as T;
 }
 const canvas = load<typeof import('../lib/canvas')>('canvas.ts');
-const lab = load<typeof import('../lib/experiment-lab')>('experiment-lab.ts');
 
 test('every actual starter has exactly one evidence entry, valid primary sources and an explicit limitation', () => {
   assert.deepEqual(data.patterns.map(p => p.id).sort(), Array.from(canvas.TEMPLATES, t => t.id).sort());
@@ -36,30 +35,4 @@ test('every actual starter has exactly one evidence entry, valid primary sources
     }
   }
   execFileSync(process.execPath, [path.join(__dirname, '../../../scripts/workflow-sources.mts'), '--check']);
-});
-
-test('Lab preserves every starter’s dependency barriers and critiques; multiple sinks receive one synthesis stage', () => {
-  for (const template of canvas.TEMPLATES) {
-    const graph = template.build(), stages = Array.from(lab.labStages(graph));
-    const agents = graph.nodes.filter(n => n.type === 'agent');
-    if (!agents.length) { assert.equal(stages.length, 0); continue; }
-    for (const agent of agents) {
-      const stage = stages.find(s => s.id === agent.id), check = stages.find(s => s.id === `${agent.id}-check`);
-      assert.ok(stage && check);
-      assert.equal(stage.instruction, agent.data.instruction);
-      assert.equal(check.kind, 'verify'); assert.deepEqual(Array.from(check.dependsOn), [agent.id]);
-      for (const edge of graph.edges.filter(e => e.target === agent.id && e.kind !== 'alongside')) assert.ok(stage.dependsOn.includes(`${edge.source}-check`));
-    }
-    assert.equal(stages.filter(s => !stages.some(next => next.dependsOn.includes(s.id))).length, 1, template.name);
-  }
-});
-
-test('comparison means include failed trials, exclude unfinished trials and never replace missing tokens with zero', () => {
-  const trial = { arm: 'baseline' as const, repetition: 1, answer: '', error: null, steps: [] };
-  const record: import('../lib/experiment-lab').LabRecord = { version: 1, id: 'test', status: 'running', startedAt: 'start', model: 'test', request: { pattern: '', task: '', expected: '', repetitions: 1, stages: [] }, error: null, trials: [
-    { ...trial, passed: true, elapsedMs: 10, tokens: 100, endedAt: 'done' },
-    { ...trial, passed: false, elapsedMs: 30, tokens: null, endedAt: 'done' },
-    { ...trial, passed: false, elapsedMs: 9999, tokens: 9999 },
-  ] };
-  assert.equal(JSON.stringify(lab.labSummary(record, 'baseline')), JSON.stringify({ count: 2, passed: 1, elapsedMs: 20, tokens: null }));
 });

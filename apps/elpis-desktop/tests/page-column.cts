@@ -56,8 +56,6 @@ async function sharedColumns(page: Page, width: number, record: (entry: { label:
     return short.scrolling;
   }
   const nav = page.locator('.nav-list');
-  await nav.getByRole('button', { name: 'Lab', exact: true }).click();
-  await check(page.getByRole('region', { name: 'Lab', exact: true }).locator('form'), 'Lab', true);
   await nav.getByRole('button', { name: 'Workflows', exact: true }).click();
   await check(page.getByRole('region', { name: 'Workflows', exact: true }), 'Workflows');
   await page.getByRole('button', { name: 'Guide to managing agents', exact: true }).click();

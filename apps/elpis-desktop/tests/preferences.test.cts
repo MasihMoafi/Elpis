@@ -90,13 +90,13 @@ function browser({ focused = true } = {}) {
 
 test('OBSRM: stale saved page and view preserve other preferences and the remaining page order', () => {
   const env = browser(), use = loader();
-  const saved = { navOrder: 'customize,observability,loveSpot,canvas,experimentLab', view: 'observability', softWrap: false, defaultFolder: '/work' };
+  const saved = { navOrder: 'customize,observability,loveSpot,canvas,ledger', view: 'observability', softWrap: false, defaultFolder: '/work' };
   env.values.set('elpis-preferences-v1', JSON.stringify(saved));
   const loaded = use('lib/preferences.ts').readPreferences();
   const { arrange } = use('lib/nav-order.ts');
-  const pages = ['experimentLab', 'canvas', 'loveSpot', 'customize'].map(id => ({ id }));
+  const pages = ['ledger', 'canvas', 'loveSpot', 'customize'].map(id => ({ id }));
   const order = () => arrange(pages, loaded.navOrder.split(',')).map(page => page.id);
-  assert.deepEqual(order(), ['customize', 'loveSpot', 'canvas', 'experimentLab']);
+  assert.deepEqual(order(), ['customize', 'loveSpot', 'canvas', 'ledger']);
   assert.equal(loaded.softWrap, false); assert.equal(loaded.defaultFolder, '/work');
   assert.equal(Object.hasOwn(loaded, 'view'), false, 'a retired view cannot be restored from preferences');
   // Negative control: the same saved data must expose a loader which dereferences an unknown page.
@@ -106,16 +106,16 @@ test('OBSRM: stale saved page and view preserve other preferences and the remain
 });
 
 test('OBSRM: empty, partial, repeated and long legacy orders load through the real preference parser', () => {
-  const defaults = ['experimentLab', 'canvas', 'loveSpot', 'customize'];
+  const defaults = ['ledger', 'canvas', 'loveSpot', 'customize'];
   const cases = [
     ['', defaults],
     ['observability', defaults],
     ...[0, 2, 4].map(position => {
-      const order = ['customize', 'loveSpot', 'canvas', 'experimentLab'];
+      const order = ['customize', 'loveSpot', 'canvas', 'ledger'];
       const saved = [...order]; saved.splice(position, 0, 'observability'); return [saved.join(','), order];
     }),
-    ['loveSpot,observability,loveSpot', ['loveSpot', 'experimentLab', 'canvas', 'customize']],
-    [`${'unknown-'.repeat(1000)},customize,${'observability,'.repeat(200)}`, ['customize', 'experimentLab', 'canvas', 'loveSpot']],
+    ['loveSpot,observability,loveSpot', ['loveSpot', 'ledger', 'canvas', 'customize']],
+    [`${'unknown-'.repeat(1000)},customize,${'observability,'.repeat(200)}`, ['customize', 'ledger', 'canvas', 'loveSpot']],
     [false, defaults],
   ];
   for (const [navOrder, expected] of cases) {

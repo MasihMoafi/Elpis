@@ -291,7 +291,7 @@ test('known text-only model blocks images without discarding them; unsupported f
 test('failed parent-owned follow-up moves exact attachments into acknowledged fork and keeps existing fork draft separate', async t => {
   const view = await fixture(t); await openChat(view, 'Chat FORK');
   await view.page.getByLabel('Choose files', { exact: true }).setInputFiles({ name: 'fork-draft.txt', mimeType: 'text/plain', buffer: Buffer.from('Existing fork draft') }); await visibleFile(view, 'fork-draft.txt');
-  await openChat(view, 'Chat A'); await view.page.getByRole('button', { name: 'Lab', exact: true }).click();
+  await openChat(view, 'Chat A'); await view.page.getByRole('button', { name: 'Observability', exact: true }).click();
   await view.page.getByRole('button', { name: 'Expand agents in Chat A', exact: true }).click();
   await view.page.locator('.thread-row[data-thread-id="agent"] .thread-link').click(); // the row also names its agent mark and model (SPEC, d832d5067)
   await eventually(async () => assert.match(required(await view.input.getAttribute('placeholder')), /Parent-owned agent/));

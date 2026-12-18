@@ -297,7 +297,7 @@ export async function handleWorkflowRoutes(
   method: string,
   automationTool = false,
 ) {
-  const { client, options, experimentLab, automations, workflowDispatcher } = state;
+  const { client, options, automations, workflowDispatcher } = state;
   if (url.pathname === "/api/workflows/messages" && method === "GET") {
     const before = url.searchParams.has("before") ? Number(url.searchParams.get("before")) : undefined;
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw new BridgeError("Invalid history cursor.");
@@ -315,23 +315,6 @@ export async function handleWorkflowRoutes(
       if (!response.writableEnded) stop.abort();
     });
     json(response, 200, await planCanvas(client, await body(request), { signal: stop.signal }));
-    return true;
-  }
-  if (url.pathname === "/api/experiment-lab") {
-    if (method === "GET") {
-      json(response, 200, {
-        record: await experimentLab.read(url.searchParams.get("id") || undefined),
-        entries: await experimentLab.list(),
-      });
-      return true;
-    }
-    const input = await body(request);
-    if (input?.action === "stop") {
-      object(input, ["action"]);
-      json(response, 200, { record: await experimentLab.stop(), entries: await experimentLab.list() });
-      return true;
-    }
-    json(response, 200, { record: await experimentLab.start(input), entries: await experimentLab.list() });
     return true;
   }
   // GET lists them, POST creates one; POST to one task { action: 'update' | 'delete' | 'run', ...fields }.

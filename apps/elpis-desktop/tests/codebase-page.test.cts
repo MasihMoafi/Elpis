@@ -434,7 +434,6 @@ test('Code review and repository setup distinguish a matching test result from a
   } finally { await f.close(); }
 });
 
-const { captureReview } = require('./controls.cts');
 
 test('the sidebar Ledger opens a project with tasks even when Code remembers an empty project', async () => {
   const f = await fixture({

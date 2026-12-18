@@ -28,7 +28,6 @@ export type ServerState = {
   loveAgents: ReturnType<typeof import("./love-agents.mts").createLoveAgents>;
   loveStreams: Set<import("node:http").ServerResponse>;
   devServers: ReturnType<typeof import("./dev-servers.mts").createDevServers>;
-  experimentLab: ReturnType<typeof import("./experiment-lab.mts").createExperimentLab>;
   automations: ReturnType<typeof import("./schedule.mts").createSchedule> | null;
   workflowDispatcher: ReturnType<typeof import("./server-workflows.mts").createWorkflowDispatcher>;
   improvements: () => Promise<Awaited<ReturnType<typeof import("./improve.mts").createImprovements>>>;

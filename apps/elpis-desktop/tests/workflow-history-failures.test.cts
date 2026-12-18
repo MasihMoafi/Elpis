@@ -153,7 +153,10 @@ test('History returns to the selected chat-hosted graph when another graph uses 
 
 test('a saved workflow restores its editable request and shows the supervisor as a conversation', async () => {
   const goal = 'Check the release notes';
-  const briefing = 'Workflow: Release check. Goal: ' + goal + '.\nJust finished: Writer.\nFinished agents (summary and the file with the whole answer):\n[]\nRemaining plan:\n[]\nProject folders: []';
+  const briefing = [
+    'Workflow: Release check. Goal: ' + goal + '.', 'Just finished: Writer.',
+    'Finished agents (summary and the file with the whole answer):', '[]', 'Remaining plan:', '[]', 'Project folders: []',
+  ].join('\n');
   const run = { id: 'saved-check', rootThreadId: 'chat-b', projectCwd: '/work/demo', name: 'Release check', goal,
     status: 'succeeded', mother: { assignedThreadId: 'chat-a' }, tasks: [task('Writer', 'succeeded', { kind: 'explore' })] };
   const f = await fixture({ cwd: '/work/demo', chat: [

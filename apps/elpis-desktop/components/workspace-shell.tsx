@@ -100,11 +100,9 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
             <title>
               {workspace.view === "canvas"
                 ? "Workflows · Elpis"
-                : workspace.view === "experimentLab"
-                  ? "Lab · Elpis"
-                  : workspace.view === "customize"
-                    ? "Customize — Elpis"
-                    : "Elpis"}
+                : workspace.view === "customize"
+                  ? "Customize — Elpis"
+                  : "Elpis"}
             </title>
             <MatildaZen workspace={workspace}>
               <WorkspaceTitleBar

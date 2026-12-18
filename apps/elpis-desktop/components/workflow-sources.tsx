@@ -1,7 +1,7 @@
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import data from "@/lib/workflow-sources.json";
 import { Button } from "@/components/ui/button";
-import styles from "./experiment-lab.module.css";
+import styles from "./workflow-sources.module.css";
 
 type Paper = {
   title: string;

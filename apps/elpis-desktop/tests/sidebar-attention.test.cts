@@ -98,7 +98,7 @@ test('a selected chat is unread on another page; a new turn clears a plan waitin
   const f = await fixture(), { page } = f;
   try {
     await f.open('chat-a');
-    await page.getByRole('button', { name: 'Lab', exact: true }).click();
+    await page.getByRole('button', { name: 'Observability', exact: true }).click();
     f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 'background',
       item: { id: 'background-reply', type: 'agentMessage', text: 'Background reply' } } });
     finish(f, 'chat-a', 'background');

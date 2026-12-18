@@ -68,7 +68,6 @@ export const productionFiles = [
   "bridge/canvas-plan.mts",
   "bridge/mother-candidates.mts",
   "lib/canvas-patterns.ts",
-  "bridge/experiment-lab.mts",
   "bridge/client.mts",
   "bridge/custom-characters.mts",
   "bridge/server-characters.mts",

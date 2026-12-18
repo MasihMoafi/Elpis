@@ -1,10 +1,9 @@
-import { ElpisMarkIcon, ExperimentLabIcon, LoveSpotIcon, WorkflowsIcon } from "@/components/elpis-icons";
+import { ElpisMarkIcon, LoveSpotIcon, WorkflowsIcon } from "@/components/elpis-icons";
 import { Activity, Blocks, ListChecks } from "lucide-react";
 import type { View } from "@/lib/workspace-types";
 
 /** The sidebar's pages after New chat, in their default order; the person may rearrange them. */
 export const NAV_PAGES = [
-  { id: "experimentLab", name: "Lab", Icon: ExperimentLabIcon },
   { id: "canvas", name: "Workflows", Icon: WorkflowsIcon },
   { id: "loveSpot", name: "Love Spot", Icon: LoveSpotIcon },
   { id: "ledger", name: "Ledger", Icon: ListChecks },

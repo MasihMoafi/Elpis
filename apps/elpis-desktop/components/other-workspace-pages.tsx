@@ -3,7 +3,6 @@ import { LoveSpot } from "./love-spot-view";
 import type React from "react";
 import { AgentsGuide } from "@/components/agents-guide";
 import { CustomizeView } from "@/components/customize-view";
-import { ExperimentLab } from "@/components/experiment-lab";
 import { ObservabilityView } from "@/components/observability-view";
 import type { SettingsDestination } from "@/components/settings-view";
 import type { useSidePanel } from "@/components/side-panel";
@@ -42,11 +41,6 @@ export function WorkspaceGuideAndLab({ view, show }: Pick<Props, "view" | "show"
             <AgentsGuide onBack={() => show("canvas")} />
           </ViewBoundary>
         </div>
-      )}
-      {view === "experimentLab" && (
-        <ViewBoundary label="Lab">
-          <ExperimentLab />
-        </ViewBoundary>
       )}
     </>
   );

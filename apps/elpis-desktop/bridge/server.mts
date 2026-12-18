@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { BridgeError, DesktopClient, elpisHome, object } from "./client.mts";
 import { profileEnvironment } from "./profile-env.mts";
 import { LOVE_SPOT_AUDIO } from "../lib/love-spot-audio.mts";
-import { createExperimentLab } from "./experiment-lab.mts";
 import { createSchedule } from "./schedule.mts";
 import { createTools } from "./tools.mts";
 import { createTranscription } from "./transcription.mts";
@@ -129,10 +128,6 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     env: profileEnvironment(options.elpisHome, options.loveAgents?.env),
   });
   const devServers = createDevServers();
-  const experimentLab = createExperimentLab({
-    client,
-    ...(options.elpisHome ? { file: path.join(options.elpisHome, "experiment-lab", "latest.json") } : {}),
-  } as Parameters<typeof createExperimentLab>[0]);
   /** @param {{ type: string, data: unknown }} value */
   const event = (value: { type: string; data: unknown }) => {
     const bytes = `event: ${value.type}\ndata: ${JSON.stringify(value.data)}\n\n`;
@@ -236,7 +231,6 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     loveAgents,
     loveStreams,
     devServers,
-    experimentLab,
     automations,
     workflowDispatcher,
     improvements,
@@ -361,7 +355,6 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     if (voice.busy()) return "End the voice call to restart.";
     if (loveTalk.busy()) return "Finish the Love Spot conversation to restart.";
     if (loveAgents.busy()) return "Wait for the Love Spot agents to finish.";
-    if (experimentLab.busy()) return "Wait for the Lab run to finish.";
     if (automations?.busy()) return "Wait for the scheduled task to finish.";
     if (mother.busy()) return "Wait for the Elpis router task to finish.";
     if (client.hasLocalActivity?.()) return "Wait for the desktop operation to finish.";
@@ -401,7 +394,6 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
       await voice.close();
       kokoro.close();
       workflowDispatcher.close();
-      await experimentLab.close();
       await automations?.close();
       if (improvementStore) (await improvementStore).close();
       await devServers.close();
