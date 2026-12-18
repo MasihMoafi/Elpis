@@ -9,7 +9,7 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ContextFiles, contextRequest } from "@/components/context-files";
-import { api } from "@/lib/api";
+import { api, retryableReadError } from "@/lib/api";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
 import { useComposerDisplay } from "@/components/composer-visibility";
@@ -337,10 +337,11 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
 type SwitchField = "smartPrune" | "subagents" | "rag";
 /** One copy of the switches for every view of them (the ledger and the features under the message box), so a flip in
  * one shows in the other. Each view refreshes it when it appears, so a change made in the TUI shows too. */
-let switchesNow: { state: Switches | null; saving: SwitchField | null; error: string } = {
+let switchesNow: { state: Switches | null; saving: SwitchField | null; error: string; retryable: boolean } = {
   state: null,
   saving: null,
   error: "",
+  retryable: false,
 };
 const switchListeners = new Set<() => void>();
 const publishSwitches = (next: Partial<typeof switchesNow>) => {
@@ -354,17 +355,21 @@ async function refreshSwitches(saveError = "") {
   const request = ++switchRequest;
   try {
     const state = switchesOf(await contextRequest(switchPath));
-    if (request === switchRequest) publishSwitches({ state, error: saveError });
+    if (request === switchRequest) publishSwitches({ state, error: saveError, retryable: false });
   } catch (cause) {
-    if (request === switchRequest) publishSwitches({ error: saveError || errorText(cause) });
+    if (request === switchRequest) publishSwitches({
+      error: saveError || errorText(cause),
+      retryable: retryableReadError(cause) || (cause instanceof DOMException && cause.name === "TimeoutError"),
+    });
   }
 }
+const retrySwitches = () => void refreshSwitches();
 async function saveSwitch(field: SwitchField, value: boolean) {
   const { state } = switchesNow;
   if (!state || switchesNow.saving) return;
   // A read started when returning to the chat can still be carrying the previous config version.
   switchRequest++;
-  publishSwitches({ saving: field, error: "" });
+  publishSwitches({ saving: field, error: "", retryable: false });
   try {
     const next = switchesOf(await contextRequest(switchPath, { change: { version: state.version, [field]: value } }));
     if (next?.[field] !== value) throw new Error("Could not confirm the change. Check the current setting.");
@@ -390,7 +395,12 @@ export function useContextSwitches() {
   useEffect(() => {
     void refreshSwitches();
   }, []);
-  return { ...now, save: saveSwitch };
+  useEffect(() => {
+    if (!now.retryable) return;
+    window.addEventListener("online", retrySwitches);
+    return () => window.removeEventListener("online", retrySwitches);
+  }, [now.retryable]);
+  return { ...now, save: saveSwitch, retry: now.retryable ? retrySwitches : undefined };
 }
 
 /** The three switches as both the ledger and the features under the message box show them. */

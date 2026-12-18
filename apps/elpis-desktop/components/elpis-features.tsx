@@ -12,10 +12,15 @@ const featureIcons = { smartPrune: Scissors, subagents: UsersRound, rag: BookOpe
  * switch: it always hands work to worker chats, whatever the switch says (13 Nov, Masih: "here we shouldn't have the
  * subagents option ... because they are on by default"). */
 export function ElpisFeatures({ subagents = true }: { subagents?: boolean }) {
-  const { state, saving, error, save } = useContextSwitches();
+  const { state, saving, error, save, retry } = useContextSwitches();
   const visible = composerVisibility(useComposerDisplay());
-  const rows = state && switchRows(state).filter(row => visible(row.field) && (subagents || row.field !== "subagents"));
-  if (!state || !rows?.length) return null;
+  const shown = (field: keyof typeof featureIcons) => visible(field) && (subagents || field !== "subagents");
+  if (!state) {
+    if (!retry || !(shown("smartPrune") || shown("subagents") || shown("rag"))) return null;
+    return <Button variant="link" size="sm" onClick={retry}>Retry chat settings</Button>;
+  }
+  const rows = switchRows(state).filter(row => shown(row.field));
+  if (!rows.length) return null;
   return (
     <div role="group" aria-label="Elpis features" className="elpis-features max-w-full">
       {error && <span role="alert" className="basis-full px-2 text-xs text-destructive wrap-anywhere">{error}</span>}

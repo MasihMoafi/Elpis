@@ -48,9 +48,9 @@ export async function contextRequest<T>(endpoint: string, { signal, change }: { 
       new Promise<T>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
-          reject(new Error(change
+          reject(new DOMException(change
             ? "Could not confirm the change. Check the current setting before trying again."
-            : "Reading context took too long. Try again."));
+            : "Reading context took too long. Try again.", "TimeoutError"));
         }, 10000);
       }),
     ]);
@@ -188,12 +188,13 @@ export function ContextFiles({
   };
   const changeGoal = (action: { clear: true } | { status: "active" | "paused" }) =>
     write("goal", async () => {
-      await api(`${base}/goal`, action);
+      await contextRequest(`${base}/goal`, { change: action });
       return contextRequest(endpoint);
     });
   const objective = edit && hasGoalText(edit.draft) ? edit.draft.trim() : "";
   const latest = sources?.goal?.objective;
   const changed = edit && latest !== edit.original;
+  const confirmed = changed && latest === objective;
   const canSave = edit && objective && objective !== edit.original && !changed &&
     saving === null && sources?.writable !== false;
   const saveEdit = async () => {
@@ -202,8 +203,8 @@ export function ContextFiles({
     const saved = await write(
       "goal",
       async () => {
-        const { goal } = await api<Pick<Sources, "goal">>(`${base}/goal`, {
-          edit: { objective, expectedObjective: edit.original },
+        const { goal } = await contextRequest<Pick<Sources, "goal">>(`${base}/goal`, {
+          change: { edit: { objective, expectedObjective: edit.original } },
         });
         if (!goal || goal.objective !== objective) throw new Error("Could not confirm the edited goal. Try again.");
         return { ...sources, goal };
@@ -258,7 +259,9 @@ export function ContextFiles({
                   }
                 }}
               />
-              {changed && latest ? (
+              {confirmed ? (
+                <p role="status">This draft matches the saved goal.</p>
+              ) : changed && latest ? (
                 <>
                   <p role="alert">The goal changed elsewhere. Review the latest version before saving your draft.</p>
                   <p dir="auto" className="context-goal-objective select-text whitespace-pre-wrap">{latest}</p>
@@ -280,7 +283,7 @@ export function ContextFiles({
               <div className="context-goal-actions">
                 <span className="context-file-meta">{sources.goal?.status.replaceAll("_", " ")}</span>
                 <Button size="sm" variant="ghost" disabled={saving === "goal"} onClick={() => setEdit(null)}>
-                  Cancel
+                  {confirmed ? "Done" : "Cancel"}
                 </Button>
                 <Button size="sm" disabled={!canSave} onClick={() => void saveEdit()}>
                   {saving === "goal" ? "Saving…" : "Save"}

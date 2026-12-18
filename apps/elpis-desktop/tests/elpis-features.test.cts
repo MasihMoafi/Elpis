@@ -12,6 +12,35 @@ const { fixture } = require('./parity-fixture.cts');
 const switchPath = '/api/context/switches';
 const defaults = { version: 'v1', write: { available: true }, smartPrune: false, subagents: true, rag: true };
 
+for (const way of ['reconnect', 'retry']) test(`chat settings recover after an offline start by ${way} without sending anything`, async (t: import('node:test').TestContext) => {
+  let offline = true, writes = 0;
+  const f = await fixture({ routes: {
+    [switchPath]: (body: unknown) => {
+      if (body) writes++;
+      return offline ? { __http: 503, error: 'Temporarily offline' } : { ...defaults, smartPrune: true };
+    },
+  } });
+  t.after(() => f.close());
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  await f.composer.fill('My draft');
+  const retry = page.getByRole('button', { name: 'Retry chat settings', exact: true });
+  await retry.waitFor({ timeout: 3500 });
+  offline = false;
+  if (way === 'retry') await retry.click();
+  else {
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+  }
+  const prune = page.getByRole('group', { name: 'Elpis features' }).getByRole('button', { name: 'Smart Prune' });
+  await prune.waitFor({ timeout: 3500 });
+  assert.equal(await prune.getAttribute('aria-pressed'), 'true');
+  assert.equal(await retry.count(), 0);
+  assert.equal(writes, 0);
+  assert.equal(await f.composer.inputValue(), 'My draft');
+  assert.deepEqual(f.errors, []);
+});
+
 test('returning to chat cannot roll back a newer feature choice or the version sent on the next click', async (t: import('node:test').TestContext) => {
   let state = defaults;
   const { promise: waiting, resolve: release } = Promise.withResolvers<void>();

@@ -5,6 +5,46 @@ const { fixture } = require('./parity-fixture.cts');
 const { files, contextRoutes } = require('./context-files-fixture.cts');
 const { assertUiFit } = require('./ui-fit.cts');
 
+test('a disconnected goal save keeps both drafts and recognizes a late confirmation without resending', async (t: import('node:test').TestContext) => {
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  const goal = { objective: 'Review the controls', status: 'active' };
+  let writes = 0;
+  const f = await fixture({ routes: {
+    ...contextRoutes(),
+    '/api/threads/chat-a/goal': async (body: unknown) => {
+      if (body) { writes++; await held; }
+      return { goal };
+    },
+    '/api/threads/chat-a/session-context': () => ({ files: files(), goal }),
+  } });
+  t.after(async () => { release(); await f.close(); });
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  await page.clock.install();
+  await f.composer.fill('Unsent message');
+  await page.getByRole('button', { name: 'Show side panel' }).click();
+  await page.getByRole('button', { name: 'Context', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Side panel' });
+  const draft = panel.getByRole('textbox', { name: 'Goal objective' });
+  await panel.getByRole('button', { name: 'Edit goal' }).click();
+  await draft.fill('Review the keyboard controls');
+  const saving = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/chat-a/goal'));
+  await draft.press('Control+s');
+  await saving;
+  assert.equal(await draft.isEditable(), false);
+  await page.clock.fastForward(11000);
+  await panel.getByRole('alert').waitFor({ timeout: 3500 });
+  assert.equal(await draft.isEditable(), true);
+  assert.equal(await draft.inputValue(), 'Review the keyboard controls');
+  goal.objective = 'Review the keyboard controls';
+  await page.clock.fastForward(3500);
+  await panel.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 5000 });
+  await panel.getByText(goal.objective, { exact: true }).waitFor();
+  assert.equal(writes, 1);
+  assert.equal(await f.composer.inputValue(), 'Unsent message');
+  assert.deepEqual(f.errors, []);
+});
+
 for (const colorScheme of ['light', 'dark']) test(`Context goals: set, edit, clear, errors, files and missing intent (${colorScheme})`, async () => {
   let goal: { objective: string; status: string } | null = null;
   let reject = false, content = '# Session intent\n\nKeep this project focused.', mtimeMs = 1;
