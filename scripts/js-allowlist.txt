@@ -1,7 +1,7 @@
 apps/elpis-desktop/scripts/check-frame.mjs
 apps/elpis-desktop/scripts/ui-frame.generated.mjs
 apps/elpis-desktop/scripts/ui-lint.generated.mjs
-apps/elpis-trajectory/dist/assets/index-BGIHKrut.js
+apps/elpis-trajectory/dist/assets/index-BL6tixtM.js
 codex-rs/code-mode-runtime/src/runtime/settled.js
 codex-rs/responses-api-proxy/npm/bin/codex-responses-api-proxy.js
 codex-rs/skills/src/assets/samples/openai-docs/scripts/fetch-codex-manual.mjs

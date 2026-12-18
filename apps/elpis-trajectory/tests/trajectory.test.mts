@@ -335,6 +335,70 @@ test('assistant summary orders the reference fields and preserves unknown timing
   } finally { await page.close() }
 })
 
+test('narrow Trajectory keeps all statistics and their details on screen', async () => {
+  const page = await pageWith()
+  try {
+    for (const [width, height] of [[308, 390], [568, 290], [980, 460]]) {
+      await page.setViewportSize({ width, height })
+      const buttons = page.locator('footer button')
+      assert.equal(await buttons.count(), 3)
+      for (const stat of await buttons.all()) {
+        const label = await stat.innerText()
+        assert.ok(await stat.evaluate(el => {
+          const r = el.getBoundingClientRect()
+          return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && el.scrollWidth <= el.clientWidth + 1
+            && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        }), `${label} is visible before clicking at ${width}px`)
+        await stat.click()
+        const panel = page.getByRole('dialog')
+        assert.ok(await panel.evaluate(el => {
+          const r = el.getBoundingClientRect()
+          return r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= el.closest('footer')!.getBoundingClientRect().top
+            && el.scrollWidth <= el.clientWidth + 1
+        }), `${label} details fit at ${width} × ${height}`)
+        const value = panel.locator('dd').last()
+        await value.scrollIntoViewIfNeeded()
+        assert.ok(await value.evaluate(el => {
+          const r = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        }), `The last value of ${label} is reachable`)
+        await page.keyboard.press('Escape')
+        assert.equal(await panel.count(), 0)
+      }
+    }
+  } finally { await page.close() }
+})
+
+test('narrow Trajectory fits a long model and returns from scrolling statistics by keyboard', async () => {
+  const model = 'gpt-6.3-astra-persistent-production-very-long-model-name'
+  const page = await pageWith({ ...fixture, model })
+  try {
+    await page.setViewportSize({ width: 308, height: 390 })
+    const header = page.locator('header')
+    assert.ok(await header.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return [...el.querySelectorAll('span')].every(part => {
+        const r = part.getBoundingClientRect()
+        return r.top >= box.top && r.bottom <= box.bottom && r.left >= 0 && r.right <= innerWidth
+      })
+    }), 'Neither the title nor the model overlaps the toolbar')
+    await page.setViewportSize({ width: 568, height: 290 })
+    const usage = page.locator('[data-stat="usage"] button')
+    await usage.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Tokens' })
+    await dialog.waitFor()
+    await page.keyboard.press('Tab')
+    assert.ok(await dialog.evaluate(el => el === document.activeElement), 'Tab reaches the scrollable details')
+    await page.keyboard.press('End')
+    await page.waitForFunction(() => {
+      const panel = document.querySelector('[role=dialog]')
+      return panel && panel.scrollTop > 0 && panel.scrollHeight - panel.clientHeight - panel.scrollTop < 1
+    })
+    await page.keyboard.press('Escape')
+    assert.ok(await usage.evaluate(el => el === document.activeElement))
+  } finally { await page.close() }
+})
+
 test('footer shows aggregated sample usage and omits unavailable metrics', async () => {
   const page = await pageWith()
   try {
@@ -347,7 +411,7 @@ test('footer shows aggregated sample usage and omits unavailable metrics', async
   const empty = await pageWith(custom)
   try {
     const text = await empty.locator('footer').innerText()
-    assert.match(text, /1 turns 0 steps/)
+    assert.match(text, /1 turn 0 steps/)
     assert.doesNotMatch(text, /tok\/s|Cache hit|%/)
   } finally { await empty.close() }
 })

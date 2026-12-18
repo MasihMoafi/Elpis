@@ -42,7 +42,7 @@ function StatButton({ id, open, onOpen, label, title, titleValue, children }: { 
   const expanded = open === id
   return <span className={css.anchor} data-stat={id}>
     <button type="button" className={css.stat} aria-haspopup="dialog" aria-expanded={expanded} onClick={() => onOpen(expanded ? null : id)}>{label}</button>
-    {expanded && <div className={css.panel} role="dialog" aria-label={title}>
+    {expanded && <div className={css.panel} role="dialog" aria-label={title} tabIndex={0}>
       <div className={css.panelTitle}><span>{title}</span><span>{titleValue}</span></div>
       <dl className={css.details}>{children}</dl>
     </div>}
@@ -54,7 +54,15 @@ function TrajectoryStats({ document }: { document: TrajectoryDocument }) {
   const root = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!open) return
-    const close = (event: Event) => { if (event instanceof KeyboardEvent ? event.key === 'Escape' : !root.current?.contains(event.target as Node)) setOpen(null) }
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== 'Escape') return
+        if (root.current?.contains(event.target as Node)) {
+          root.current.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus({ preventScroll: true })
+        }
+      } else if (root.current?.contains(event.target as Node)) return
+      setOpen(null)
+    }
     window.addEventListener('keydown', close); window.addEventListener('pointerdown', close)
     return () => { window.removeEventListener('keydown', close); window.removeEventListener('pointerdown', close) }
   }, [open])
@@ -94,7 +102,7 @@ function TrajectoryStats({ document }: { document: TrajectoryDocument }) {
   const lastPrompt = last?.input !== undefined && last.cacheRead !== undefined && last.cacheWrite !== undefined ? last.input + last.cacheRead + last.cacheWrite : undefined
   const context = lastPrompt !== undefined && document.contextWindow && document.contextWindow > 0 ? Math.round(lastPrompt / document.contextWindow * 100) : undefined
   const turns = document.turns.filter(turn => turn.turn !== null).length
-  const counts = `${turns} turns ${requests.length} steps`
+  const counts = `${turns} ${turns === 1 ? 'turn' : 'turns'} ${requests.length} ${requests.length === 1 ? 'step' : 'steps'}`
   const speed = generation > 0 ? `${Math.round(generatedTokens / generation)} tok/s` : null
   const hit = prompt > 0 ? Math.round(totals.cache / prompt * 100) : null
   const breaks = requests.filter(request => request.cache?.cause)
