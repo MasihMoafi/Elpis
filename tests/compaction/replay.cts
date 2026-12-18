@@ -1,7 +1,7 @@
 // Feed both app servers exactly the same conversation. Only the fixture can answer.
 // Usage: node tests/compaction/replay.cts /absolute/path/to/elpis-or-codex
 import type { RpcApi } from '../../scripts/lib/rpc.cts';
-type Mode = 'remote' | 'local' | 'auto' | 'retained' | 'pressure' | 'budget';
+type Mode = 'remote' | 'local' | 'auto' | 'retained' | 'pressure' | 'budget' | 'progress' | 'partial' | 'failed' | 'latest' | 'reset';
 type Fields = Record<string, unknown>;
 function fields(value: unknown): Fields {
   assert(value && typeof value === 'object' && !Array.isArray(value));
@@ -24,7 +24,7 @@ const binary = process.argv[2];
 assert(binary && path.isAbsolute(binary));
 const model = 'gpt-5.6-terra';
 const markers = ['AMBER_OLD', 'CEDAR_NEW', 'PENDING_JOB', 'POLICY_A', 'POLICY_B',
-  'NOTE_1', 'NOTE_2', 'BASE_RULE', 'TOOL_PROOF', 'ABORTED_TASK', 'ONCE_ONLY', 'GOAL_OLD', 'GOAL_NEW', 'AFTER_SWITCH', 'LATEST_CHOICE', 'WITHDRAWN'];
+  'NOTE_1', 'NOTE_2', 'BASE_RULE', 'TOOL_PROOF', 'ABORTED_TASK', 'ONCE_ONLY', 'GOAL_OLD', 'GOAL_NEW', 'AFTER_SWITCH', 'LATEST_CHOICE', 'WITHDRAWN', 'NOT_A_SUMMARY', 'DRAFT_END', 'STALE_TASK'];
 const count = (text: string, value: string) => text.split(value).length - 1;
 const message = (text: string) => ({ type: 'message', role: 'assistant', status: 'completed',
   content: [{ type: 'output_text', text, annotations: [] }] });
@@ -57,6 +57,7 @@ async function replay(mode: Mode) {
   let phase = 'start', checkpoint = 0, called = false;
   let client: InstanceType<RpcApi['AppServer']>;
   const manual = mode === 'local' || mode === 'remote';
+  const incomplete = mode === 'progress' || mode === 'partial' || mode === 'failed';
   const held = Promise.withResolvers<void>();
   const server = http.createServer(async (req, res) => {
     try {
@@ -79,20 +80,24 @@ async function replay(mode: Mode) {
       }
       let item: Fields;
       if (trigger) item = { type: 'compaction', encrypted_content: 'SEALED_' + (++checkpoint) };
-      else if (local) item = message('SUMMARY_' + (++checkpoint));
+      else if (local && incomplete && phase === 'incomplete') {
+        item = { ...message('NOT_A_SUMMARY'), phase: mode === 'partial' ? 'partial_answer' : 'commentary' };
+      } else if (local) item = message('SUMMARY_' + (++checkpoint));
       else if ((phase === 'inspect' || phase === 'auto-tool') && !called) {
         called = true;
         item = { type: 'function_call', call_id: 'check_1', name: 'shell_command',
           arguments: JSON.stringify({ command: 'printf %s TOOL_ PROOF', login: false, timeout_ms: 2000 }) };
-      } else if (phase === 'large') item = message('context '.repeat(33000));
+      } else if (phase === 'long-reply') item = message('details '.repeat(33000) + ' DRAFT_END');
+      else if (phase === 'large') item = message('context '.repeat(33000));
       else item = message('Acknowledged.');
       const used = phase === 'auto-tool' && item.type === 'function_call' ? 95000 : 300;
       item.id = 'item_' + id;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const responseItems = mode === 'failed' && phase === 'incomplete' ? [] : [item];
       for (const event of [
         { type: 'response.created', response: { id, status: 'in_progress', output: [] } },
-        { type: 'response.output_item.done', output_index: 0, item },
-        { type: 'response.completed', response: { id, status: 'completed', output: [item],
+        ...responseItems.map(output => ({ type: 'response.output_item.done', output_index: 0, item: output })),
+        { type: 'response.completed', response: { id, status: 'completed', output: responseItems,
           usage: { input_tokens: used, output_tokens: 10, total_tokens: used + 10 } } },
       ]) res.write('data: ' + JSON.stringify(event) + '\n\n');
       res.end();
@@ -154,7 +159,7 @@ async function replay(mode: Mode) {
       'model_context_window = 400000', 'model_auto_compact_token_limit = 90000',
       '[features]', 'goals = true', 'token_budget = ' + (mode === 'budget'),
       'retain_client_developer_messages = ' + (mode === 'retained'), '[model_providers.fixture]',
-      'name = "' + (mode === 'local' ? 'Fixture' : 'OpenAI') + '"',
+      'name = "' + (mode === 'local' || incomplete ? 'Fixture' : 'OpenAI') + '"',
       'base_url = "http://127.0.0.1:' + address.port + '/v1"',
       'wire_api = "responses"', 'requires_openai_auth = false', '',
     ].join('\n'));
@@ -165,6 +170,32 @@ async function replay(mode: Mode) {
     threadId = threadIdOf(created);
     await client.request('thread/name/set', { threadId, name: 'Replay' });
     await turn('seed', 'Choose AMBER_OLD. Keep PENDING_JOB open.', false);
+    if (incomplete) {
+      await turn('correction', 'Correction. Use CEDAR_NEW.');
+      await complete('valid', 'thread/compact/start', {});
+      await turn('new-work', 'Keep STALE_TASK pending.');
+      try {
+        await complete('incomplete', 'thread/compact/start', {});
+        console.log(mode, 'accepted incomplete response');
+      } catch (error) {
+        console.log(mode, 'incomplete response rejected', String(error).slice(0, 130));
+      }
+      await turn('recover', 'Where were we?');
+      return frames;
+    }
+    if (mode === 'latest') {
+      await turn('long-reply', 'Correction. Use CEDAR_NEW instead.');
+      await complete('shrink', 'thread/compact/start', {});
+      await turn('next', 'Which one?');
+      return frames;
+    }
+    if (mode === 'reset') {
+      await turn('correct', 'Correction. Use CEDAR_NEW.');
+      await turn('confirm', 'Keep the current policy.');
+      await complete('compact', 'thread/compact/start', {});
+      await turn('default', 'Continue.');
+      return frames;
+    }
     if (mode === 'auto') {
       await turn('auto-tool', 'Correction. Use CEDAR_NEW instead while checking the file.');
       await turn('auto-next', 'Continue.');
@@ -211,7 +242,9 @@ async function replay(mode: Mode) {
     return frames;
   } finally { await stop(); server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
-const modes: Mode[] = ['remote', 'local', 'auto', 'retained', 'budget', 'pressure'];
+const modes: Mode[] = process.argv.includes('--boundary')
+  ? ['progress', 'partial', 'failed', 'latest', 'reset']
+  : ['remote', 'local', 'auto', 'retained', 'budget', 'pressure'];
 (async () => {
   for (const mode of modes) {
     try {

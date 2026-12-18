@@ -47,7 +47,10 @@ impl AdditionalContextStore {
             };
             visible.insert(
                 key.to_owned(),
-                RenderedFragment::new(role, AnnotatedContent::input_text(text.clone(), kind.clone())),
+                RenderedFragment::new(
+                    role,
+                    AnnotatedContent::input_text(text.clone(), kind.clone()),
+                ),
             );
         }
         Self { visible }
