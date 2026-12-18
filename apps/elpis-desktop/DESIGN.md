@@ -43,7 +43,7 @@ The [page scale](app/styles/foundation.css) stays fixed across interface text si
 | --- | --- |
 | `--space-1` | A title and its description, including [empty lists](components/settings/settings.css) |
 | `--space-2` | Adjacent actions, a button and its status, or items in a [Customize section](app/styles/conversation.css) |
-| `--space-3` | Separate control groups in a [toolbar](components/workflow-roadmap.css) |
+| `--space-3` | Separate control groups in a [toolbar](components/project-ledger.css) |
 | `--space-4`, `--space-5`, `--space-6` | Insets for popovers, dialogs and the top and bottom of empty lists, respectively |
 | `--page-row-pad` | Shared vertical and horizontal insets for Settings and [Customize rows](components/customize.css) |
 | `--workspace-inset` | The workspace header and section toolbar. A narrow pane can reduce its own toolbar inset. |

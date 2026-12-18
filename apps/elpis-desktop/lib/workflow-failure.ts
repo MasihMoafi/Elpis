@@ -23,7 +23,8 @@ function staleAssignment(error?: string | null) {
   const match = error?.trim().match(/^(?:Ledger task (.+) changed or is no longer ready|The Ledger assignment changed)\. (.+)$/);
   if (!match) return null;
   const current = changedLedgerAssignment(match[1]);
-  if (match[2] === "Open Activity on the Board and prepare the team again." ||
+  if (match[2] === "Open Board tools in Workflows and choose Prepare team." ||
+      match[2] === "Open Activity on the Board and prepare the team again." ||
       match[2] === "Open Project activity in Codebase and prepare the team again." ||
       match[2] === "Refresh Roadmap and prepare the team again.") return current;
   return error?.trim() === current ? current : null;

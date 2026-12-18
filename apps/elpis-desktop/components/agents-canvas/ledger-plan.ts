@@ -5,8 +5,7 @@ import { wire } from "@/lib/canvas-graph";
 const revision = ({ id, title, status, note, needs, scope, blockers }: LedgerFlowTask) =>
   JSON.stringify([id, title, status, note, needs, scope, blockers]);
 
-/** This editable view grants no project write scopes. Scoped delivery through Prepare team
- * still requires the separate approval and isolated checkout checks in ledger-board. */
+/** Drawing a Ledger plan grants no project write scopes. */
 export function ledgerPlan(base: CanvasGraph, source: unknown, root: string): CanvasGraph {
   const pending = ledgerFlow(source).tasks.filter(task => task.group !== "done");
   if (!pending.length) throw Error("No unfinished items in this project’s Ledger. Choose another project or request.");

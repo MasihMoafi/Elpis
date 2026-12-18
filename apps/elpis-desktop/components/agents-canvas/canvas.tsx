@@ -24,7 +24,7 @@ export function AgentsCanvas(props: Props) {
 function Canvas(props: Props) {
   const view = useCanvasController(props);
   const starter = view.graph.template === "split-parts" && !view.graph.planningPattern && !view.graph.mother?.brief;
-  const [tools, setTools] = useState(!!props.draft);
+  const [tools, setTools] = useState(!!props.draft && !props.draft.prompt);
   const compact = !tools && !view.run && !view.recordedRun && !view.scheduled;
   const promptOnly = compact && starter;
   const toggle = () => {

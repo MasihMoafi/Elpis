@@ -44,13 +44,18 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
     <header className="canvas-header">
       {view.recordedRun ? (
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <span className="text-sm text-muted-foreground">Saved workflow{!run && " · Loading…"}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{savedRecord?.name || "Saved workflow"}</span>
+          {savedRecord?.goal && (savedRecord.projectCwd || view.cwd) && view.onEditRequest && (
+            <Button size="sm" variant="outline" onClick={() => view.onEditRequest?.(savedRecord)}>
+              Edit request
+            </Button>
+          )}
           {view.onEditLedgerPlan && savedRecord?.projectCwd && reportInsteadOfBoard(savedRecord) && (
             <Button size="sm" variant="outline" onClick={() => void recoverPlan()} disabled={drawing}>
               {drawing ? "Drawing…" : "Draw current Ledger"}
             </Button>
           )}
-          <Button size="sm" onClick={view.onLeaveRecordedRun} disabled={!view.onLeaveRecordedRun}>
+          <Button size="sm" variant="ghost" onClick={view.onLeaveRecordedRun} disabled={!view.onLeaveRecordedRun}>
             New workflow
           </Button>
         </div>
@@ -232,7 +237,7 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
       )}
       {view.recordedRun && view.savedRecord && (
         <div className="canvas-team-summary">
-          <WorkflowProgress compact run={view.savedRecord} team={view.liveTeam} onOpenChat={view.onOpenChat} />
+          <WorkflowProgress compact run={view.savedRecord} team={view.liveTeam} onOpenChat={id => view.onOpenChat(id, view.savedRecord)} />
         </div>
       )}
       <div className="canvas-identity" role="group" aria-label="Workflow details">
@@ -243,9 +248,6 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
           onOpenChat={view.onOpenChat}
           {...(view.onOpenRecordedRun ? { onOpenCanvas: view.onOpenRecordedRun } : {})}
         />
-        {view.onPrepareTeam && (
-          <Button type="button" variant="outline" size="sm" onClick={view.onPrepareTeam}>Prepare team</Button>
-        )}
         <div className="canvas-name-group relative flex min-w-0 max-w-full items-center gap-1">
           {view.identity && view.presetName && !view.renamingPreset && !view.recordedRun && (
             <WorkflowColourMenu identity={view.identity} catalog={view.workflowCatalog} onError={view.setNotice} />
@@ -304,12 +306,12 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
           <Button
             variant="ghost"
             size="sm"
-            aria-label={changes ? "View changes" : "Open run chat"}
-            title={changes ? "View pending changes in the run chat" : "Open run chat"}
+            aria-label={changes ? "View changes" : "Run details"}
+            title={changes ? "View pending changes" : "Open tasks, checks and run history"}
             onClick={() => view.onOpenChat(run.rootThreadId, { id: run.graphId, rootThreadId: run.rootThreadId })}
           >
             <ExternalLink size={14} />
-            {changes ? "View changes" : "Run chat"}
+            {changes ? "View changes" : "Run details"}
           </Button>
         )}
         <Button
@@ -320,7 +322,7 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
           title="The run's settings: the brief every agent gets, her model, how many agents"
         >
           <i className="canvas-kind" data-kind="mother" />
-          Mother agent
+          {run || view.recordedRun ? "Mother settings" : "Mother agent"}
         </Button>
         <Button
           variant="ghost"

@@ -3,10 +3,11 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { ArrowUp, ArrowUpRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { LedgerFlowTask } from "@/lib/ledger-flow";
+import { ledgerPriorities, type LedgerFlowTask } from "@/lib/ledger-flow";
 import { alongside } from "@/lib/project-checklist";
 
 type Props = {
+  dependencies: boolean;
   tasks: LedgerFlowTask[];
   task: LedgerFlowTask;
   onGo: (id: string) => void;
@@ -16,7 +17,7 @@ type Props = {
   onBack: () => void;
 };
 
-export function LedgerDetails({ tasks, task, onGo, traceRoot, onTrace, onClearTrace, onBack }: Props) {
+export function LedgerDetails({ dependencies, tasks, task, onGo, traceRoot, onTrace, onClearTrace, onBack }: Props) {
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (panel.current) panel.current.scrollTop = 0;
@@ -48,6 +49,14 @@ export function LedgerDetails({ tasks, task, onGo, traceRoot, onTrace, onClearTr
     <h2 dir="auto">{task.title.trim() || task.id}</h2>
     <small className="ledger-source"><bdi>{task.area.trim() || "Unassigned"}</bdi> / <bdi>{task.id}</bdi></small>
     <p dir="auto" className="whitespace-pre-wrap">{task.note}</p>
+    {dependencies && <section className="ledger-key" aria-label="Dependency key">
+      <h3>How to read the lines</h3>
+      <div className="ledger-key-colors">
+        {ledgerPriorities.map((label, priority) => <span key={label} data-priority={priority}>{label}</span>)}
+      </div>
+      <p>Each dot is a task. A filled dot means done. Follow a line down from a prerequisite to the task it unlocks.</p>
+      <p>The thicker line follows the selected path. Trace this path hides unrelated tasks.</p>
+    </section>}
     {traceRoot && <section className="ledger-active-trace">
       <h3>Path through <bdi>{byId.get(traceRoot)?.title.trim() || traceRoot}</bdi></h3>
       <Button variant="outline" onClick={onClearTrace}>Show all dependencies</Button>

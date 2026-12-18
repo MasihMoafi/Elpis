@@ -139,7 +139,7 @@ function LedgerContent({ initialView, data, error, refreshing, onRefresh }: {
           {view === "dependencies"
             ? <LedgerDependencies tasks={tasks} visible={visible} selected={selected.id} onPick={pick} />
             : <LedgerRows tasks={visible} selected={selected.id} onPick={pick} />}
-          <LedgerDetails tasks={tasks} task={selected} onGo={id => choose(id, "row")}
+          <LedgerDetails dependencies={view === "dependencies"} tasks={tasks} task={selected} onGo={id => choose(id, "row")}
             traceRoot={traceRoot} onClearTrace={() => {
               setTrace(undefined);
               focus.current = "row";
@@ -156,7 +156,7 @@ function LedgerContent({ initialView, data, error, refreshing, onRefresh }: {
       </div>
       <footer>
         <span>{visible.length} of {tasks.length} tasks · {view === "dependencies"
-          ? "Lines run from prerequisites to dependents. Dimmed tasks provide context."
+          ? "Dimmed tasks are prerequisites outside your filters."
           : "Checkmarks show recorded releases. Select a task to see its evidence."}</span>
         <Disclosure>
           <DisclosureSummary>How to read this ledger</DisclosureSummary>

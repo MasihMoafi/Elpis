@@ -31,7 +31,7 @@ export function ledgerAssignment({ id, title, note, needs, scope }: z.infer<type
 
 export function changedLedgerAssignment(id?: string) {
   const reason = id ? `Ledger task ${id} changed or is no longer ready.` : "The Ledger assignment changed.";
-  return `${reason} Open Board tools in Workflows and choose Prepare team.`;
+  return `${reason} Draw a fresh plan from the Ledger in Workflows.`;
 }
 
 function stage(status: string, waiting: boolean): Stage {

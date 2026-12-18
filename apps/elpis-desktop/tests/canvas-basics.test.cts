@@ -296,66 +296,6 @@ for (const colorScheme of ['light']) test(`workflows start in their sandbox with
   } finally { await f.close(); }
 });
 
-test('Prepare team reads only discovered repositories and keeps the Board project unchanged', async () => {
-  const projects = [{ id: 'work', name: 'work', cwd: '/work' }, { id: 'notes', name: 'notes', cwd: '/notes' }];
-  const demo = { root: '/work/demo', name: 'demo', usedAt: 0 };
-  let offline = false;
-  let listed = [demo, { root: '/workspace/other', name: 'other', usedAt: 1 }];
-  const f = await fixture({ cwd: '/work', storage: {
-    'elpis-workflows-view-v1': 'roadmap',
-    'elpis-projects-v1': JSON.stringify({ projects, selectedId: 'work' }),
-  }, routes: {
-    '/api/workflows/history': () => ({ data: [] }),
-    '/api/codebase/projects': () => offline ? { __http: 503, error: 'Offline' } : { projects: listed, current: null },
-    '/api/codebase/ledger': () => ({ tasks: [] }),
-  } });
-  try {
-    const { page } = f;
-    const reads: (string | null)[] = [];
-    page.on('request', request => {
-      const url = new URL(request.url());
-      if (url.pathname === '/api/codebase/ledger') reads.push(url.searchParams.get('root'));
-    });
-    await page.getByRole('button', { name: 'Workflows', exact: true }).click();
-    await page.getByRole('textbox', { name: 'Workflow request', exact: true }).waitFor();
-    const board = page.getByRole('region', { name: 'Workflows', exact: true });
-    await openBoardTools(board);
-    const launch = board.getByRole('button', { name: 'Prepare team', exact: true });
-    await launch.click();
-    const planner = page.getByRole('dialog', { name: 'Prepare team', exact: true });
-    const picker = planner.getByRole('combobox', { name: 'Project', exact: true });
-    const delivery = planner.getByRole('region', { name: 'Project delivery' });
-    const open = delivery.getByRole('button', { name: 'Open demo' });
-    await open.waitFor();
-    await captureReview(page, 'prepare-team-parent-folder');
-    assert.deepEqual(reads, []);
-    await open.click();
-    await delivery.getByText(/Add tasks to/).waitFor();
-    assert.equal(await picker.getAttribute('title'), demo.root);
-    assert.deepEqual(reads, [demo.root]);
-    await picker.click();
-    await page.locator('[data-project-root="/notes"]').click();
-    await delivery.getByText(/known Git repository/).waitFor();
-    assert.equal(await open.count(), 0);
-    offline = true;
-    await delivery.getByRole('button', { name: 'Refresh repositories' }).click();
-    await delivery.getByRole('alert').waitFor();
-    await picker.click();
-    await page.locator('[data-project-root="/work/demo"]').waitFor();
-    await page.keyboard.press('Escape');
-    offline = false;
-    listed = [...listed, { root: '/notes', name: 'notes', usedAt: 2 }];
-    await delivery.getByRole('button', { name: 'Refresh repositories' }).click();
-    await delivery.getByText(/Add tasks to/).waitFor();
-    assert.deepEqual(reads, [demo.root, '/notes']);
-    await page.keyboard.press('Escape');
-    await planner.waitFor({ state: 'hidden' });
-    assert.equal(await board.getByRole('button', { name: 'Choose project' }).getAttribute('title'), '/work');
-    assert.deepEqual(f.posts.filter(post => ['/api/canvas/plan', '/api/threads', '/api/workflows/run'].includes(post.path)), []);
-    assert.deepEqual(f.errors, []);
-  } finally { await f.close(); }
-});
-
 test('a legacy Roadmap preference opens the Board without Activity and project changes keep its draft', async () => {
   const projects = [
     { id: 'one', name: 'Desktop', cwd: '/tmp/desktop' },
@@ -379,6 +319,9 @@ test('a legacy Roadmap preference opens the Board without Activity and project c
     assert.equal(await page.getByRole('radio', { name: 'Roadmap', exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Project activity', exact: true }).count(), 0);
     assert.equal(await canvas.getByText('Activity', { exact: true }).count(), 0);
+    await canvas.getByRole('button', { name: 'Board tools', exact: true }).click();
+    assert.equal(await canvas.getByRole('button', { name: /Prepare team|Project delivery|Roadmap/ }).count(), 0);
+    await canvas.getByRole('button', { name: 'Board tools', exact: true }).click();
     assert.equal(await project.getAttribute('title'), '/tmp/desktop');
     const goal = 'Review the notes.\nKeep the examples.';
     await request.fill(goal);
@@ -781,7 +724,7 @@ test('a started workflow opens its Mother agent chat in a background tab and lea
       await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/workflow-run-tab-dark.png` });
       await chooseTheme(page, 'light');
     }
-    await canvas.getByRole('button', { name: 'Open run chat', exact: true }).click();
+    await canvas.getByRole('button', { name: 'Run details', exact: true }).click();
     const strip = page.getByRole('tablist', { name: 'Chat tabs', exact: true });
     await strip.getByRole('tab', { name: saved.name, exact: true }).waitFor();
     assert.equal(await strip.getByRole('tab').count(), before.tabs.length + 1, 'opening the run activates its existing tab instead of replacing or duplicating one');

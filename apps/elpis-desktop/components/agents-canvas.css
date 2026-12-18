@@ -101,13 +101,13 @@
 /* The guide: Anthropic's and LangGraph's own advice on teams of agents. */
 /* Shared run instruments sit outside either board so they never cover nodes or editor controls. */
 .canvas-telemetry { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:8px 12px; border-bottom:1px solid var(--hairline); background:var(--card); }
-.canvas-hud { flex:none; display:grid; gap:0; padding-right:14px; border-right:1px solid var(--border); }
+.canvas-hud { display:inline-flex; align-items:baseline; gap:var(--space-2); color:var(--muted-foreground); font-size:var(--text-xs); }
 .canvas-hud span { line-height:1.4; color:var(--muted-foreground); }
-.canvas-hud strong { font:600 var(--text-title)/1.25 var(--mono); font-variant-numeric:tabular-nums; color:var(--accent-text); }
+.canvas-hud strong { font:400 var(--text-xs)/1.4 var(--mono); font-variant-numeric:tabular-nums; color:var(--muted-foreground); }
 /* In the header the clock is one small time beside the run's status; its label is read out, not printed. */
 .canvas-header .canvas-hud { display:inline-flex; align-items:center; height:32px; padding:0; border:0; }
 .canvas-header .canvas-hud span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-.canvas-header .canvas-hud strong { font:500 var(--text-sm)/1 var(--mono); color:var(--muted-foreground); }
+
 .canvas-log-panel { flex:none; min-width:0; padding:6px 12px; border-top:1px solid var(--hairline); background:var(--card); }
 .canvas-log-panel .hud-menu-title { margin:0 0 4px; }
 .canvas-log { display:grid; align-content:start; gap:2px; height:76px; overflow:auto; margin:0; padding:0; list-style:none; }

@@ -115,9 +115,9 @@ export type Props = {
   onOpenChat: (id: string, from?: WorkflowRunRef) => void;
   onRunStarted?: (thread: Thread) => void;
   projectMenu?: React.ReactNode;
-  onPrepareTeam?: () => void;
   recordedRun?: WorkflowRunRef;
   onLeaveRecordedRun?: () => void;
+  onEditRequest?: (run: RecordedWorkflow) => void;
   onEditLedgerPlan?: (root: string, graph: CanvasGraph) => void;
   onOpenRecordedRun?: (run: WorkflowRunRef) => void;
   /** Makes `folder` the workflows' project (an existing project with it, or a new one named after it). */
@@ -125,7 +125,7 @@ export type Props = {
   /** Schedule: hands this workflow (its id, name, request and project) to Workflows' Scheduled view. */
   onSchedule?: (workflow: { id: string; name: string; request: string; cwd?: string; board: CanvasGraph }) => void;
   /** A separate editable board. Its owner holds changes without writing the ordinary desktop draft. */
-  draft?: { initial: CanvasGraph; save: (graph: CanvasGraph) => void };
+  draft?: { prompt?: boolean; initial: CanvasGraph; save: (graph: CanvasGraph) => void };
   /** A scheduled replay (6 Nov): this board, as saved with its automation, starts itself once and reports the run's chat
    * or why it did not start. It never saves over the draft on the Workflows page. */
   scheduled?: { board: CanvasGraph; onDone: (result: { threadId?: string; error?: string }) => void };

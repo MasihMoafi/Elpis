@@ -1,7 +1,5 @@
-import { PrepareTeam } from "@/components/workflow-roadmap";
 import { Button } from "@/components/ui/button";
-import { ledgerBoard } from "@/components/agents-canvas/ledger-board";
-import type { CanvasGraph } from "@/lib/canvas";
+import { TEMPLATES, withMother, type CanvasGraph } from "@/lib/canvas";
 import { AgentsCanvas } from "@/components/agents-canvas";
 import { SessionsMap } from "@/components/sessions-map/sessions-map";
 import { useEffect, useRef, useState } from "react";
@@ -92,14 +90,15 @@ export function WorkflowPages({
   const [delivery, setDelivery] = useState<{
     root: string;
     key: string;
-    draft: { initial: CanvasGraph; save: (graph: CanvasGraph) => void };
+    draft: { prompt: boolean; initial: CanvasGraph; save: (graph: CanvasGraph) => void };
   }>();
-  const openDraft = (root: string, signature: string, graph: CanvasGraph) => {
+  const openDraft = (root: string, signature: string, graph: CanvasGraph, prompt = false) => {
     const drafts = deliveryDrafts.current;
     setDelivery({
       root,
       key: crypto.randomUUID(),
       draft: {
+        prompt,
         get initial() { return drafts.get(signature) ?? graph; },
         save: next => { drafts.set(signature, next); },
       },
@@ -112,31 +111,10 @@ export function WorkflowPages({
   const { workflowCatalog } = sidebarModel;
   const { projects, workflowProject, workflowChanging } = projectState;
   const { ready, connected, replays } = runtime;
-  const [preparing, setPreparing] = useState(false);
-  useEffect(() => {
-    if (view !== "canvas" || workflowTab !== "board") setPreparing(false);
-  }, [view, workflowTab]);
   return (
     <>
       {view === "canvas" && (
         <ViewBoundary label="Workflows">
-          {workflowTab === "board" && preparing && workflowCatalog && (
-            <PrepareTeam
-              catalog={workflowCatalog}
-              projects={projects}
-              initialRoot={workflowCatalog.runs.find(run => run.id === recordedWorkflow?.id)?.projectCwd
-                ?? activeDelivery?.root ?? workflowProject?.cwd}
-              close={() => setPreparing(false)}
-              prepare={(root, tasks) => {
-                setPreparing(false);
-                openDraft(root, JSON.stringify([root, tasks]), ledgerBoard(tasks));
-              }}
-              board={run => {
-                setPreparing(false);
-                setRecordedWorkflow(run);
-              }}
-            />
-          )}
           {workflowTab === "map" && (
             <SessionsMap
               key={teamRoot?.id}
@@ -163,7 +141,13 @@ export function WorkflowPages({
                 {...(activeDelivery ? { draft: activeDelivery.draft } : {})}
                 {...(recordedWorkflow ? { recordedRun: recordedWorkflow } : {})}
                 onLeaveRecordedRun={() => setRecordedWorkflow(undefined)}
-                onPrepareTeam={() => setPreparing(true)}
+                onEditRequest={run => {
+                  const root = run.projectCwd ?? boardFolder;
+                  if (!root || !run.goal) return;
+                  openDraft(root, JSON.stringify(["request", root, run.id]), {
+                    ...withMother(TEMPLATES[0].build()), template: TEMPLATES[0].id, request: run.goal,
+                  }, true);
+                }}
                 onEditLedgerPlan={(root, graph) => openDraft(root, JSON.stringify([root, graph.nodes.map(node => node.data)]), graph)}
                 onOpenRecordedRun={run => setRecordedWorkflow(run)}
                 ready={ready && connected && !workflowChanging}

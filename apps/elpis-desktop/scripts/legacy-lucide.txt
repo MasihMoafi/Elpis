@@ -49,7 +49,6 @@ components/float-chat.tsx ChevronDown
 components/image-reply.tsx Box Reply
 components/improvement-activity.tsx Hammer RotateCw X
 components/ledger-details.tsx ArrowUp ArrowUpRight Check
-components/ledger-flow.tsx ArrowRight CheckCheck CircleAlert CircleHelp CirclePlay ClipboardCheck Copy GitFork List RefreshCw Rocket
 components/ledger-navigation.tsx Download RefreshCw
 components/load-on-scroll.tsx LoaderCircle
 components/love-spot-controls.tsx Check ChevronDown Trash2
@@ -108,7 +107,6 @@ components/voice.tsx AudioLines MicOff PhoneOff
 components/window-controls.tsx Copy Minus Square X
 components/windowed-file-editor.tsx ChevronDown ChevronUp X
 components/workflow-history.tsx History RefreshCw
-components/workflow-roadmap.tsx RefreshCw X
 components/workspace-header.tsx PanelLeft PanelRightClose PanelRightOpen X
 components/workspace-notices.tsx Hammer X
 components/workspace-sidebar.tsx CalendarClock PanelLeft SlidersHorizontal

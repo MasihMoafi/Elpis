@@ -251,3 +251,37 @@ test('Ledger traces through prerequisites and dependents, keeps refreshed eviden
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('a long dependency map scrolls separately from the visible selected task and priority key', async () => {
+  const project = { root: '/work/demo', name: 'Demo', hasLedger: true, usedAt: 1 };
+  const tasks = Array.from({ length: 298 }, (_, i) => ({
+    id: 'step-' + i, title: 'Review step ' + i, needs: i ? ['step-' + (i - 1)] : [],
+    priority: i % 4, area: 'Editor', status: 'Open', note: 'Evidence ' + i,
+  }));
+  const f = await fixture({ width: 1420, height: 800, routes: {
+    '/api/codebase/projects': () => ({ projects: [project], current: project.root }),
+    '/api/codebase/ledger': () => ({ name: project.name, tasks }),
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true }).click();
+    const ledger = page.locator('.project-ledger');
+    await ledger.getByRole('radio', { name: 'Dependencies', exact: true }).click();
+    const graph = ledger.locator('.ledger-dependencies');
+    const details = ledger.locator('.ledger-details');
+    for (const id of [160, 297, 15]) {
+      await graph.locator('[data-pick="step-' + id + '"]').click();
+      const heading = details.getByRole('heading', { name: 'Review step ' + id, exact: true });
+      await heading.waitFor();
+      assert.equal(await heading.evaluate((el: HTMLElement) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && el.contains(document.elementFromPoint(rect.left + 5, rect.top + 5));
+      }), true, 'evidence stays visible when selecting a distant row');
+      assert.equal(await ledger.evaluate((el: HTMLElement) => el.scrollTop), 0);
+      assert.equal(await details.evaluate((el: HTMLElement) => el.scrollTop), 0);
+    }
+    const key = details.getByRole('region', { name: 'Dependency key' });
+    for (const priority of ['Critical', 'High', 'Normal', 'Later']) await key.getByText(priority, { exact: true }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

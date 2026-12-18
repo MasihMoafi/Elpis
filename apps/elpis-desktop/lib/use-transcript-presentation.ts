@@ -1,4 +1,5 @@
 import { followEnd, SCROLL_INTENT } from "@/lib/scroll-intent";
+import { workflowConversation } from "./workflow-conversation";
 import { expandImportedTools } from "@/lib/imported-tools";
 import { noteRouterNotices } from "@/lib/router-worker-input";
 import { useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
@@ -52,7 +53,7 @@ export function useTranscriptPresentation({
   }, [displayedThreadId, selected?.id, view]);
   const shownScope = selected?.id ?? newDraftKey.current;
   const shownEntries = useMemo(
-    () => noteRouterNotices(expandImportedTools(withSubmittedMessages(entries, submissions, shownScope).filter(entry => !isVoiceHandoff(entry.item)))),
+    () => workflowConversation(noteRouterNotices(expandImportedTools(withSubmittedMessages(entries, submissions, shownScope).filter(entry => !isVoiceHandoff(entry.item))))),
     [entries, submissions, shownScope],
   );
   // Rewinding to the newest prompt would undo nothing he can see, so it has no Rewind (Masih, 29 Oct: "rewind what?").

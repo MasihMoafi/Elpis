@@ -150,3 +150,38 @@ test('History returns to the selected chat-hosted graph when another graph uses 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('a saved workflow restores its editable request and shows the supervisor as a conversation', async () => {
+  const goal = 'Check the release notes';
+  const briefing = 'Workflow: Release check. Goal: ' + goal + '.\nJust finished: Writer.\nFinished agents (summary and the file with the whole answer):\n[]\nRemaining plan:\n[]\nProject folders: []';
+  const run = { id: 'saved-check', rootThreadId: 'chat-b', projectCwd: '/work/demo', name: 'Release check', goal,
+    status: 'succeeded', mother: { assignedThreadId: 'chat-a' }, tasks: [task('Writer', 'succeeded', { kind: 'explore' })] };
+  const f = await fixture({ cwd: '/work/demo', chat: [
+    ['supervise', briefing, JSON.stringify({ decision: 'continue', why: 'The writer checked the notes.' })],
+    ['human', 'What changed?', 'The draft now includes examples.'],
+  ], routes: { '/api/workflows/history': () => ({ data: [run] }), '/api/workflows': () => ({ data: [run] }) } });
+  try {
+    const { page } = f;
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Workflows').click();
+    await button('History').click();
+    await page.getByRole('region', { name: 'Workflow history' }).getByRole('button', { name: 'Open workflow', exact: true }).click();
+    const board = page.getByRole('region', { name: 'Workflows', exact: true });
+    await board.getByRole('button', { name: 'Mother chat', exact: true }).click();
+    const transcript = page.locator('.chat-scroll .chat-content');
+    await transcript.getByText('The writer checked the notes.', { exact: true }).first().waitFor();
+    assert.match(await transcript.innerText(), /What changed\?/);
+    assert.doesNotMatch(await transcript.innerText(), /Remaining plan|"decision"|Project folders/);
+    const draft = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+    await draft.fill('Keep this question');
+    await button('Back to workflow').click();
+    await board.getByRole('button', { name: 'Edit request', exact: true }).click();
+    const input = board.getByRole('textbox', { name: 'Workflow request', exact: true });
+    await input.waitFor();
+    assert.equal(await input.inputValue(), goal);
+    await input.fill('Check release notes and examples');
+    await button('Back to chat').click();
+    assert.equal(await draft.inputValue(), 'Keep this question');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

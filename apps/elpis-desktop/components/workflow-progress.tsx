@@ -1,5 +1,6 @@
 "use client";
 
+import { supervisionText } from "@/lib/workflow-conversation";
 import { motherChatId } from "@/lib/workflow-identity";
 import { owner, workflowCompletion } from "@/lib/roadmap";
 import { runCard } from "@/lib/run-card";
@@ -50,18 +51,6 @@ function members(run: RecordedWorkflow, threads: readonly Thread[]): Thread[] {
     // Keep every real live job. Only show an idle assignment when no attempt of its task is active.
     return !task || workflowThreadActive(thread) || (thread.id === task.assignedThreadId && !working.has(task));
   });
-}
-
-function supervisionText(text: string) {
-  if (!text.trimStart().startsWith("{")) return text;
-  try {
-    const { decision, why, passed, summary } = JSON.parse(text);
-    if (typeof passed === "boolean" && typeof summary === "string" && summary.trim()) return summary.trim();
-    if (typeof decision === "string" && typeof why === "string" && why.trim()) return why.trim();
-  } catch {
-    // A regular message may start with a brace.
-  }
-  return text;
 }
 
 function report(entries: Entry[]): { text: string; at: number } | undefined {
@@ -322,9 +311,9 @@ export function WorkflowProgress({
         <span className="workflow-progress-status" role="status">
           {status(team.mother)}
         </span>
-        {team.motherId && (
-          <Button variant="ghost" size="sm" onClick={() => onOpenChat(team.motherId!)}>
-            Open Mother agent chat
+        {team.motherId && (!compact || team.motherId !== run.rootThreadId) && (
+          <Button variant={compact ? "default" : "ghost"} size="sm" onClick={() => onOpenChat(team.motherId!)}>
+            {compact ? "Mother chat" : "Open Mother agent chat"}
           </Button>
         )}
       </div>
@@ -365,7 +354,7 @@ export function WorkflowProgress({
           )}
         </div>
       )}
-      {team.lastUpdate && (!compact || !supervision?.summary) && (
+      {team.lastUpdate && (!compact || (!completion && !supervision?.summary)) && (
         <p className="workflow-progress-report">
           <span className="text-muted-foreground">Latest observed report · </span>
           {team.lastUpdate}
