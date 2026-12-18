@@ -20,7 +20,8 @@ import { ENTRY_PATTERNS } from "./constants";
 import { LanguageField } from "./fields";
 
 export function CanvasHeader({ view, toggleTools }: { view: CanvasController; toggleTools: (() => void) | undefined }) {
-  const { run, chosenWorkflow, onSchedule, savedRecord } = view;
+  const { run, chosenWorkflow, onSchedule, savedRecord, review } = view;
+  const reviewTone = review === "Needs a fix" || review === "Not applied" ? "failed" : "pending";
   const [drawing, setDrawing] = useState(false);
   async function recoverPlan() {
     const root = savedRecord?.projectCwd;
@@ -182,12 +183,12 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
             while it runs (28 Oct: a running board wrapped them onto a second row). */}
           {run && (
             <span className="canvas-chip" role="status">
-              <i className="canvas-dot" data-status={over(run) ? (run.father?.status ?? run.status) : "running"} />
-              {over(run)
+              <i className="canvas-dot" data-status={review ? reviewTone : over(run) ? (run.father?.status ?? run.status) : "running"} />
+              {review ?? (over(run)
                 ? (ENDED[run.status === "succeeded" ? (run.father?.status ?? run.status) : run.status] ?? "Finished")
                 : run.father?.threadId
                   ? "Running · the Father agent's part"
-                  : "Running"}{" "}
+                  : "Running")}{" "}
               · {view.done} of {view.agents.length} done
             </span>
           )}

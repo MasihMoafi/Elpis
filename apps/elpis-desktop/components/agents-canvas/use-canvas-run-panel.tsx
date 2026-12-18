@@ -416,7 +416,7 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
   const runClock = run && (
     <section className="canvas-hud" aria-label="Run clock">
       <span>
-        {over(run)
+        {previous.review ? "Elapsed" : over(run)
           ? ["succeeded", "completed"].includes(run.father?.status ?? run.status)
             ? "Run done"
             : "Run ended"

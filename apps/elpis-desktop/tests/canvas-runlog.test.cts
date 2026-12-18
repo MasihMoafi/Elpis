@@ -67,6 +67,25 @@ test('the timer advances in either view and stops on completion, including a new
   } finally { await f.close(); }
 });
 
+test('the editable Board and its clock never announce delivery after Mother declines a checked assignment', async () => {
+  const f = await openCanvas({ listed(run: { graphId: string; name: string; tasks: { id: string; title: string }[] }) {
+    const writer = run.tasks[0]!;
+    return {
+      id: run.graphId, name: run.name, status: 'succeeded', review: { status: 'ready', error: 'The send step is missing.' },
+      repair: { commit: 'a'.repeat(40), taskId: writer.id, title: writer.title },
+      tasks: run.tasks.map(task => ({ id: task.id, status: 'succeeded', assignedThreadId: null })),
+    };
+  } });
+  try {
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    const header = f.canvas.locator('.canvas-header');
+    await header.getByRole('status').filter({ hasText: 'Needs a fix' }).waitFor();
+    await f.canvas.getByRole('img', { name: 'Needs a fix', exact: true }).waitFor();
+    assert.doesNotMatch(await header.innerText(), /Finished|Run done/i);
+    assert.match(await f.canvas.getByRole('region', { name: 'Run clock' }).innerText(), /Elapsed/i);
+  } finally { await f.close(); }
+});
+
 test('failed checks stay in the log, explain blocked inputs, and stop the clock without inventing reports', async () => {
   const f = await openCanvas({ listed(run: { graphId: string; tasks: { id: string; title: string; kind: string }[] }) { return { id: run.graphId, status: 'failed', tasks: run.tasks.map((task, index) => ({ id: task.id, status: index === 1 ? 'failed' : index === 0 ? 'succeeded' : 'blocked', assignedThreadId: null, result: null })) }; } });
   try {

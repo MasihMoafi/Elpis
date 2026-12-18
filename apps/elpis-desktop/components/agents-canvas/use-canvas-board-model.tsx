@@ -82,10 +82,11 @@ export function useCanvasBoardModel(previous: CanvasState) {
       states[node.data.join || node.data.check === false ? node.id : checkOf(node.id)]?.status === "succeeded" &&
       !clashes[node.id],
   ).length;
+  const review = run && previous.savedRecord?.id === run.graphId ? reviewState(previous.savedRecord) : undefined;
   const runState: MotherData["run"] = recordedRun && workflowThreadActive(liveTeam.mother)
     ? "running"
     : run
-      ? reviewState(previous.savedRecord) ?? ended(run.status)
+      ? review ?? ended(run.status)
       : "idle";
   const fatherState: MotherData["run"] = run?.father?.threadId ? ended(run.father.status) : "idle";
   const ledgerDefault = agents.some(node => node.data.ledgerTaskId)
@@ -308,6 +309,7 @@ export function useCanvasBoardModel(previous: CanvasState) {
     ...previous,
     ledgerDefault,
     done,
+    review,
     runState,
     modelLabel,
     setText,
