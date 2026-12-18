@@ -60,8 +60,12 @@ export function createReplanning({
     mother.status = "running";
     await save(record);
     const title = (id: string) => byId.get(id)?.title ?? id;
+    let reviewThread: string | null | undefined;
     const note = (decision: string, line: string, extra = {}) => {
-      mother.decisions.push({ at: Date.now(), kind: "replan", decision, summary: line.slice(0, 300), ...extra });
+      mother.decisions.push({
+        at: Date.now(), kind: "replan", decision, summary: line.slice(0, 300),
+        ...(reviewThread ? { threadId: reviewThread } : {}), ...extra,
+      });
       logLine(record, `Mother agent · ${line}`.slice(0, 400));
     };
     try {
@@ -104,6 +108,7 @@ Prefer continue. Add missing work only. Cancel obsolete work with its check, nev
         },
         motherRunOptions({ record, mother, controls, progress, permission, timeoutMs }, root.cwd, controller.signal),
       ).finally(() => controls.delete(`${record.id}:mother`));
+      reviewThread = mother.assignedThreadId;
       let answer;
       try {
         answer = JSON.parse(result.answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
@@ -298,7 +303,11 @@ Prefer continue. Add missing work only. Cancel obsolete work with its check, nev
       const retry = answer.decision === "retry" && repeatable.has(answer.taskId);
       const decision = approved ? "approve" : retry ? "retry" : "reject";
       const summary = approved ? "Approved · " + reason : retry ? "Checking again · " + reason : "Not approved · " + reason;
-      mother.decisions.push({ at: Date.now(), kind: "completion", decision, summary, ...(retry ? { taskId: answer.taskId } : {}) });
+      mother.decisions.push({
+        at: Date.now(), kind: "completion", decision, summary,
+        ...(mother.assignedThreadId ? { threadId: mother.assignedThreadId } : {}),
+        ...(retry ? { taskId: answer.taskId } : {}),
+      });
       logLine(record, summary);
       if (!approved && !retry) throw new BridgeError(answer.decision === "approve"
         ? "Mother did not confirm every result. The workflow is unverified." : summary);

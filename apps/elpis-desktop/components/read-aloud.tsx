@@ -202,11 +202,15 @@ export function ReadAloud({
     reading.end();
     return reading.done;
   }
+  const warming = useRef<string | undefined>(undefined);
   function warm() {
     if (!enabled || !threadId || threadId === "love-spot" || !source.available || source.source !== "chatgpt") return;
-    if (call.current || unavailableReason) return;
-    // The bridge reuses this private thread. Only Play can send text or start audio.
-    void api("/voice/read-aloud/warm", { threadId }).catch(() => {});
+    if (call.current || unavailableReason || warming.current === threadId) return;
+    // Hover and keyboard focus can arrive together. Only Play can send text or start audio.
+    warming.current = threadId;
+    void api("/voice/read-aloud/warm", { threadId }).catch(() => {}).finally(() => {
+      if (warming.current === threadId) warming.current = undefined;
+    });
   }
   function stop() {
     pausedRef.current = false;
@@ -268,7 +272,7 @@ export function ReadAloud({
   useEffect(() => {
     setError(null);
     // A user-started reading follows the window. An idle connection stays with its original chat.
-    if (call.current?.idle || call.current?.automatic) stop();
+    if (call.current?.idle) stop();
   }, [threadId]);
   useEffect(() => {
     if ((!enabled || unavailableReason) && call.current?.automatic) stop();
@@ -444,16 +448,33 @@ export function ReadAloud({
       });
       cueBuffer.catch(() => {});
       void silence.resume().catch(() => {});
-      const cue = () =>
+      // The service can begin reading without any cue. Sending one over its first
+      // words starts a second turn and can cut off the reply.
+      let requests = 0, accepted = 0, speaking = 0;
+      let prompt: ReturnType<typeof setTimeout> | undefined;
+      const cancelPrompt = () => {
+        if (prompt) clearTimeout(prompt);
+        prompt = undefined;
+      };
+      current.controller.signal.addEventListener("abort", cancelPrompt, { once: true });
+      const cue = (sequence: number) =>
         void cueBuffer
           .then(buffer => {
-            if (call.current !== current) return;
+            if (call.current !== current || sequence !== requests || sequence <= speaking) return;
             const trigger = silence.createBufferSource();
             trigger.buffer = buffer;
             trigger.connect(sink);
             trigger.start();
           })
           .catch(cause => fail(errorText(cause, "The voice playback cue could not load.")));
+      const promptIfQuiet = () => {
+        if (requests <= speaking || accepted < requests || prompt) return;
+        const sequence = requests;
+        prompt = setTimeout(() => {
+          prompt = undefined;
+          cue(sequence);
+        }, 1100);
+      };
       const track = sink.stream.getAudioTracks()[0];
       if (!track) throw new Error("Read aloud could not create its audio track.");
       peer.addTransceiver(track, { direction: "sendrecv" });
@@ -465,6 +486,14 @@ export function ReadAloud({
           if (event.type === "session.started") {
             sessionStarted = true;
             ready();
+          }
+          if (event.type === "session.context.appended") {
+            accepted++;
+            promptIfQuiet();
+          }
+          if (event.type === "output_transcript.added") {
+            speaking = accepted;
+            cancelPrompt();
           }
           if (event.type === "error" || event.type === "delegation.created")
             fail("Read aloud could not deliver this reply. Stop and try again explicitly.");
@@ -556,8 +585,9 @@ export function ReadAloud({
             }
             if (event.type === "sdp" && event.sdp) await peer.setRemoteDescription({ type: "answer", sdp: event.sdp });
             if (event.type === "cue") {
+              requests++;
               watchPlayback();
-              cue();
+              promptIfQuiet();
             }
             if (event.type === "error") throw new Error(event.message || "Read aloud failed.");
             if (event.type === "stopped") stop();
@@ -579,7 +609,7 @@ export function ReadAloud({
     }
   }
   const background = (!!local.current && local.current.threadId !== threadId) ||
-    (!!call.current && !call.current.automatic && !call.current.idle && call.current.threadId !== threadId);
+    (!!call.current && !call.current.idle && call.current.threadId !== threadId);
   return (
     <SpeechContext.Provider
       value={

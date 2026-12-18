@@ -51,8 +51,13 @@ test("the same choice controls the saved voice and each part of a growing reply"
   assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "sol");
   await f.post("voice/read-aloud/ready", { id: session.id });
   await until(() => f.methods("thread/realtime/appendSpeech").length === 1);
-  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "First." });
   assert.equal((await f.post("voice/read-aloud/more", { id: session.id, text: "Second." })).status, 200);
+  f.notify("thread/realtime/transcript/delta", { threadId: SPEECH, role: "user", delta: "Read" });
+  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "Fi" });
+  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "user", text: "Read the passage." });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.methods("thread/realtime/appendSpeech").length, 1, "an interrupted partial transcript cannot advance the queue");
+  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "First." });
   await until(() => f.methods("thread/realtime/appendSpeech").length === 2);
   assert.equal((await f.post("voice/read-aloud/more", { id: session.id, done: true })).status, 200);
   f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "Second." });

@@ -59,6 +59,7 @@ export type RecordedWorkflow = Omit<WorkflowRun, "tasks" | "mother"> & {
       taskId?: string;
       kind?: string;
       decision: string;
+      threadId?: string;
       summary?: string;
       status?: string;
       reasons?: string[] | string;
@@ -465,16 +466,20 @@ export function WorkflowChat({
       {!!record.mother?.decisions?.length && (
         <Disclosure>
           <DisclosureSummary>Mother agent decisions</DisclosureSummary>
-          <ol>
+          <ol className="space-y-3 pt-2">
             {record.mother.decisions.map((decision, index) => (
-              <li key={index}>
+              <li key={index} className="[overflow-wrap:anywhere]">
                 {decision.taskId ? `${decision.taskId}: ` : ""}
-                {decision.decision}
+                {decision.summary ? supervisionText(decision.summary) : decision.decision}
                 {decision.reasons
                   ? ` · ${Array.isArray(decision.reasons) ? decision.reasons.join("; ") : decision.reasons}`
                   : ""}
                 {decision.delivery ? ` · ${decision.delivery}` : ""}
-                {decision.summary && <p className="text-muted-foreground">{supervisionText(decision.summary)}</p>}
+                {decision.threadId && record.mother?.threads?.includes(decision.threadId) && (
+                  <Button size="xs" variant="ghost" onClick={() => onOpenChat(decision.threadId!)}>
+                    Open review {index + 1}
+                  </Button>
+                )}
               </li>
             ))}
           </ol>

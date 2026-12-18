@@ -20,12 +20,13 @@ export function useSpokenTurn({
   const pending = useReadAloudPending();
   const voice = useMatildaSpeech();
   const reading = useRef(miniVoice());
-  const current = useRef(speech);
-  current.current = speech;
-  useEffect(() => () => {
-    const player = current.current;
-    if (player?.active && reading.current.said.has(player.active)) player.stop();
-    reading.current.live = null;
+  useEffect(() => {
+    const state = reading.current;
+    return () => {
+      // Finish the text already queued for this chat. The window owns the player.
+      state.live?.end();
+      state.live = null;
+    };
   }, [threadId, speech?.revision]);
   useEffect(() => {
     if (!turnId || !threadId || voice.pending || (pending && !voice.muted)) return;

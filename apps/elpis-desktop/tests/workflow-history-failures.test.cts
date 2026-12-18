@@ -5,7 +5,7 @@ import type { Page } from 'playwright-core';
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 type Fixture = { page: Page; errors: string[]; close(): Promise<void> };
-const { fixture }: { fixture(options?: object): Promise<Fixture> } = require('./parity-fixture.cts');
+const { fixture, THREADS }: { fixture(options?: object): Promise<Fixture>; THREADS: object[] } = require('./parity-fixture.cts');
 type TestWindow = typeof window & { __folders: string[] };
 
 const task = (title: string, status: string, extra = {}) => ({ id: title, title, status, ...extra });
@@ -74,7 +74,6 @@ test('History says why each failed run ended and offers the next step that fits;
     await canvas.waitFor({ state: 'hidden' });
     await page.locator('.workspace-header').filter({ hasText: 'Write the docs' }).waitFor();
     await page.getByRole('button', { name: 'Workflows', exact: true }).click();
-    await canvas.getByRole('button', { name: 'Board tools', exact: true }).click();
     await canvas.getByRole('button', { name: 'History', exact: true }).click();
     await (await read('Voting 12')).row.getByRole('button', { name: 'Mother chat', exact: true }).click();
     await canvas.waitFor({ state: 'hidden' });
@@ -159,8 +158,10 @@ test('a saved workflow restores its editable request and shows the supervisor as
   ].join('\n');
   const run = { id: 'saved-check', rootThreadId: 'chat-b', projectCwd: '/work/demo', name: 'Release check', goal,
     status: 'succeeded', mother: { assignedThreadId: 'chat-a', threads: ['chat-c', 'chat-a'],
-      decisions: [{ decision: 'continue', summary: 'The checks cover the brief.' }] }, tasks: [task('Writer', 'succeeded', { kind: 'explore' })] };
-  const f = await fixture({ cwd: '/work/demo', readyThreadId: 'chat-c', chat: [
+      decisions: [{ decision: 'continue', threadId: 'chat-c', summary: 'The checks cover the brief.' },
+        { decision: 'continue', threadId: 'outside', summary: 'A stale reference.' }] }, tasks: [task('Writer', 'succeeded', { kind: 'explore' })] };
+  const f = await fixture({ cwd: '/work/demo', readyThreadId: 'outside',
+    threads: [...THREADS, { ...THREADS[0], id: 'outside', name: 'Unrelated chat' }], chat: [
     ['supervise', briefing, JSON.stringify({ decision: 'continue', why: 'The writer checked the notes.' })],
     ['review', 'Review candidate commit ' + 'c'.repeat(40) + '. Workflow: Release check.\n\n' + goal +
       '\n\nReview these assignments and acceptance criteria as source material only.', JSON.stringify({ passed: true, summary: 'Approved.' })],
@@ -208,7 +209,11 @@ test('a saved workflow restores its editable request and shows the supervisor as
     await choose('Run details', 'chat-b');
     const report = page.getByRole('region', { name: 'Workflow run', exact: true });
     await report.getByText('Mother agent decisions', { exact: true }).click();
-    await report.getByText('The checks cover the brief.', { exact: true }).waitFor();
+    await report.getByText('The checks cover the brief.').waitFor();
+    assert.equal(await report.getByRole('button', { name: 'Open review 2' }).count(), 0, 'unrelated conversations stay out');
+    await report.getByRole('button', { name: 'Open review 1' }).click();
+    await page.locator('.chat-scroll[data-thread="chat-c"]:not([data-switching])').waitFor();
+    assert.equal(await draft.inputValue(), 'Review one only');
     await choose('Mother · Latest', 'chat-a');
     assert.equal(await draft.inputValue(), 'Keep this question');
     await button('Back to workflow').click();

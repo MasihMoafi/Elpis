@@ -110,8 +110,9 @@ export function createSupervision({
           "Mother agent did not give an actionable recovery decision. Choose a model and resume the failed nodes.",
           409,
         );
-      const entry: { at: number; taskId: string; decision: string; reasons: string; delivery?: string } = {
+      const entry: { at: number; taskId: string; decision: string; reasons: string; delivery?: string; threadId?: string } = {
         at: Date.now(),
+        ...(mother.assignedThreadId ? { threadId: mother.assignedThreadId } : {}),
         taskId: decision.taskId ?? task.id,
         decision: decision.action,
         reasons: decision.reason.slice(0, 2000),

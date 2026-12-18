@@ -303,6 +303,7 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
         current.complete = false;
         append();
       };
+    let hearingCue = false;
     const onSide = (message: Message) => {
       const { method, params } = message;
       if (params?.threadId !== current.speech?.id || current.stopped) return;
@@ -334,7 +335,13 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
         handoffs.push(item.input_transcript);
         void relayNext();
       }
-      if (method === "thread/realtime/transcript/done" && params.role === "assistant" && current.pending) {
+      // The generated cue can interrupt a partial answer. A transcript ending
+      // mid-cue does not finish the passage or release the next queued one.
+      if (readAloud && params.role === "user") {
+        if (method === "thread/realtime/transcript/delta") hearingCue = true;
+        if (method === "thread/realtime/transcript/done") hearingCue = false;
+      }
+      if (method === "thread/realtime/transcript/done" && params.role === "assistant" && current.pending && !hearingCue) {
         current.pending = false;
         append();
       }
