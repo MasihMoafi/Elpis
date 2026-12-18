@@ -63,7 +63,7 @@ export function useOpenConversation({
     completedTurns,
     setLiveError,
   } = runtime;
-  const { select, remember, upsertThread, statusRevisions } = conversations;
+  const { select, remember, patchThread, upsertThread, statusRevisions } = conversations;
   const {
     liveRevision,
     liveVersions,
@@ -100,14 +100,23 @@ export function useOpenConversation({
   // Subscribe without reopening the composer. A newer event owns its turn and mode.
   const resumeLive = useCallback(async (id: string, current: () => boolean, signal?: AbortSignal) => {
     const turn = turnRevisions.current[id], mode = modeRevisions.current[id];
+    const before = selectedRef.current?.id === id ? selectedRef.current.cwd : undefined;
     const live = await api<Live>(`/threads/${encodeURIComponent(id)}/resume`, {}, signal);
     if (!current()) return;
     if (live.thread?.id !== id) throw unreadable("conversation");
     rememberFollowing(id, live);
     if (modeRevisions.current[id] === mode) modes.current(id, live);
-    if (turnRevisions.current[id] === turn) reconcileLiveThread(id, live);
+    // An idle event can precede a restored folder. It only supersedes turn state.
+    const selected = selectedRef.current;
+    const moved = selected?.id === id && selected.cwd !== before ? selected.cwd : undefined;
+    if (turnRevisions.current[id] === turn) {
+      if (moved) live.thread = { ...live.thread, cwd: moved };
+      reconcileLiveThread(id, live);
+    } else if (selected?.id === id && !moved && live.thread.cwd && live.thread.cwd !== selected.cwd) {
+      patchThread(id, { cwd: live.thread.cwd });
+    }
     return live;
-  }, [rememberFollowing, reconcileLiveThread]);
+  }, [rememberFollowing, reconcileLiveThread, patchThread]);
 
   const loadThread = useCallback(
     async (thread: Thread) => {

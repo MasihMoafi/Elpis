@@ -288,6 +288,25 @@ test('A125 a refused history read does not prevent authoritative turn recovery',
  await f.page.getByText(/Not following live .*History unavailable/).waitFor();
 }));
 
+test('a chat shows its restored project on the first resume even when idle arrives earlier',()=>reconnectChats(async f=>{
+ const chip=f.page.getByRole('button',{name:'Change folder',exact:true});
+ const stop=f.page.getByRole('button',{name:'Stop response',exact:true});
+ await f.composer.fill('Unsent review question');
+ f.routes['/api/threads/chat-c/resume']=async()=>{
+  f.emit('message',{method:'thread/status/changed',params:{threadId:'chat-c',status:{type:'idle'}}});
+  await stop.waitFor({state:'hidden'});
+  return {thread:{...f.threads[2],cwd:'/projects/handbook',status:{type:'active'}},activeTurnId:'obsolete'};
+ };
+ f.emit('connection',{connected:false});
+ await f.page.getByRole('status').filter({hasText:'Reconnecting to Elpis'}).waitFor();
+ f.emit('connection',{connected:true});
+ await eventually(async()=>assert.match(await chip.innerText(),/handbook/));
+ assert.equal(await stop.count(),0);
+ f.emit('message',{method:'thread/settings/updated',params:{threadId:'chat-c',threadSettings:{cwd:'/projects/revised'}}});
+ await eventually(async()=>assert.match(await chip.innerText(),/revised/));
+ assert.equal(await draftValue(f.composer),'Unsent review question');
+}));
+
 test('A125 a delayed idle recovery cannot erase a newer live turn',()=>reconnectChats(async f=>{
  let entered: () => void = () => { throw Error('Entry is unavailable'); },release: () => void = () => { throw Error('Release is unavailable'); };const started=new Promise<void>(resolve=>{entered=resolve;}),hold=new Promise<void>(resolve=>{release=resolve;});
  f.routes['/api/threads/chat-c/resume']=async()=>{f.reads.push('chat-c');entered();await hold;return {thread:{...f.threads[2],status:{type:'idle'}},activeTurnId:null};};

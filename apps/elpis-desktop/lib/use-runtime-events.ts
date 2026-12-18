@@ -454,14 +454,15 @@ export function useRuntimeEvents({
             modeRevisions.current[params.threadId] = (modeRevisions.current[params.threadId] ?? 0) + 1;
             setThreadModes(prev => ({ ...prev, [params.threadId]: params.permissions }));
           }
-          if (method === "thread/settings/updated" && params.threadSettings?.model) {
-            const settings = {
-              model: params.threadSettings.model,
-              modelProvider: params.threadSettings.modelProvider,
-              reasoningEffort: conversations.savingEfforts.current.get(params.threadId)?.value ?? params.threadSettings.effort ?? null,
-            };
-            settingsOf.current[params.threadId] = settings;
-            patchThread(params.threadId, settings);
+          if (method === "thread/settings/updated" && threadId && params.threadSettings) {
+            const { cwd, model, modelProvider, effort } = params.threadSettings;
+            const folder = typeof cwd === "string" && cwd ? { cwd } : undefined;
+            if (model) {
+              const reasoningEffort = conversations.savingEfforts.current.get(threadId)?.value ?? effort ?? null;
+              const settings = { model, modelProvider, reasoningEffort };
+              settingsOf.current[threadId] = settings;
+              patchThread(threadId, { ...settings, ...folder });
+            } else if (folder) patchThread(threadId, folder);
           }
           if (method === "thread/status/changed" && threadId) discovery.track(threadId);
           if (method === "item/completed" && threadId && params.item) {
