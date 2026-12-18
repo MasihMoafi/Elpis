@@ -317,6 +317,40 @@ fn user_message(text: &str) -> ResponseItem {
     }
 }
 
+#[test]
+fn interruptions_follow_only_their_retained_turn() {
+    use crate::tasks::InterruptedTurnHistoryMarker;
+    use crate::tasks::interrupted_turn_history_marker;
+
+    let stamped = |mut item: ResponseItem, turn: &str| {
+        item.set_turn_id_if_missing(turn);
+        ResponseItemEnvelope::new(item)
+    };
+    for kind in [
+        InterruptedTurnHistoryMarker::ContextualUser,
+        InterruptedTurnHistoryMarker::Developer,
+    ] {
+        let marker = interrupted_turn_history_marker(kind).expect("enabled");
+        let request = stamped(user_message("First request"), "first");
+        let interrupted = stamped(marker.clone(), "first");
+        let correction = stamped(user_message("Do this instead"), "second");
+        let source = vec![
+            stamped(marker, "omitted"),
+            request.clone(),
+            interrupted.clone(),
+            correction.clone(),
+        ];
+        let mut kept = vec![request.clone(), correction.clone()];
+        restore_interruptions(&source, &mut kept);
+        restore_interruptions(&source, &mut kept);
+        assert_eq!(kept, vec![request, interrupted, correction.clone()]);
+
+        let mut unrelated = vec![correction.clone()];
+        restore_interruptions(&source, &mut unrelated);
+        assert_eq!(unrelated, vec![correction]);
+    }
+}
+
 fn compacted_user_message<'a>(text: &str, original: &'a ResponseItem) -> CompactedUserMessage<'a> {
     CompactedUserMessage {
         message: text.to_string(),

@@ -314,7 +314,10 @@ async fn run_remote_compact_task_inner_impl(
     let turn_context_items = prompt_input
         .iter()
         .zip(&prompt_input_metadata)
-        .filter(|(item, _)| crate::state::AdditionalContextStore::is_fragment(item))
+        .filter(|(item, _)| {
+            crate::state::AdditionalContextStore::is_fragment(item)
+                || crate::context::TurnAborted::is_marker(item)
+        })
         .map(|(item, metadata)| ResponseItemEnvelope {
             item: item.clone(),
             metadata: metadata.clone(),

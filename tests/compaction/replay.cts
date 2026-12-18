@@ -44,7 +44,10 @@ function record(phase: string, body: Fields) {
   const permissions = count(wire, '<permissions instructions>');
   const roles = (marker: string) => items.filter(item => JSON.stringify(item).includes(marker)).map(item => item.role);
   const choice = wire.lastIndexOf('CEDAR_NEW') > wire.lastIndexOf('AMBER_OLD') ? 'cedar' : 'unknown';
-  return { phase, counts, summaries, tools, trigger, local, bytes, images, permissions, choice,
+  const interrupted = wire.indexOf('ABORTED_TASK');
+  const notice = wire.indexOf('<turn_aborted>');
+  const interruptionOrdered = interrupted >= 0 && interrupted < notice && notice < wire.indexOf('CEDAR_NEW');
+  return { phase, counts, summaries, tools, trigger, local, bytes, images, permissions, choice, interruptionOrdered,
     policyRole: roles('POLICY_B'), noteRole: roles('NOTE_2') };
 }
 
@@ -62,7 +65,7 @@ async function replay(mode: Mode) {
   const active = Promise.withResolvers<void>();
   const server = http.createServer(async (req, res) => {
     try {
-      if (!req.url.endsWith('/responses')) return res.writeHead(404).end();
+      if (!req.url?.endsWith('/responses')) return res.writeHead(404).end();
       const parts = [];
       for await (const part of req) parts.push(part);
       const frame = record(phase, fields(JSON.parse(Buffer.concat(parts).toString())));
@@ -274,9 +277,8 @@ async function replay(mode: Mode) {
     return frames;
   } finally { await stop(); server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
-const boundary: Mode[] = ['progress', 'partial', 'failed', 'latest', 'reset'];
-const modes: Mode[] = process.argv.includes('--extra') ? ['goal', 'interrupts', 'auto'] : process.argv.includes('--boundary') ? boundary
-  : ['remote', 'local', 'auto', 'retained', 'budget', 'pressure', ...boundary];
+const modes: Mode[] = ['remote', 'local', 'auto', 'retained', 'budget', 'pressure', 'progress',
+  'partial', 'failed', 'latest', 'reset', 'goal', 'interrupts'];
 (async () => {
   for (const mode of modes) {
     try {
@@ -315,6 +317,11 @@ function verify(mode: Mode, frames: Frame[]) {
     assert.equal(matches.length, 1, phase);
     for (const frame of matches) {
       checkCurrent(frame);
+      if (mode === 'interrupts' || (recurring && mode !== 'budget')) {
+        assert.equal(frame.counts.ABORTED_TASK, 1, phase + ' interrupted task');
+        assert.equal(frame.counts['<turn_aborted>'], 1, phase + ' interruption');
+        assert(frame.interruptionOrdered, phase + ' interruption must precede the correction');
+      }
       if (phase === 'recover') {
         assert.deepEqual(frame.summaries, ['SUMMARY_1']);
         assert.equal(frame.counts.STALE_TASK, 1);
@@ -324,6 +331,19 @@ function verify(mode: Mode, frames: Frame[]) {
         assert.deepEqual(frame.summaries, [(mode === 'local' ? 'SUMMARY_' : 'SEALED_') + generation]);
         assert.equal(frame.images, mode === 'remote' ? 1 : 0);
       }
+    }
+  }
+  if (mode === 'goal') {
+    const read = frames.filter(frame => frame.phase === 'read-goal');
+    assert.equal(read.length, 2);
+    assert.equal(read[0].counts.GOAL_NEW, 0, 'paused goal must not steer a turn');
+    assert.equal(read[1].tools.length, 2, 'missing goal lookup');
+    const active = frames.at(-1);
+    assert(active && active.phase === 'goal-active');
+    assert.deepEqual(active.summaries, ['SEALED_2']);
+    for (const frame of [read[1], active]) {
+      assert.equal(frame.counts.GOAL_NEW, 1, frame.phase);
+      assert.equal(frame.counts.GOAL_OLD, 0, frame.phase);
     }
   }
   if (mode === 'auto') {

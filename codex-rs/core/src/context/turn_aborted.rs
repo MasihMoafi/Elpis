@@ -1,5 +1,6 @@
 use super::ContextualUserFragment;
 use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::ResponseItem;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TurnAborted {
@@ -7,6 +8,15 @@ pub(crate) struct TurnAborted {
 }
 
 impl TurnAborted {
+    const KIND: &'static str = "generic.turn_aborted";
+
+    pub(crate) fn is_marker(item: &ResponseItem) -> bool {
+        matches!(item, ResponseItem::Message {
+            role, content, internal_chat_message_metadata_passthrough: Some(metadata), ..
+        } if matches!(role.as_str(), "user" | "developer") && content.len() == 1
+            && matches!(metadata.content_item_kinds.as_deref(), Some([kind]) if kind.0 == Self::KIND))
+    }
+
     pub(crate) const INTERRUPTED_GUIDANCE: &'static str = "The user interrupted the previous turn on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.";
     pub(crate) const INTERRUPTED_DEVELOPER_GUIDANCE: &'static str = "The previous turn was interrupted on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.";
 
@@ -19,7 +29,7 @@ impl TurnAborted {
 
 impl ContextualUserFragment for TurnAborted {
     fn content_kind(&self) -> ContentItemKind {
-        ContentItemKind("generic.turn_aborted".to_string())
+        ContentItemKind(Self::KIND.to_string())
     }
 
     fn role(&self) -> &'static str {

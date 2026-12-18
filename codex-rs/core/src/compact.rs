@@ -1,4 +1,5 @@
 use crate::context::UserGoalUpdate;
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -100,13 +101,42 @@ pub(crate) async fn build_compaction_replacement_history(
     )
 }
 
-/// During an automatic compaction the client has no opportunity to resubmit
-/// the current turn's context before the next sample. Keep its original roles.
+/// Preserve the interruption only alongside the turn it describes. A quoted
+/// marker in ordinary text has neither the runtime kind nor the turn binding.
+fn restore_interruptions(
+    source: &[ResponseItemEnvelope],
+    replacement: &mut Vec<ResponseItemEnvelope>,
+) {
+    let mut markers = source
+        .iter()
+        .filter(|entry| crate::context::TurnAborted::is_marker(&entry.item))
+        .filter_map(|entry| Some((entry.item.turn_id()?, entry)))
+        .collect::<HashMap<_, _>>();
+    if markers.is_empty() {
+        return;
+    }
+    let mut restored = Vec::with_capacity(replacement.len() + markers.len());
+    for entry in replacement.drain(..).rev() {
+        if let Some(turn) = entry.item.turn_id()
+            && let Some(marker) = markers.remove(turn)
+            && !crate::context::TurnAborted::is_marker(&entry.item)
+        {
+            restored.push(marker.clone());
+        }
+        restored.push(entry);
+    }
+    restored.reverse();
+    *replacement = restored;
+}
+
+/// During automatic compaction the client cannot resubmit the current
+/// turn's context before the next sample. Keep its original roles.
 pub(crate) fn carry_turn_context(
     phase: CompactionPhase,
     source: &[ResponseItemEnvelope],
     mut replacement: Vec<ResponseItemEnvelope>,
 ) -> Vec<ResponseItemEnvelope> {
+    restore_interruptions(source, &mut replacement);
     if !matches!(phase, CompactionPhase::PreTurn | CompactionPhase::MidTurn) {
         return replacement;
     }
