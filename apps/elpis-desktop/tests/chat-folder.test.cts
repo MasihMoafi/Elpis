@@ -45,7 +45,8 @@ test('a chat moves to a folder chosen after it started; its chip shows the new f
     await page.addInitScript(fakeDesktop);
     await page.addInitScript(() => { window.__folders = []; if (!window.elpisDesktop) throw new Error('Desktop fixture missing'); window.elpisDesktop.chooseFolder = async () => window.__folders.shift() ?? null; });
     await page.goto(`http://127.0.0.1:${server.address().port}/#token=fixture`);
-    const pending = page.waitForRequest(request => new URL(request.url()).pathname === '/api/threads/anywhere/resume');
+    const resume = '**/api/threads/anywhere/resume';
+    const pending = page.waitForRequest(resume);
     await page.locator('.thread-list .thread-row[data-thread-id="anywhere"] .thread-link').first().click();
     await pending;
     const chip = page.getByRole('button', { name: 'Change folder', exact: true });
@@ -58,7 +59,7 @@ test('a chat moves to a folder chosen after it started; its chip shows the new f
     await chip.click(); await page.getByRole('menuitem', { name: 'Choose folder…', exact: true }).click();
     await page.waitForFunction(() => /real-project/.test(document.querySelector('[aria-label="Change folder"]')?.textContent ?? ''));
     assert.deepEqual(moves, ['/tmp/work/real-project']);
-    const resumed = page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/threads/anywhere/resume');
+    const resumed = page.waitForResponse(resume);
     release();
     await (await resumed).finished();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
