@@ -5,7 +5,6 @@ import { ChatIcon } from "@/components/elpis-icons";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import type { Connection } from "@/lib/roadmap";
 import type { Exchange, MessagePage } from "@/bridge/roadmap-messages.mts";
 
 export function useExchanges() {
@@ -126,36 +125,4 @@ export function ExchangeDialogue({ messages, from, to, name, open, close, pendin
         </div>}
     </div>
   </section>;
-}
-
-export function RoadmapConnections({ links, name, open }: People & { links: Connection[] }) {
-  const [chosen, choose] = useState("");
-  const key = (edge: Connection) => JSON.stringify([edge.kind, edge.from, edge.to]);
-  if (!links.length) return <p className="text-muted-foreground">No connections recorded in this history.</p>;
-  return <ul className="divide-y divide-border">
-    {links.map(link => {
-      const message = link.messages[0], expanded = chosen === key(link);
-      const exchange = message && links.find(edge => edge.kind === "Messages" && edge.to === link.from && edge.from === link.to);
-      return <li key={key(link)}>
-        <Button variant="ghost" aria-expanded={expanded} className="roadmap-link" data-kind={link.kind}
-          onClick={() => choose(expanded ? "" : key(link))}>
-          <span>{name(link.from)}</span>
-          <span className="roadmap-arrow">
-            {message && <ChatIcon size={14} />}{message ? link.messages.length + (link.messages.length === 1 ? " message" : " messages") : link.kind}
-            <ArrowRight size={16} />
-          </span>
-          <span>{name(link.to)}</span>
-          {message && <time className="text-muted-foreground">{stamp(message.at)}</time>}
-        </Button>
-        {expanded && <div className="bg-muted/40 px-4 py-2">
-          {message ? <ExchangeDetails messages={[...link.messages, ...(exchange?.messages ?? [])].sort((a,b) => a.at - b.at)}
-            name={name} open={open} /> : <>
-            <p>{link.kind === "Delegated" ? "Workflow assignment" : "Task prerequisite"} · No message implied</p>
-            <Button size="sm" variant="ghost" onClick={() => open(link.from)}>Open {name(link.from)}</Button>
-            <Button size="sm" variant="ghost" onClick={() => open(link.to)}>Open {name(link.to)}</Button>
-          </>}
-        </div>}
-      </li>;
-    })}
-  </ul>;
 }

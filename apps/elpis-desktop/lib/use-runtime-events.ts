@@ -6,6 +6,8 @@ import {
   goneChat,
   isAgentRun,
   retryableSessionError,
+  retryableReadError,
+  unreadable,
   sessionReady,
   type Entry,
   type Item,
@@ -27,10 +29,11 @@ import { notifyApproval, notifyRuntimeEvent } from "@/lib/notifications";
 import { reloadSettings } from "@/lib/settings-store";
 import { childPages } from "@/lib/use-child-conversations";
 import type { useConversationList } from "@/lib/use-conversation-list";
+import type { useOpenConversation } from "@/lib/use-open-conversation";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
 import { without } from "@/lib/utils";
-import { refusedOffline, type Live, type View, type WorkflowReplay } from "@/lib/workspace-types";
+import { refusedOffline, type View, type WorkflowReplay } from "@/lib/workspace-types";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type Ref<T> = RefObject<T>;
@@ -45,9 +48,7 @@ type RuntimeEvents = {
   refreshModels: () => Promise<void>;
   setError: Setter<string>;
   initialRestoration: Ref<{ threadId: string; promise: Promise<void> } | null>;
-  rememberFollowing: (id: string, live: Live) => void;
-  rememberModes: (id: string, live: Live) => void;
-  reconcileLiveThread: (id: string, live: Live) => void;
+  resumeLive: ReturnType<typeof useOpenConversation>["resumeLive"];
   restoredTabs: Ref<boolean>;
   loadThread: (thread: Thread) => Promise<void>;
   openThread: (thread: Thread) => Promise<void>;
@@ -73,9 +74,7 @@ export function useRuntimeEvents({
   refreshModels,
   setError,
   initialRestoration,
-  rememberFollowing,
-  rememberModes,
-  reconcileLiveThread,
+  resumeLive,
   restoredTabs,
   loadThread,
   openThread,
@@ -205,8 +204,6 @@ export function useRuntimeEvents({
           const restoring = initialRestoration.current;
           if (restoring?.threadId === id) await restoring.promise;
           if (!open()) return;
-          const turnRevision = turnRevisions.current[id],
-            modeRevision = modeRevisions.current[id];
           const historyRevision = liveRevision.current;
           const shown = () => open() && request.current === requestId && selectedRef.current?.id === id;
           // History and resume are independent: a refused history read must not leave a finished turn running.
@@ -214,19 +211,14 @@ export function useRuntimeEvents({
             thread?.id === id
               ? (async () => {
                   const result = await api<HistoryPage & { thread: Thread }>(historyPath(id));
+                  if (result.thread?.id !== id || !Array.isArray(result.data)) throw unreadable("conversation");
                   if (shown()) {
                     applyHistoryPage(id, result, historyRevision, true);
                   }
                   return !result.data.length && !result.nextCursor;
                 })()
               : Promise.resolve(false);
-          const resume = (async () => {
-            const live = await api<Live>(`/threads/${encodeURIComponent(id)}/resume`, {});
-            if (!open() || live.thread?.id !== id) return;
-            rememberFollowing(id, live);
-            if (modeRevisions.current[id] === modeRevision) rememberModes(id, live);
-            if (turnRevisions.current[id] === turnRevision) reconcileLiveThread(id, live);
-          })();
+          const resume = resumeLive(id, open);
           const results = await Promise.allSettled([history, resume]);
           if (!open()) return;
           if (results.some(result => result.status === "rejected" && goneChat(result.reason))) {
@@ -235,17 +227,28 @@ export function useRuntimeEvents({
           }
           // A saved chat reads as empty until the resume has loaded it (see loadThread): read it again.
           if (results[0].status === "fulfilled" && results[0].value && results[1].status === "fulfilled" && shown()) {
-            const again = await api<HistoryPage>(historyPath(id)).catch(() => null);
-            if (again && Array.isArray(again.data) && shown()) {
-              applyHistoryPage(id, again, historyRevision, true);
+            try {
+              const again = await api<HistoryPage & { thread: Thread }>(historyPath(id));
+              if (again.thread?.id !== id || !Array.isArray(again.data)) throw unreadable("conversation");
+              if (shown()) applyHistoryPage(id, again, historyRevision, true);
+            } catch (reason) {
+              if (shown() && goneChat(reason)) return removeThreads(new Set([id]), false);
+              results[0] = { status: "rejected", reason };
             }
           }
-          const failed = results.find(result => result.status === "rejected");
-          if (failed?.status === "rejected")
+          if (!open() || (thread?.id === id && !shown())) return;
+          const subscription = results[1];
+          const failed = subscription.status === "rejected" ? subscription : results[0];
+          if (failed.status === "rejected") {
+            const resumeState = subscription.status === "fulfilled" ? "ready"
+              : retryableReadError(subscription.reason) ? "retry" : "refused";
             setLiveError(previous => ({
               ...previous,
-              [id]: failed.reason instanceof Error ? failed.reason.message : String(failed.reason),
+              [id]: { message: failed.reason instanceof Error ? failed.reason.message : String(failed.reason), resume: resumeState },
             }));
+          } else {
+            setLiveError(previous => without(previous, id));
+          }
         }),
       );
     }
@@ -553,8 +556,7 @@ export function useRuntimeEvents({
     applyHistoryPage,
     clearApprovalDraft,
     refreshModels,
-    reconcileLiveThread,
-    rememberFollowing,
+    resumeLive,
     noteHistoryGap,
   ]);
 }

@@ -125,3 +125,28 @@ test('reopening a refused change explains the hold once and replaces it during a
     assert.deepEqual(f.errors, []);
   } finally { release(); await f.close(); }
 });
+
+test('History returns to the selected chat-hosted graph when another graph uses the same chat', async () => {
+  const runs = ['Newest review', 'Earlier review'].map((name, i) => ({
+    id: 'hosted-' + i, rootThreadId: 'chat-b', chatHosted: true, name, status: 'succeeded',
+    tasks: [task('Evidence ' + i, 'succeeded', { kind: 'explore' })],
+  }));
+  const f = await fixture({ routes: {
+    '/api/workflows/history': () => ({ data: runs }), '/api/workflows': () => ({ data: runs }),
+  } });
+  try {
+    const { page } = f;
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Workflows').click();
+    await button('History').click();
+    const earlier = page.getByRole('region', { name: 'Workflow history' }).locator('li').filter({ hasText: 'Earlier review' });
+    await earlier.getByRole('button', { name: 'Mother chat', exact: true }).click();
+    await button('Back to workflow').click();
+    const board = page.getByRole('region', { name: 'Workflows', exact: true });
+    await board.getByText('Evidence 1', { exact: true }).first().waitFor();
+    assert.equal(await board.getByText('Evidence 0', { exact: true }).count(), 0);
+    await button('Back to chat').click();
+    await board.waitFor({ state: 'hidden' });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CodebaseOverview, CodebaseReport, SavedReport } from "@/bridge/codebase.mts";
 import type { LedgerView } from "@/components/ledger-navigation";
+import { ObservabilityStatus } from "@/components/observability-status";
 import { ProjectLedger } from "@/components/project-ledger";
 import { Choice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
@@ -22,18 +23,17 @@ const pages = [
   { id: "dups", title: "Duplicates", View: Duplicates },
 ] as const;
 
-function Project({ report, root, hidden, notice }: {
+function Project({ report, hidden, notice }: {
   report: CodebaseReport | CodebaseOverview | null;
-  root: string | null | undefined;
   hidden: boolean;
   notice: React.ReactNode;
 }) {
   const [active, setActive] = useState(() => pages.find(p => p.id === location.hash.slice(1)) ?? pages[0]);
   const content = useRef<HTMLElement>(null);
-  const entry = useRef<HTMLButtonElement>(null);
+  const selected = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   useEffect(() => {
-    if (!hidden && returning.current) entry.current?.focus();
+    if (!hidden && returning.current) selected.current?.focus();
     returning.current = hidden;
   }, [hidden]);
   function open(page: (typeof pages)[number]) {
@@ -50,6 +50,7 @@ function Project({ report, root, hidden, notice }: {
         {pages.map(page => (
           <Button
             key={page.id}
+            ref={page === active ? selected : undefined}
             className="report-tab"
             variant="ghost"
             size="sm"
@@ -59,13 +60,6 @@ function Project({ report, root, hidden, notice }: {
             {page.title}
           </Button>
         ))}
-        <Button ref={entry} variant="ghost" size="sm" onClick={() => {
-          if (window.parent === window) location.hash = "ledger";
-          else window.parent.dispatchEvent(new Event("elpis:project-ledger"));
-        }}>Ledger</Button>
-        {root && window.parent !== window && <Button variant="ghost" size="sm" aria-label="Project activity" onClick={() =>
-          window.parent.dispatchEvent(new CustomEvent("elpis:project-activity", { detail: root }))
-        }>Activity</Button>}
       </div></nav>
       <main ref={content} aria-label={active.title} tabIndex={0}>
         <div className="report-body">
@@ -174,18 +168,18 @@ export default function ReportPage() {
       </div></nav>
       <ProjectLedger key={ledger} root={root} initialView={ledger} />
     </div>}
-    {(!ledger || report) && <Project report={report} root={root} hidden={!!ledger} notice={
+    {(!ledger || report) && <Project report={report} hidden={!!ledger} notice={
       (savedAt !== undefined || !report || !("churnLog" in report)) && (
-        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <ObservabilityStatus>
           {savedAt !== undefined && <time dateTime={new Date(savedAt).toISOString()}>Saved {new Date(savedAt).toLocaleString()}</time>}
           {error ? <>{error} <Button variant="outline" size="sm" onClick={() => retry(n => n + 1)}>Retry</Button></>
             : savedAt !== undefined ? "Refreshing…" : report ? "Loading the remaining sections…" : "Counting tracked files…"}
-        </div>
+        </ObservabilityStatus>
       )
     } />}
   </>;
-  return <div className="flex items-center gap-2 p-4">
-    <p role="status">{error || "Reading the project…"}</p>
+  return <ObservabilityStatus>
+    {error || "Loading codebase…"}
     {error && <Button variant="outline" onClick={() => retry(attempt + 1)}>Retry</Button>}
-  </div>;
+  </ObservabilityStatus>;
 }

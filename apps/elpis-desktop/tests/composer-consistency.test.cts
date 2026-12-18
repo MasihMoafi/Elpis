@@ -9,14 +9,17 @@ test('the draft has space above and beside its first line, including inline math
     for (const text of ['', 'A short thought', 'A longer thought that wraps. '.repeat(12), 'I reached n**2 and sqrt2', 'خط اول\nSecond line\nThird line']) {
       await f.composer.fill(text);
       if (text.includes('sqrt')) await f.page.locator('.composer .draft-ink .katex').first().waitFor();
-      const { gaps, lines } = await f.page.locator('.composer').evaluate((form: HTMLElement) => {
+      const { gaps, lines, toolbarGap } = await f.page.locator('.composer').evaluate((form: HTMLElement) => {
         const field = form.querySelector<HTMLElement>('.draft-ink') ?? form.querySelector('textarea')!;
         const box = form.getBoundingClientRect(), ink = field.getBoundingClientRect(), style = getComputedStyle(field);
         const gaps = [ink.left - box.left + parseFloat(style.paddingLeft), box.right - ink.right + parseFloat(style.paddingRight),
           ink.top - box.top + parseFloat(style.paddingTop)].map(Math.round);
-        return { gaps, lines: ink.height / parseFloat(style.lineHeight) };
+        const toolbar = form.querySelector<HTMLElement>('.composer-controls')!;
+        const toolbarGap = toolbar.getBoundingClientRect().top - field.parentElement!.getBoundingClientRect().bottom;
+        return { gaps, lines: ink.height / parseFloat(style.lineHeight), toolbarGap };
       });
       assert.deepEqual(gaps, [22, 22, 20]);
+      assert.equal(Math.round(toolbarGap), 20, 'the main draft leaves 20 pixels before its controls');
       if (text.includes('\n')) assert.equal(lines, 3);
       else if (text.length < 45) assert.equal(lines, 2, 'empty, short and inline drafts reserve two lines');
       else assert.ok(lines > 2, 'wrapped text grows past the minimum');

@@ -61,6 +61,8 @@ export function createRunApi({
     async start(params: WorkflowParams, root: Root): Promise<StartedRun> {
       params = { ...params, tasks: withStepChecks(params.tasks) };
       validateWorkflow(params.tasks, params.roundLimit);
+      const later = params.next?.tasks ?? [];
+      if (params.next) validateWorkflow(withStepChecks(later));
       if (!path.isAbsolute(root.cwd ?? "")) throw new BridgeError("Choose a project folder before running a workflow");
       root = { ...root, cwd: await fs.realpath(root.cwd) };
       // Resolve the new run's model choice before creating folders or reserving the workflow.
@@ -75,10 +77,12 @@ export function createRunApi({
       await load();
       if (mergeControllers.has(params.rootThreadId))
         throw new BridgeError("Mother agent is reviewing this workflow", 409);
-      for (const task of params.tasks) {
-        if (task.ledgerTaskId) continue;
-        for (const scope of task.writeScopes)
-          await projectFolder(root.cwd, scope, params.isolation === "worktree" ? "reserve" : "create");
+      // Resolve both stages before creating any output. An invalid later step must not leave a partial run.
+      const folders = (tasks: typeof params.tasks) =>
+        new Set(tasks.flatMap(task => task.ledgerTaskId ? [] : task.writeScopes));
+      for (const scope of folders([...params.tasks, ...later])) await projectFolder(root.cwd, scope, "reserve");
+      if (params.isolation !== "worktree") {
+        for (const scope of folders(params.tasks)) await projectFolder(root.cwd, scope);
       }
       const lock = path.join(stateDir, `${params.rootThreadId}.lock`);
       await acquireLock(lock);

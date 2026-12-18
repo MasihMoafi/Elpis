@@ -32,7 +32,7 @@ export type FakeEnv = {
   ELPIS_ACP_AGENT?: string;
 };
 
-export type Overrides = { env?: FakeEnv; stateDir?: string; nodeSpec?: NodeSpec };
+export type Overrides = { budget?: ReturnType<typeof createMemoryBudget>; env?: FakeEnv; stateDir?: string; nodeSpec?: NodeSpec };
 
 export type LogRow = {
   method: string;

@@ -111,6 +111,7 @@ export type StoredTask = WorkflowTask & {
   output?: string;
   flow?: boolean;
   fixed?: boolean;
+  repairFindings?: string[];
   scopeFixed?: boolean;
   supervisedRound?: number;
   supervisorInstruction?: string;

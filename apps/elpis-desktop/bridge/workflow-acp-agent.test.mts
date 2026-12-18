@@ -432,6 +432,31 @@ test(
   },
 );
 
+test("Mother rechecks successive distinct fixes before releasing dependent work", { timeout: 30000 }, async t => {
+  let checks = 0;
+  const f = fixture(t, { env: { workflowFake: { check: {
+    get FAKE_ACP_ANSWER() {
+      const summary = ["Missing heading", "Broken link", "Verified"][checks++];
+      return JSON.stringify({ passed: summary === "Verified", summary });
+    },
+  } } } });
+  fs.mkdirSync(path.join(f.dir, "src"));
+  await f.client.initialize();
+  const r = await f.run([
+    { ...task("writer"), kind: "implement", writeScopes: ["src"] },
+    { ...task("check", ["writer"]), kind: "verify" },
+    task("next", ["check"]),
+  ], { replan: true });
+  const result = await f.finished(r.graphId);
+  assert.equal(result.status, "succeeded", result.error ?? undefined);
+  const prompts = f.log("writer").filter(e => e.method === "session/prompt");
+  assert.equal(prompts.length, 3);
+  assert.match(JSON.stringify(prompts[1]), /Missing heading/);
+  assert.match(JSON.stringify(prompts[2]), /Broken link/);
+  assert.equal(checks, 3);
+  assert.ok(f.log("next").length);
+});
+
 test(
   "every agent writes: a check gets its own folder, and folders the run names are created inside the project only",
   { timeout: 20000 },

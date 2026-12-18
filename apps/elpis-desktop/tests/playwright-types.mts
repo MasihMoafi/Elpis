@@ -51,7 +51,7 @@ export type Page = {
   setDefaultTimeout(ms: number): void;
   setViewportSize(size: { width: number; height: number }): Promise<void>;
   screenshot(options: object): Promise<void>;
-  route(pattern: string, handler: (route: { fulfill(options: object): Promise<void>; fallback(): Promise<void>; continue(): Promise<void>; request(): { method(): string; postDataJSON(): { model?: string } } }) => Promise<void>): Promise<void>;
+  route(pattern: string, handler: (route: { abort(errorCode?: string): Promise<void>; fulfill(options: object): Promise<void>; fallback(): Promise<void>; continue(): Promise<void>; request(): { method(): string; postDataJSON(): { model?: string } } }) => Promise<void>): Promise<void>;
   unroute(pattern: string): Promise<void>;
   reload(): Promise<void>;
   waitForTimeout(ms: number): Promise<void>;

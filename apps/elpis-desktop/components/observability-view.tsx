@@ -16,6 +16,7 @@ import {
   ComboboxTrigger,
 } from "@/components/ui/combobox";
 import { CodebaseProjectPicker, useCodebaseProject } from "@/components/codebase-project-picker";
+import { ObservabilityStatus } from "@/components/observability-status";
 import { ProjectLedger } from "@/components/project-ledger";
 import { SmartPruneLog } from "@/components/smart-prune-log";
 import { api, title, type Thread } from "@/lib/api";
@@ -143,17 +144,13 @@ export function ObservabilityView({
 }: { threadId?: string; chats: Thread[]; ledgerOnly?: boolean }) {
   const [picked, setPicked] = useState(threadId);
   // Trajectory shows what the chat did; Codebase shows the project it works in (11 Nov, Masih: "see that to the end").
-  const [page, setPage] = useState<"trajectory" | "codebase" | "ledger" | "prune">(ledgerOnly ? "ledger" : "trajectory");
+  const [tab, setPage] = useState<"trajectory" | "codebase" | "prune">("trajectory");
   useEffect(() => {
     if (threadId) setPicked(threadId);
   }, [threadId]);
-  const projectPage = page === "codebase" || page === "ledger";
-  const codebase = useCodebaseProject(picked, projectPage, ledgerOnly, page === "ledger");
-  useEffect(() => {
-    const show = () => setPage("ledger");
-    window.addEventListener("elpis:project-ledger", show);
-    return () => window.removeEventListener("elpis:project-ledger", show);
-  }, []);
+  const page = ledgerOnly ? "ledger" : tab;
+  const projectPage = page === "ledger" || page === "codebase";
+  const codebase = useCodebaseProject(picked, projectPage, ledgerOnly ? "ledger" : "codebase");
   return (
     <div
       className="observability"
@@ -163,12 +160,11 @@ export function ObservabilityView({
       <div className="section-toolbar observability-bar">
         {ledgerOnly ? <span>Project</span> : <Segmented
           label="Observability page"
-          value={page}
+          value={tab}
           onChange={setPage}
           options={[
             { value: "trajectory", label: "Trajectory" },
             { value: "codebase", label: "Codebase" },
-            { value: "ledger", label: "Ledger" },
             { value: "prune", label: "Smart Prune" },
           ]}
         />}
@@ -185,13 +181,13 @@ export function ObservabilityView({
       {page === "prune" && <SmartPruneLog />}
       {projectPage && (
         codebase.root ? (
-          page === "ledger" ? (
+          ledgerOnly ? (
             <ProjectLedger key={codebase.root} root={codebase.root} />
           ) : (
             <iframe key={page + codebase.root} title="Codebase"
               src={`/codebase/report.html?root=${encodeURIComponent(codebase.root)}`} />
           )
-        ) : codebase.loading ? <SettingsNotice>Loading projects…</SettingsNotice> : codebase.failed ? (
+        ) : codebase.loading ? <ObservabilityStatus>Loading projects…</ObservabilityStatus> : codebase.failed ? (
           <SettingsNotice tone="alert">
             Could not load projects.{" "}
             <Button variant="outline" onClick={codebase.refresh}>Retry</Button>

@@ -108,7 +108,7 @@ components/voice.tsx AudioLines MicOff PhoneOff
 components/window-controls.tsx Copy Minus Square X
 components/windowed-file-editor.tsx ChevronDown ChevronUp X
 components/workflow-history.tsx History RefreshCw
-components/workflow-roadmap.tsx CheckCircle2 Circle CircleAlert CircleDot RefreshCw X
+components/workflow-roadmap.tsx RefreshCw X
 components/workspace-header.tsx PanelLeft PanelRightClose PanelRightOpen X
 components/workspace-notices.tsx Hammer X
 components/workspace-sidebar.tsx CalendarClock PanelLeft SlidersHorizontal

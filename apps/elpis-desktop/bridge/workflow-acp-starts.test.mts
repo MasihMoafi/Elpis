@@ -375,7 +375,7 @@ test(
   { timeout: 20000 },
   async t => {
     for (const shared of [true, false]) {
-      const f = fixture(t);
+      const f = fixture(t, { budget: createMemoryBudget({ env: {}, cap: 2, ...plenty }) });
       await f.client.initialize();
       fs.mkdirSync(path.join(f.dir, "one"));
       fs.mkdirSync(path.join(f.dir, "two"));
@@ -498,7 +498,7 @@ test("one parent holds its eleventh child until capacity opens, then starts it o
 });
 
 test("a workflow's own maxConcurrency still bounds it when the global cap allows more", { timeout: 20000 }, async t => {
-  const f = budgetFixture(t, createMemoryBudget({ env: { ELPIS_WORKER_CAP: "8" }, ...plenty }));
+  const f = budgetFixture(t, createMemoryBudget({ env: { ELPIS_WORKER_CAP: "8" }, cap: 8, ...plenty }));
   const ids = ["c1", "c2", "c3"];
   const run = await f.start(
     "bounded",
@@ -514,4 +514,18 @@ test("a workflow's own maxConcurrency still bounds it when the global cap allows
     (await f.finished(run.graphId)).tasks.map(task => task.status),
     ["succeeded", "succeeded", "succeeded"],
   );
+});
+
+test("a broken later stage starts no earlier worker and leaves no output folders", async t => {
+  const f = fixture(t);
+  await f.client.initialize();
+  const first = { ...task("first"), writeScopes: ["planned"] };
+  await assert.rejects(f.run([first], { next: { ...fatherPart, tasks: [task("finish", ["missing"])] } }), /dependency/);
+  fs.writeFileSync(path.join(f.dir, "occupied"), "keep");
+  await assert.rejects(f.run([first], { next: { ...fatherPart, tasks: [
+    { ...task("finish"), writeScopes: ["occupied"] },
+  ] } }), /project folders/);
+  assert.equal(f.log("first").length, 0);
+  assert.equal(fs.existsSync(path.join(f.dir, "planned")), false);
+  assert.equal(fs.readFileSync(path.join(f.dir, "occupied"), "utf8"), "keep");
 });

@@ -118,6 +118,10 @@ export function createExecution({
             answers.set(task.id, handed(task));
             return;
           }
+          if (!resuming) {
+            delete task.repairFindings;
+            delete task.fixed;
+          }
           task.status = "pending";
           task.failureReason = null;
           task.assignedThreadId = null;
@@ -125,12 +129,31 @@ export function createExecution({
         });
         // Rebuilt for each round; the Mother's additions join it as they come (decide, below).
         const byId = new Map(record.tasks.map(t => [t.id, t]));
-        /** The one finished step a failed check sends back, once per check. */
-        const fixable = (task: StoredTask, error: unknown) =>
-          task.kind === "verify" &&
-          !task.fixed &&
-          /^Check failed:/.test((error as { message?: string } | null)?.message ?? "") &&
-          task.dependsOn.map(id => byId.get(id)).find(step => step?.kind !== "verify" && step!.status === "succeeded");
+        const routeFor = (task: StoredTask) => record.recovery?.model
+          ? { model: record.recovery.model, provider: record.recovery.provider ?? root.modelProvider ?? "" }
+          : task.model
+            ? { model: task.model, provider: task.provider ?? root.modelProvider ?? "" }
+            : record.defaults?.child
+              ? { ...record.defaults.child }
+              : { model: root.model ?? "", provider: root.modelProvider ?? "" };
+        const paid = (task: StoredTask) => {
+          const requested = routeFor(task);
+          return [requested, task.routing?.actual].some(route =>
+            route?.provider === "openai-credits" || route?.model.includes("credits/"));
+        };
+        const fixable = (task: StoredTask, error: unknown) => {
+          if (task.kind !== "verify" || !(error instanceof Error) || !error.message.startsWith("Check failed:")) return;
+          const steps = task.dependsOn.map(id => byId.get(id)).filter(step => step && step.kind !== "verify");
+          const step = steps[0];
+          if (steps.length !== 1 || step?.status !== "succeeded") return;
+          if (task.ledgerOutcomeUnknown || step.ledgerOutcomeUnknown || paid(task) || paid(step)) return;
+          // Recheck the assigned writer without allowing a Ledger run to add work or expand access.
+          if (task.fixed && (!task.repairFindings || (!record.replan && !step.ledgerTaskId))) return;
+          const findings = task.repairFindings ?? [];
+          const finding = error.message.trim().replace(/\s+/g, " ").toLowerCase();
+          if (findings.length >= 3 || findings.includes(finding)) return;
+          return { step, finding };
+        };
         const run = async (task: StoredTask) => {
           try {
             if (controller.signal.aborted) throw new BridgeError("Workflow cancelled", 409);
@@ -181,13 +204,7 @@ export function createExecution({
                 : []),
             ];
             // A model he set on the agent wins; else the run's default for children (workflow-models.mts), else the chat's.
-            const requested = record.recovery?.model
-              ? { model: record.recovery.model, provider: record.recovery.provider ?? root.modelProvider ?? "" }
-              : task.model
-                ? { model: task.model, provider: task.provider ?? root.modelProvider ?? "" }
-                : record.defaults?.child
-                  ? { ...record.defaults.child }
-                  : { model: root.model ?? "", provider: root.modelProvider ?? "" };
+            const requested = routeFor(task);
             const attempt = async () => {
               if (task.kind === "join") {
                 const inside = (rel: string) => {
@@ -293,10 +310,10 @@ export function createExecution({
             task.failureReason = null;
             if (!["verify", "join"].includes(task.kind)) afterSuccess(task);
           } catch (error) {
-            const step = !controller.signal.aborted && fixable(task, error);
-            if (step) {
-              // 28 Oct: a check found a dropped clause and the run stopped, since Mother may only retry the failed node, the
-              // check itself. Its step runs once more with the findings, then the check runs again; a second failure stops.
+            const repair = !controller.signal.aborted && fixable(task, error);
+            if (repair) {
+              const { step, finding } = repair;
+              (task.repairFindings ??= []).push(finding);
               task.fixed = true;
               task.status = "pending";
               task.failureReason = null;

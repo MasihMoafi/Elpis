@@ -1,5 +1,4 @@
-import { useCodebaseProject } from "@/components/codebase-project-picker";
-import { ProjectActivity } from "@/components/workflow-roadmap";
+import { PrepareTeam } from "@/components/workflow-roadmap";
 import { Button } from "@/components/ui/button";
 import { ledgerBoard } from "@/components/agents-canvas/ledger-board";
 import type { CanvasGraph } from "@/lib/canvas";
@@ -111,70 +110,32 @@ export function WorkflowPages({
   const activeDelivery = recordedWorkflow ? undefined : delivery;
   const boardFolder = activeDelivery?.root ?? workflowFolder;
   const { workflowCatalog } = sidebarModel;
-  const { projects, workflowProject, workflowChanging, setPlanningFolder } = projectState;
+  const { projects, workflowProject, workflowChanging } = projectState;
   const { ready, connected, replays } = runtime;
-  // Activity uses the Board's project. Filtering to all projects never changes the working folder.
-  const [activityOpen, setActivityOpen] = useState(false);
-  const showActivity = view === "canvas" && workflowTab === "board" && activityOpen;
-  const [allProjects, setAllProjects] = useState(false);
-  const ledger = useCodebaseProject(undefined, showActivity, true);
-  const defaultLedger = ledger.projects.find(item => item.root === ledger.root && item.hasLedger);
-  const activityRoot = allProjects ? "" : activeDelivery?.root ?? workflowProject?.cwd ?? defaultLedger?.root ?? "";
-  function chooseActivityProject(root: string) {
-    if (root !== delivery?.root) setDelivery(undefined);
-    setAllProjects(!root);
-    if (root) setPlanningFolder(projectAt(projects, root));
-  }
+  const [preparing, setPreparing] = useState(false);
   useEffect(() => {
-    function openActivity(event: Event) {
-      const root = (event as CustomEvent).detail;
-      if (typeof root !== "string" || !root.startsWith("/")) return;
-      setAllProjects(false);
-      setDelivery(undefined);
-      setPlanningFolder(projectAt(projects, root));
-      setRecordedWorkflow(undefined);
-      setWorkflowTab("board");
-      setActivityOpen(true);
-      show("canvas");
-    }
-    // Older embedded reports still emit the previous event.
-    window.addEventListener("elpis:roadmap", openActivity);
-    window.addEventListener("elpis:project-activity", openActivity);
-    return () => {
-      window.removeEventListener("elpis:roadmap", openActivity);
-      window.removeEventListener("elpis:project-activity", openActivity);
-    };
-  }, [projects, setPlanningFolder, setRecordedWorkflow, setWorkflowTab, show]);
-  useEffect(() => {
-    if (view !== "canvas" || workflowTab !== "board") setActivityOpen(false);
+    if (view !== "canvas" || workflowTab !== "board") setPreparing(false);
   }, [view, workflowTab]);
   return (
     <>
       {view === "canvas" && (
         <ViewBoundary label="Workflows">
-          {showActivity && workflowCatalog && (
-            <ProjectActivity
-              close={() => setActivityOpen(false)}
+          {workflowTab === "board" && preparing && workflowCatalog && (
+            <PrepareTeam
               catalog={workflowCatalog}
-              threads={threads}
               projects={projects}
-              plans={runtime.plans}
-              pending={new Set(runtime.approvals.map(a => a.params.threadId).filter((id): id is string => typeof id === "string"))}
-              membership={projectState.projectChats} project={activityRoot} discovery={ledger}
-              choose={chooseActivityProject} open={id => { setActivityOpen(false); show("chat"); openById(id); }}
-              prepare={tasks => {
-                if (!activityRoot || !tasks.length) return;
-                setActivityOpen(false);
-                const signature = JSON.stringify([activityRoot, tasks]);
-                openDraft(activityRoot, signature, ledgerBoard(tasks));
+              initialRoot={workflowCatalog.runs.find(run => run.id === recordedWorkflow?.id)?.projectCwd
+                ?? activeDelivery?.root ?? workflowProject?.cwd}
+              close={() => setPreparing(false)}
+              prepare={(root, tasks) => {
+                setPreparing(false);
+                openDraft(root, JSON.stringify([root, tasks]), ledgerBoard(tasks));
               }}
               board={run => {
-                setActivityOpen(false);
-                setDelivery(undefined);
-                if (!run && activityRoot && !workflowProject) chooseActivityProject(activityRoot);
+                setPreparing(false);
                 setRecordedWorkflow(run);
-                setWorkflowTab("board");
-              }} />
+              }}
+            />
           )}
           {workflowTab === "map" && (
             <SessionsMap
@@ -202,6 +163,7 @@ export function WorkflowPages({
                 {...(activeDelivery ? { draft: activeDelivery.draft } : {})}
                 {...(recordedWorkflow ? { recordedRun: recordedWorkflow } : {})}
                 onLeaveRecordedRun={() => setRecordedWorkflow(undefined)}
+                onPrepareTeam={() => setPreparing(true)}
                 onEditLedgerPlan={(root, graph) => openDraft(root, JSON.stringify([root, graph.nodes.map(node => node.data)]), graph)}
                 onOpenRecordedRun={run => setRecordedWorkflow(run)}
                 ready={ready && connected && !workflowChanging}
@@ -209,7 +171,8 @@ export function WorkflowPages({
                 models={models}
                 {...(boardFolder !== undefined ? { cwd: boardFolder } : {})}
                 dark={dark}
-                onOpenChat={id => {
+                onOpenChat={(id, from) => {
+                  if (from) setRecordedWorkflow({ id: from.id, rootThreadId: from.rootThreadId });
                   show("chat");
                   void openById(id);
                 }}
@@ -235,8 +198,8 @@ export function WorkflowPages({
                         allowNone={!!workflowProject}
                         noneLabel="Use sandbox"
                         disabled={!ready || workflowChanging}
-                        onSelect={async project => { await selectProject(project); setAllProjects(false); }}
-                        onAdd={() => { setAllProjects(false); void addProject(); }}
+                        onSelect={selectProject}
+                        onAdd={() => void addProject()}
                       />
                     )}
                   </>

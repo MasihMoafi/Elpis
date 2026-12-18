@@ -139,6 +139,7 @@ export function useCanvasKeyboard({
       const target = event.target as HTMLElement | null;
       if (
         !board.current?.getClientRects().length ||
+        (target === document.body && document.querySelector('[role="dialog"][data-open]')) ||
         (target && target !== document.body && !target.closest(".agents-canvas"))
       )
         return;

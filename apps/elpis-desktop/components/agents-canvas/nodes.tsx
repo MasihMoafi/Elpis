@@ -60,7 +60,9 @@ export function AgentNode({ id, data }: NodeProps<Node<AgentNodeData>>) {
         {data.title || "Untitled"}
       </strong>
       <small className="agent-node-meta" title={detail}>
-        {verdict ? checkLabel : detail}
+        {verdict ? checkLabel : status === "running" ? detail : (
+          <><span className="agent-model">{data.modelLabel ?? "Default model"}</span> · {summary}</>
+        )}
       </small>
       <span
         className="agent-node-mark"

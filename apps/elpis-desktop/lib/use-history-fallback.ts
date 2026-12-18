@@ -1,60 +1,74 @@
 import { useEffect } from "react";
-import { api, unreadable, type Entry, type Thread } from "@/lib/api";
-import { historyPath, inReadingOrder } from "@/lib/chat-history";
-import { mergeHistoryWithLive } from "@/lib/live-events";
+import { api, retryableReadError, type Thread } from "@/lib/api";
+import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import type { useConversationSession } from "@/lib/use-conversation-session";
-import type { useConversationList } from "@/lib/use-conversation-list";
+import type { useOpenConversation } from "@/lib/use-open-conversation";
+import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
+import { without } from "@/lib/utils";
 import type { View } from "@/lib/workspace-types";
 
 type Inputs = {
   session: ReturnType<typeof useConversationSession>;
-  selectedLiveError: string | undefined;
+  runtime: ReturnType<typeof useRuntimeState>;
   view: View;
   history: ReturnType<typeof useTranscriptHistory>;
-  conversations: ReturnType<typeof useConversationList>;
+  resumeLive: ReturnType<typeof useOpenConversation>["resumeLive"];
 };
 
-/** Refresh a conversation by reading it when its live subscription failed. */
-export function useHistoryFallback({ session, selectedLiveError, view, history, conversations }: Inputs) {
-  const { selected, loading, selectedRef, setEntries } = session;
-  const { liveRevision, liveKeysAfter } = history;
-  const { select } = conversations;
+/** Repair only the failed part of a reconnect. Never reload the draft or replay a send. */
+export function useHistoryFallback({ session, runtime, view, history, resumeLive }: Inputs) {
+  const { selected, loading, selectedRef, request, setDisplayedThreadId } = session;
+  const { connected, liveError, setLiveError } = runtime;
+  const { liveRevision, applyHistoryPage } = history;
+  const id = selected?.id;
+  const failure = id ? liveError[id] : undefined;
   useEffect(() => {
-    if (!selected || !selectedLiveError || view !== "chat" || loading) return;
-    const id = selected.id;
-    let disposed = false,
-      inFlight = false;
-    const timer = setInterval(() => {
-      void (async () => {
-        if (disposed || inFlight || document.visibilityState !== "visible") return;
-        inFlight = true;
-        const historyRevision = liveRevision.current;
-        try {
-          const result = await api<{ thread: Thread; data: Entry[] }>(historyPath(id));
-          if (!Array.isArray(result.data)) throw unreadable("conversations");
-          if (!result.thread || typeof result.thread.id !== "string") throw unreadable("conversation");
-          if (disposed || selectedRef.current?.id !== id) return;
-          select(result.thread);
-          setEntries(prev => {
-            const fresh = inReadingOrder(result);
-            const byId = new Map(fresh.map(entry => [`${entry.turnId}:${entry.item.id}`, entry]));
-            const merged = prev.map(entry => byId.get(`${entry.turnId}:${entry.item.id}`) || entry);
-            const previousIds = new Set(prev.map(entry => `${entry.turnId}:${entry.item.id}`));
-            merged.push(...fresh.filter(entry => !previousIds.has(`${entry.turnId}:${entry.item.id}`)));
-            const preserved = mergeHistoryWithLive(prev, merged, liveKeysAfter(historyRevision));
-            return JSON.stringify(preserved) === JSON.stringify(prev) ? prev : preserved;
-          });
-        } catch {
-          /* Read again in 3 s; the chat stays on screen meanwhile. */
-        } finally {
-          inFlight = false;
+    if (!id || !failure || !connected || view !== "chat" || loading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const owner = request.current;
+    const current = () => !signal.aborted && selectedRef.current?.id === id && request.current === owner;
+    let resume = failure.resume;
+    let pending = false;
+    async function refresh(threadId: string) {
+      if (!current() || pending || document.visibilityState !== "visible") return;
+      pending = true;
+      try {
+        const revision = liveRevision.current;
+        if (resume === "retry") {
+          try {
+            const live = await resumeLive(threadId, current, signal);
+            if (!live) return;
+            resume = "ready";
+          } catch (error) {
+            if (!retryableReadError(error)) resume = "refused";
+          }
         }
-      })();
-    }, 3000);
+        // Subscribe first so messages between the outage and this snapshot cannot fall into a gap.
+        if (!current()) return;
+        const result = await api<HistoryPage & { thread: Thread }>(historyPath(threadId), undefined, signal);
+        if (!current() || result.thread?.id !== threadId || !Array.isArray(result.data)) return;
+        applyHistoryPage(threadId, result, revision, true);
+        setDisplayedThreadId(threadId);
+        if (resume === "ready") {
+          setLiveError(previous => previous[threadId] === failure ? without(previous, threadId) : previous);
+        }
+      } catch {
+        // Keep displaying the last readable page until the next attempt.
+      } finally {
+        pending = false;
+      }
+    }
+    const retry = () => void refresh(id);
+    const timer = setInterval(retry, 3000);
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
     return () => {
-      disposed = true;
+      controller.abort();
       clearInterval(timer);
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", retry);
     };
-  }, [selected?.id, selectedLiveError, view, loading, select, liveKeysAfter]);
+  }, [id, failure, connected, view, loading, resumeLive, applyHistoryPage, setDisplayedThreadId]);
 }

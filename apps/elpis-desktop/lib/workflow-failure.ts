@@ -24,6 +24,7 @@ function staleAssignment(error?: string | null) {
   if (!match) return null;
   const current = changedLedgerAssignment(match[1]);
   if (match[2] === "Open Activity on the Board and prepare the team again." ||
+      match[2] === "Open Project activity in Codebase and prepare the team again." ||
       match[2] === "Refresh Roadmap and prepare the team again.") return current;
   return error?.trim() === current ? current : null;
 }

@@ -163,6 +163,7 @@ export function canvasPlanning({
         "/canvas/plan",
         {
           goal: planningGoal,
+          preflight: true,
           cwd,
           folders: project.folders ?? [],
           agents: boardForPlan(scope ?? base),

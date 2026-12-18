@@ -57,7 +57,7 @@ export function useRuntimeState() {
   const modeRevisions = useRef<Record<string, number>>({});
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [activity, setActivity] = useState<Record<string, string>>({});
-  const [liveError, setLiveError] = useState<Record<string, string>>({});
+  const [liveError, setLiveError] = useState<Record<string, { message: string; resume: "retry" | "refused" | "ready" }>>({});
   const [historyOnly, setHistoryOnly] = useState<Record<string, boolean>>({});
   const [failedTurns, setFailedTurns] = useState<Record<string, FailedTurn>>({});
   const [stoppedTurns, setStoppedTurns] = useState<Record<string, string>>({});

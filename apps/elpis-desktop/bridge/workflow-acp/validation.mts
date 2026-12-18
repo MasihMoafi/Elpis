@@ -68,6 +68,7 @@ export function withStepChecks<T extends WorkflowTask>(tasks: T[], existing: Wor
 
 /** Validate the complete graph before starting any ACP process. Feedback is from a previous bounded round. */
 export function validateWorkflow(tasks: WorkflowTask[], roundLimit?: number) {
+  if (!tasks.length) throw new BridgeError("A workflow stage needs at least one task");
   const ids = new Set(tasks.map(t => t.id));
   if (ids.size !== tasks.length || tasks.some(t => !/^[A-Za-z0-9_-]{1,100}$/.test(t.id)))
     throw new BridgeError("Task IDs must be unique letters, digits, hyphens or underscores");

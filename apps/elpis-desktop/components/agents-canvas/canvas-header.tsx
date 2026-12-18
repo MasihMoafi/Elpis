@@ -243,6 +243,9 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
           onOpenChat={view.onOpenChat}
           {...(view.onOpenRecordedRun ? { onOpenCanvas: view.onOpenRecordedRun } : {})}
         />
+        {view.onPrepareTeam && (
+          <Button type="button" variant="outline" size="sm" onClick={view.onPrepareTeam}>Prepare team</Button>
+        )}
         <div className="canvas-name-group relative flex min-w-0 max-w-full items-center gap-1">
           {view.identity && view.presetName && !view.renamingPreset && !view.recordedRun && (
             <WorkflowColourMenu identity={view.identity} catalog={view.workflowCatalog} onError={view.setNotice} />
@@ -293,20 +296,20 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
       <div className="canvas-view-tools" role="group" aria-label="Board controls">
         <ViewToggle iso={view.iso} onChange={view.setIso} />
         {run && !view.recordedRun && (
-          <Button variant="outline" size="sm" onClick={() => view.onOpenChat(view.liveTeam.motherId ?? run.rootThreadId)}>
+          <Button variant="outline" size="sm" onClick={() => view.onOpenChat(view.liveTeam.motherId ?? run.rootThreadId, { id: run.graphId, rootThreadId: run.rootThreadId })}>
             Mother chat
           </Button>
         )}
         {run && (
           <Button
             variant="ghost"
-            size={changes ? "sm" : "icon-sm"}
+            size="sm"
             aria-label={changes ? "View changes" : "Open run chat"}
             title={changes ? "View pending changes in the run chat" : "Open run chat"}
-            onClick={() => view.onOpenChat(run.rootThreadId)}
+            onClick={() => view.onOpenChat(run.rootThreadId, { id: run.graphId, rootThreadId: run.rootThreadId })}
           >
             <ExternalLink size={14} />
-            {changes && "View changes"}
+            {changes ? "View changes" : "Run chat"}
           </Button>
         )}
         <Button

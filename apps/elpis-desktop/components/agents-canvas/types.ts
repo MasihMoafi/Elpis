@@ -112,9 +112,10 @@ export type Props = {
   cwd?: string;
   dark: boolean;
   ready: boolean;
-  onOpenChat: (id: string) => void;
+  onOpenChat: (id: string, from?: WorkflowRunRef) => void;
   onRunStarted?: (thread: Thread) => void;
   projectMenu?: React.ReactNode;
+  onPrepareTeam?: () => void;
   recordedRun?: WorkflowRunRef;
   onLeaveRecordedRun?: () => void;
   onEditLedgerPlan?: (root: string, graph: CanvasGraph) => void;

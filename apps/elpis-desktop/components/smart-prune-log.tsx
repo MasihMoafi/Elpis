@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { ObservabilityStatus } from "@/components/observability-status";
 import { Button } from "@/components/ui/button";
 import { SettingsEmpty } from "@/components/settings/rows";
 import { PruneActions, SmartPruneOutput, dismissPrune } from "@/components/smart-prune";
@@ -81,6 +82,7 @@ export function SmartPruneLog() {
   }, [selected]);
   const refresh = () => { setCursor(null); setRevision(value => value + 1); };
   const current = record?.threadId === selected?.threadId && record?.attemptId === selected?.attemptId ? record : null;
+  if (!selected && loading && !page) return <ObservabilityStatus>Loading prune history…</ObservabilityStatus>;
   return (
     <section className="page-scroll prune-history text-sm" aria-label="Smart Prune history" tabIndex={-1}
       onKeyDown={event => selected && dismissPrune(event, closeDetail)}>
@@ -104,7 +106,7 @@ export function SmartPruneLog() {
       </div>
       {selected ? (
         detailError ? <p role="alert">{detailError} <Button variant="ghost" onClick={() => setDetailRevision(value => value + 1)}>Retry</Button></p>
-          : !current ? <p role="status">Loading pruning evidence…</p>
+          : !current ? <ObservabilityStatus>Loading pruning evidence…</ObservabilityStatus>
             : <div className="space-y-4">
               <p>{current.timestamp} · {current.model} · {current.reasoningEffort}{current.turnNumber !== null ? ` · Turn ${current.turnNumber}` : ""}</p>
               <Tokens record={current} />
@@ -143,7 +145,7 @@ export function SmartPruneLog() {
               <ChevronRight className="text-muted-foreground" aria-hidden="true" />
             </Button>)}
           </div>
-          {loading ? <p role="status">Loading prune history…</p> : page?.nextCursor && !error && (
+          {loading ? <ObservabilityStatus>Loading prune history…</ObservabilityStatus> : page?.nextCursor && !error && (
             <Button variant="ghost" onClick={() => setCursor(page.nextCursor)}>Load earlier savings</Button>
           )}
         </>

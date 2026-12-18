@@ -50,7 +50,7 @@ test('a new Board plans directly from one request and waits for an explicit run'
     assert.equal(await canvas.getByRole('textbox').count(), 1);
     assert.equal(await tools.getAttribute('aria-expanded'), 'false');
     assert.equal(await canvas.getByRole('combobox', { name: 'Workflow pattern' }).count(), 0);
-    assert.equal(await canvas.getByRole('button', { name: /^(Run graph|Update current|Add agent|Mother agent|History)$/ }).count(), 0);
+    assert.equal(await canvas.getByRole('button', { name: /^(Run graph|Update current|Add agent|Mother agent|History|Prepare team)$/ }).count(), 0);
     assert.equal(await canvas.locator('.react-flow:visible, .iso-board:visible').count(), 0);
     assert.equal(await create.isDisabled(), true);
     await captureReview(page, 'workflow-first-prompt');
@@ -296,14 +296,14 @@ for (const colorScheme of ['light']) test(`workflows start in their sandbox with
   } finally { await f.close(); }
 });
 
-test('Project activity keeps folder checkpoints and reads delivery only for a discovered repository', async () => {
+test('Prepare team reads only discovered repositories and keeps the Board project unchanged', async () => {
   const projects = [{ id: 'work', name: 'work', cwd: '/work' }, { id: 'notes', name: 'notes', cwd: '/notes' }];
   const demo = { root: '/work/demo', name: 'demo', usedAt: 0 };
   let offline = false;
   let listed = [demo, { root: '/workspace/other', name: 'other', usedAt: 1 }];
   const f = await fixture({ cwd: '/work', storage: {
     'elpis-workflows-view-v1': 'roadmap',
-    'elpis-projects-v1': JSON.stringify({ projects, selectedId: null }),
+    'elpis-projects-v1': JSON.stringify({ projects, selectedId: 'work' }),
   }, routes: {
     '/api/workflows/history': () => ({ data: [] }),
     '/api/codebase/projects': () => offline ? { __http: 503, error: 'Offline' } : { projects: listed, current: null },
@@ -318,15 +318,16 @@ test('Project activity keeps folder checkpoints and reads delivery only for a di
     });
     await page.getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByRole('textbox', { name: 'Workflow request', exact: true }).waitFor();
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('elpis:project-activity', { detail: '/work' })));
-    const activity = page.getByRole('dialog', { name: 'Project activity', exact: true });
-    const picker = activity.getByRole('combobox', { name: 'Project', exact: true });
-    const delivery = activity.getByRole('region', { name: 'Project delivery' });
-    await activity.waitFor();
-    await activity.getByRole('article', { name: 'Chat checkpoints' }).getByText('Fix the parser').waitFor();
+    const board = page.getByRole('region', { name: 'Workflows', exact: true });
+    await openBoardTools(board);
+    const launch = board.getByRole('button', { name: 'Prepare team', exact: true });
+    await launch.click();
+    const planner = page.getByRole('dialog', { name: 'Prepare team', exact: true });
+    const picker = planner.getByRole('combobox', { name: 'Project', exact: true });
+    const delivery = planner.getByRole('region', { name: 'Project delivery' });
     const open = delivery.getByRole('button', { name: 'Open demo' });
     await open.waitFor();
-    await captureReview(page, 'roadmap-parent-folder');
+    await captureReview(page, 'prepare-team-parent-folder');
     assert.deepEqual(reads, []);
     await open.click();
     await delivery.getByText(/Add tasks to/).waitFor();
@@ -347,6 +348,10 @@ test('Project activity keeps folder checkpoints and reads delivery only for a di
     await delivery.getByRole('button', { name: 'Refresh repositories' }).click();
     await delivery.getByText(/Add tasks to/).waitFor();
     assert.deepEqual(reads, [demo.root, '/notes']);
+    await page.keyboard.press('Escape');
+    await planner.waitFor({ state: 'hidden' });
+    assert.equal(await board.getByRole('button', { name: 'Choose project' }).getAttribute('title'), '/work');
+    assert.deepEqual(f.posts.filter(post => ['/api/canvas/plan', '/api/threads', '/api/workflows/run'].includes(post.path)), []);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

@@ -39,11 +39,11 @@ test('a saved report stays sortable during a failed refresh and retries in the s
     assert.equal(await first.innerText(), 'src/file-0.ts');
     assert.equal(await table.locator('tbody tr').count(), 25);
     const sort = (name: string) => table.getByRole('button', { name: 'Sort by ' + name, exact: true }).click();
-    await sort('Times over');
+    await sort('Churn ÷ size');
     assert.equal(await first.innerText(), 'src/file-27.ts', 'sort the full result, even rows behind Show more');
-    await sort('Times over');
+    await sort('Churn ÷ size');
     assert.equal(await first.innerText(), 'src/file-25.ts');
-    await sort('Changes');
+    await sort('Commits');
     assert.equal(await first.innerText(), 'src/file-26.ts');
     await frame.getByRole('button', { name: /Show 3 more/ }).click();
     assert.equal(await table.locator('tbody tr').count(), 28);
@@ -99,4 +99,36 @@ test('on a first visit the file counts and navigation work before history finish
     assert.equal(await draft.inputValue(), 'Keep this draft');
     assert.deepEqual(f.errors, []);
   } finally { wait.resolve(); await f.close(); }
+});
+
+test('Codebase and Smart Prune keep the same compact loading line in both themes', async () => {
+  for (const colorScheme of ['light', 'dark']) {
+    const wait = Promise.withResolvers<void>();
+    const f = await fixture({ colorScheme, width: 1280, routes: {
+      ...routes(PROJECTS, '/work/demo'),
+      '/api/codebase/report': async () => { await wait.promise; return report('demo'); },
+      '/api/smart-prune': async () => { await wait.promise; return { data: [], nextCursor: null }; },
+    } });
+    try {
+      const { page } = f;
+      await page.getByRole('button', { name: 'Observability', exact: true }).click();
+      const style = (el: HTMLElement) => {
+        const s = getComputedStyle(el);
+        return [s.fontSize, s.lineHeight, s.paddingTop, s.paddingLeft, s.color];
+      };
+      await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
+      const frame = page.frameLocator('iframe[title="Codebase"]');
+      const code = frame.getByRole('status').filter({ hasText: /Counting tracked files|Loading codebase/ });
+      await code.waitFor();
+      const dimensions = await code.evaluate(style);
+      assert.deepEqual(dimensions.slice(0, 4), ['12px', '18px', '8px', '12px']);
+      await page.getByRole('radio', { name: 'Smart Prune', exact: true }).click();
+      const prune = page.getByRole('status').filter({ hasText: 'Loading prune history' });
+      await prune.waitFor();
+      assert.deepEqual(await prune.evaluate(style), dimensions);
+      wait.resolve();
+      await prune.waitFor({ state: 'hidden' });
+      assert.deepEqual(f.errors, []);
+    } finally { wait.resolve(); await f.close(); }
+  }
 });

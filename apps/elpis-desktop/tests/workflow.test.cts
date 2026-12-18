@@ -312,3 +312,132 @@ test('A125 initial stream subscription catches a turn that ended during startup'
  try{await eventually(()=>assert.ok(reads>=2,'the stream must re-read the state after the initial resume'));await eventually(async()=>assert.equal(await f.page.getByRole('button',{name:'Stop response',exact:true}).count(),0));assert.deepEqual(f.errors,[]);}
  finally{await f.close();}
 });
+
+test('a dropped second history read is retried without repeating the live subscription',()=>reconnectChats(async f=>{
+ const key='/api/threads/chat-c', read=f.routes[key]!;
+ let calls=0;
+ const before=f.reads.filter(id=>id==='chat-c').length;
+ f.routes[key]=()=>{
+  calls++;
+  if(calls===1)return {thread:f.threads[2],data:[],nextCursor:null};
+  if(calls===2)return {__http:503,error:{message:'Interrupted reread'}};
+  return read();
+ };
+ await f.composer.fill('Keep this draft');
+ f.emit('connection',{connected:false});
+ await f.page.getByRole('status').filter({hasText:'Reconnecting to Elpis'}).waitFor();
+ f.recover();
+ f.emit('connection',{connected:true});
+ const notice=f.page.getByText(/Not following live .*Interrupted reread/);
+ await notice.waitFor();
+ await notice.waitFor({state:'hidden',timeout:8500});
+ await f.page.getByText('Recovered chat-c',{exact:true}).waitFor();
+ assert.equal(f.reads.filter(id=>id==='chat-c').length,before+1);
+ assert.equal(await draftValue(f.composer),'Keep this draft');
+}));
+
+test('a failed live subscription retries without another connection event or resending the draft',()=>reconnectChats(async f=>{
+ let calls=0;
+ await f.page.route('**/api/threads/chat-c/resume',route=>
+  ++calls===1?route.abort('internetdisconnected'):route.continue());
+ await f.composer.fill('Unsent first line');
+ f.emit('connection',{connected:false});
+ await f.page.getByRole('status').filter({hasText:'Reconnecting to Elpis'}).waitFor();
+ f.turns.set('chat-c',null);
+ f.emit('connection',{connected:true});
+ const notice=f.page.getByText(/Not following live .*Could not reach Elpis/);
+ await notice.waitFor();
+ await f.composer.fill('Unsent edits while reconnecting');
+ f.recover();
+ await notice.waitFor({state:'hidden',timeout:8500});
+ await f.page.getByText('Recovered chat-c',{exact:true}).waitFor();
+ assert.equal(calls,2);
+ assert.equal(await draftValue(f.composer),'Unsent edits while reconnecting');
+ assert.equal(await f.page.getByRole('button',{name:'Stop response',exact:true}).count(),0);
+ assert.equal(f.posts.filter(post=>/\/(turns|interrupt)$/.test(post.path)).length,0);
+}));
+
+test('a missed history read heals without subscribing twice',()=>reconnectChats(async f=>{
+ const key='/api/threads/chat-c', read=f.routes[key]!;
+ let failed=false;
+ f.routes[key]=()=>{if(failed)return read();failed=true;return {__http:503,error:{message:'Missed snapshot'}};};
+ const before=f.reads.filter(id=>id==='chat-c').length;
+ f.emit('connection',{connected:false});
+ await f.page.getByRole('status').filter({hasText:'Reconnecting to Elpis'}).waitFor();
+ f.recover();
+ f.emit('connection',{connected:true});
+ const notice=f.page.getByText(/Not following live .*Missed snapshot/);
+ await notice.waitFor();
+ await f.page.getByText('Recovered chat-c',{exact:true}).waitFor({timeout:8500});
+ await notice.waitFor({state:'hidden'});
+ assert.equal(f.reads.filter(id=>id==='chat-c').length,before+1);
+}));
+
+test('switching chats while the live retry is pending keeps both drafts and the current chat',()=>reconnectChats(async f=>{
+ const key='/api/threads/chat-c/resume', resume=f.routes[key]!;
+ let release!:()=>void;
+ const hold=new Promise<void>(resolve=>{release=resolve;});
+ let attempts=0;
+ f.routes[key]=async()=>{
+  if(++attempts===1)return {__http:503,error:{message:'Brief interruption'}};
+  if(attempts===2)await hold;
+  return resume();
+ };
+ try{
+  await f.composer.fill('Private draft C');
+  f.emit('connection',{connected:false});
+  await f.page.getByRole('status').filter({hasText:'Reconnecting to Elpis'}).waitFor();
+  f.emit('connection',{connected:true});
+  await f.page.getByText(/Not following live .*Brief interruption/).waitFor();
+  await f.page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await eventually(()=>assert.equal(attempts,2));
+  await f.tab('chat-a');
+  await f.composer.fill('Other draft A');
+  release();
+  await f.page.getByText('Before chat-a',{exact:true}).waitFor();
+  assert.equal(await draftValue(f.composer),'Other draft A');
+  await f.tab('chat-c');
+  assert.equal(await draftValue(f.composer),'Private draft C');
+  await f.page.getByText(/Not following live/).waitFor({state:'hidden'});
+ }finally{release();}
+}));
+
+test('opening an uncached chat offline recovers its transcript without reopening or sending',async()=>{
+ let offline=true;
+ const thread={id:'chat-b',name:'Write the docs',status:{type:'idle'},model:'sol',modelProvider:'openai'};
+ const f=await fixture({routes:{
+  '/api/threads/chat-b':()=>offline?{__http:503,error:{message:'Offline history'}}:{
+   thread,data:[{turnId:'turn',item:{id:'reply',type:'agentMessage',text:'Now connected'}}],nextCursor:null,
+  },
+ }});
+ try{
+  await f.open('chat-b');
+  const notice=f.page.getByText(/Not following live .*Offline history/);
+  await notice.waitFor();
+  await f.composer.fill('Unsent offline');
+  offline=false;
+  await f.page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await f.page.getByText('Now connected',{exact:true}).waitFor();
+  await notice.waitFor({state:'hidden'});
+  assert.equal(await draftValue(f.composer),'Unsent offline');
+  assert.equal(f.posts.filter(post=>post.path.endsWith('/turns')).length,0);
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
+
+test('a permission refusal does not repeat the rejected request when connectivity returns',()=>reconnectChats(async f=>{
+ let attempts=0;
+ f.routes['/api/threads/chat-c/resume']=()=>{attempts++;return {__http:403,error:{message:'Access refused'}};};
+ await f.composer.fill('Keep this private');
+ f.emit('connection',{connected:false});
+ await f.page.getByRole('status').filter({hasText:'Reconnecting to Elpis'}).waitFor();
+ f.emit('connection',{connected:true});
+ const notice=f.page.getByText(/Not following live .*Access refused/);
+ await notice.waitFor();
+ f.recover();
+ await f.page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await f.page.getByText('Recovered chat-c',{exact:true}).waitFor();
+ assert.equal(attempts,1);
+ assert.equal(await notice.isVisible(),true);
+ assert.equal(await draftValue(f.composer),'Keep this private');
+}));

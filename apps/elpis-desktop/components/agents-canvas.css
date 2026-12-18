@@ -166,6 +166,8 @@
 .agent-node-kind { line-height:1; color:var(--muted-foreground); white-space:nowrap; }
 .agent-node-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--text-base); font-weight:600; line-height:1.3; }
 .agent-node-meta { line-height:1.35; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted-foreground); font-size:var(--text-sm); }
+.agent-node-meta:has(.agent-model) { display:flex; gap:0.4em; }
+.agent-model { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .agent-node[data-wide] { width:260px; }
 .agent-node .agent-node-title { min-height:2lh; align-content:center; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; }
 .agent-node[data-status="running"] .agent-node-meta { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; }

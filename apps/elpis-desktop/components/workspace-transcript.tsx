@@ -120,8 +120,13 @@ export function WorkspaceTranscript({
   const { project, projects } = projectState;
   const { setRecordedWorkflow, setWorkflowTab } = pages;
   const { workflowCatalog, selectedWorkflow } = sidebarModel;
-  const motherRun = selected && !selectedWorkflow && workflowCatalog.runs.find(run =>
-    !run.chatHosted && (motherChatId(run) === selected.id || run.mother?.threads?.includes(selected.id)));
+  // A chat can host several graphs. When opened from History, return to that particular run.
+  const source = pages.recordedWorkflow;
+  const motherRun = selected && !selectedWorkflow && (
+    source?.rootThreadId === selected.id ? source :
+    workflowCatalog.runs.find(run => run.id === source?.id && motherChatId(run) === selected.id) ??
+    workflowCatalog.runs.find(run => !run.chatHosted && (motherChatId(run) === selected.id || run.mother?.threads?.includes(selected.id)))
+  );
   const { selectedChoice } = selectedModel;
   const { replaceable, replacementOptions } = replacement;
   const { earlierHeld, older } = earlier;

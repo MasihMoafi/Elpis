@@ -1,7 +1,7 @@
 import type { useChatAttention } from "@/lib/use-sidebar-state";
 import type { ChatWiring } from "@/lib/chat-wiring";
-import { useCallback, type Dispatch, type SetStateAction } from "react";
-import { api, goneChat, retryableSessionError, unreadable, type Thread } from "@/lib/api";
+import { useCallback, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { api, goneChat, retryableReadError, unreadable, type Thread } from "@/lib/api";
 import { activate, tabFor } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
@@ -91,10 +91,23 @@ export function useOpenConversation({
           ? { ...previous, [id]: live.activeTurnId }
           : without(previous, id),
       );
-      setLiveError(previous => without(previous, id));
     },
     [select, upsertThread],
   );
+
+  const modes = useRef(rememberModes);
+  useLayoutEffect(() => { modes.current = rememberModes; }, [rememberModes]);
+  // Subscribe without reopening the composer. A newer event owns its turn and mode.
+  const resumeLive = useCallback(async (id: string, current: () => boolean, signal?: AbortSignal) => {
+    const turn = turnRevisions.current[id], mode = modeRevisions.current[id];
+    const live = await api<Live>(`/threads/${encodeURIComponent(id)}/resume`, {}, signal);
+    if (!current()) return;
+    if (live.thread?.id !== id) throw unreadable("conversation");
+    rememberFollowing(id, live);
+    if (modeRevisions.current[id] === mode) modes.current(id, live);
+    if (turnRevisions.current[id] === turn) reconcileLiveThread(id, live);
+    return live;
+  }, [rememberFollowing, reconcileLiveThread]);
 
   const loadThread = useCallback(
     async (thread: Thread) => {
@@ -186,7 +199,9 @@ export function useOpenConversation({
           setEntries([]);
           setDisplayedThreadId(null);
           setItemCursor(null);
-          if (!retryableSessionError(e)) setError(String(e));
+          if (retryableReadError(e)) {
+            setLiveError(prev => ({ ...prev, [thread.id]: { message: errorText(e), resume: "retry" } }));
+          } else setError(String(e));
           return;
         }
         // Something is on screen: still follow the chat live below, which re-reads it if that fails.
@@ -196,14 +211,12 @@ export function useOpenConversation({
         if (!shown && request.current === id) setLoading(false);
       }
       // Follow it live in this app: subscribe, and learn the turn it is running now.
+      let followed = false;
       try {
-        const turnRevision = turnRevisions.current[thread.id],
-          modeRevision = modeRevisions.current[thread.id];
-        const live = await api<Live>(`/threads/${encodeURIComponent(thread.id)}/resume`, {});
-        if (request.current !== id || live.thread?.id !== thread.id) return;
-        rememberFollowing(thread.id, live);
-        if (modeRevisions.current[thread.id] === modeRevision) rememberModes(thread.id, live);
-        if (turnRevisions.current[thread.id] === turnRevision) reconcileLiveThread(thread.id, live);
+        const live = await resumeLive(thread.id, () => request.current === id);
+        if (!live) return;
+        followed = true;
+        setLiveError(previous => without(previous, thread.id));
         if (unread || live.thread?.canAcceptDirectInput === false) {
           const again = await api<HistoryPage>(historyPath(thread.id));
           if (request.current === id && Array.isArray(again.data)) {
@@ -213,15 +226,17 @@ export function useOpenConversation({
         }
       } catch (e) {
         if (goneChat(e)) return removeThreads(new Set([thread.id]), false);
-        if (request.current === id) setLiveError(prev => ({ ...prev, [thread.id]: errorText(e) }));
+        if (request.current === id) setLiveError(prev => ({
+          ...prev,
+          [thread.id]: { message: errorText(e), resume: followed ? "ready" : retryableReadError(e) ? "retry" : "refused" },
+        }));
       }
     },
     [
       select,
       removeThreads,
       setText,
-      reconcileLiveThread,
-      rememberFollowing,
+      resumeLive,
       saveDraft,
       savedDraft,
       liveKeysAfter,
@@ -278,5 +293,5 @@ export function useOpenConversation({
     [loadThread, composerRef, attentionRef, applyHistoryPage],
   );
 
-  return { rememberFollowing, reconcileLiveThread, loadThread, openThread };
+  return { resumeLive, loadThread, openThread };
 }

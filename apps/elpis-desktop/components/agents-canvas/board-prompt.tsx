@@ -1,3 +1,4 @@
+import { WorkflowHistory } from "@/components/workflow-history";
 import { requestChanged } from "./graph-key";
 import { SlidersHorizontal, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,10 @@ export function BoardPrompt({ view, starter, toggle }: {
         <BoardRequest view={view} describedBy={status ? view.offlineReasonId : undefined} />
         <div className="composer-controls">
           <BoardTools open={false} toggle={toggle} />
+          {view.workflowCatalog.runs.length > 0 && (
+            <WorkflowHistory catalog={view.workflowCatalog} onOpenChat={view.onOpenChat}
+              {...(view.onOpenRecordedRun ? { onOpenCanvas: view.onOpenRecordedRun } : {})} />
+          )}
           {view.projectMenu}
           <OptionSelect aria-label="Mother agent model" size="sm" className="min-w-0 max-w-full"
             disabled={!!planning || starting}

@@ -21,7 +21,8 @@ function Heading({ title, children }: { title: string; children?: ReactNode; }) 
   </header>;
 }
 
-type Column = { name: string; kind?: "number" | "path" };
+type Column = { name: string; kind?: "number" | "path" | "meter" };
+const meterColumn = (name: string): Column => ({ name, kind: "meter" });
 const numberColumn = (name: string): Column => ({ name, kind: "number" });
 const pathColumn = (name: string): Column => ({ name, kind: "path" });
 
@@ -163,7 +164,7 @@ export function Churn({ report }: ProjectReport) {
   const maximum = totals.reduce((max, [, row]) => Math.max(max, row.size, row.lines), 0);
   return <>
     <Heading title={!invalid && rows.length ? `Churn reached 1.5× file size in ${over} of ${count(rows.length, "file")}` : "Churn"}>
-      Churn counts lines added and removed. Times over divides churn by the current line count. Changes counts commits.
+      Size is the current line count. Churn counts lines added and deleted in the selected period. For a 100-line file, 120 additions and 30 deletions give 150 ÷ 100 = 1.5×.
     </Heading>
     <div className="range">
       <DateField label="From" value={from} onChange={date => { setPreset(null); setShown(25); setFrom(date); }} />
@@ -175,7 +176,7 @@ export function Churn({ report }: ProjectReport) {
       invalid ? <p role="alert">Choose both dates with the start on or before the end.</p> :
       !rows.length ? <p role="status">No changes in these dates.</p> :
       <ReportTable label="Size today against churn" sort={sort} onSort={changeSort}
-        headers={[pathColumn("File"), numberColumn("Size"), numberColumn("Churn"), numberColumn("Changes"), numberColumn("Times over")]}
+        headers={[pathColumn("File"), meterColumn("Size"), meterColumn("Churn"), numberColumn("Commits"), numberColumn("Churn ÷ size")]}
         rows={rows.slice(0, shown).map(([file, row]) => [file, <Bar key="size" value={row.size} max={maximum} />,
           <Bar key="churn" value={row.lines} max={maximum} />, fmt(row.changes), (row.lines / row.size).toFixed(1) + "×"])} />}
     {shown < rows.length && <Button variant="outline" type="button" className="justify-self-center"

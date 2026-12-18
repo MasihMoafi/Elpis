@@ -20,9 +20,13 @@ async function openCodebase(page: Page) {
   await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
   await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
 }
-async function openProjectActivity(page: import('playwright-core').Page) {
-  await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Project activity', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Project activity', exact: true });
+async function openTeamPlanner(page: import('playwright-core').Page) {
+  const { openBoardTools } = require('./controls.cts');
+  await page.getByRole('button', { name: 'Workflows', exact: true }).click();
+  const board = page.getByRole('region', { name: 'Workflows', exact: true });
+  await openBoardTools(board);
+  await board.getByRole('button', { name: 'Prepare team', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Prepare team', exact: true });
   await dialog.waitFor();
   return dialog;
 }
@@ -58,7 +62,11 @@ test('a week reveals its files and read-only Ledger keeps the project and prereq
     await changes.getByText('2', { exact: true }).waitFor();
     await changes.locator('.source-weeks button').first().click();
     await changes.getByText('No recorded edits in this week.').waitFor();
-    await frame.getByRole('button', { name: 'Ledger', exact: true }).click();
+    assert.equal(await frame.getByRole('button', { name: /^(Ledger|(Project )?Activity)$/i }).count(), 0);
+    assert.equal(await p.getByRole('radio', { name: 'Ledger', exact: true }).count(), 0);
+    const entry = p.getByRole('button', { name: 'Ledger', exact: true });
+    assert.equal(await entry.count(), 1);
+    await entry.click();
     const ledger = p.locator('.project-ledger');
     await ledger.locator('.ledger-project').filter({ hasText: '/work/demo' }).waitFor();
     const mark = ledger.locator('.ledger-rows [data-mark=one]');
@@ -109,7 +117,7 @@ test('a week reveals its files and read-only Ledger keeps the project and prereq
   } finally { await f.close(); }
 });
 
-test('standalone Codebase keeps Churn and Ledger reachable through browser history and the back button', async () => {
+test('standalone Codebase has no duplicate Ledger entry and honors earlier bookmarks and browser history', async () => {
   const root = '/work/demo';
   const f = await fixture({ desktop: false, routes: {
     ...routes(PROJECTS, root),
@@ -126,14 +134,15 @@ test('standalone Codebase keeps Churn and Ledger reachable through browser histo
     const openLedger = page.getByRole('button', { name: 'Ledger', exact: true });
     const ledger = page.getByRole('region', { name: 'Project ledger', exact: true });
     await churn.waitFor();
-    await openLedger.click();
+    assert.equal(await openLedger.count(), 0);
+    await page.evaluate(() => { location.hash = 'ledger'; });
     await ledger.getByText(root, { exact: true }).waitFor();
     await ledger.getByRole('radio', { name: 'Checklist', checked: true }).waitFor();
     await ledger.getByRole('radio', { name: 'Dependencies', exact: true }).click();
     await ledger.locator('.ledger-dependencies [data-pick=release]').waitFor();
     await page.goBack();
     await churn.waitFor();
-    await openLedger.and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: 'Churn', exact: true }).and(page.locator(':focus')).waitFor();
     assert.equal(page.url(), url.href);
     await page.goForward();
     await ledger.getByText(root, { exact: true }).waitFor();
@@ -337,7 +346,18 @@ test('each report opens in sight with reachable navigation', async () => {
       const edge = (await section('Code').boundingBox()).x;
       const table = frame.getByRole('table').first();
       if (name === 'Churn' || name === 'Code review') {
-        const labels = name === 'Churn' ? ['Changes', 'Times over'] : ['Count', 'Commits in 30 days'];
+        if (name === 'Churn') {
+          const columns = await table.evaluate((el: HTMLTableElement) =>
+            Array.from(el.querySelectorAll<HTMLTableCellElement>('th[data-kind="meter"]'), header => {
+              const x = header.querySelector('button')!.getBoundingClientRect().left;
+              return Array.from(el.tBodies[0]!.rows).every(row => {
+                const value = row.cells[header.cellIndex]!.querySelector('.report-bar > span:last-child')!;
+                return Math.abs(value.getBoundingClientRect().left - x) <= 1;
+              }) && header.textContent?.trim();
+            }));
+          assert.deepEqual(columns, ['Size', 'Churn']);
+        }
+        const labels = name === 'Churn' ? ['Commits', 'Churn ÷ size'] : ['Count', 'Commits in 30 days'];
         if (name === 'Code review') await table.getByText('4181', { exact: true }).waitFor();
         for (const label of labels) {
           const column = table.getByRole('columnheader', { name: label, exact: true });
@@ -361,7 +381,7 @@ test('each report opens in sight with reachable navigation', async () => {
     }
     for (const width of [1450, 780, 1100]) {
       await f.page.setViewportSize({ width, height: 760 });
-      await assertReachable(frame.getByRole('navigation').getByRole('button'), 'Report navigation at ' + width);
+      await assertReachable(frame.getByRole('navigation', { name: 'Codebase sections' }).locator('button:visible, [role=combobox]:visible'), 'Report navigation at ' + width);
     }
     await f.page.setViewportSize({ width: 360, height: 700 });
     const main = frame.getByRole('main');
@@ -426,62 +446,7 @@ test('Code review and repository setup distinguish a matching test result from a
 
 const { captureReview } = require('./controls.cts');
 
-for (const colorScheme of ['light', 'dark']) test(`Codebase opens live project activity and separates checks from messages (${colorScheme})`, async () => {
-  const criteria = ['Resume a session without losing its unsent message'];
-  const run = { id: 'release-7', name: 'Release rehearsal', rootThreadId: 'lead', projectCwd: '/work/demo', status: 'running',
-    tasks: [
-      { id: 'release', title: 'Release candidate', dependsOn: ['test'], assignedThreadId: 'release-owner', status: 'blocked',
-        failureReason: 'Waiting for release sign-off', acceptanceCriteria: ['Review the signed build'] },
-      { id: 'patch', title: 'Restore drafts', assignedThreadId: 'chat-b', status: 'succeeded', acceptanceCriteria: criteria },
-      { id: 'test', title: 'Check the resumed session', assignedThreadId: 'chat-c', kind: 'verify', status: 'succeeded',
-        dependsOn: ['patch'], acceptanceCriteria: criteria, result: { summary: JSON.stringify({ passed: true, summary: 'Reopened twice and found one draft.' }) } },
-      { id: 'notes', title: 'Publish notes', status: 'succeeded', assignedThreadId: 'chat-b', acceptanceCriteria: ['Read the release diff'] },
-    ] };
-  const f = await fixture({ width: 1440, height: 900, colorScheme, routes: {
-    ...routes(PROJECTS, '/work/demo'),
-    '/api/workflows/workspace': () => ({ cwd: '/work/unrelated-sandbox' }),
-    '/api/workflows/history': () => ({ data: [run, { ...run, id: 'other', rootThreadId: 'other', projectCwd: '/work/other', name: 'Unrelated run' }] }),
-    '/api/workflows/messages': () => ({ before: null, messages: [
-      { from: 'chat-a', to: 'chat-b', source: 'sendMessage', at: 1797174004910, turn: 'tr-1', item: 'msg-7', text: 'Can you check this change?' },
-    ] }),
-  } });
-  try {
-    const { page } = f;
-    await openCodebase(page);
-    const view = await openProjectActivity(page);
-    await view.getByText('Release rehearsal', { exact: true }).first().waitFor();
-    assert.equal(await view.getByText('Unrelated run').count(), 0);
-    const milestones = view.getByRole('region', { name: 'Milestones' });
-    const steps = milestones.locator('li[data-stage]');
-    assert.deepEqual(await steps.evaluateAll((items: HTMLElement[]) => items.map(el => el.dataset.stage)),
-      ['Verified', 'Verified', 'Blocked', 'Needs evidence']);
-    await steps.first().getByText('Acceptance criteria and evidence').click();
-    await steps.first().getByText('Reopened twice and found one draft.').waitFor();
-    const diagram = view.getByRole('region', { name: 'Agent connections' });
-    assert.equal(await diagram.getByRole('button', { name: /1 message/ }).count(), 1);
-    await diagram.getByRole('button', { name: /Depends on/ }).first().click();
-    await diagram.getByText('Task prerequisite · No message implied').waitFor();
-    await diagram.getByRole('button', { name: /1 message/ }).click();
-    await diagram.getByText('Can you check this change?').waitFor();
-    await diagram.getByText('Sent · Receipt unconfirmed').waitFor();
-    await captureReview(page, 'roadmap-' + colorScheme);
-    await page.setViewportSize({ width: 780, height: 860 });
-    assert.ok(await view.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1));
-    if (colorScheme === 'dark') {
-      await view.getByRole('button', { name: 'Plan on Board' }).click();
-      const board = page.getByRole('region', { name: 'Workflows', exact: true });
-      await board.getByRole('button', { name: 'Choose project' }).filter({ hasText: 'demo' }).waitFor();
-      assert.equal(await board.getByRole('button', { name: 'Choose project' }).getAttribute('title'), '/work/demo');
-      assert.deepEqual(f.errors, []);
-      return;
-    }
-    await diagram.getByRole('button', { name: 'Open source chat' }).click();
-    await page.locator('.thread-row.active[data-thread-id="chat-a"]').waitFor({ state: 'attached' });
-    assert.deepEqual(f.errors, []);
-  } finally { await f.close(); }
-});
-
-test('Project activity keeps repeated task IDs, dependencies and evidence local to each stage', async () => {
+test('Prepare team keeps receipts for repeated task IDs separate across stages', async () => {
   const criteria = ['Reopen the saved draft'];
   const stage = (title: string, author: string, reviewer: string, proof: string) => ({
     status: 'succeeded', tasks: [
@@ -493,7 +458,7 @@ test('Project activity keeps repeated task IDs, dependencies and evidence local 
   });
   const next = stage('Sync draft', 'sync', 'chat-c', 'Synced remotely');
   const run = { id: 'drafts', name: 'Draft recovery', rootThreadId: 'lead', projectCwd: '/work/demo',
-    ...stage('Save draft', 'writer', 'chat-b', 'Saved locally'),
+    ...stage('Save draft', 'writer', 'writer', 'Self review'),
     next: { status: 'failed', threadId: 'next-lead', tasks: [...next.tasks,
       { id: 'publish', title: 'Share draft', dependsOn: ['check'], status: 'blocked', failureReason: 'Missing destination' },
     ] } };
@@ -504,60 +469,12 @@ test('Project activity keeps repeated task IDs, dependencies and evidence local 
       status: 'Verify', scope: ['src/Drafts'], note: '', needs: [] }] }),
   } });
   try {
-    await openCodebase(f.page);
-    const view = await openProjectActivity(f.page);
-    const milestones = view.getByRole('region', { name: 'Milestones' });
-    await milestones.getByText('After Sync draft', { exact: true }).waitFor();
-    await milestones.getByText('After Save draft', { exact: true }).waitFor();
-    await view.locator('.roadmap-next').filter({ hasText: /Share draft.*Missing destination/ }).waitFor();
+    const view = await openTeamPlanner(f.page);
     const receipts = view.getByRole('list', { name: 'Recorded runs' });
     await receipts.getByRole('button', { name: /Draft recovery.*Next stage.*Verified/ }).waitFor();
+    await receipts.getByRole('button', { name: /Draft recovery.*Needs evidence/ }).waitFor();
     assert.equal(await receipts.getByRole('button').count(), 2);
-    const links = view.getByRole('region', { name: 'Agent connections' });
-    await links.getByRole('button', { name: /Plan the release.*Depends on.*Sync draft/ }).waitFor();
-    const writer = (title: string) => milestones.locator('li[data-stage]').filter({
-      has: f.page.getByText(title, { exact: true }).and(f.page.locator('strong')),
-    });
-    const first = writer('Save draft'), second = writer('Sync draft');
-    await first.getByText('Acceptance criteria and evidence').click();
-    await second.getByText('Acceptance criteria and evidence').click();
-    await first.getByText(/Saved locally/).waitFor();
-    await second.getByText(/Synced remotely/).waitFor();
-    assert.doesNotMatch(await second.innerText(), /Saved locally/);
-    await second.getByRole('button', { name: 'Open check by Plan the release' }).click();
-    await f.page.locator('.thread-row.active[data-thread-id="chat-c"]').waitFor({ state: 'attached' });
     assert.deepEqual(f.errors, []);
-  } finally { await f.close(); }
-});
-
-test('a project without workflow runs still lists its own chats and outstanding decisions', async () => {
-  const threads = [
-    { id: 'chat-a', name: 'Review the draft', cwd: '/work/demo', status: { type: 'active', activeFlags: ['waitingOnApproval'] } },
-    { id: 'chat-b', name: 'Unconfirmed edit', cwd: '/work/demo/sub', status: { type: 'idle' } },
-    { id: 'chat-c', name: 'Other work', cwd: '/work/demo-other', status: { type: 'idle' } },
-  ];
-  const f = await fixture({ threads, cwd: '/work/demo', routes: { ...routes(PROJECTS, '/work/demo'),
-    '/api/threads': (_body: unknown, url: URL) => ({
-      data: url.searchParams.has('ancestorThreadId') || url.searchParams.get('archived') === 'true' ? [] : threads,
-      nextCursor: null,
-    }),
-    '/api/workflows/history': () => ({ data: [] }), '/api/workflows/messages': () => ({ before: null, messages: [] }),
-  } });
-  try {
-    const { page } = f;
-    await openCodebase(page);
-    const view = await openProjectActivity(page);
-    await view.getByText('Needs you', { exact: true }).waitFor();
-    await view.getByText('Needs review', { exact: true }).waitFor();
-    f.emit('message', { method: 'turn/plan/updated', params: { threadId: 'chat-a', turnId: 'draft',
-      plan: [{ step: 'Compare the submitted draft', status: 'completed' }, { step: 'Confirm the signed copy', status: 'inProgress' }] } });
-    await view.getByText('Confirm the signed copy', { exact: true }).waitFor();
-    await view.getByText('1 of 2 done').waitFor();
-    await captureReview(page, 'chat-checkpoints');
-    assert.equal(await view.getByText('Other work').count(), 0);
-    assert.equal(await view.locator('[data-stage="Verified"]').count(), 0);
-    await view.getByRole('button', { name: 'Unconfirmed edit' }).click();
-    await page.locator('.chat-scroll[data-thread="chat-b"]').waitFor();
   } finally { await f.close(); }
 });
 
@@ -711,10 +628,9 @@ test('one Ledger writer waits for a confirmed worktree before creating a chat or
   } });
   try {
     const { page } = f;
-    await openCodebase(page);
-    const activity = await openProjectActivity(page);
-    await activity.getByRole('button', { name: /Prepare on Board/ }).click();
-    await activity.waitFor({ state: 'hidden' });
+    const planner = await openTeamPlanner(page);
+    await planner.getByRole('button', { name: /Prepare on Board/ }).click();
+    await planner.waitFor({ state: 'hidden' });
     const run = page.getByRole('button', { name: 'Run graph', exact: true });
     const launches = () => f.posts.filter(({ path }: { path: string }) =>
       ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(path));
@@ -776,9 +692,8 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
   } });
   try {
     const { page } = f;
-    await openCodebase(page);
-    const activity = await openProjectActivity(page);
-    const flow = activity.getByRole('region', { name: 'Project delivery' });
+    const planner = await openTeamPlanner(page);
+    const flow = planner.getByRole('region', { name: 'Project delivery' });
     const open = flow.getByRole('button', { name: /^Open\s*8$/ });
     await open.waitFor();
     await flow.getByRole('button', { name: /^Blocked\s*1$/ }).waitFor();
@@ -890,9 +805,8 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
   } });
   try {
     const { page } = f;
-    await openCodebase(page);
-    const activity = await openProjectActivity(page);
-    const flow = activity.getByRole('region', { name: 'Project delivery' });
+    const planner = await openTeamPlanner(page);
+    const flow = planner.getByRole('region', { name: 'Project delivery' });
     const receipts = flow.getByRole('list', { name: 'Recorded runs' });
     const original = receipts.getByRole('button', { name: /Original delivery.*Verified.*abc1234/ });
     await original.waitFor();
@@ -901,10 +815,7 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
     const retry = receipts.getByRole('button', { name: /Interrupted retry.*Outcome unknown/ });
     await retry.waitFor();
     assert.equal(await receipts.getByRole('button').count(), 2);
-    const milestones = activity.getByRole('region', { name: 'Milestones' });
-    await milestones.getByText('Scanning files', { exact: true }).waitFor();
-    await milestones.getByText('Build index', { exact: true }).first().waitFor();
-    assert.equal(await milestones.getByText('Private worker prompt').count(), 0);
+    assert.equal(await planner.getByText('Private worker prompt').count(), 0);
     await captureReview(page, 'ledger-run-receipts');
     await flow.getByRole('button', { name: /History/ }).click();
     assert.equal(await receipts.count(), 0);
@@ -916,12 +827,12 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
     const board = page.getByRole('region', { name: 'Workflows', exact: true });
     await board.getByText('Saved workflow', { exact: true }).waitFor();
     assert.equal(await board.getByRole('textbox', { name: 'Graph name' }).inputValue(), saved.name);
-    await activity.waitFor({ state: 'hidden' });
+    await planner.waitFor({ state: 'hidden' });
     assert.equal(await board.getByRole('button', { name: 'Project activity', exact: true }).count(), 0);
-    await openCodebase(page);
-    await openProjectActivity(page);
+    await board.getByRole('button', { name: 'Prepare team', exact: true }).click();
+    await planner.waitFor();
     await retry.click();
-    await activity.waitFor({ state: 'hidden' });
+    await planner.waitFor({ state: 'hidden' });
     await board.getByRole('alert').filter({ hasText: /saved workflow could not be loaded/i }).waitFor();
     assert.equal(await board.getByText('Saved workflow', { exact: true }).count(), 0);
     await board.getByRole('button', { name: 'New workflow', exact: true }).click();
@@ -932,7 +843,7 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
   } finally { await f.close(); }
 });
 
-test('Project activity follows a check before the team ends and rechecks delivery on return without launching work', async () => {
+test('Prepare team follows a check before the team ends and rechecks delivery on return without launching work', async () => {
   const project = '/work/demo';
   const check = { id: 'check', title: 'Verify drafts', kind: 'verify', dependsOn: ['write'], status: 'running' };
   const run = { id: 'team', rootThreadId: 'ledger-root', projectCwd: project, name: 'Team', status: 'running',
@@ -949,9 +860,8 @@ test('Project activity follows a check before the team ends and rechecks deliver
   } });
   try {
     const { page } = f;
-    await openCodebase(page);
-    const activity = await openProjectActivity(page);
-    const flow = activity.getByRole('region', { name: 'Project delivery' });
+    const planner = await openTeamPlanner(page);
+    const flow = planner.getByRole('region', { name: 'Project delivery' });
     const prepare = flow.getByRole('button', { name: /Prepare on Board/ });
     await flow.getByRole('button', { name: /^Needs review\s*1$/ }).waitFor();
     check.status = 'succeeded';

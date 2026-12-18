@@ -36,8 +36,9 @@ const remembered = () => {
  * folders, which have no Git of their own. The page opens on the project he chose last (kept across restarts), else
  * on the chat's own project, else on the one with the most recent commit.
  */
-export function useCodebaseProject(threadId: string | undefined, active: boolean, ledgerOnly = false, openLedger = false) {
-  const includeLedger = ledgerOnly && openLedger;
+export function useCodebaseProject(threadId: string | undefined, active: boolean, purpose: "codebase" | "ledger" | "prepare") {
+  const ledgerOnly = purpose !== "codebase";
+  const includeLedger = purpose === "ledger";
   const key = JSON.stringify([threadId, ledgerOnly, includeLedger]);
   const [result, setResult] = useState<{ key: string; listing: Listing }>();
   const listing = result?.key === key ? result.listing : recentListings.get(key);
@@ -49,7 +50,7 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
     const params = new URLSearchParams();
     if (threadId) params.set("thread", threadId);
     if (ledgerOnly) params.set("ledger", "1");
-    // Board activity also discovers repositories, but does not open a checklist.
+    // Team preparation only needs repository names. The sidebar also needs the checklist.
     if (includeLedger && !recentListings.has(key)) {
       params.set("includeLedger", "1");
       const saved = remembered();

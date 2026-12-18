@@ -635,3 +635,37 @@ test("explaining report-only cards in a file is distinct from requesting a repor
     await refused(plan({ answer: PLAN }, {}, { ...BODY, goal }), 502, /own folders/);
   }
 });
+
+test("Mother repairs a missing prerequisite and a missing success check before returning the editable plan", async () => {
+  const agent = PLAN.agents[0]!;
+  const client = planningTurns([
+    { answer: JSON.stringify({ ...PLAN, agents: [{ ...agent, waitsFor: ["absent"] }] }) },
+    { answer: JSON.stringify({ ...PLAN, agents: [{ ...agent, doneWhen: [" "] }] }) },
+    { answer: JSON.stringify(PLAN) },
+  ]);
+  assert.deepEqual(await planCanvas(client, { ...BODY, preflight: true }), PLAN);
+  const prompts = client.sent.filter(row => row.method === "turn/start").map(row => row.params.input[0]!.text);
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[1]!, /absent/);
+  assert.match(prompts[2]!, /Missing completion evidence/);
+});
+
+test("an unchanged circular design cannot loop or launch workers", async () => {
+  const answer = JSON.stringify({ ...PLAN, agents: [{ ...PLAN.agents[0], waitsFor: ["api"] }] });
+  const client = planningTurns([{ answer }, { answer }]);
+  await assert.rejects(planCanvas(client, { ...BODY, preflight: true }), /loop/);
+  assert.equal(client.sent.filter(row => row.method === "turn/start").length, 2);
+});
+
+test("Mother orders shared writes before returning the board and accepts transitive order", async () => {
+  const [api, web] = PLAN.agents;
+  const last = { ...api!, key: "last", waitsFor: ["web"] };
+  const ordered = { ...PLAN, agents: [api!, web!, last] };
+  const client = planningTurns([
+    { answer: JSON.stringify({ ...ordered, agents: [api, web, { ...last, waitsFor: [] }] }) },
+    { answer: JSON.stringify(ordered) },
+  ]);
+  assert.deepEqual(await planCanvas(client, { ...BODY, preflight: true }), ordered);
+  const prompts = client.sent.filter(row => row.method === "turn/start");
+  assert.match(prompts[1]!.params.input[0]!.text, /Order api and last/);
+});

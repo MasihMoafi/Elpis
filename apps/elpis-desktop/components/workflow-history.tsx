@@ -23,7 +23,7 @@ export function WorkflowHistory({
   onOpenCanvas,
 }: {
   revision?: string;
-  onOpenChat: (id: string) => void;
+  onOpenChat: (id: string, from?: Pick<CatalogRun, "id" | "rootThreadId">) => void;
   catalog?: WorkflowCatalog;
   onOpenCanvas?: (run: Pick<CatalogRun, "id" | "rootThreadId">) => void;
 }) {
@@ -146,7 +146,7 @@ export function WorkflowHistory({
                   {onOpenCanvas && (
                     <Button variant="ghost" size="xs" onClick={() => {
                       setOpen(false);
-                      onOpenChat(motherChatId(run));
+                      onOpenChat(motherChatId(run), run);
                     }}>
                       Mother chat
                     </Button>

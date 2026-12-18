@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { usePromptKeys } from "@/lib/prompt-history";
 import { useNavHistory } from "@/lib/nav-history";
 import { useWorkspaceNavigation } from "@/lib/use-workspace-navigation";
+import { useHistoryFallback } from "@/lib/use-history-fallback";
 import { useOpenConversation } from "@/lib/use-open-conversation";
 import { useRuntimeEvents } from "@/lib/use-runtime-events";
 import { createChatNavigation } from "@/lib/chat-navigation";
@@ -100,7 +101,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     desktop,
     forward,
   } = previous;
-  const { rememberFollowing, reconcileLiveThread, loadThread, openThread } = useOpenConversation({
+  const { resumeLive, loadThread, openThread } = useOpenConversation({
     attentionRef: previous.attentionState.attentionRef,
     composer,
     runtime,
@@ -139,9 +140,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     refreshModels,
     setError,
     initialRestoration,
-    rememberFollowing,
-    rememberModes: (id, live) => forward.rememberModes(id, live),
-    reconcileLiveThread,
+    resumeLive,
     restoredTabs,
     loadThread,
     openThread,
@@ -155,11 +154,11 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     setEntries,
     clearApprovalDraft,
   });
+  useHistoryFallback({ session, runtime, view, history, resumeLive });
   const { selectedLiveError, related, shownEntries, newestPrompt } = useConversationView({
     session,
     runtime,
     history,
-    conversations,
     children,
     view,
     showAgentRuns: preferences.showAgentRuns,

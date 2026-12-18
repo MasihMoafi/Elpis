@@ -20,7 +20,7 @@ import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies, type MatildaProfile } from "@/components/matilda-mini-voice";
-import { AttachIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
+import { AttachIcon, LoveSpotIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
@@ -556,7 +556,8 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
       )}
       {(chat.posting || chat.conversation.busy) && (
         <p className="matilda-mini-status" role="status">
-          {name} is replying…
+          {bb && <LoveSpotIcon size={20} aria-hidden="true" />}
+          <span className={bb ? "sr-only" : undefined}>{name} is replying…</span>
         </p>
       )}
       {chat.error && (
