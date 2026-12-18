@@ -27,6 +27,14 @@ type SavedPlace = { path: string; branch: string; taskId?: string; round?: numbe
 type Saved = { worktreeBase?: string; review?: Review; worktrees?: SavedPlace[]; tasks: Task[] };
 type Workspace = { root: string; branch: string; cwd: string; start?: string; inherited: Set<string> };
 
+export function workflowHome(source: string, id: string) {
+  return path.join(path.dirname(source), path.basename(source) + "-elpis", "workflows", id);
+}
+
+export function taskCheckout(dir: string, key: string, kind?: string) {
+  return dir === key || (kind === "verify" && dir.startsWith(key) && /^-check-[0-9a-f]{16}$/.test(dir.slice(key.length)));
+}
+
 const exec = promisify(execFile);
 const git = async (cwd: string, args: string[]) => {
   try {
@@ -118,7 +126,7 @@ export async function removeWorkflowWorkspace(record: {
   const project = record.review?.source ?? record.projectCwd;
   if (!project) return;
   const source = await git(project, ["rev-parse", "--show-toplevel"]);
-  const home = path.join(path.dirname(source), `${path.basename(source)}-elpis`, "workflows", record.id),
+  const home = workflowHome(source, record.id),
     prefix = `refs/heads/elpis/${record.id}/`;
   const own = (place: unknown): place is string =>
     typeof place === "string" && path.isAbsolute(place) && path.dirname(path.resolve(place)) === home;
@@ -172,7 +180,7 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
   const source = await git(project, ["rev-parse", "--show-toplevel"]);
   const base = saved?.worktreeBase ?? saved?.review?.base ?? (await git(source, ["rev-parse", "HEAD"]));
   const relative = path.relative(source, await fs.realpath(project));
-  const home = path.join(path.dirname(source), `${path.basename(source)}-elpis`, "workflows", id);
+  const home = workflowHome(source, id);
   const places = new Map<string, Workspace>(),
     commits = new Map<string, string>();
   await fs.mkdir(home, { recursive: true });
@@ -203,8 +211,7 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
       const task = saved.tasks.find(task => task.id === place.taskId),
         key = `${place.taskId}-r${place.round}`;
       const dir = path.basename(place.path);
-      const retry = task?.kind === "verify" && dir.startsWith(key) && /^-check-[0-9a-f]{16}$/.test(dir.slice(key.length));
-      if (!task || (dir !== key && !retry) || place.path !== path.join(home, dir) || place.branch !== `elpis/${id}/${dir}`)
+      if (!task || !taskCheckout(dir, key, task.kind) || place.path !== path.join(home, dir) || place.branch !== `elpis/${id}/${dir}`)
         throw new BridgeError("Saved workflow workspace could not be verified. Existing work was preserved.", 409);
       const actual = await fs.realpath(place.path);
       if (actual !== place.path || (await git(actual, ["branch", "--show-current"])) !== place.branch)

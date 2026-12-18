@@ -406,7 +406,7 @@ export async function impl_resume(this: DesktopClient, clientState: ClientState,
     };
   }
   if (metadata.status?.type !== "active" && !metadata.archived) {
-    const project = await clientState.workflowRuns.reviewProject(metadata.id, metadata.cwd);
+    const project = await clientState.workflowRuns.deliveredProject(metadata.id, metadata.cwd);
     if (project) await this.setFolder(id, { cwd: project }, metadata.cwd);
   }
   // A chat already followed (the list follows running ones) is read again, so its mode, Plan and effort still show.

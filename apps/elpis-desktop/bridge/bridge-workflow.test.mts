@@ -38,6 +38,55 @@ test("reopening a merged Mother review uses its project and respects a later man
   assert.equal(socket.sent.filter(message => message.method === "thread/settings/update").length, 2);
 });
 
+test("delivered review and worker chats follow the project only from their own removed checkout", async t => {
+  const home = await fs.realpath(createTestTempDir(path.join(os.tmpdir(), "elpis-delivered-")));
+  const { client, threads, socket } = fixture({ clientOptions: { home, workflowOptions: {} } });
+  t.after(() => { client.close(); removeTestTempDir(home); });
+  const source = path.join(home, "repo"), project = path.join(source, "docs");
+  const runs = path.join(home, "desktop-workflows"), id = "00000000-0000-0000-0000-000000000044";
+  const dir = path.join(home, "repo-elpis", "workflows", id);
+  const integration = path.join(dir, "integration");
+  const base = required(threads.get(ROOT));
+  const chat = (n: number, cwd: string) => {
+    const key = "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
+    threads.set(key, { ...base, id: key, cwd });
+    return key;
+  };
+  const older = chat(101, integration), latest = chat(102, integration);
+  const writer = chat(103, path.join(dir, "write-r1", "docs"));
+  const checker = chat(104, path.join(dir, "check-r1", "docs"));
+  const checkDir = path.join(dir, "check-r1-check-1234567890abcdef");
+  const retry = chat(105, path.join(checkDir, "docs"));
+  const unrelated = chat(106, integration);
+  const otherRole = chat(107, path.join(dir, "write-r1", "docs"));
+  const elsewhere = chat(108, path.join(dir, "check-r1", "other"));
+  await fs.mkdir(project, { recursive: true });
+  await fs.mkdir(runs, { recursive: true });
+  await fs.writeFile(path.join(runs, id + ".json"), JSON.stringify({
+    id, rootThreadId: ROOT, projectCwd: project, status: "succeeded", name: "Release guides",
+    mother: { assignedThreadId: latest, threads: [older, latest], status: "succeeded" },
+    tasks: [
+      { id: "write", kind: "implement", assignedThreadId: writer, worktree: { taskId: "write", round: 1 } },
+      { id: "check", kind: "verify", assignedThreadId: retry, threads: [otherRole, elsewhere, checker, retry] },
+    ],
+    worktrees: [{ taskId: "check", round: 1, path: checkDir }],
+    cleanup: { status: "done" }, review: { status: "merged", path: integration, source },
+  }));
+  await client.initialize();
+  for (const key of [older, writer, checker, retry]) {
+    const { thread } = await client.resume(key, {});
+    assert.equal(thread.id, key);
+    assert.equal(thread.cwd, project);
+  }
+  for (const key of [unrelated, otherRole, elsewhere]) {
+    const previous = required(threads.get(key)).cwd;
+    assert.equal((await client.resume(key, {})).thread.cwd, previous);
+  }
+  await fs.mkdir(integration, { recursive: true });
+  assert.equal((await client.resume(latest, {})).thread.cwd, integration);
+  assert.equal(socket.sent.filter(message => message.method === "thread/settings/update").length, 4);
+});
+
 test("workflow history Remove and restart Undo are profile-scoped; active work and chats are preserved", async () => {
   const dir = createTestTempDir(path.join(os.tmpdir(), "elpis-history-"));
   const home = path.join(dir, "profile"),

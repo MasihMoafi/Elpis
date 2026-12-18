@@ -11,6 +11,24 @@ import { agentParentId } from "../../lib/agent-runs.mts";
 import type { SteerMessage, WorkflowRecord, WorkflowParams, StartedRun, Root, WorkflowOptions } from "./types.mts";
 import { acquireLock } from "./locks.mts";
 import { projectFolder, validateWorkflow, withStepChecks } from "./validation.mts";
+import { taskCheckout, workflowHome } from "../workflow-worktrees.mts";
+
+function roleChats(role?: { assignedThreadId?: string | null; threads?: string[] }) {
+  return [role?.assignedThreadId, ...(role?.threads ?? [])];
+}
+
+function ownedCheckout(run: WorkflowRecord, thread: string, cwd: string, source: string) {
+  const home = workflowHome(source, run.id);
+  if (cwd === path.join(home, "integration")) return roleChats(run.mother).includes(thread);
+  const task = run.tasks.find(item => roleChats(item).includes(thread));
+  if (!task || !run.projectCwd || !cwd.startsWith(home + path.sep)) return false;
+  const dir = cwd.slice(home.length + 1).split(path.sep)[0];
+  if (!dir || cwd !== path.join(home, dir, path.relative(source, run.projectCwd))) return false;
+  // A recheck replaces the recorded checkout, but earlier attempts still own their original chat.
+  return [task.worktree, ...(run.worktrees ?? [])].some(place =>
+    place?.taskId === task.id && Number.isSafeInteger(place.round) &&
+    taskCheckout(dir, `${task.id}-r${place.round}`, task.kind));
+}
 
 export function createRunApi({
   admit,
@@ -53,17 +71,17 @@ export function createRunApi({
 }) {
   return {
     busy: () => active.size > 0 || mergingSources.size > 0,
-    async reviewProject(thread: string, cwd: string | undefined) {
-      // Only a merged reviewer's discarded checkout can return to the original project.
-      if (!cwd || path.basename(cwd) !== "integration") return;
-      const id = path.basename(path.dirname(cwd));
-      if (!/^[0-9a-f-]{36}$/.test(id)) return;
+    async deliveredProject(thread: string, cwd: string | undefined) {
+      if (!cwd) return;
+      const id = /-elpis\/workflows\/([0-9a-f-]{36})\//.exec(cwd)?.[1];
+      if (!id) return;
       await load();
       const run = records.get(id), review = run?.review;
-      if (run?.cleanup?.status !== "done" || run.mother?.assignedThreadId !== thread ||
-          review?.status !== "merged" || !("path" in review) || review.path !== cwd || !run.projectCwd) return;
-      const home = path.join(path.dirname(review.source), path.basename(review.source) + "-elpis", "workflows", id);
-      if (path.join(home, "integration") !== cwd) return;
+      if (run?.cleanup?.status !== "done" || review?.status !== "merged" || !("path" in review) ||
+          !run.projectCwd || review.path !== path.join(workflowHome(review.source, id), "integration") ||
+          !ownedCheckout(run, thread, cwd, review.source)) return;
+      const removed = await fs.lstat(cwd).then(() => false, (err: NodeJS.ErrnoException) => err.code === "ENOENT");
+      if (!removed) return;
       const project = await fs.realpath(run.projectCwd).catch(() => undefined);
       if (!project || project !== run.projectCwd || !(project === review.source || project.startsWith(review.source + path.sep))) return;
       return project;
@@ -153,15 +171,11 @@ export function createRunApi({
       if (observeThread) {
         const memberIds = new Set(
           [
-            record.mother?.assignedThreadId,
+            ...roleChats(record.mother),
             record.mother?.sessionId,
-            ...(record.mother?.threads ?? []),
             record.next?.threadId,
             // An earlier attempt can be resumed independently, even when the latest chat is idle.
-            ...[...record.tasks, ...(record.next?.tasks ?? [])].flatMap(task => [
-              task.assignedThreadId,
-              ...(task.threads ?? []),
-            ]),
+            ...[...record.tasks, ...(record.next?.tasks ?? [])].flatMap(roleChats),
           ].filter((id): id is string => Boolean(id && id !== record.rootThreadId)),
         );
         if (listThreadDescendants) {

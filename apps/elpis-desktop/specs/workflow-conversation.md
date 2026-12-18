@@ -18,6 +18,7 @@ The run owns its original request, dependencies, attempts, decisions and deliver
 6. A finished assignment does not establish that its changes reached the project. History, the Board and the conversation must agree when approval is missing. A declined review stays linked to its exact candidate.
 7. When a Persistent review identifies one isolated writer with no dependent work beyond its checks, offer **Fix with Mother**. Reopen that writer and its checks in the same run. Retain the previous finding and every chat. Refuse stale or edited work. Only a fresh review of the revised files may apply them.
 8. Before Mother checks the completed work, combine the latest writer revisions in an isolated folder. Give Mother that folder, its revision and the models that handled each assignment. Keep the candidate private until the check passes. If the combined files change during this check, withhold approval. A retry of the final check must reuse completed assignments.
+9. After delivery, opening a previous review or worker attempt keeps its conversation and draft. If Elpis removed that chat’s temporary folder, use the delivered project for follow-ups. Keep active chats, existing folders, manual choices and permissions intact.
 
 ## Out of scope
 
