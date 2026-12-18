@@ -128,9 +128,15 @@ test('renaming a page has writing room and returns to the page selector on cance
     await pages.waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Pages');
     assert.equal(await pages.innerText(), 'Current page');
+    assert.equal(writes.length, 0, 'cancelling must not save the board');
   }
+  const leaving = page.waitForRequest(request =>
+    request.method() === 'POST' && new URL(request.url()).pathname === '/api/love-spot');
   await page.getByRole('button', { name: 'Back to chat' }).click();
+  const snapshot = (await leaving).postDataJSON();
+  assert.equal(snapshot.page.name, 'Current page');
+  assert.deepEqual(snapshot.elements, []);
+  assert.equal(f.posts.some((post: { path: string }) => post.path === '/api/love-spot/pages'), false);
   assert.equal(await f.composer.inputValue(), 'Unsent words');
-  assert.equal(writes.length, 0);
   assert.deepEqual(f.errors, []);
 });
