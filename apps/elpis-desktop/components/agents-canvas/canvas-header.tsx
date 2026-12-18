@@ -63,6 +63,7 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
         <form
           className="flex w-full min-w-0 flex-wrap items-end gap-2"
           aria-label="New workflow"
+          data-run={run ? true : undefined}
           onSubmit={event => {
             event.preventDefault();
             if (!designDisabled) void view.letElpis(view.requestText, undefined, true);

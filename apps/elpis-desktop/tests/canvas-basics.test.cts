@@ -79,6 +79,38 @@ test('a new Board plans directly from one request and waits for an explicit run'
   } finally { await f.close(); }
 });
 
+test('a running Board leaves room for both workers even with a long request', async () => {
+  const request = 'Write both guides and check their controls. هر دو راهنما را بررسی کن. '.repeat(16);
+  const graph: CanvasGraph = { name: 'Release guides', request, plannedRequest: request, edges: [],
+    nodes: ['Workflow recovery help', 'Spoken playback recovery help'].map((title, i) => ({
+      id: 'help-' + i, type: 'agent', position: { x: 310, y: i * 145 },
+      data: { title, instruction: 'Review ' + title, model: null, writeScopes: [], acceptanceCriteria: ['Return findings'] },
+    })) };
+  const f = await openCanvas({ graph, tools: false, width: 1200, height: 818, listed: run => ({
+    id: run.graphId, name: run.name, status: 'running',
+    tasks: run.tasks.map(task => ({ id: task.id, status: 'running', assignedThreadId: null })),
+  }) });
+  try {
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await f.canvas.getByRole('log', { name: 'Run log' }).waitFor();
+    const field = f.canvas.getByRole('textbox', { name: 'Workflow request' });
+    const compact = await field.evaluate(el => el.clientHeight);
+    assert.ok(compact <= 60, 'the request does not take the space of a worker card');
+    await f.page.waitForFunction(() => {
+      const area = document.querySelector('.agents-canvas .react-flow')!.getBoundingClientRect();
+      const cards = [...document.querySelectorAll('.agents-canvas .react-flow__node')];
+      return cards.length === 3 && cards.every(card => {
+        const rect = card.getBoundingClientRect();
+        return rect.height > 0 && rect.top >= area.top - 1 && rect.bottom <= area.bottom + 1;
+      });
+    });
+    await captureReview(f.page, 'workflow-long-request-running');
+    await field.focus();
+    assert.ok(await field.evaluate(el => el.clientHeight) > compact);
+    assert.equal(await field.inputValue(), request);
+  } finally { await f.close(); }
+});
+
 test('a saved Board opens with its request and graph and keeps the selected agent across tools', async () => {
   const graph: CanvasGraph = { name: 'Saved review', request: 'Review the notes. بررسی کن.', nodes: [
     { id: 'reviewer', type: 'agent', position: { x: 300, y: 0 },
