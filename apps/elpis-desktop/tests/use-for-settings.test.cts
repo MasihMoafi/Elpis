@@ -53,6 +53,7 @@ function harness({ providers = [ROUTER, OTHER], speech = { source: 'local', mode
     '@/components/ui/button': { Button: passthrough('button') },
     '@/components/settings/rows': { SettingsNotice: passthrough('p') },
     '@/lib/api': { api },
+    '@/components/read-aloud-text': { notifyReadingChoice: () => {} },
     '@/lib/error-text.mts': { errorText: (error: unknown) => String(error && typeof error === 'object' && 'message' in error ? error.message ?? error : error) },
     '@/lib/dictation-model.mts': require('../lib/dictation-model.mts'),
     '@/lib/speech-model.mts': require('../lib/speech-model.mts'),

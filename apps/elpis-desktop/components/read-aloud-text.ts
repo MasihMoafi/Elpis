@@ -16,7 +16,6 @@ export type Playback = {
   soundTimeout: ReturnType<typeof setTimeout> | null;
   audible: boolean;
   draining: boolean;
-  energy: number;
   session?: string | undefined;
   ready: boolean;
   complete: boolean;

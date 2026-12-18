@@ -335,10 +335,6 @@ export function ReadAloud({
       setError(null);
       setActive(id);
       try {
-        const rows = await open.peer?.getStats();
-        if (rows)
-          for (const row of rows.values())
-            if (row.type === "inbound-rtp" && row.kind === "audio") open.energy = row.totalAudioEnergy ?? 0;
         await api("/voice/read-aloud/more", { id: open.session, text }, open.controller.signal);
         return;
       } catch {
@@ -364,7 +360,6 @@ export function ReadAloud({
       soundTimeout: null,
       audible: false,
       draining: false,
-      energy: 0,
       ready: false,
       complete: false,
       reply: id,
@@ -391,42 +386,39 @@ export function ReadAloud({
         }, KEEP_OPEN_MS);
       }, 1500);
     };
-    // A transcript/append acknowledgement is not playback. Check sound and an advancing player only while awaiting it.
+    // Chromium can report zero RTP energy throughout real speech. Sample the decoded
+    // remote track without routing it to another speaker or back into the playback cue.
+    let meter: AnalyserNode | undefined;
+    const samples = new Float32Array(8192);
     const watchPlayback = () => {
       if (current.audible || current.monitor) return;
       current.soundTimeout = setTimeout(() => fail("Voice returned no audible audio. Stop and try again."), 15000);
       current.monitor = setInterval(() => {
-        void current.peer
-          ?.getStats()
-          .then(rows => {
-            if (call.current !== current || !current.audio || current.audio.paused || current.audio.currentTime <= 0)
-              return;
-            const audible = [...rows.values()].some(
-              row =>
-                row.type === "inbound-rtp" &&
-                row.kind === "audio" &&
-                (row.totalAudioEnergy ?? 0) > current.energy + 0.000001,
-            );
-            if (!audible) return;
-            current.audible = true;
-            if (current.monitor) clearInterval(current.monitor);
-            current.monitor = null;
-            if (current.soundTimeout) clearTimeout(current.soundTimeout);
-            current.soundTimeout = null;
-            finish();
-          })
-          .catch(() => {});
-      }, 200);
+        if (call.current !== current || !meter || !current.audio || current.audio.paused || current.audio.currentTime <= 0)
+          return;
+        meter.getFloatTimeDomainData(samples);
+        if (!samples.some(sample => Math.abs(sample) > 0.003)) return;
+        current.audible = true;
+        if (current.monitor) clearInterval(current.monitor);
+        current.monitor = null;
+        if (current.soundTimeout) clearTimeout(current.soundTimeout);
+        current.soundTimeout = null;
+        finish();
+      }, 100);
     };
+    let sessionStarted = false;
     const ready = () => {
       if (
         call.current !== current ||
         current.ready ||
         !current.session ||
+        !sessionStarted ||
         current.peer?.connectionState !== "connected"
       )
         return;
       current.ready = true;
+      if (current.timer) clearTimeout(current.timer);
+      current.timer = null;
       void api("/voice/read-aloud/ready", { id: current.session }, current.controller.signal).catch(cause =>
         fail(errorText(cause, "Read aloud could not start.")),
       );
@@ -470,6 +462,10 @@ export function ReadAloud({
         if (call.current !== current) return;
         try {
           const event = JSON.parse(String(message.data)) as { type?: string };
+          if (event.type === "session.started") {
+            sessionStarted = true;
+            ready();
+          }
           if (event.type === "error" || event.type === "delegation.created")
             fail("Read aloud could not deliver this reply. Stop and try again explicitly.");
         } catch {
@@ -480,6 +476,9 @@ export function ReadAloud({
         peer,
         () => call.current === current,
         track => {
+          meter = silence.createAnalyser();
+          meter.fftSize = samples.length;
+          silence.createMediaStreamSource(new MediaStream([track])).connect(meter);
           track.onended = () => {
             if (call.current === current) {
               if (current.complete) stop();
@@ -493,11 +492,7 @@ export function ReadAloud({
       audio.playbackRate = speedRef.current;
       peer.onconnectionstatechange = () => {
         if (call.current !== current) return;
-        if (peer.connectionState === "connected") {
-          if (current.timer) clearTimeout(current.timer);
-          current.timer = null;
-          ready();
-        }
+        if (peer.connectionState === "connected") ready();
         if (["closed", "failed", "disconnected"].includes(peer.connectionState))
           fail("Read aloud disconnected. Try again explicitly.");
       };

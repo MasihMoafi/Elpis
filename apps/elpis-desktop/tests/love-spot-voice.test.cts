@@ -108,9 +108,10 @@ test('two board windows can still load a drawing and change the pinned chat mute
 // Defined only while subscription speech is reliable: a skipped test fails the renderer gate (scripts/renderer-artifact-gate.mts).
 for (const sound of [true, false]) test(`Read aloud verifies actual sound before completion (sound=${sound})`, async () => {
   const streams = new Set<ServerResponse>();
+  let ready = 0;
   const f = await fixture({ routes: {
     '/api/read-aloud': async () => ({ source: 'chatgpt', voice: 'sol', revision: 'sol-1', available: true }),
-    '/api/voice/read-aloud/ready': async () => ({ ok: true }),
+    '/api/voice/read-aloud/ready': async () => { ready++; return { ok: true }; },
     '/api/voice/read-aloud': async (body, _url, response) => {
       const sdp = await loopback(f.page, body.sdp);
       await f.page.evaluate(sound => { const output = (window as VoiceWindow).voiceProof.outputs.at(-1); if (!output) throw Error('No voice output'); output.gain.gain.value = sound ? 0.1 : 0; }, sound);
@@ -121,12 +122,29 @@ for (const sound of [true, false]) test(`Read aloud verifies actual sound before
   } });
   try {
     const { page } = f;
-    await page.evaluate(() => { (window as VoiceWindow).voiceProof = { NativePeer: RTCPeerConnection, remotes: [], outputs: [] }; });
+    await page.evaluate(() => {
+      (window as VoiceWindow).voiceProof = { NativePeer: RTCPeerConnection, remotes: [], outputs: [] };
+      // The desktop reported zero energy even while decoded samples were audible.
+      window.RTCPeerConnection = class extends RTCPeerConnection {
+        override async getStats(selector?: MediaStreamTrack | null) {
+          const report = await super.getStats(selector);
+          for (const row of report.values()) if (row.type === 'inbound-rtp') row.totalAudioEnergy = 0;
+          return report;
+        }
+      };
+    });
     await f.open('chat-a');
     if (!sound) await page.clock.install();
     const reply = page.locator('.message.agent').last();
     await reply.hover(); await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
-    await page.waitForFunction(() => (window as VoiceWindow).voiceProof.remotes.at(-1)?.connectionState === 'connected');
+    await page.waitForFunction(() => (window as VoiceWindow).voiceProof.channel?.readyState === 'open');
+    assert.equal(ready, 0, 'a connected transport is not yet a listening voice session');
+    const sent = page.waitForRequest(request => request.url().endsWith('/api/voice/read-aloud/ready'));
+    await page.evaluate(() => {
+      const channel = (window as VoiceWindow).voiceProof.channel!;
+      for (let i = 0; i < 2; i++) channel.send(JSON.stringify({ type: 'session.started' }));
+    });
+    await sent;
     if (sound) {
       await f.open('chat-b');
       const controls = page.locator('.title-bar-actions');
@@ -140,6 +158,7 @@ for (const sound of [true, false]) test(`Read aloud verifies actual sound before
       await page.clock.fastForward(16000);
       await reply.getByRole('alert').filter({ hasText: 'no audible audio' }).waitFor();
     }
+    assert.equal(ready, 1);
     assert.deepEqual(f.errors, []);
   } finally { for (const response of streams) response.end(); await f.close(); }
 });
