@@ -162,7 +162,10 @@ export function promptFor(
   { models = [], preferences = "" }: { models?: ModelRoute[]; preferences?: string } = {},
 ) {
   const rules = [
-    "Plan from the final deliverable backwards. Resolve prerequisites before dispatch. Include setup and independent verification where needed. Each agent names the output to inspect in doneWhen. Use waitsFor for every real dependency, including handoffs and shared writes. Keep unrelated work parallel. Never assume missing access or ask a worker to plan the workflow.",
+    "Plan from the final deliverable backwards. Resolve prerequisites before dispatch. " +
+      "Include setup and independent verification where needed. Each agent names the output to inspect in doneWhen. " +
+      "Use waitsFor for every real dependency, including handoffs and shared writes. Keep unrelated work parallel. " +
+      "Never assume missing access or ask a worker to plan the workflow.",
     `mode: first decide. "direct" when one agent can finish the goal in one sitting (one file, one small change, one answer): then agents holds exactly one agent, whose prompt is the goal, word for word. "team" when the goal has independent parts, or the board already has agents. why: one line that says which and why.`,
     ...(boardRequest(goal) ? [
       "The requested workflow is this editable canvas. Draw it now using agents and waitsFor dependencies.",
