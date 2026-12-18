@@ -12,7 +12,8 @@ const { fixture } = require('./parity-fixture.cts');
 const switchPath = '/api/context/switches';
 const defaults = { version: 'v1', write: { available: true }, smartPrune: false, subagents: true, rag: true };
 
-for (const way of ['reconnect', 'retry', 'bridge recovery']) test(`chat settings recover after an offline start by ${way} without sending anything`, async (t: import('node:test').TestContext) => {
+const recoveryPaths = ['reconnect', 'retry', 'bridge recovery'];
+for (const way of recoveryPaths) test(`offline start restores chat settings by ${way} without resending`, async (t: import('node:test').TestContext) => {
   let offline = true, writes = 0;
   const f = await fixture({ routes: {
     [switchPath]: (body: unknown) => {
