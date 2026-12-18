@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { createMemoryBudget } from "../../../apps/elpis-desktop/bridge/memory-budget.mts";
 import { fixture, task, required, leftovers, NOTHING } from "../../../apps/elpis-desktop/bridge/workflow-coding.fixtures.mts";
 
 test("five parallel branches retain all 50 assignments when a handoff disconnects and one delivery is declined", { timeout: 125000 }, async t => {
@@ -19,7 +20,9 @@ test("five parallel branches retain all 50 assignments when a handoff disconnect
   const ids = steps.map(row => row.id);
   assert.equal(new Set(ids).size, 50);
   const env: Record<string, NodeJS.ProcessEnv> = {};
-  const f = fixture(t, { env, nodeSpec(node, spec) {
+  // Hold all five sources at once even on a two-slot CI host. Only the scripted peers use this test budget.
+  const budget = createMemoryBudget({ env: {}, cap: 5, available: async () => 16, app: async () => 1 });
+  const f = fixture(t, { env, runner: { budget }, nodeSpec(node, spec) {
     if (node.name !== "Mother agent") return spec;
     const completion = node.prompt.includes("every result and its acceptance criteria");
     const answer = completion
