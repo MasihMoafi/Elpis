@@ -5,7 +5,7 @@ use crate::chatwidget::tests::helpers::normalize_agent_center_snapshot;
 use crate::chatwidget::tests::helpers::normalize_snapshot_paths;
 use crate::custom_terminal::test_support::last_rendered_buffer;
 use crate::history_cell::HistoryRenderMode;
-use crate::startup_draft::tests::quiet_startup_test_pump;
+use crate::startup_draft::tests::startup_test_pump_with_input;
 use pretty_assertions::assert_eq;
 
 fn frame_text(tui: &tui::Tui) -> String {
@@ -109,7 +109,7 @@ async fn owned_startup_preserves_loading_until_resume_replay_is_applied() -> Res
         let mut tui = crate::tui::test_support::make_test_tui()?;
         tui.set_owned_screen(/*owned*/ true)?;
         let thread_id = ThreadId::new();
-        let mut startup = quiet_startup_test_pump();
+        let mut startup = startup_test_pump_with_input("first draft during resume");
         startup.apply_settings(
             &crate::local_settings::LocalSettings::from(&app.config),
             app.config.cwd.as_path(),
@@ -123,6 +123,7 @@ async fn owned_startup_preserves_loading_until_resume_replay_is_applied() -> Res
                 history_mode: None,
             }),
         )?;
+        startup.flush_pending_events(&mut tui).await?;
         let loading = last_rendered_buffer(&tui.terminal).clone();
         let loading_cursor = tui.terminal.last_known_cursor_pos;
         assert!(frame_text(&tui).contains("Resuming session…"));
@@ -154,6 +155,7 @@ async fn owned_startup_preserves_loading_until_resume_replay_is_applied() -> Res
         assert!(draft.is_none());
         let rendered = frame_text(&tui);
         assert!(!rendered.contains("Resuming session…"));
+        assert_eq!(rendered.matches("first draft during resume").count(), 1);
         if has_answer {
             assert!(rendered.contains("Retained answer after resume."));
         } else {

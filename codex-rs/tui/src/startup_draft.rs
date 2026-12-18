@@ -312,7 +312,7 @@ impl StartupDraftPump {
         }
         self.resolved_selection = Some(session_selection.clone());
         self.session_action = session_action;
-        // The next input flush can already contain text typed alongside the picker's Enter.
+        // The picker has released input. Own queued edits before the directory prompt drain.
         if self.initial_screen == StartupDraftInitialScreen::SessionPicker
             && matches!(
                 session_selection,

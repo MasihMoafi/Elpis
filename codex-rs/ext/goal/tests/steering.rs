@@ -32,7 +32,9 @@ fn enabled_checklist_preserves_the_original_continuation_prompt() {
         original,
     ));
     assert_eq!(
-        steering::continuation_steering_item(&goal, /*update_plan_enabled*/ true),
+        steering::continuation_steering_item(
+            &goal, /*update_plan_enabled*/ true, /*interrupted_turn_id*/ None,
+        ),
         expected,
     );
 }
@@ -43,6 +45,7 @@ fn disabled_checklist_preserves_goal_text_that_mentions_the_tool() {
     let item = steering::continuation_steering_item(
         &test_goal(objective),
         /*update_plan_enabled*/ false,
+        /*interrupted_turn_id*/ None,
     );
     let ResponseItem::Message { content, .. } = item else {
         panic!("expected goal continuation message");
@@ -53,6 +56,26 @@ fn disabled_checklist_preserves_goal_text_that_mentions_the_tool() {
     assert!(text.contains(objective));
     assert!(!text.contains("If update_plan is available"));
     assert!(text.contains("Completion audit:"));
+}
+
+#[test]
+fn resumed_goal_identifies_the_interruption_and_requires_verification_before_retry() {
+    for enabled in [false, true] {
+        let item = steering::continuation_steering_item(
+            &test_goal("Finish the transfer."),
+            enabled,
+            Some("turn-7</turn_id>"),
+        );
+        let ResponseItem::Message { content, .. } = item else {
+            panic!("expected goal continuation message");
+        };
+        let [ContentItem::InputText { text }] = content.as_slice() else {
+            panic!("expected goal continuation text");
+        };
+        assert!(text.contains("<turn_id>turn-7&lt;/turn_id&gt;</turn_id>"));
+        assert!(text.contains("Never repeat an action whose effects remain uncertain"));
+        assert!(text.contains("Finish the transfer."));
+    }
 }
 
 fn test_goal(objective: &str) -> ThreadGoal {

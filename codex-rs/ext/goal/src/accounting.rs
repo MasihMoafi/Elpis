@@ -31,6 +31,7 @@ struct GoalAccountingInner {
     budget_limit_reported_goal_id: Option<String>,
     execution_failure_goal_id: Option<String>,
     consecutive_execution_failure_turns: u8,
+    pending_recovery: Option<(String, TurnGoal)>,
     automatic_goal_turn_id: Option<String>,
     consecutive_empty_turns: u8,
     last_accounted_descendant_token_usage: i64,
@@ -40,12 +41,20 @@ struct GoalAccountingInner {
 struct GoalTurnAccounting {
     current_token_usage: TokenUsage,
     last_accounted_token_usage: TokenUsage,
-    active_goal_id: Option<String>,
+    active_goal: Option<TurnGoal>,
     account_tokens: bool,
     failed_execution: bool,
     successful_tool: bool,
     empty_final: bool,
     has_activity: bool,
+    recovery_unsafe: bool,
+}
+
+/// The objective can be edited without replacing the goal or resetting its budget.
+#[derive(Debug, Clone)]
+pub(crate) struct TurnGoal {
+    pub(crate) goal_id: String,
+    pub(crate) objective: String,
 }
 
 #[derive(Debug)]
@@ -92,6 +101,7 @@ impl GoalAccountingState {
     ) {
         let turn_id = turn_id.into();
         let mut inner = self.inner();
+        inner.pending_recovery = None;
         inner.current_turn_id = Some(turn_id.clone());
         inner.turns.insert(
             turn_id,
@@ -106,6 +116,38 @@ impl GoalAccountingState {
         self.inner().current_turn_id.clone()
     }
 
+    pub(crate) fn record_tool_start(&self, turn_id: &str) {
+        if let Some(turn) = self.inner().turns.get_mut(turn_id) {
+            turn.recovery_unsafe = true;
+        }
+    }
+
+    pub(crate) fn can_recover_capacity_rejection(&self, turn_id: &str) -> bool {
+        let inner = self.inner();
+        inner.current_turn_id.as_deref() == Some(turn_id)
+            && inner
+                .turns
+                .get(turn_id)
+                .is_some_and(|turn| !turn.recovery_unsafe)
+            && self.descendant_token_usage.load(Ordering::Relaxed)
+                == inner.last_accounted_descendant_token_usage
+    }
+
+    pub(crate) fn recovery_needs_recheck(&self, turn_id: &str) -> bool {
+        self.inner()
+            .pending_recovery
+            .as_ref()
+            .is_some_and(|(pending_id, _)| pending_id == turn_id)
+    }
+
+    pub(crate) fn set_pending_recovery(&self, turn_id: &str, goal: TurnGoal) {
+        self.inner().pending_recovery = Some((turn_id.to_string(), goal));
+    }
+
+    pub(crate) fn take_pending_recovery(&self) -> Option<(String, TurnGoal)> {
+        self.inner().pending_recovery.take()
+    }
+
     pub(crate) fn record_tool_outcome(
         &self,
         turn_id: &str,
@@ -117,8 +159,9 @@ impl GoalAccountingState {
         let Some(turn) = inner.turns.get_mut(turn_id) else {
             return;
         };
+        turn.recovery_unsafe = true;
         turn.has_activity = true;
-        if turn.active_goal_id.is_none() {
+        if turn.active_goal.is_none() {
             return;
         }
 
@@ -143,7 +186,7 @@ impl GoalAccountingState {
     pub(crate) fn execution_failure_goal(&self, turn_id: &str) -> Option<String> {
         let mut inner = self.inner();
         let turn = inner.turns.get(turn_id)?;
-        let goal_id = turn.active_goal_id.clone()?;
+        let goal_id = turn.active_goal_id()?;
         if turn.successful_tool {
             return None;
         }
@@ -165,6 +208,7 @@ impl GoalAccountingState {
         let Some(turn) = inner.turns.get_mut(turn_id) else {
             return;
         };
+        turn.recovery_unsafe = true;
         match item {
             TurnItem::AgentMessage(message) => {
                 let has_text = message.content.iter().any(|content| match content {
@@ -207,8 +251,14 @@ impl GoalAccountingState {
         self.inner().automatic_goal_turn_id = Some(turn_id);
     }
 
-    pub(crate) fn reset_empty_responses(&self) {
+    pub(crate) fn invalidate_continuation(&self) {
         let mut inner = self.inner();
+        if let Some(turn_id) = inner.current_turn_id.clone()
+            && let Some(turn) = inner.turns.get_mut(&turn_id)
+        {
+            turn.recovery_unsafe = true;
+        }
+        inner.pending_recovery = None;
         inner.automatic_goal_turn_id = None;
         inner.consecutive_empty_turns = 0;
     }
@@ -218,7 +268,7 @@ impl GoalAccountingState {
         let mut inner = self.inner();
         let automatic = inner.automatic_goal_turn_id.as_deref() == Some(turn_id);
         let turn = inner.turns.get_mut(turn_id)?;
-        let goal_id = turn.active_goal_id.clone()?;
+        let goal_id = turn.active_goal_id()?;
         let empty = automatic && turn.empty_final && !turn.has_activity;
         turn.empty_final = false;
         if !empty {
@@ -240,7 +290,7 @@ impl GoalAccountingState {
         self.progress_accounting_lock.acquire().await
     }
 
-    pub(crate) fn current_active_goal_id_for_turn(&self, turn_id: &str) -> Option<String> {
+    pub(crate) fn current_active_goal_for_turn(&self, turn_id: &str) -> Option<TurnGoal> {
         let inner = self.inner();
         if inner.current_turn_id.as_deref() != Some(turn_id) {
             return None;
@@ -249,7 +299,7 @@ impl GoalAccountingState {
         if !turn.account_tokens {
             return None;
         }
-        turn.active_goal_id.clone()
+        turn.active_goal.clone()
     }
 
     pub(crate) fn record_token_usage(
@@ -260,6 +310,7 @@ impl GoalAccountingState {
         let turn_id = turn_id.into();
         let mut inner = self.inner();
         let turn = inner.turns.get_mut(&turn_id)?;
+        turn.recovery_unsafe |= &turn.current_token_usage != total_usage;
         turn.current_token_usage = total_usage.clone();
         if !turn.account_tokens {
             return None;
@@ -283,14 +334,22 @@ impl GoalAccountingState {
         }
     }
 
-    pub(crate) fn mark_turn_goal_active(&self, turn_id: &str, goal_id: impl Into<String>) {
+    pub(crate) fn mark_turn_goal_active(
+        &self,
+        turn_id: &str,
+        goal_id: impl Into<String>,
+        objective: impl Into<String>,
+    ) {
         let mut inner = self.inner();
         let goal_id = goal_id.into();
         if inner.budget_limit_reported_goal_id.as_deref() != Some(goal_id.as_str()) {
             inner.budget_limit_reported_goal_id = None;
         }
         if let Some(turn) = inner.turns.get_mut(turn_id) {
-            turn.active_goal_id = Some(goal_id.clone());
+            turn.active_goal = Some(TurnGoal {
+                goal_id: goal_id.clone(),
+                objective: objective.into(),
+            });
             if inner.current_turn_id.as_deref() == Some(turn_id) {
                 if inner.wall_clock.active_goal_id.as_deref() != Some(goal_id.as_str()) {
                     inner.consecutive_empty_turns = 0;
@@ -305,6 +364,7 @@ impl GoalAccountingState {
     pub(crate) fn mark_current_turn_goal_active(
         &self,
         goal_id: impl Into<String>,
+        objective: impl Into<String>,
     ) -> Option<String> {
         let mut inner = self.inner();
         let turn_id = inner.current_turn_id.clone()?;
@@ -314,13 +374,17 @@ impl GoalAccountingState {
         }
         let goal_changed = inner.wall_clock.active_goal_id.as_deref() != Some(goal_id.as_str());
         let turn = inner.turns.get_mut(turn_id.as_str())?;
-        if turn.active_goal_id.as_deref() != Some(goal_id.as_str()) {
+        if turn.active_goal.as_ref().map(|goal| goal.goal_id.as_str()) != Some(goal_id.as_str()) {
             turn.failed_execution = false;
             turn.successful_tool = false;
         }
-        turn.active_goal_id = Some(goal_id.clone());
+        turn.active_goal = Some(TurnGoal {
+            goal_id: goal_id.clone(),
+            objective: objective.into(),
+        });
         if goal_changed {
             turn.reset_baseline_to_current();
+            inner.pending_recovery = None;
             inner.automatic_goal_turn_id = None;
             inner.consecutive_empty_turns = 0;
             inner.last_accounted_descendant_token_usage =
@@ -348,12 +412,13 @@ impl GoalAccountingState {
         let mut inner = self.inner();
         let turn_id = inner.current_turn_id.clone()?;
         if let Some(turn) = inner.turns.get_mut(turn_id.as_str()) {
-            turn.active_goal_id = None;
+            turn.active_goal = None;
         }
         inner.wall_clock.clear_active_goal();
         inner.budget_limit_reported_goal_id = None;
         inner.execution_failure_goal_id = None;
         inner.consecutive_execution_failure_turns = 0;
+        inner.pending_recovery = None;
         inner.automatic_goal_turn_id = None;
         inner.consecutive_empty_turns = 0;
         Some(turn_id)
@@ -364,12 +429,13 @@ impl GoalAccountingState {
         if let Some(turn_id) = inner.current_turn_id.clone()
             && let Some(turn) = inner.turns.get_mut(turn_id.as_str())
         {
-            turn.active_goal_id = None;
+            turn.active_goal = None;
         }
         inner.wall_clock.clear_active_goal();
         inner.budget_limit_reported_goal_id = None;
         inner.execution_failure_goal_id = None;
         inner.consecutive_execution_failure_turns = 0;
+        inner.pending_recovery = None;
         inner.automatic_goal_turn_id = None;
         inner.consecutive_empty_turns = 0;
     }
@@ -435,7 +501,7 @@ impl GoalAccountingState {
         if let Some(turn) = inner.turns.get_mut(turn_id) {
             turn.last_accounted_token_usage = snapshot.current_token_usage.clone();
             if clear_active_goal {
-                turn.active_goal_id = None;
+                turn.active_goal = None;
             }
         }
         inner.last_accounted_descendant_token_usage = snapshot.current_descendant_token_usage;
@@ -540,6 +606,7 @@ impl Default for GoalAccountingInner {
             budget_limit_reported_goal_id: None,
             execution_failure_goal_id: None,
             consecutive_execution_failure_turns: 0,
+            pending_recovery: None,
             automatic_goal_turn_id: None,
             consecutive_empty_turns: 0,
             last_accounted_descendant_token_usage: 0,
@@ -563,17 +630,18 @@ impl GoalTurnAccounting {
         Self {
             last_accounted_token_usage: current_token_usage.clone(),
             current_token_usage,
-            active_goal_id: None,
+            active_goal: None,
             account_tokens,
             failed_execution: false,
             successful_tool: false,
             empty_final: false,
             has_activity: false,
+            recovery_unsafe: false,
         }
     }
 
     fn active_goal_id(&self) -> Option<String> {
-        self.active_goal_id.clone()
+        self.active_goal.as_ref().map(|goal| goal.goal_id.clone())
     }
 
     fn reset_baseline_to_current(&mut self) {

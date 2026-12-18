@@ -9,6 +9,7 @@ use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionEventSink;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
+use codex_extension_api::ThreadIdleCause;
 use codex_extension_api::ThreadIdleInput;
 use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadResumeInput;
@@ -22,6 +23,7 @@ use codex_extension_api::ToolExecutor;
 use codex_extension_api::ToolFinishInput;
 use codex_extension_api::ToolLifecycleContributor;
 use codex_extension_api::ToolLifecycleFuture;
+use codex_extension_api::ToolStartInput;
 use codex_extension_api::TurnAbortInput;
 use codex_extension_api::TurnErrorInput;
 use codex_extension_api::TurnLifecycleContributor;
@@ -183,7 +185,11 @@ where
                 return;
             };
 
-            if let Err(err) = runtime.continue_if_idle().await {
+            if input.cause == ThreadIdleCause::Interrupted {
+                runtime.accounting_state().invalidate_continuation();
+                return;
+            }
+            if let Err(err) = runtime.continue_if_idle(input.cause).await {
                 tracing::warn!(
                     "failed to continue active goal for idle thread {}: {err}",
                     runtime.thread_id()
@@ -276,7 +282,7 @@ where
                         | codex_state::ThreadGoalStatus::BudgetLimited
                 )
             {
-                accounting.mark_turn_goal_active(input.turn_id, goal.goal_id);
+                accounting.mark_turn_goal_active(input.turn_id, goal.goal_id, goal.objective);
             }
         })
     }
@@ -308,8 +314,22 @@ where
             }
 
             let turn_id = input.turn_store.level_id();
-            if let Some(expected_goal_id) =
-                runtime.accounting_state().execution_failure_goal(turn_id)
+            // Evidence can arrive while a failed turn drains outstanding work.
+            let accounting = runtime.accounting_state();
+            if accounting.recovery_needs_recheck(turn_id)
+                && !accounting.can_recover_capacity_rejection(turn_id)
+            {
+                accounting.invalidate_continuation();
+                if let Err(err) = runtime
+                    .stop_active_goal_for_turn(turn_id, ActiveGoalStopReason::TurnError)
+                    .await
+                {
+                    input.thread_store.remove::<TurnStartOptions>();
+                    tracing::warn!("failed to block unsafe recovery for {turn_id}: {err}");
+                    return;
+                }
+            }
+            if let Some(expected_goal_id) = accounting.execution_failure_goal(turn_id)
                 && let Err(err) = runtime
                     .stop_active_goal_for_turn(
                         turn_id,
@@ -346,10 +366,7 @@ where
                 );
                 return;
             }
-            let accounting = runtime.accounting_state();
-            if accounting
-                .current_active_goal_id_for_turn(turn_id)
-                .is_some()
+            if accounting.current_active_goal_for_turn(turn_id).is_some()
                 && let Some(options) = input.thread_store.get::<TurnStartOptions>()
             {
                 input.thread_store.insert_if(
@@ -369,7 +386,7 @@ where
             let Some(runtime) = goal_runtime_handle(input.thread_store) else {
                 return;
             };
-            runtime.accounting_state().reset_empty_responses();
+            runtime.accounting_state().invalidate_continuation();
             if !runtime.is_enabled() {
                 return;
             }
@@ -402,10 +419,9 @@ where
 
             let reason = match input.error {
                 CodexErrorInfo::UsageLimitExceeded => ActiveGoalStopReason::UsageLimit,
-                // The turn has ended because the error was non-retryable or its
-                // retries were exhausted. Block the goal to prevent automatic
-                // continuation from looping and consuming tokens, as can happen
-                // with compaction errors.
+                // A capacity rejection can also happen after earlier work in this
+                // turn. The runtime checks for that work before allowing recovery.
+                CodexErrorInfo::ServerOverloaded => ActiveGoalStopReason::CapacityRejected,
                 _ => ActiveGoalStopReason::TurnError,
             };
             if let Err(err) = runtime
@@ -454,6 +470,14 @@ impl<C> ToolLifecycleContributor for GoalExtension<C>
 where
     C: Send + Sync + 'static,
 {
+    fn on_tool_start<'a>(&'a self, input: ToolStartInput<'a>) -> ToolLifecycleFuture<'a> {
+        Box::pin(async move {
+            if let Some(runtime) = goal_runtime_handle(input.thread_store) {
+                runtime.accounting_state().record_tool_start(input.turn_id);
+            }
+        })
+    }
+
     fn on_tool_finish<'a>(&'a self, input: ToolFinishInput<'a>) -> ToolLifecycleFuture<'a> {
         Box::pin(async move {
             let Some(runtime) = goal_runtime_handle(input.thread_store) else {

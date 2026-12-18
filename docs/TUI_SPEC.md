@@ -16,7 +16,7 @@ The required behaviors of the terminal app (`elpis`), numbered 1–43 without ga
 ## Context Ledger
 
 9. The Ledger shows at startup beside the conversation without taking focus, and hides below 80 columns. (ledger-default, ledger-narrow; [context.md §4](context.md#4-context-ledger-and-admission))
-10. Tab, Alt+C or Ctrl+X focus it. The same key or Esc closes it and leaves the draft untouched. During a turn Alt+N queues the draft for the next turn. The footer and shortcut help follow `tui.keymap.composer.queue` and hide its hint when unbound. Alt+C and Ctrl+X never conflict with other bindings. (ledger-focus, ledger-close)
+10. Tab, Alt+C or Ctrl+X focus it. The same key or Esc closes it and leaves the draft untouched. During a turn Alt+N queues the draft for the next turn. With the default bindings, Alt+Enter also queues during a turn. Ctrl+Enter in an empty composer sends the queued messages in order, stopping before deferred commands. These shortcuts require a terminal that reports the modifiers. Shift+Enter inserts a newline. The footer and shortcut help follow `tui.keymap.composer.queue` and hide its hint when unbound. Alt+C and Ctrl+X never conflict with other bindings. (ledger-focus, ledger-close)
 11. Space or Enter flips one row and saves the choice per workspace; `i` admits every admissible row or excludes all; `w` shows why a row is included. (ledger-row, ledger-bulk, ledger-why)
 12. `p` flips Smart Prune, `s` flips subagents and `m` picks the pruning model, each saved to `config.toml`. (ledger-switches)
 13. The headline shows the measured context use after a turn, and keeps the last provider count while a request is pending instead of showing zero. (ledger-usage)

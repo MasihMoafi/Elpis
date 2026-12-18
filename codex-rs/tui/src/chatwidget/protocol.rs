@@ -104,7 +104,16 @@ impl ChatWidget {
                 self.last_non_retry_error = None;
                 if !matches!(replay_kind, Some(ReplayKind::ResumeInitialMessages)) {
                     self.warning_display_state.startup_complete = true;
+                    let batch = self.input_queue.send_after_start.take();
+                    let starting = self.input_queue.user_turn_pending_start;
                     self.on_task_started();
+                    if !from_replay
+                        && starting
+                        && let Some((id, messages)) = batch
+                        && self.input_queue.pending_user_message_client_id.as_ref() == Some(&id)
+                    {
+                        self.resume_queued_follow_ups(messages);
+                    }
                 }
             }
             ServerNotification::TurnCompleted(notification) => {

@@ -53,8 +53,22 @@ pub(crate) fn objective_updated_steering_item(goal: &ThreadGoal) -> ResponseItem
 pub(crate) fn continuation_steering_item(
     goal: &ThreadGoal,
     update_plan_enabled: bool,
+    interrupted_turn_id: Option<&str>,
 ) -> ResponseItem {
-    goal_context_input_item(continuation_prompt(goal, update_plan_enabled))
+    let mut prompt = continuation_prompt(goal, update_plan_enabled);
+    if let Some(turn_id) = interrupted_turn_id {
+        let turn_id = escape_xml_text(turn_id);
+        prompt.push_str(&format!(
+            "\n\nRecovery after interruption\n\
+             The most recent interrupted turn was <turn_id>{turn_id}</turn_id>. \
+             Inspect its history and current external state before repeating any action. \
+             A missing response does not prove that an action failed. Check existing receipts, \
+             job handles, or destination records first. Never repeat an action whose effects \
+             remain uncertain. If verification is unavailable, report the uncertainty and \
+             continue only independent safe work. Preserve user cancellations and approvals."
+        ));
+    }
+    goal_context_input_item(prompt)
 }
 
 fn goal_context_input_item(prompt: String) -> ResponseItem {

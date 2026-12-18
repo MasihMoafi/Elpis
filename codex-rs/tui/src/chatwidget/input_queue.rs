@@ -26,6 +26,8 @@ pub(super) struct InputQueueState {
     pub(super) startup_submission: Option<crate::bottom_pane::ComposerDraftSnapshot>,
     /// User inputs queued while a turn is in progress.
     pub(super) queued_user_messages: VecDeque<QueuedUserMessage>,
+    /// A manual batch waiting for its own first turn to start. Never persisted on reconnect.
+    pub(super) send_after_start: Option<(String, Vec<QueuedUserMessage>)>,
     /// History records for queued user messages. Slash commands such as `/goal`
     /// can render history that differs from the text submitted to core, so this
     /// stays in lockstep with `queued_user_messages`, with missing entries
@@ -92,6 +94,7 @@ impl InputQueueState {
 
     pub(super) fn clear(&mut self) {
         self.startup_submission = None;
+        self.send_after_start = None;
         self.recovered_queue = false;
         self.queued_user_messages.clear();
         self.queued_user_message_history_records.clear();
