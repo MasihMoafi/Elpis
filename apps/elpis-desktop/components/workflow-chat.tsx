@@ -48,6 +48,7 @@ export type RecordedTask = {
 export type RecordedWorkflow = Omit<WorkflowRun, "tasks" | "mother"> & {
   tasks?: RecordedTask[];
   review?: WorkflowReview;
+  repair?: { commit: string; title: string };
   error?: string | null;
   endedAt?: number;
   mother?: WorkflowRun["mother"] & {
@@ -280,7 +281,7 @@ export function WorkflowChat({
   const disabled = !ready || pending || working || team.loading || !!team.error || record.id !== run.id;
   const reviewReady = record.review?.status === "ready";
   const issue = error || readError || (reviewReady && !pending && !record.error && record.review?.error);
-  async function request(action: "resume" | "merge") {
+  async function request(action: "resume" | "merge" | "repair") {
     if (disabled) return;
     const owner = record.id;
     setPending(true);
@@ -288,8 +289,9 @@ export function WorkflowChat({
     try {
       const provider = choices.find(choice => choice.id === pick.choiceId)?.provider;
       const result = await api<{ review?: WorkflowReview }>(
-        `/workflows/${encodeURIComponent(owner)}/${action}`,
-        action === "resume" && pick.model ? { model: pick.model, ...(provider ? { provider } : {}) } : {},
+        `/workflows/${encodeURIComponent(owner)}/${action === "repair" ? "resume" : action}`,
+        action === "repair" ? { repairCommit: record.repair?.commit } :
+          action === "resume" && pick.model ? { model: pick.model, ...(provider ? { provider } : {}) } : {},
       );
       const review = result?.review;
       if (review?.status === "merged") {
@@ -324,7 +326,7 @@ export function WorkflowChat({
           {identity?.name || record.name || "Workflow"}
         </h2>
         <span role="status">
-          {record.status} · {complete}/{tasks.length} tasks complete
+          {record.repair ? "Correction needed" : record.status} · {complete}/{tasks.length} tasks complete
         </span>
       </div>
       {record.goal && (
@@ -333,9 +335,17 @@ export function WorkflowChat({
           <p className="whitespace-pre-wrap select-text [overflow-wrap:anywhere]" dir="auto">{record.goal}</p>
         </Disclosure>
       )}
-      {record.review && <WorkflowChanges review={record.review} pending={pending && reviewReady} />}
+      {record.review && <WorkflowChanges review={record.review} pending={pending && reviewReady && !record.repair} />}
       {issue && <p role="alert" className="text-destructive">{issue}</p>}
-      {reviewReady && record.status === "succeeded" && (
+      {reviewReady && record.repair && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={disabled || !!readError} onClick={() => void request("repair")}>
+            {pending ? "Starting correction…" : "Fix with Mother"}
+          </Button>
+          <span>Reopen “{record.repair.title}” and its checks. Review the new changes before applying them.</span>
+        </div>
+      )}
+      {reviewReady && !record.repair && record.status === "succeeded" && (
         <Button size="sm" disabled={disabled || !!readError} onClick={() => void request("merge")}>
           {pending ? "Reviewing…" : "Review and apply"}
         </Button>

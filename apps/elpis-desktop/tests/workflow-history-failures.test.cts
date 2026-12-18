@@ -82,6 +82,37 @@ test('History says why each failed run ended and offers the next step that fits;
   } finally { await f.close(); }
 });
 
+test('a specific correction stays in the same chat and requires a fresh review before applying', async () => {
+  const { base, open, row }: import('./workflow-identity.fixtures.cts').Fixtures = require('./workflow-identity.fixtures.cts');
+  const saved = {
+    id: 'repair', rootThreadId: 'chat-a', name: 'Help files', status: 'succeeded',
+    tasks: [task('Guide', 'succeeded', { kind: 'implement' })],
+    repair: { commit: 'a'.repeat(40), title: 'Guide' },
+    review: { status: 'ready', error: 'Add the missing send step.', diff: '+Type your question.' },
+  };
+  const calls: unknown[] = [];
+  const f = await open('light', [saved], {}, {}, {
+    '/api/workflows': () => ({ data: [calls.length ? { ...saved, repair: undefined, review: { status: 'ready', diff: '+Send your question.' } } : saved] }),
+    '/api/threads/chat-a': () => ({ thread: base('chat-a', saved.name), data: [], nextCursor: null }),
+    '/api/workflows/repair/resume': body => { calls.push(body); return { graphId: saved.id }; },
+  });
+  try {
+    await row(f.page, 'chat-a').locator('.thread-link').click();
+    const run = f.page.getByRole('region', { name: 'Workflow run', exact: true });
+    const fix = run.getByRole('button', { name: 'Fix with Mother' });
+    const apply = run.getByRole('button', { name: 'Review and apply' });
+    await fix.waitFor();
+    assert.equal(await apply.count(), 0);
+    await fix.click();
+    await apply.waitFor();
+    await run.getByText('View changes', { exact: true }).click();
+    await run.getByText('+Send your question.', { exact: true }).waitFor();
+    assert.deepEqual(calls, [{ repairCommit: saved.repair.commit }]);
+    assert.equal(f.posts.filter(post => post.path.endsWith('/merge')).length, 0);
+    assert.equal(await f.shown(), 'chat-a');
+  } finally { await f.close(); }
+});
+
 test('reopening a refused change explains the hold once and replaces it during a deliberate retry', async () => {
   const { base, open, row }: import('./workflow-identity.fixtures.cts').Fixtures = require('./workflow-identity.fixtures.cts');
   const error = 'Mother agent did not approve: incomplete variation observation';

@@ -75,6 +75,14 @@ export async function workflowCandidateChanged(review: Review) {
   );
 }
 
+export async function checkReviewWriter(writer: Task) {
+  const root = writer.worktree?.path, commit = writer.result?.candidateCommit;
+  if (!root || !commit || await git(root, ["diff", "--name-only", commit, "--"]) ||
+      await git(root, ["diff", "--cached", "--name-only", commit, "--"]) ||
+      await git(root, ["ls-files", "--others", "--exclude-standard"]))
+    throw new BridgeError("The writer's files changed after review. No work was repeated.", 409);
+}
+
 /** A saved review is sufficient to integrate after a bridge restart; no model is restarted. */
 export async function checkWorkflowReview(review: Review, signal?: AbortSignal) {
   const { source, base, branch, commit } = review;
@@ -175,7 +183,7 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
     // cancel or a conflict, then recovered) is this run's own and is made again; nothing outside elpis/<id>/ is touched.
     if (rebuild && (await git(source, ["branch", "--list", branch]))) {
       const registered = (await git(source, ["worktree", "list", "--porcelain", "-z"])).split("\0");
-      if (registered.includes(`worktree ${root}`)) await git(source, ["worktree", "remove", "--force", root]);
+      if (registered.includes(`worktree ${root}`)) await git(source, ["worktree", "remove", root]);
       await git(source, ["branch", "-D", branch]);
     }
     await git(source, ["worktree", "add", "-q", "--no-track", "-b", branch, root, base]);

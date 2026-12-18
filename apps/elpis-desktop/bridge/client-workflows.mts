@@ -4,6 +4,8 @@ import { BridgeError, object, text, threadId } from "./validate.mts";
 import { MOTHER_MODEL, WORKFLOW_PRESETS, workflowPreset } from "./workflow-presets.mts";
 import { checkLedgerRevisions } from "./project-ledger.mts";
 import { agentOutput } from "./agent-output.mts";
+import { reviewRepair } from "./workflow-acp/review-repair.mts";
+import type { WorkflowRecord } from "./workflow-acp/types.mts";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -108,20 +110,25 @@ export async function impl_undoWorkflowHistory(this: DesktopClient, clientState:
   return clientState.workflowHistory.undo();
 }
 
+function presentRun(run: WorkflowRecord) {
+  const repair = reviewRepair(run);
+  return repair ? { ...run, repair: { commit: repair.review.commit, title: repair.writer.title } } : run;
+}
+
 export async function impl_workflows(this: DesktopClient, clientState: ClientState, id: unknown) {
   threadId(id);
   const current = await internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false });
   if (current.thread?.id !== id) throw new BridgeError("Elpis returned a different thread", 502);
   internal_decorate.call(this, clientState, current.thread);
   const native = await internal_rpc(this, clientState, "workGraph/list", { rootThreadId: id });
-  return { data: [...(native.data ?? []), ...(await clientState.workflowRuns.list(id))] };
+  return { data: [...(native.data ?? []), ...(await clientState.workflowRuns.list(id)).map(presentRun)] };
 }
 
 export async function impl_workflowRun(this: DesktopClient, clientState: ClientState, id: unknown) {
   threadId(id);
   const run = (await clientState.workflowRuns.list()).find(record => record.id === id);
   if (!run) throw new BridgeError("Workflow not found", 404);
-  return { run };
+  return { run: presentRun(run) };
 }
 
 export async function impl_workflowAgentOutput(
@@ -152,7 +159,8 @@ export async function impl_steerWorkflow(
 
 export async function impl_resumeWorkflow(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {
   threadId(id);
-  const body = object(raw, ["model", "provider"]) as Record<string, unknown>;
+  const body = object(raw, ["model", "provider", "repairCommit"]) as Record<string, unknown>;
+  if (body.repairCommit !== undefined) text(body.repairCommit, "reviewed commit", 64);
   if (body.provider !== undefined && body.model === undefined)
     throw new BridgeError("A recovery provider needs a model");
   if (body.model !== undefined) text(body.model, "recovery model", 200);
@@ -171,7 +179,7 @@ export async function impl_resumeWorkflow(this: DesktopClient, clientState: Clie
     return clientState.workflowRuns.resume(
       id as string,
       root as Parameters<typeof clientState.workflowRuns.resume>[1],
-      body as { model?: string; provider?: string },
+      body as { model?: string; provider?: string; repairCommit?: string },
     );
   });
 }

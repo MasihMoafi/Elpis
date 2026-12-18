@@ -2,6 +2,7 @@ import type { AcpControl, ModelRoute } from "./types.mts";
 import { checkLedgerRecovery, type createRunStorage } from "./create-run-storage.mts";
 import type { createExecution } from "./create-execution.mts";
 import type { createReview } from "./create-review.mts";
+import { prepareReviewRepair, reviewRepair } from "./review-repair.mts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -136,12 +137,14 @@ export function createRunApi({
       );
       return { graphId: record.id, threadId: params.rootThreadId, turnId: record.id };
     },
-    async resume(id: string, root: Root, overrides: { model?: string; provider?: string } = {}): Promise<StartedRun> {
+    async resume(id: string, root: Root, overrides: { model?: string; provider?: string; repairCommit?: string } = {}): Promise<StartedRun> {
       await load();
       const saved = records.get(id);
       if (!saved) throw new BridgeError("Workflow not found", 404);
-      const record = saved.tasks.some(task => task.ledgerTaskId) ? structuredClone(saved) : saved;
-      if (!["failed", "blocked", "cancelled"].includes(record.status))
+      const repairing = overrides.repairCommit !== undefined;
+      const record = repairing || saved.tasks.some(task => task.ledgerTaskId) ? structuredClone(saved) : saved;
+      if (repairing && (overrides.model || overrides.provider)) throw new BridgeError("Keep the original roles for this correction.");
+      if (!repairing && !["failed", "blocked", "cancelled"].includes(record.status))
         throw new BridgeError("Only failed or stopped workflow nodes need recovery", 409);
       if (active.has(record.rootThreadId) || mergeControllers.has(record.rootThreadId))
         throw new BridgeError("This workflow is already running", 409);
@@ -229,6 +232,7 @@ export function createRunApi({
           ...(overrides.provider ? { provider: overrides.provider } : {}),
           at: Date.now(),
         };
+      if (overrides.repairCommit !== undefined) await prepareReviewRepair(record, overrides.repairCommit);
       if (record.tasks.every(task => task.status === "succeeded") && record.review?.status === "ready") {
         if (record.tasks.some(task => task.ledgerTaskId))
           throw new BridgeError("Review this Ledger run and choose Merge explicitly.", 409);
@@ -247,6 +251,10 @@ export function createRunApi({
       record.projectCwd ??= root.cwd;
       const lock = path.join(stateDir, `${record.rootThreadId}.lock`);
       await acquireLock(lock);
+      if (repairing && (records.get(id) !== saved || mergeControllers.has(record.rootThreadId) || !reviewRepair(saved))) {
+        await fs.unlink(lock);
+        throw new BridgeError("This review changed. Open the latest result before fixing it.", 409);
+      }
       record.status = "running";
       record.ownerPid = process.pid;
       record.resumedAt = Date.now();
@@ -316,6 +324,7 @@ export function createRunApi({
         return { review: structuredClone(record.review) };
       }
       if (record.review?.status !== "ready") throw new BridgeError("This workflow has no changes ready to merge", 409);
+      if (reviewRepair(record)) throw new BridgeError("Fix the review finding with Mother before applying these changes.", 409);
       if (record.cleanup) throw new BridgeError(gone.replace("resume", "merge"), 409);
       const source = record.review.source;
       if (mergingSources.has(source))

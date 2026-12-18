@@ -75,6 +75,55 @@ test(
   },
 );
 
+test("a declined candidate returns to its writer and checker without repeating the rest or applying new bytes", { timeout: 30000 }, async t => {
+  const env: Record<string, NodeJS.ProcessEnv> = {
+    writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "Type a question." }) },
+    check: { FAKE_ACP_ANSWER: JSON.stringify({ passed: true, summary: "Read src/result." }) },
+  };
+  const f = fixture(t, { env, nodeSpec(node, spec) {
+    if (node.name !== "Mother agent") return spec;
+    const answer = node.prompt.includes("every result and its acceptance criteria")
+      ? { decision: "approve", checked: ["writer", "check", "reader"], why: "All three reports present" }
+      : { decision: "continue", why: "Checks cover the changes" };
+    return { ...spec, env: { FAKE_ACP_ANSWER: JSON.stringify(answer), ...spec.env, FAKE_ACP_EFFORTS: "high,persistent" } };
+  } });
+  const baseline = f.git("rev-parse", "HEAD");
+  const { graphId } = await f.start([
+    task("writer", { kind: "implement", writeScopes: ["src"] }),
+    task("check", { kind: "verify", dependsOn: ["writer"] }),
+    task("reader"),
+  ], { isolation: "worktree", replan: true, motherModel: { model: "m-fast", provider: "openai", reasoningEffort: "persistent" } });
+  const run = await f.finished(graphId);
+  assert.equal(run.status, "succeeded", run.error ?? undefined);
+  const commit = required(run.review?.commit);
+  const root = { cwd: f.cwd, model: "m-fast", modelProvider: "openai" };
+  const finding = "Add the missing send step to src/result";
+  env["Mother agent"] = { FAKE_ACP_ANSWER: JSON.stringify({ passed: false, reviewedCommit: commit, summary: finding }) };
+  await assert.rejects(f.runs.merge(graphId), /missing send step/);
+  await assert.rejects(f.runs.merge(graphId), /Fix the review finding/);
+  await assert.rejects(f.runs.resume(graphId, root, { repairCommit: baseline }), /review changed/);
+  const writerFile = path.join(required(run.tasks[0]?.worktree).path, "src/result");
+  fs.appendFileSync(writerFile, "Unreviewed edit.");
+  await assert.rejects(f.runs.resume(graphId, root, { repairCommit: commit }), /writer's files changed/);
+  assert.match(fs.readFileSync(writerFile, "utf8"), /Unreviewed edit/);
+  fs.writeFileSync(writerFile, "Type a question.");
+  delete env["Mother agent"];
+  env.writer = { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "Send your question." }) };
+  await f.runs.resume(graphId, root, { repairCommit: commit });
+  const revised = await f.finished(graphId);
+  assert.equal(revised.status, "succeeded", revised.error ?? undefined);
+  assert.equal(revised.review?.status, "ready");
+  assert.notEqual(revised.review?.commit, commit);
+  assert.equal(revised.rootThreadId, run.rootThreadId);
+  assert.ok(revised.mother?.decisions.some(item => item.decision === "repair" && item.reviewedCommit === commit));
+  const calls = (name: string) => f.log(name).filter(entry => entry.method === "session/prompt");
+  assert.deepEqual(["writer", "check", "reader"].map(name => calls(name).length), [2, 2, 1]);
+  assert.match(JSON.stringify(calls("writer").at(-1)), /missing send step/);
+  assert.equal(f.git("rev-parse", "HEAD"), baseline);
+  await f.runs.merge(graphId);
+  assert.equal(fs.readFileSync(path.join(f.cwd, "src/result"), "utf8"), "Send your question.");
+});
+
 test("empty, summary-only or stale approval leaves the candidate ready and the project untouched", { timeout: 20000 }, async t => {
   const env: Record<string, NodeJS.ProcessEnv> = {
     writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "pending review" }) },
