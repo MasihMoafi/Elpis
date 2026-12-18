@@ -255,6 +255,7 @@ export const productionFiles = [
   "bridge/workflow-acp/limits.mts",
   "bridge/workflow-acp/mother-runtime.mts",
   "bridge/workflow-acp/locks.mts",
+  "bridge/workflow-acp/review-repair.mts",
   "bridge/workflow-acp/status.mts",
   "bridge/workflow-acp/types.mts",
   "bridge/workflow-acp/validation.mts",
