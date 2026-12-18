@@ -202,7 +202,12 @@ test(
       const run = await f.start([task("writer", { writeScopes: ["src"] })], {
         isolation: "worktree",
         autoMerge: mode !== "next-stage",
-        ...(mode === "next-stage" ? { next: { name: "Next stage" } } : {}),
+        ...(mode === "next-stage" ? { next: {
+          name: "Next stage",
+          thread: { name: "Follow-up", instructions: "Inspect the reviewed change." },
+          tasks: [task("inspect")],
+          status: "waiting",
+        } } : {}),
       });
       const completed = await f.finished(run.graphId);
       assert.equal(required(completed.mother).model, "claude/opus");

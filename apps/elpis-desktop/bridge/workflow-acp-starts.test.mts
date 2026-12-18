@@ -520,6 +520,7 @@ test("a broken later stage starts no earlier worker and leaves no output folders
   const f = fixture(t);
   await f.client.initialize();
   const first = { ...task("first"), writeScopes: ["planned"] };
+  await assert.rejects(f.run([first], { next: { ...fatherPart, tasks: [] } }), /at least one task/);
   await assert.rejects(f.run([first], { next: { ...fatherPart, tasks: [task("finish", ["missing"])] } }), /dependency/);
   fs.writeFileSync(path.join(f.dir, "occupied"), "keep");
   await assert.rejects(f.run([first], { next: { ...fatherPart, tasks: [
