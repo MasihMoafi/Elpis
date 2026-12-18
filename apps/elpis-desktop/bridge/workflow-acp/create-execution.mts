@@ -184,6 +184,9 @@ export function createExecution({
             const instructions = [
               `Acceptance criteria:\n${task.acceptanceCriteria.map(c => `- ${c}`).join("\n")}`,
               scopes.length ? `Write only in: ${scopes.join(", ")}.` : "Read only. Do not change files.",
+              task.kind === "verify"
+                ? "You are the independent checker. Inspect the work yourself. Your verdict is the result of this check, not a prerequisite. Do not delegate."
+                : "Complete your assignment yourself. Mother schedules any other agents and independent checks. Do not delegate.",
               ...(endsAt ? [timeLeft()] : []),
               ...(checked.length
                 ? [

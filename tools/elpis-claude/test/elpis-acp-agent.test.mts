@@ -85,9 +85,12 @@ test("Ledger exact file scopes reach the worker without accepting links or trave
   const a = start(t);
   fs.writeFileSync(path.join(a.dir, "document.txt"), "original");
   fs.symlinkSync("document.txt", path.join(a.dir, "alias"));
-  const meta = (scope: string) => ({ elpis: { workflow: { kind: "implement", writeScopes: [scope] } } });
+  const meta = (scope: string) => ({ elpis: { workflow: { kind: "implement", writeScopes: [scope], allowSubagents: false } } });
   const { sessionId } = await a.open(meta("document.txt"));
   await a.prompt(sessionId, "Check the document");
+  const started = required(a.engine().find(message => message.method === "thread/start")).params;
+  assert.equal(started.config["features.multi_agent"], false);
+  assert.equal(started.config["features.multi_agent_v2"], false);
   assert.ok(a.engine().some(message => message.method === "turn/start"));
   for (const scope of ["alias", "../outside"]) {
     await assert.rejects(a.conn.agent.request("session/new", {

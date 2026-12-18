@@ -149,7 +149,10 @@ export function graphForWorkflow(run: RecordedWorkflow, liveAgents: readonly Thr
     agents.flatMap(task => [task.assignedThreadId, ...(task.threads ?? [])].flatMap(id => id ? [[id, task.id] as const] : [])),
   );
   const checks = new Set(tasks.filter(task => task.kind === "verify").flatMap(task => [task.assignedThreadId, ...(task.threads ?? [])]));
-  const extra = liveAgents.filter(thread => !assigned.has(thread.id) && !checks.has(thread.id));
+  // Anonymous, inactive leaf sessions stay in Live team without inventing a pending task on the Board.
+  const parents = new Set(liveAgents.map(agentParentId));
+  const extra = liveAgents.filter(thread => !assigned.has(thread.id) && !checks.has(thread.id) &&
+    (parents.has(thread.id) || workflowThreadActive(thread) || thread.name?.trim() || thread.agentNickname?.trim() || thread.workflowTaskTitle?.trim()));
   for (const thread of extra) assigned.set(thread.id, `live:${thread.id}`);
   for (const thread of extra) {
     const id = assigned.get(thread.id)!;
@@ -158,7 +161,7 @@ export function graphForWorkflow(run: RecordedWorkflow, liveAgents: readonly Thr
       type: "agent",
       position: { x: 0, y: nodes.length * 140 },
       data: {
-        title: thread.agentNickname || thread.name || "Agent",
+        title: thread.agentNickname || thread.name || thread.workflowTaskTitle || "Agent",
         instruction: "",
         model: thread.model ?? null,
         provider: thread.modelProvider ?? null,

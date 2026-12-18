@@ -45,7 +45,7 @@ export type LogRow = {
     input: unknown;
     prompt: { text: string }[];
     _meta: {
-      elpis: { workflow: { writeScopes: string[]; kind: string; serviceTier?: string } };
+      elpis: { workflow: { writeScopes: string[]; kind: string; allowSubagents?: boolean; serviceTier?: string } };
       systemPrompt: { append: string };
     };
   };

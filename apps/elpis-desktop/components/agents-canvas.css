@@ -32,7 +32,7 @@
 .canvas-header { grid-column:1 / -1; min-width:0; min-height:0; overflow:auto; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:12px 16px; border-bottom:1px solid var(--hairline); background:var(--background); }
 .canvas-header > form { padding-bottom:12px; border-bottom:1px solid var(--hairline); }
 .canvas-request { flex:1 1 17rem; min-width:min(17rem, 100%); }
-.canvas-header form[data-run] .canvas-request textarea:not(:focus) {
+.canvas-header form[data-run]:not(:focus-within) .canvas-request textarea {
   max-height:calc(2lh + 2 * var(--space-1) + 2px);
 }
 .canvas-header :is(.canvas-identity, .canvas-view-tools, .canvas-run-control) { display:flex; flex-wrap:wrap; align-items:center; gap:4px; max-width:100%; }

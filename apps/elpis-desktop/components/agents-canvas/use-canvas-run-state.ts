@@ -64,7 +64,10 @@ export function useCanvasRunState({
   }, [savedStates, savedRecord, liveTeam.agents, recordedRun]);
   const liveTopology = JSON.stringify(
     liveTeam.agents
-      .map(thread => [thread.id, agentParentId(thread)])
+      .map(thread => [
+        thread.id, agentParentId(thread), thread.name, thread.agentNickname, thread.workflowTaskTitle,
+        workflowThreadActive(thread) ? "working" : "idle",
+      ])
       .sort(([a], [b]) => (a ?? "").localeCompare(b ?? "")),
   );
   useEffect(() => {

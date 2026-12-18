@@ -111,6 +111,13 @@ test('a running Board leaves room for both workers even with a long request', as
     await field.focus();
     assert.ok(await field.evaluate(el => el.clientHeight) > compact);
     assert.equal(await field.inputValue(), request);
+    await f.page.route('**/api/canvas/plan', route => route.fulfill({ status: 422, json: { error: 'Keep this draft' } }));
+    const [response] = await Promise.all([
+      f.page.waitForResponse('**/api/canvas/plan'),
+      f.canvas.getByRole('button', { name: 'New workflow', exact: true }).click(),
+    ]);
+    assert.equal(response.request().postDataJSON().goal.trim(), request.trim(), 'one click submits the expanded request');
+    assert.equal(f.runs.length, 1, 'designing a plan does not run it');
   } finally { await f.close(); }
 });
 

@@ -76,7 +76,7 @@ function promptText(blocks: ContentBlock[]) {
 /** Workflows supplies scoped execution policy through ACP metadata; Love Spot keeps its ordinary session policy. */
 function workflowPolicy(input: unknown, cwd: string) {
   if (input === undefined) return null;
-  const value = input as { kind: string; writeScopes: string[]; reasoningEffort?: string; serviceTier?: string } | null;
+  const value = input as { kind: string; writeScopes: string[]; allowSubagents?: boolean; reasoningEffort?: string; serviceTier?: string } | null;
   if (!value || !['implement', 'fix', 'verify', 'explore'].includes(value.kind) || !Array.isArray(value.writeScopes)) throw RequestError.invalidParams(undefined, "Invalid workflow policy");
   const writes = ['implement', 'fix'].includes(value.kind);
   // Writers need an exact file or folder; a check or an explorer may have one for its report.
@@ -94,7 +94,7 @@ function workflowPolicy(input: unknown, cwd: string) {
   if (value.reasoningEffort !== undefined && (typeof value.reasoningEffort !== 'string' || !/^[a-z]{2,16}$/.test(value.reasoningEffort))) throw RequestError.invalidParams(undefined, "Invalid workflow reasoning effort");
   if (value.serviceTier !== undefined && (typeof value.serviceTier !== 'string' || !/^[a-z]{2,16}$/.test(value.serviceTier))) throw RequestError.invalidParams(undefined, "Invalid workflow service tier");
   // The task protocol describes what to change; every automatic role uses Full access. Fast is the turn's service tier.
-  return { turn: { approvalPolicy: 'never', permissions: ':danger-full-access', ...(value.reasoningEffort ? { effort: value.reasoningEffort } : {}), ...(value.serviceTier ? { serviceTier: value.serviceTier } : {}) } };
+  return { allowSubagents: value.allowSubagents !== false, turn: { approvalPolicy: 'never', permissions: ':danger-full-access', ...(value.reasoningEffort ? { effort: value.reasoningEffort } : {}), ...(value.serviceTier ? { serviceTier: value.serviceTier } : {}) } };
 }
 function mcpConfig(servers: ClientMcpServer[] = []) {
   const config: Record<string, unknown> = Object.create(null);
@@ -140,6 +140,10 @@ const app = agent({ name: "elpis" })
     const ephemeral = meta?.elpis?.ephemeral === true;
     const policy = workflowPolicy(meta?.elpis?.workflow, params.cwd);
     const config = mcpConfig(params.mcpServers);
+    if (policy?.allowSubagents === false) {
+      config["features.multi_agent"] = false;
+      config["features.multi_agent_v2"] = false;
+    }
     // A Workflows node starts without the person's own MCP servers, as the runner's agents do; servers the client passes stay.
     if (policy) Object.assign(config, await withoutUserMcp(engine, { cwd: params.cwd, mcpServers: (params.mcpServers ?? []).map(server => server.name) }, line => process.stderr.write(`${line}\n`)));
     const access = defaultPermissionSettings(await engine.call('config/read', { includeLayers: true, cwd: params.cwd }), true);

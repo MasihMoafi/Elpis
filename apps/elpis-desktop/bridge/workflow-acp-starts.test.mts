@@ -181,6 +181,7 @@ test(
       const session = f.log(task.id).find(row => row.method === "session/new");
       assert.ok(session, `${task.id} started its own ACP session`);
       assert.deepEqual(session.params._meta.elpis.workflow.writeScopes, task.writeScopes);
+      assert.equal(session.params._meta.elpis.workflow.allowSubagents, false);
       assert.doesNotMatch(session.params._meta.systemPrompt.append, /read.only/i);
       const folder = task.writeScopes.at(-1);
       assert.ok(folder);

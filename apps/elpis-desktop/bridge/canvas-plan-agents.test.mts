@@ -660,6 +660,18 @@ test("Mother repairs a missing prerequisite and a missing success check before r
   assert.match(prompts[2]!, /Missing completion evidence/);
 });
 
+test("Mother replaces a condition that asks a checker to certify its own approval before dispatch", async () => {
+  const agent = { ...PLAN.agents[0]!, doneWhen: ["Mother’s independent check passes after any corrections, and only guides/Workflows.md is returned."] };
+  const client = planningTurns([
+    { answer: JSON.stringify({ ...PLAN, agents: [agent, ...PLAN.agents.slice(1)] }) },
+    { answer: JSON.stringify(PLAN) },
+  ]);
+  assert.deepEqual(await planCanvas(client, { ...BODY, preflight: true }), PLAN);
+  const prompts = client.sent.filter(row => row.method === "turn/start");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1]!.params.input[0]!.text, /Replace self-approval/);
+});
+
 test("an unchanged circular design cannot loop or launch workers", async () => {
   const answer = JSON.stringify({ ...PLAN, agents: [{ ...PLAN.agents[0], waitsFor: ["api"] }] });
   const client = planningTurns([{ answer }, { answer }]);

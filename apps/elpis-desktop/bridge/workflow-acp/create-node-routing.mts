@@ -126,6 +126,7 @@ export function createNodeRouting({
           workflow: {
             kind: owner.kind ?? "verify",
             writeScopes: owner.writeScopes ?? [],
+            allowSubagents: false,
             ...(effort ? { reasoningEffort: effort } : {}),
             ...(owner.serviceTier ? { serviceTier: owner.serviceTier } : {}),
           },

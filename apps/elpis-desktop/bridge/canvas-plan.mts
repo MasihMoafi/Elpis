@@ -163,7 +163,8 @@ export function promptFor(
 ) {
   const rules = [
     "Plan from the final deliverable backwards. Resolve prerequisites before dispatch. " +
-      "Include setup and independent verification where needed. Each agent names the output to inspect in doneWhen. " +
+      "Include setup where needed. Elpis assigns an independent checker to each worker. " +
+      "Use only observable outputs in doneWhen. Never require a checker to approve itself or a worker to delegate. " +
       "Use waitsFor for every real dependency, including handoffs and shared writes. Keep unrelated work parallel. " +
       "Never assume missing access or ask a worker to plan the workflow.",
     `mode: first decide. "direct" when one agent can finish the goal in one sitting (one file, one small change, one answer): then agents holds exactly one agent, whose prompt is the goal, word for word. "team" when the goal has independent parts, or the board already has agents. why: one line that says which and why.`,
@@ -465,6 +466,10 @@ export async function planCanvas(
             if (!(agent.prompt || original?.prompt.trim())) throw refuse(`Missing instructions for ${agent.key}`);
             if (![...agent.doneWhen, ...(original?.doneWhen ?? [])].some(check => check.trim()))
               throw refuse(`Missing completion evidence for ${agent.key}`);
+            const criteria = agent.doneWhen.length ? agent.doneWhen : original?.doneWhen ?? [];
+            const selfApproval = /^\s*(?:the\s+)?mother(?:['’]s)?\s+(?:independent\s+)?(?:check|review)\s+(?:must\s+)?(?:pass(?:es)?|succeed(?:s)?)\b/i;
+            if (criteria.some(check => selfApproval.test(check)))
+              throw refuse(`Replace self-approval for ${agent.key} with a check of the actual output. Mother reviews the result separately.`);
           }
           // A shared write folder needs an explicit order on the editable board.
           const ancestors = new Map<string, Set<string>>();

@@ -183,8 +183,9 @@ export function useWorkflowTeam(
             if (!observedReport) continue;
             const { text: said } = observedReport,
               at = observedReport.at || (result.thread.updatedAt ?? 0) * 1000;
+            const review = id === motherId || workflowAssignments(record).get(id)?.kind === "verify";
             const card = runCard(said),
-              text = card ? [card.heading, card.summary].filter(Boolean).join(": ") : id === motherId ? supervisionText(said) : said;
+              text = card ? [card.heading, card.summary].filter(Boolean).join(": ") : review ? supervisionText(said) : said;
             const labelled = `${id === motherId ? "Mother agent" : result.thread.name || result.thread.workflowTaskTitle || "Agent"}: ${text.length > 650 ? `${text.slice(0, 650)}…` : text}`;
             if (id === motherId) motherReport = labelled;
             else if (at >= latestAt) {

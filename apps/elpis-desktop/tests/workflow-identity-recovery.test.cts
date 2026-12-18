@@ -13,6 +13,7 @@ test('saved workflow board folds checker chats into their agent while retaining 
     { ...base('writer-chat', 'Writer'), parentThreadId: 'chat-a' },
     { ...base('check-chat', 'Check: Writer'), parentThreadId: 'chat-a' },
     { ...base('helper-chat', 'Real helper'), parentThreadId: 'writer-chat' },
+    { ...base('old-session', ''), parentThreadId: 'writer-chat' },
   ];
   const f = await open('light', [saved], {}, {}, {
     '/api/workflows': () => ({ data: [saved] }),
@@ -26,6 +27,7 @@ test('saved workflow board folds checker chats into their agent while retaining 
     await board.locator('.react-flow__node[data-id="live:helper-chat"]').waitFor();
     assert.equal(await board.locator('.react-flow__node[data-id="writer"]').count(), 1);
     assert.equal(await board.locator('.react-flow__node[data-id="live:check-chat"]').count(), 0);
+    assert.equal(await board.locator('.react-flow__node[data-id="live:old-session"]').count(), 0, 'idle anonymous chats are not waiting tasks');
     await eventually(async () => assert.match(await board.locator('.mother-node').innerText(), /finished/));
   } finally { await f.close(); }
 });
