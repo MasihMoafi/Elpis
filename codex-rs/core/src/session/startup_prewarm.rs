@@ -401,7 +401,7 @@ async fn schedule_startup_prewarm_inner(
             // Use the same history projection and tool metadata as a sampling request.
             // The real turn still checks this prefix before reusing the prepared response.
             let mut history = session
-                .clone_history()
+                .prompt_snapshot()
                 .await
                 .for_prompt(&step_context.settings.model_info.input_modalities);
             session

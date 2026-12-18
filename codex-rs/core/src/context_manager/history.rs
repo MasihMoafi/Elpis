@@ -659,13 +659,12 @@ impl ContextManager {
             .any(|item| matches!(item, ResponseItem::AdditionalTools { .. }))
     }
 
-    pub(crate) fn compaction_snapshot(
-        &self,
+    pub(crate) fn project_context(
+        &mut self,
         context: &crate::state::AdditionalContextStore,
-    ) -> Self {
-        let mut snapshot = self.clone();
-        context.filter_snapshot(&mut snapshot.items);
-        snapshot
+        projection: crate::state::ContextProjection,
+    ) {
+        context.filter_snapshot(&mut self.items, projection);
     }
 
     /// Returns annotated history items without cloning their response payloads.

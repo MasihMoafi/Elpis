@@ -524,7 +524,7 @@ pub(crate) async fn run_turn(
 
             // Construct the input that we will send to the model.
             let sampling_request_input: Vec<ResponseItem> = async {
-                sess.clone_history()
+                sess.prompt_snapshot()
                     .await
                     .for_prompt(&step_context.settings.model_info.input_modalities)
             }
@@ -1674,7 +1674,7 @@ async fn run_sampling_request(
         let prompt_input = if let Some(input) = initial_input.take() {
             input
         } else {
-            sess.clone_history()
+            sess.prompt_snapshot()
                 .await
                 .for_prompt(&step_context.settings.model_info.input_modalities)
         };
@@ -3262,7 +3262,7 @@ async fn try_run_sampling_request(
         // token usage already recorded from the completed response is still persisted.
         // Elpis: the shares follow the retained history once the response and its tools land.
         let retained_input = sess
-            .clone_history()
+            .prompt_snapshot()
             .await
             .for_prompt(&step_context.settings.model_info.input_modalities);
         crate::elpis_context_attribution::record(

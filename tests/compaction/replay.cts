@@ -53,12 +53,35 @@ function record(phase: string, body: Fields) {
     policyRole: roles('POLICY_B'), noteRole: roles('NOTE_2') };
 }
 
+// Request sizes are observations at a synthetic provider. Never log the payload.
+function inventory(mode: Mode, phase: string, body: Fields, firstSeen: Map<string, number>, step: number) {
+  assert(Array.isArray(body.input));
+  const parts: Fields[] = [{ type: 'instructions', text: body.instructions }, ...body.input.map(fields)];
+  for (const [index, item] of parts.entries()) {
+    const encoded = JSON.stringify(item);
+    const kind = String(item.role || item.type);
+    const contents = Array.isArray(item.content) ? item.content.map(fields) : [];
+    const text = contents.length
+      ? contents.map(part => typeof part.text === 'string' ? part.text : '').join('')
+      : [item.text, item.arguments, item.output].filter(value => typeof value === 'string').join('');
+    const bytes = Buffer.byteLength(text);
+    const fingerprint = JSON.stringify([kind, text || encoded]);
+    if (!firstSeen.has(fingerprint)) firstSeen.set(fingerprint, step);
+    const labels = markers.filter(marker => encoded.includes(marker));
+    const tags = Array.from(text.matchAll(/<([a-z][a-z._-]*)[ >]/gi), match => match[1]);
+    const source = [...new Set([...labels, ...tags, ...contents.map(part => String(part.type))])];
+    console.log('inventory', [mode, phase, step, index, kind, firstSeen.get(fingerprint),
+      Buffer.byteLength(encoded), bytes, Math.ceil(bytes / 4), source.join(',')].join('\t'));
+  }
+}
+
 async function replay(mode: Mode) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'window-replay-'));
   const home = path.join(root, 'home');
   const cwd = path.join(root, 'project');
   for (const dir of [home, cwd]) fs.mkdirSync(dir);
   const frames: Frame[] = [];
+  const firstSeen = new Map<string, number>();
   let phase = 'start', checkpoint = 0, called = false;
   let client: InstanceType<RpcApi['AppServer']>;
   const manual = mode === 'local' || mode === 'remote';
@@ -70,7 +93,9 @@ async function replay(mode: Mode) {
       if (!req.url?.endsWith('/responses')) return res.writeHead(404).end();
       const parts = [];
       for await (const part of req) parts.push(part);
-      const frame = record(phase, fields(JSON.parse(Buffer.concat(parts).toString())));
+      const body = fields(JSON.parse(Buffer.concat(parts).toString()));
+      if (process.argv.includes('--inventory')) inventory(mode, phase, body, firstSeen, frames.length);
+      const frame = record(phase, body);
       const { counts, summaries, trigger, local, tools } = frame;
       const id = 'reply_' + (frames.length + 1);
       frames.push(frame);
@@ -336,11 +361,12 @@ const modes: Mode[] = process.argv.includes('--desktop') ? ['desktop'] : ['remot
 })();
 function verify(mode: Mode, frames: Frame[]) {
   if (mode === 'desktop') {
-    for (const phase of ['original', 'steady', 'reopened', 'forked', 'still-disabled', 'still-enabled']) {
+    for (const phase of ['original', 'steady', 'reopened', 'forked', 'disabled', 'still-disabled', 'enabled', 'still-enabled']) {
       const row = frames.find(frame => frame.phase === phase);
       assert(row, phase);
-      assert.equal(row.counts[enabled], phase === 'still-disabled' ? 0 : 1, phase);
-      assert.equal(row.counts[disabled], phase === 'still-disabled' ? 1 : 0, phase);
+      const off = phase === 'disabled' || phase === 'still-disabled';
+      assert.equal(row.counts[enabled], off ? 0 : 1, phase);
+      assert.equal(row.counts[disabled], off ? 1 : 0, phase);
     }
     console.log(mode, 'verified');
     return;
@@ -410,6 +436,8 @@ function verify(mode: Mode, frames: Frame[]) {
     checkCurrent(resumed);
   }
   for (const frame of frames) {
+    assert(frame.counts.POLICY_A + frame.counts.POLICY_B <= 1, frame.phase + ' conflicting policies');
+    if (frame.counts.POLICY_B) assert.equal(frame.counts.WITHDRAWN, 0, frame.phase + ' withdrawn rule');
     if (frame.tools.length) {
       assert.deepEqual(frame.tools, [['function_call', 'check_1'], ['function_call_output', 'check_1']]);
     }

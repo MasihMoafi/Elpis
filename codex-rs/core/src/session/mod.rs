@@ -4574,9 +4574,23 @@ impl Session {
         true
     }
 
+    async fn project_history(&self, mode: crate::state::ContextProjection) -> ContextManager {
+        let (mut history, context) = {
+            let state = self.state.lock().await;
+            (state.clone_history(), state.additional_context.clone())
+        };
+        history.project_context(&context, mode);
+        history
+    }
+
     pub(crate) async fn compaction_snapshot(&self) -> ContextManager {
-        let state = self.state.lock().await;
-        state.history.compaction_snapshot(&state.additional_context)
+        self.project_history(crate::state::ContextProjection::Compaction)
+            .await
+    }
+
+    pub(crate) async fn prompt_snapshot(&self) -> ContextManager {
+        self.project_history(crate::state::ContextProjection::Sample)
+            .await
     }
 
     pub(crate) async fn clone_history(&self) -> ContextManager {
