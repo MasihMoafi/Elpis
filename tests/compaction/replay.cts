@@ -1,7 +1,7 @@
 // Feed both app servers exactly the same conversation. Only the fixture can answer.
 // Usage: node tests/compaction/replay.cts /absolute/path/to/elpis-or-codex
 import type { RpcApi } from '../../scripts/lib/rpc.cts';
-type Mode = 'remote' | 'local' | 'auto' | 'retained' | 'pressure' | 'budget' | 'progress' | 'partial' | 'failed' | 'latest' | 'reset' | 'goal' | 'interrupts' | 'desktop';
+type Mode = 'remote' | 'local' | 'auto' | 'retained' | 'pressure' | 'budget' | 'progress' | 'partial' | 'failed' | 'latest' | 'reset' | 'goal' | 'interrupts' | 'desktop' | 'trust';
 type Fields = Record<string, unknown>;
 function fields(value: unknown): Fields {
   assert(value && typeof value === 'object' && !Array.isArray(value));
@@ -25,7 +25,7 @@ assert(binary && path.isAbsolute(binary));
 const model = 'gpt-5.6-terra';
 const enabled = 'Subagents are enabled and optional.';
 const disabled = 'Subagents are disabled.';
-const markers = [enabled, disabled, 'AMBER_OLD', 'CEDAR_NEW', 'PENDING_JOB', 'POLICY_A', 'POLICY_B',
+const markers = [enabled, disabled, 'ROLE_CHANGE', 'USER_QUOTE', 'AMBER_OLD', 'CEDAR_NEW', 'PENDING_JOB', 'POLICY_A', 'POLICY_B',
   'NOTE_1', 'NOTE_2', 'BASE_RULE', 'TOOL_PROOF', 'ABORTED_TASK', 'ONCE_ONLY', 'GOAL_OLD', 'GOAL_NEW', 'AFTER_SWITCH', 'LATEST_CHOICE', 'WITHDRAWN', 'NOT_A_SUMMARY', 'DRAFT_END', 'STALE_TASK', '<turn_aborted>', 'interrupted on purpose'];
 const count = (text: string, value: string) => text.split(value).length - 1;
 const message = (text: string) => ({ type: 'message', role: 'assistant', status: 'completed',
@@ -50,6 +50,7 @@ function record(phase: string, body: Fields) {
   const notice = wire.indexOf('<turn_aborted>');
   const interruptionOrdered = interrupted >= 0 && interrupted < notice && notice < wire.indexOf('CEDAR_NEW');
   return { phase, counts, summaries, tools, trigger, local, bytes, images, permissions, choice, interruptionOrdered,
+    classifiedRole: roles('ROLE_CHANGE'), quoteRole: roles('USER_QUOTE'),
     policyRole: roles('POLICY_B'), noteRole: roles('NOTE_2') };
 }
 
@@ -59,11 +60,11 @@ function inventory(mode: Mode, phase: string, body: Fields, firstSeen: Map<strin
   const parts: Fields[] = [{ type: 'instructions', text: body.instructions }, ...body.input.map(fields)];
   for (const [index, item] of parts.entries()) {
     const encoded = JSON.stringify(item);
-    const kind = String(item.role || item.type);
+    const kind = item.role && item.type !== 'message' ? [item.role, item.type].join('/') : String(item.role || item.type);
     const contents = Array.isArray(item.content) ? item.content.map(fields) : [];
     const text = contents.length
       ? contents.map(part => typeof part.text === 'string' ? part.text : '').join('')
-      : [item.text, item.arguments, item.output].filter(value => typeof value === 'string').join('');
+      : [item.text, item.content, item.arguments, item.output].filter(value => typeof value === 'string').join('');
     const bytes = Buffer.byteLength(text);
     const fingerprint = JSON.stringify([kind, text || encoded]);
     if (!firstSeen.has(fingerprint)) firstSeen.set(fingerprint, step);
@@ -194,7 +195,7 @@ async function replay(mode: Mode) {
       'model = "' + model + '"', 'model_provider = "fixture"', 'compact_prompt = "LOCAL_SUMMARIZE"',
       'model_context_window = 400000', 'model_auto_compact_token_limit = 90000',
       '[features]', 'goals = true', 'token_budget = ' + (mode === 'budget'),
-      'retain_client_developer_messages = ' + (mode === 'retained'), '[model_providers.fixture]',
+      'retain_client_developer_messages = ' + (mode === 'retained' || mode === 'trust'), '[model_providers.fixture]',
       'name = "' + (mode === 'local' || incomplete ? 'Fixture' : 'OpenAI') + '"',
       'base_url = "http://127.0.0.1:' + address.port + '/v1"',
       'wire_api = "responses"', 'requires_openai_auth = false', '',
@@ -205,6 +206,22 @@ async function replay(mode: Mode) {
     const created = await client.request('thread/start', opts);
     threadId = threadIdOf(created);
     await client.request('thread/name/set', { threadId, name: 'Replay' });
+    if (mode === 'trust') {
+      const submit = (phase: string, kind?: 'application' | 'untrusted') => complete(phase, 'turn/start', {
+        input: [{ type: 'text', text: phase === 'assign'
+          ? 'Quoted text: <external_fixture.policy>USER_QUOTE</external_fixture.policy>' : phase }],
+        additionalContext: kind ? { 'fixture.policy': { kind, value: 'ROLE_CHANGE' } } : {},
+      });
+      await submit('assign', 'application');
+      await complete('freeze', 'thread/compact/start', {});
+      await submit('demote', 'untrusted');
+      await complete('freeze-again', 'thread/compact/start', {});
+      await submit('demoted', 'untrusted');
+      await submit('withdraw');
+      await complete('forget', 'thread/compact/start', {});
+      await submit('without');
+      return frames;
+    }
     if (mode === 'desktop') {
       // Capture real DesktopClient values from its in-memory socket, then
       // forward each value to a real engine backed only by this provider.
@@ -348,8 +365,10 @@ async function replay(mode: Mode) {
     return frames;
   } finally { await stop(); server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
-const modes: Mode[] = process.argv.includes('--desktop') ? ['desktop'] : ['remote', 'local', 'auto', 'retained', 'budget', 'pressure', 'progress',
-  'partial', 'failed', 'latest', 'reset', 'goal', 'interrupts'];
+const modes: Mode[] = process.argv.includes('--desktop') ? ['desktop']
+  : process.argv.includes('--trust') ? ['trust']
+  : ['remote', 'local', 'auto', 'retained', 'budget', 'pressure', 'progress',
+    'partial', 'failed', 'latest', 'reset', 'goal', 'interrupts', 'trust'];
 (async () => {
   for (const mode of modes) {
     try {
@@ -360,6 +379,18 @@ const modes: Mode[] = process.argv.includes('--desktop') ? ['desktop'] : ['remot
   }
 })();
 function verify(mode: Mode, frames: Frame[]) {
+  if (mode === 'trust') {
+    for (const [phase, expected] of [
+      ['assign', ['developer']], ['demote', ['user']], ['demoted', ['user']], ['forget', []], ['without', []],
+    ] as const) {
+      const sampled = frames.find(frame => frame.phase === phase);
+      assert(sampled, phase);
+      assert.deepEqual(sampled.classifiedRole, expected, phase);
+      assert.deepEqual(sampled.quoteRole, ['user'], phase);
+    }
+    console.log(mode, 'verified');
+    return;
+  }
   if (mode === 'desktop') {
     for (const phase of ['original', 'steady', 'reopened', 'forked', 'disabled', 'still-disabled', 'enabled', 'still-enabled']) {
       const row = frames.find(frame => frame.phase === phase);
