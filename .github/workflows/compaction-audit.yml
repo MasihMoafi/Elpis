@@ -36,7 +36,7 @@ jobs:
           failed=0
           for engine in elpis codex; do
             echo "## $engine"
-            sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cjs "$RUNNER_TEMP/$engine" || failed=1
+            sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cts "$RUNNER_TEMP/$engine" --observe || failed=1
           done
           exit "$failed"
   candidate:
@@ -82,7 +82,7 @@ jobs:
         run: cargo build --locked --profile dev-small -p codex-app-server --bin codex-app-server
       - name: Replay isolated compactions against the changed server
         run: |
-          sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cjs "$PWD/codex-rs/target/dev-small/codex-app-server"
+          sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cts "$PWD/codex-rs/target/dev-small/codex-app-server"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: always() && hashFiles('codex-rs/target/dev-small/codex-app-server') != ''
         with:
