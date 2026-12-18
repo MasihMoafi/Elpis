@@ -185,6 +185,13 @@ test('a saved workflow restores its editable request and shows the supervisor as
     await input.fill('Check release notes and examples');
     await button('Back to chat').click();
     assert.equal(await draft.inputValue(), 'Keep this question');
+    await page.reload();
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Workflows', exact: true }).click();
+    await button('History').click();
+    await page.getByRole('region', { name: 'Workflow history' }).getByRole('button', { name: 'Open workflow', exact: true }).click();
+    await board.getByRole('button', { name: 'Edit request', exact: true }).click();
+    await input.waitFor();
+    assert.equal(await input.inputValue(), 'Check release notes and examples');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

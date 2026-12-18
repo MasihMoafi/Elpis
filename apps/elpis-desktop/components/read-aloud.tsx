@@ -584,7 +584,7 @@ export function ReadAloud({
   return (
     <SpeechContext.Provider
       value={
-        !background && (unavailableReason || !(available || source.available || local.current))
+        !background && (unavailableReason || !(available || source.available || local.current || call.current))
           ? null
           : {
               active: background ? null : active,

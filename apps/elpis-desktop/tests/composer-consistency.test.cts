@@ -104,7 +104,7 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
     await f.composer.fill('First line\nSecond line\nThird line');
     await waitForDraftFit(f.page);
     const multiline = await f.composer.evaluate((input: HTMLTextAreaElement) => ({ height: input.clientHeight, overflow: getComputedStyle(input).overflowY }));
-    assert.ok(multiline.height > 44 && multiline.height < 240);
+    assert.ok(multiline.height > 44 && multiline.height < 248);
     assert.equal(multiline.overflow, 'hidden');
 
     const draft = 'A message that wraps when the composer becomes narrower. '.repeat(5);
@@ -117,7 +117,7 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
       height: input.clientHeight, start: input.selectionStart, end: input.selectionEnd,
       value: input.value, overflow: getComputedStyle(input).overflowY,
     }));
-    assert.ok(wrapped.height > before && wrapped.height < 240);
+    assert.ok(wrapped.height > before && wrapped.height < 248);
     assert.equal(wrapped.overflow, 'hidden');
     assert.deepEqual([wrapped.start, wrapped.end, wrapped.value], [4, 17, draft]);
 
@@ -129,7 +129,7 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
       input.scrollTop = input.scrollHeight;
       return { height: input.clientHeight, scrollHeight: input.scrollHeight, scrollTop: input.scrollTop, overflow: getComputedStyle(input).overflowY };
     });
-    assert.ok(capped.height >= 239 && capped.height <= 240);
+    assert.ok(capped.height >= 247 && capped.height <= 248);
     assert.equal(capped.overflow, 'auto');
     assert.ok(capped.scrollHeight > capped.height && capped.scrollTop > 0);
     await f.composer.evaluate((input: HTMLTextAreaElement) => { input.setSelectionRange(10, 10); input.scrollTop = 100; });

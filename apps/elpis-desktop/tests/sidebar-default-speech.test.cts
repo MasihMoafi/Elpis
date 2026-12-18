@@ -134,8 +134,8 @@ test('streaming Read aloud begins before synthesis finishes and speed changes du
     });
     assert.deepEqual(playback, { rate: 1.5, pitch: true });
     const statusPath = '**/api/read-aloud';
-    await f.page.route(statusPath, (route: import('playwright').Route) => route.abort());
-    const missed = f.page.waitForEvent('requestfailed', (r: import('playwright').Request) => r.url().endsWith('/api/read-aloud'));
+    await f.page.route(statusPath, (route: import('playwright-core').Route) => route.abort());
+    const missed = f.page.waitForEvent('requestfailed', (r: import('playwright-core').Request) => r.url().endsWith('/api/read-aloud'));
     await f.page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await missed;
     await f.open('chat-b');

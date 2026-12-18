@@ -22,13 +22,12 @@
 .love-spot-editor { position: relative; flex: 1; min-width: 0; height: 100%; min-height: 0; }
 /* Excalidraw's Library button is not part of Love Spot. */
 .love-spot-editor .sidebar-trigger__label-element { display: none; }
-/* One line, always: a wrapped bar made the board shorter than 500 px in a short window, and Excalidraw then switched to its
-   phone layout (toolbar at the bottom, no zoom bar). The page picker shrinks instead; its name truncates. */
+/* Keep the tools together. Only move their entire row below the title when it cannot fit beside the chat buttons. */
 .love-spot-tools { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 8px; flex-shrink: 0; min-height: 44px; padding: 4px 16px; border-bottom: 1px solid var(--border); background: var(--background); color: var(--foreground); }
 /* The title keeps the shared left edge of every page (16 px); only the toolbar's side is tighter. */
-.workspace-header:has(> .love-spot-toolbar-host) { gap: 8px; padding-inline: 16px 12px; }
+.workspace-header:has(> .love-spot-toolbar-host) { flex-wrap:wrap; gap:0 8px; padding-inline:16px 12px; }
 .workspace-header:has(> .love-spot-toolbar-host) > .header-titles { flex: 0 1 auto; }
-.love-spot-toolbar-host { flex: 1; min-width: 0; order: 2; }
+.love-spot-toolbar-host { flex:1 1 min(28rem, 100%); min-width:0; order:2; }
 .love-spot-toolbar-host, .love-spot:has(> .love-spot-tools) { container: board-tools / inline-size; }
 .love-spot-toolbar-host .love-spot-tools { padding-inline: 0; border: 0; }
 .love-spot-tools .dictation-control { margin: 0; }
@@ -54,6 +53,9 @@
   .love-spot-pages > [aria-label="Pages"] { max-width:6rem; }
   .love-spot-tools .model-picker-trigger { max-width:8rem; }
   .love-spot-tools [data-size="sm"] { padding-inline:6px; }
+}
+@container board-tools (max-width: 26rem) {
+  .love-spot-toolbar-host .love-spot-tools { flex-wrap:wrap; justify-content:flex-start; }
 }
 @container board-tools (max-width: 34rem) {
   .love-spot-pages > [aria-label="Pages"] { min-width:4rem; max-width:5rem; }

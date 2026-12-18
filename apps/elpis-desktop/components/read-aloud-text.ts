@@ -186,13 +186,18 @@ export function useReadAloudSource(enabled = true) {
       void api<ReaderStatus>("/read-aloud").then(
         result => {
           if (!active || current !== request) return;
+          if (typeof result.available !== "boolean") {
+            setSource(previous => ({ ...previous, available: false, pending: false }));
+            return;
+          }
           delay = 1000;
           setSource(result);
         },
         error => {
           if (!active || current !== request) return;
           if (!retryableReadError(error)) {
-            setSource({ available: false });
+            // Block new requests without discarding the active player's confirmed voice.
+            setSource(previous => ({ ...previous, available: false, pending: false }));
             return;
           }
           // A missed settings refresh isn't a voice change. Never replay a speech request.

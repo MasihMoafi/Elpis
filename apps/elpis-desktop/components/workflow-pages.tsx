@@ -1,3 +1,4 @@
+import { KEY, readGraph, saveGraph } from "@/lib/canvas-storage";
 import { Button } from "@/components/ui/button";
 import { TEMPLATES, withMother, type CanvasGraph } from "@/lib/canvas";
 import { AgentsCanvas } from "@/components/agents-canvas";
@@ -92,15 +93,19 @@ export function WorkflowPages({
     key: string;
     draft: { prompt: boolean; initial: CanvasGraph; save: (graph: CanvasGraph) => void };
   }>();
-  const openDraft = (root: string, signature: string, graph: CanvasGraph, prompt = false) => {
+  const openDraft = (root: string, signature: string, graph: CanvasGraph, runId?: string) => {
+    const requestKey = runId ? KEY + ":" + runId : undefined;
     const drafts = deliveryDrafts.current;
     setDelivery({
       root,
       key: crypto.randomUUID(),
       draft: {
-        prompt,
-        get initial() { return drafts.get(signature) ?? graph; },
-        save: next => { drafts.set(signature, next); },
+        prompt: !!requestKey,
+        get initial() { return drafts.get(signature) ?? (requestKey ? readGraph(requestKey) : null) ?? graph; },
+        save: next => {
+          drafts.set(signature, next);
+          if (requestKey) saveGraph(next, requestKey);
+        },
       },
     });
     setRecordedWorkflow(undefined);
@@ -146,7 +151,7 @@ export function WorkflowPages({
                   if (!root || !run.goal) return;
                   openDraft(root, JSON.stringify(["request", root, run.id]), {
                     ...withMother(TEMPLATES[0].build()), template: TEMPLATES[0].id, request: run.goal,
-                  }, true);
+                  }, run.id);
                 }}
                 onEditLedgerPlan={(root, graph) => openDraft(root, JSON.stringify([root, graph.nodes.map(node => node.data)]), graph)}
                 onOpenRecordedRun={run => setRecordedWorkflow(run)}

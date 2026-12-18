@@ -37,7 +37,7 @@ export function LoveSpotChatButton({ openById }: { openById: (id: string) => Pro
       if (value) void open();
       else { setFirst(false); setError(""); }
     }}>
-      <PopoverTrigger render={<Button type="button" className="shrink-0" variant="outline" size="sm" />}
+      <PopoverTrigger render={<Button type="button" className="order-2 shrink-0" variant="outline" size="sm" />}
         aria-label="Love Spot chat" title="Love Spot chat">
         <LoveSpotIcon size={16} aria-hidden="true" />Chat
       </PopoverTrigger>

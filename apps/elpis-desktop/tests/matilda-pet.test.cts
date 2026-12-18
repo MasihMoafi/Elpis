@@ -58,7 +58,12 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
     return [bubble('matilda'), bubble('you')];
   });
   assert.deepEqual(alignment, [{ aligned: true, glow: true }, { aligned: true, glow: false }]);
-  assert.equal(await log.getByText(question(2), { exact: true }).count(), 0);
+  await log.getByText(question(2), { exact: true }).waitFor();
+  assert.ok(await log.evaluate(el => {
+    const newest = el.querySelectorAll('.matilda-mini-message');
+    const end = newest[newest.length - 1]!.getBoundingClientRect().bottom;
+    return (newest.length === 6 || el.scrollHeight > el.clientHeight) && end <= el.getBoundingClientRect().bottom + 1;
+  }), 'opening fills spare room with previous messages while keeping the newest answer visible');
   await mini.getByRole('button', { name: 'Show earlier messages', exact: true }).click();
   await log.getByText(question(1), { exact: true }).waitFor();
   const geometry = () => page.evaluate(() => {
