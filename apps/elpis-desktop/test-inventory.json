@@ -408,6 +408,7 @@
     "tests/message-selection.test.cts",
     "tests/keyboard-menu-edges.test.cts",
     "tests/control-icon-geometry.test.cts",
+    "tests/control-layout.test.cts",
     "tests/composer-voice-errors.test.cts",
     "tests/composer-labels.test.cts",
     "tests/composer-labels-narrow.test.cts",

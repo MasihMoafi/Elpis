@@ -323,7 +323,8 @@
 .context-files li { display:flex; align-items:center; gap:12px; min-width:0; }
 .context-files [data-slot="switch"][data-checked] { background:var(--source-included); }
 .context-file-detail { flex:1; min-width:0; }
-.context-file-name { display:block; max-width:100%; padding:0; border:0; background:transparent; color:var(--foreground); font:inherit; text-align:start; text-decoration:underline; text-underline-offset:3px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.context-file-name { display:block; max-width:100%; padding:0; border:0; background:transparent; color:var(--foreground); font:inherit; text-align:start; overflow-wrap:anywhere; }
+button.context-file-name { text-decoration:underline; text-underline-offset:2px; }
 .context-file-name:focus-visible { outline:1.5px solid var(--ring); outline-offset:2px; }
 .context-file-meta { display:flex; flex-wrap:wrap; gap:4px 8px; color:var(--muted-foreground); font-size:var(--text-small); }
 .context-file-state { margin-left:auto; }

@@ -354,7 +354,8 @@ export function ContextFiles({
                       <span className="context-file-name">{file.name}</span>
                     ) : (
                       <Button
-                        variant="surface"
+                        variant="link"
+                        size="content"
                         data-slot="file-name-link"
                         type="button"
                         className="context-file-name"

@@ -52,7 +52,8 @@ export function FileRefLink({
         actions={actions}
         area={
           <Button
-            variant="surface"
+            variant="link"
+            size="content"
             data-slot="file-ref"
             type="button"
             aria-label={label}
@@ -106,7 +107,8 @@ function BraceFileLink({ word, refs }: { word: string; refs: FileRef[] }) {
   return (
     <>
       <Button
-        variant="surface"
+        variant="link"
+        size="content"
         data-slot="file-ref"
         type="button"
         className="file-ref"
