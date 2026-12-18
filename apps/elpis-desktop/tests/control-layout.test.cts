@@ -6,6 +6,47 @@ const { contextRoutes } = require('./context-files-fixture.cts');
 const { openSettings, leaveSettings } = require('./controls.cts');
 const { assertReachable, assertUiFit } = require('./ui-fit.cts');
 
+test('a disconnected save recovers both sets of switches without resubmitting either change', async t => {
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  const file = '/api/threads/chat-a/context-files', features = '/api/context/switches';
+  const routes = contextRoutes();
+  const current = { version: 'v1', write: { available: true }, smartPrune: false, subagents: true, rag: true };
+  const f = await fixture({ routes: {
+    ...routes,
+    [file]: async (body: unknown) => { if (body) await held; return routes[file](); },
+    [features]: async (body: unknown) => { if (body) await held; return current; },
+  } });
+  t.after(async () => { release(); await f.close(); });
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await page.clock.install();
+  const draft = 'Never send automatically';
+  await f.composer.fill(draft);
+  const bar = page.getByRole('group', { name: 'Elpis features' });
+  const smart = bar.getByRole('button', { name: 'Smart Prune' });
+  await smart.click();
+  const popup = await openContext(page);
+  const memory = popup.getByRole('switch', { name: 'Include MEMORY.md' });
+  await memory.click();
+  await popup.getByText('Saving…', { exact: true }).waitFor();
+  assert.equal(await smart.isDisabled(), true);
+  assert.equal(await memory.isDisabled(), true);
+  await page.clock.fastForward(11000);
+  await popup.getByRole('alert').waitFor({ timeout: 3500 });
+  await page.clock.fastForward(3500);
+  assert.match(await popup.getByRole('alert').innerText(), /could not confirm/i);
+  assert.equal(await memory.isEnabled(), true);
+  assert.equal(await memory.getAttribute('aria-checked'), 'false');
+  await page.keyboard.press('Escape');
+  await bar.getByRole('alert').waitFor({ timeout: 3500 });
+  assert.equal(await smart.isEnabled(), true);
+  assert.equal(await smart.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(f.posts.filter((post: { path: string }) => [file, features].includes(post.path))
+    .map((post: { path: string }) => post.path), [features, file]);
+  assert.equal(await f.composer.inputValue(), draft);
+  assert.deepEqual(f.errors, []);
+});
+
 async function checkThumb(toggle: Locator, checked: boolean) {
   await toggle.and(toggle.page().locator(`[aria-checked="${checked}"]`)).waitFor();
   const { inset, round } = await toggle.evaluate(async track => {
@@ -133,6 +174,12 @@ test('Narrow page headers fit the title, workflow tabs and route back to the dra
   const page: Page = f.page;
   await f.open('chat-a');
   await f.composer.fill('Return to this draft');
+  const chat = page.getByRole('tab', { name: 'Fix the parser', exact: true });
+  for (const width of [1340, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    const label = chat.getByText('Fix the parser', { exact: true });
+    assert.ok(await label.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `A short chat title fits at ${width}px`);
+  }
   for (const name of ['Observability', 'Workflows']) {
     await page.setViewportSize({ width: 1100, height: 720 });
     await page.locator('aside.sidebar').getByRole('button', { name, exact: true }).click();

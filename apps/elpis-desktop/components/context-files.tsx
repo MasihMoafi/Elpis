@@ -35,8 +35,8 @@ const groups = [
 ] as const;
 const tokens = (count: number) => (count >= 1000 ? `${(count / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(count));
 const message = (cause: unknown) => errorText(cause);
-/** An opening must reach either readable content or Retry even if its local bridge stops replying. */
-export async function readContext<T>(endpoint: string, signal?: AbortSignal): Promise<T> {
+/** A disconnected bridge must not lock the controls. A timed-out save is unconfirmed and is never replayed. */
+export async function contextRequest<T>(endpoint: string, { signal, change }: { signal?: AbortSignal; change?: object } = {}): Promise<T> {
   const controller = new AbortController(),
     cancel = () => controller.abort();
   signal?.addEventListener("abort", cancel, { once: true });
@@ -44,11 +44,13 @@ export async function readContext<T>(endpoint: string, signal?: AbortSignal): Pr
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      api<T>(endpoint, undefined, controller.signal),
+      api<T>(endpoint, change, controller.signal),
       new Promise<T>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
-          reject(new Error("Reading context took too long. Try again."));
+          reject(new Error(change
+            ? "Could not confirm the change. Check the current setting before trying again."
+            : "Reading context took too long. Try again."));
         }, 10000);
       }),
     ]);
@@ -100,6 +102,7 @@ export function ContextFiles({
 }) {
   const [sources, setSources] = useState<Sources | null>(null),
     [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ original: string; draft: string; error: string } | null>(null);
   const request = useRef(0),
@@ -115,7 +118,7 @@ export function ContextFiles({
     readController.current = controller;
     const sequence = ++request.current;
     try {
-      const value = sourcesOf(await readContext<unknown>(endpoint, controller.signal));
+      const value = sourcesOf(await contextRequest<unknown>(endpoint, { signal: controller.signal }));
       if (sequence === request.current) {
         setSources(value);
         setError("");
@@ -150,11 +153,12 @@ export function ContextFiles({
       reading.current = false;
     };
   }, [refresh, threadId]);
-  const write = async (marker: string, send: () => Promise<unknown>, onError: (error: string) => void = setError) => {
+  const write = async (marker: string, send: () => Promise<unknown>, onError: (error: string) => void = setSaveError) => {
     if (writing.current) return false;
     writing.current = true;
     setSaving(marker);
     setError("");
+    setSaveError("");
     const sequence = ++request.current;
     try {
       const value = sourcesOf(await send());
@@ -173,8 +177,8 @@ export function ContextFiles({
   const save = async (file: ContextFile, included: boolean) => {
     if (!file.selectable) return;
     await write(file.path, async () => {
-      await api<unknown>(`${base}/context-files`, { path: file.path, included });
-      return readContext<unknown>(endpoint);
+      await contextRequest(`${base}/context-files`, { change: { path: file.path, included } });
+      return contextRequest(endpoint);
     });
   };
   const open = (file: ContextFile) => {
@@ -185,7 +189,7 @@ export function ContextFiles({
   const changeGoal = (action: { clear: true } | { status: "active" | "paused" }) =>
     write("goal", async () => {
       await api(`${base}/goal`, action);
-      return readContext<unknown>(endpoint);
+      return contextRequest(endpoint);
     });
   const objective = edit && hasGoalText(edit.draft) ? edit.draft.trim() : "";
   const latest = sources?.goal?.objective;
@@ -218,10 +222,13 @@ export function ContextFiles({
           Loading context files…
         </p>
       )}
-      {error && (
+      {(error || saveError) && (
         <div className="context-files-error">
-          <p role="alert">{error}</p>
-          <Button size="sm" variant="ghost" disabled={saving !== null} onClick={() => void refresh()}>
+          <p role="alert">{saveError || error}</p>
+          <Button size="sm" variant="ghost" disabled={saving !== null} onClick={() => {
+            setSaveError("");
+            void refresh();
+          }}>
             Retry context files
           </Button>
         </div>

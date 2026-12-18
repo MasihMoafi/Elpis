@@ -17,7 +17,8 @@ export function ElpisFeatures({ subagents = true }: { subagents?: boolean }) {
   const rows = state && switchRows(state).filter(row => visible(row.field) && (subagents || row.field !== "subagents"));
   if (!state || !rows?.length) return null;
   return (
-    <div role="group" aria-label="Elpis features" className="elpis-features">
+    <div role="group" aria-label="Elpis features" className="elpis-features max-w-full">
+      {error && <span role="alert" className="basis-full px-2 text-xs text-destructive wrap-anywhere">{error}</span>}
       {rows.map(row => {
         const on = saving === row.field ? !row.on : row.on;
         const Icon = featureIcons[row.field];

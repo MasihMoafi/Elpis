@@ -7,6 +7,83 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
 const { LOGO_ACCENT, unapprovedOranges } = require('./controls.cts');
+const { fixture } = require('./parity-fixture.cts');
+
+const switchPath = '/api/context/switches';
+const defaults = { version: 'v1', write: { available: true }, smartPrune: false, subagents: true, rag: true };
+
+test('returning to chat cannot roll back a newer feature choice or the version sent on the next click', async (t: import('node:test').TestContext) => {
+  let state = defaults;
+  const { promise: waiting, resolve: release } = Promise.withResolvers<void>();
+  const { promise: started, resolve: reading } = Promise.withResolvers<void>();
+  let hold = false;
+  const f = await fixture({ routes: {
+    [switchPath]: async (change: Partial<typeof state> | null) => {
+      if (change) {
+        state = { ...state, ...change, version: state.version === 'v1' ? 'v2' : 'v3' };
+        return state;
+      }
+      const snapshot = state;
+      if (hold) { reading(); await waiting; }
+      return snapshot;
+    },
+  } });
+  t.after(async () => { release(); await f.close(); });
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  await f.composer.fill('Unsent words');
+  const features = page.getByRole('group', { name: 'Elpis features' });
+  const prune = features.getByRole('button', { name: 'Smart Prune' });
+  await prune.waitFor();
+  await page.locator('aside.sidebar').getByRole('button', { name: 'Observability' }).click();
+  await prune.waitFor({ state: 'detached' });
+  hold = true;
+  await page.getByRole('button', { name: 'Back to chat' }).click();
+  await started;
+  await prune.click();
+  await prune.and(page.locator('[aria-pressed=true]:enabled')).waitFor();
+  const finished = page.waitForResponse(r => r.url().endsWith(switchPath) && r.request().method() === 'GET');
+  hold = false;
+  release();
+  await (await finished).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await prune.getAttribute('aria-pressed'), 'true');
+  await features.getByRole('button', { name: 'Subagents' }).click();
+  await features.getByRole('button', { name: 'Subagents', pressed: false, disabled: false }).waitFor();
+  assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === switchPath).map((post: { body: unknown }) => post.body),
+    [{ version: 'v1', smartPrune: true }, { version: 'v2', subagents: false }]);
+  assert.equal(await f.composer.inputValue(), 'Unsent words');
+  assert.deepEqual(f.errors, []);
+});
+
+test('refused feature changes keep the confirmed state and an explanation until a retry succeeds', async (t: import('node:test').TestContext) => {
+  let writes = 0;
+  const f = await fixture({ routes: {
+    [switchPath]: (change: unknown) => {
+      if (!change) return defaults;
+      if (++writes === 1) return { __http: 409, error: 'Changed in another window.' };
+      return { ...defaults, version: 'v2', rag: false };
+    },
+  } });
+  t.after(() => f.close());
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  const group = page.getByRole('group', { name: 'Elpis features' });
+  const rag = group.getByRole('button', { name: 'RAG', exact: true });
+  await rag.waitFor();
+  const reloaded = page.waitForResponse(r => r.url().endsWith(switchPath) && r.request().method() === 'GET');
+  await rag.click();
+  await (await reloaded).finished();
+  const warning = group.getByRole('alert');
+  await warning.waitFor({ timeout: 3500 });
+  assert.match(await warning.innerText(), /Changed in another window/);
+  assert.equal(await rag.getAttribute('aria-pressed'), 'true');
+  await rag.press('Space');
+  await rag.and(page.locator('[aria-pressed=false]:enabled')).waitFor();
+  await warning.waitFor({ state: 'hidden' });
+  assert.equal(writes, 2);
+  assert.deepEqual(f.errors, []);
+});
 
 test('the main chat shows Elpis features under the message box, one click each, and light mode has only approved logo accent', async () => {
   const thread = { id: 'ledger', name: 'Ledger chat', cwd: '/tmp/demo', model: 'sol', modelProvider: 'openai', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };

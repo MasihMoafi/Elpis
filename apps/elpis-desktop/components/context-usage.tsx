@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ContextFiles, readContext } from "@/components/context-files";
+import { ContextFiles, contextRequest } from "@/components/context-files";
 import { api } from "@/lib/api";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
@@ -151,12 +151,12 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       controller = read;
       if (document.visibilityState === "visible")
         try {
-          const value = await readContext<{
+          const value = await contextRequest<{
             threadId: string;
             ledger?: Ledger;
             compact?: Compact;
             cache?: CacheUse | null;
-          }>(`/threads/${encodeURIComponent(threadId)}/context`, read.signal);
+          }>(`/threads/${encodeURIComponent(threadId)}/context`, { signal: read.signal });
           if (value.threadId !== threadId) throw new Error("Context reply belongs to another chat.");
           if (!disposed && !read.signal.aborted) {
             setRead({
@@ -347,25 +347,32 @@ const publishSwitches = (next: Partial<typeof switchesNow>) => {
   switchesNow = { ...switchesNow, ...next };
   for (const listener of switchListeners) listener();
 };
-export const reason = (value: unknown) => errorText(value);
-const refreshSwitches = () =>
-  api<unknown>("/context/switches").then(
-    value => publishSwitches({ state: switchesOf(value), error: "" }),
-    value => publishSwitches({ error: reason(value) }),
-  );
+const switchPath = "/context/switches";
+let switchRequest = 0;
+async function refreshSwitches(saveError = "") {
+  if (switchesNow.saving) return;
+  const request = ++switchRequest;
+  try {
+    const state = switchesOf(await contextRequest(switchPath));
+    if (request === switchRequest) publishSwitches({ state, error: saveError });
+  } catch (cause) {
+    if (request === switchRequest) publishSwitches({ error: saveError || errorText(cause) });
+  }
+}
 async function saveSwitch(field: SwitchField, value: boolean) {
   const { state } = switchesNow;
   if (!state || switchesNow.saving) return;
+  // A read started when returning to the chat can still be carrying the previous config version.
+  switchRequest++;
   publishSwitches({ saving: field, error: "" });
   try {
-    publishSwitches({
-      state: switchesOf(await api<unknown>("/context/switches", { version: state.version, [field]: value })),
-    });
-  } catch (value) {
-    publishSwitches({ error: reason(value) });
-    void refreshSwitches();
-  } finally {
-    publishSwitches({ saving: null });
+    const next = switchesOf(await contextRequest(switchPath, { change: { version: state.version, [field]: value } }));
+    if (next?.[field] !== value) throw new Error("Could not confirm the change. Check the current setting.");
+    publishSwitches({ state: next, saving: null });
+  } catch (cause) {
+    const error = errorText(cause);
+    publishSwitches({ saving: null, error });
+    void refreshSwitches(error);
   }
 }
 /** The Smart Prune, Subagents and RAG switches (config keys: every chat, from its next turn) and a way to flip each. */

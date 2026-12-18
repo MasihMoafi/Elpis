@@ -125,8 +125,13 @@
 .command-help { margin:0; }
 .header-title-row { display:flex; align-items:center; gap:4px; min-width:0; } .header-title-row .thread-actions { opacity:.7; flex-shrink:0; }
 @media(max-width:440px) {
-  .workspace-header:has(.header-title-row h1) { padding-inline:var(--space-2); gap:var(--space-1); }
+  .workspace-header:has(.header-title-row h1, .chat-tab) { gap:var(--space-1); }
+  .workspace-header:has(.chat-tab) { padding-inline:var(--space-2); }
   .workspace-header:has(.header-title-row h1) > .mobile-brand { display:none; }
+}
+@media(max-width:360px) {
+  .workspace-header:has(.chat-tab) > .mobile-brand { width:36px; }
+  .task-tab.chat-tab > button[role="tab"] > svg[aria-hidden="true"] { display:none; }
 }
 @media(max-width:760px) {
   .workspace-header:has(.workflow-view-switch) { flex-wrap:wrap; padding-block:6px; row-gap:var(--space-1); }
@@ -147,7 +152,7 @@
 .task-tab[data-selected]:not(.active) { background:var(--selected); color:var(--foreground); border-color:var(--border); }
 .task-tab.active { background:var(--card); border-color:var(--border); color:var(--foreground); }
 .task-tab.active::after { content:""; position:absolute; left:8px; right:8px; bottom:-1px; height:1.5px; background:var(--primary); box-shadow:0 0 4px var(--primary); }
-.task-tab.chat-tab { font-weight:500; }
+.task-tab.chat-tab { width:max(192px, 12rem); font-weight:500; }
 .task-tab.chat-tab.active > button svg { color:var(--primary); }
 /* The active chat's glow already separates it from the next tab. */
 .task-tab:not(.chat-tab.active) + .task-tab:not(.active):not(:hover)::before { content:""; position:absolute; left:-2px; top:9px; bottom:9px; width:1px; background:var(--hairline); }
