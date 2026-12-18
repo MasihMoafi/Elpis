@@ -67,12 +67,12 @@ test('switch chats mid-reading, pause and resume away, and replay using the same
     await read.click();
     await f.page.waitForFunction(() => (window as AudioWindow).reading.currentTime > 0.08);
     assert.equal(requests, 1);
-    await f.page.getByRole('button', { name: 'Stop reading aloud', exact: true }).click();
     revision = 'second';
     const refresh = f.page.waitForResponse('**/api/read-aloud');
     await f.page.evaluate(() => window.dispatchEvent(new Event('elpis-read-aloud-settings')));
     await (await refresh).finished();
-    await f.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await read.waitFor();
+    assert.ok(await f.page.evaluate(() => (window as AudioWindow).reading.paused), 'a confirmed voice change stops the old audio');
     await read.click();
     await f.page.waitForFunction(() => (window as AudioWindow).reading.currentTime > 0.08);
     assert.equal(requests, 2);

@@ -39,3 +39,8 @@ export function saveGraph(graph: CanvasGraph, key = KEY) {
     return false;
   }
 }
+export async function saveRequestGraph(graph: CanvasGraph, key: string) {
+  const storage = window.elpisDesktop?.storage;
+  if (storage?.saveItem) return storage.saveItem(key, JSON.stringify(graph));
+  if (!saveGraph(graph, key)) throw new Error("Could not save this workflow request.");
+}

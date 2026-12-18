@@ -13,6 +13,10 @@ export const pinnedPages: Readonly<Record<string, string>> = {
   ready: "Observability / Codebase / Repository setup",
   dups: "Observability / Codebase / Duplicates",
 };
+export const PAGE_FILE = "Elpis page.txt";
+export const PAGE_ID = "elpis-current-page";
+export const PAGE_LABEL = "Elpis · Current page";
+export const pageText = (key: string) => "Current Elpis page: " + pinnedPages[key] + ".";
 export const BOARD_NOTES_HEADER = "Current Love Spot board notes (by colour):\n";
 export const UNCHANGED_DRAWING = "\nThe drawing is as it was in the last picture you saw.";
 export const BOARD_ACTION_HEADER = "The app executed this direct request. Report the actual result briefly; do not execute it again. ";
@@ -62,7 +66,16 @@ function boardExport(part: unknown) {
 /** Original content indices, also used to look up genuine local media. */
 export function loveSpotContextIndices(parts: readonly unknown[]) {
   const start = parts.findLastIndex(part => fileText(part, "Love Spot notes.txt")?.startsWith(BOARD_NOTES_HEADER));
-  if (start < 0) return;
+  if (start < 0) {
+    const page = parts.findIndex(part => {
+      const body = fileText(part, PAGE_FILE);
+      if (!body) return false;
+      const file = part as { text_elements?: { placeholder?: string }[]; textElements?: { placeholder?: string }[] };
+      return (file.text_elements ?? file.textElements)?.[0]?.placeholder === PAGE_LABEL &&
+        Object.keys(pinnedPages).some(key => pageText(key) === body);
+    });
+    return page >= 0 ? new Set([page]) : undefined;
+  }
   let end = start + 1;
   if (fileText(parts[end], "Matilda action result.txt")?.startsWith(BOARD_ACTION_HEADER)) end++;
   if (fileText(parts[end], "Who you are.txt") !== undefined) end++;

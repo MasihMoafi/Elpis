@@ -1,4 +1,4 @@
-import { KEY, readGraph, saveGraph } from "@/lib/canvas-storage";
+import { KEY, readGraph, saveRequestGraph } from "@/lib/canvas-storage";
 import { Button } from "@/components/ui/button";
 import { TEMPLATES, withMother, type CanvasGraph } from "@/lib/canvas";
 import { AgentsCanvas } from "@/components/agents-canvas";
@@ -91,7 +91,7 @@ export function WorkflowPages({
   const [delivery, setDelivery] = useState<{
     root: string;
     key: string;
-    draft: { prompt: boolean; initial: CanvasGraph; save: (graph: CanvasGraph) => void };
+    draft: { prompt: boolean; initial: CanvasGraph; save: (graph: CanvasGraph) => Promise<void> };
   }>();
   const openDraft = (root: string, signature: string, graph: CanvasGraph, runId?: string) => {
     const requestKey = runId ? KEY + ":" + runId : undefined;
@@ -102,9 +102,9 @@ export function WorkflowPages({
       draft: {
         prompt: !!requestKey,
         get initial() { return drafts.get(signature) ?? (requestKey ? readGraph(requestKey) : null) ?? graph; },
-        save: next => {
+        save: async next => {
           drafts.set(signature, next);
-          if (requestKey) saveGraph(next, requestKey);
+          if (requestKey) await saveRequestGraph(next, requestKey);
         },
       },
     });

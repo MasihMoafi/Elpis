@@ -3,6 +3,7 @@ import {
   findModel,
   freshChatInput,
   messageAttachments,
+  pageAttachment,
   pictureAttachment,
   turnMessages,
   validateMatildaSettings,
@@ -552,7 +553,7 @@ function createSession({
           const result = await client.steer(threadId, {
             expectedTurnId: activeTurnId,
             text: body.text,
-            attachments: images,
+            attachments: bb && body.appPage ? [pageAttachment(body.appPage), ...images] : images,
           }) as { compacting?: boolean; turn?: { id: string } };
           if (result.compacting) throw new BridgeError("Matilda is shortening the conversation. Try again shortly.", 409);
           // The normal steer path starts a new turn if the old one finished in transit.

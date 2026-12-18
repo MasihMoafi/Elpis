@@ -438,6 +438,7 @@ test("desktop state survives a new process store, preserves exact drafts and use
     store.set("elpis-theme", "light"),
     store.set("elpis-theme", "dark"),
     store.set("elpis-workflow-draft-v1", '{"workflow":"exact draft"}'),
+    store.set("elpis-workflow-draft-v1:saved-check", '{"workflow":"revised request"}'),
   ]);
   const reopened = createStateStore(file);
   assert.equal(reopened.read()["elpis-draft-v1:chat-1"], draft);
@@ -449,6 +450,7 @@ test("desktop state survives a new process store, preserves exact drafts and use
   );
   assert.equal(reopened.read()["elpis-theme"], "dark");
   assert.equal(reopened.read()["elpis-workflow-draft-v1"], '{"workflow":"exact draft"}');
+  assert.equal(reopened.read()["elpis-workflow-draft-v1:saved-check"], '{"workflow":"revised request"}');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
   await reopened.set("elpis-draft-v1:chat-1", null);

@@ -18,6 +18,7 @@ type FixtureOptions = {
   held?: string[];
   mother?: (string | Record<string, unknown>)[];
   failFirstCheck?: string;
+  childAnswer?: string;
   motherEnv?: (node: NodeInput) => NodeJS.ProcessEnv;
   runner?: Partial<WorkflowOptions>;
 };
@@ -46,7 +47,7 @@ const task = (id: string, extra: Partial<WorkflowParams["tasks"][number]> = {}):
 const persistent = { motherModel: { model: "m-fast", provider: "openai", reasoningEffort: "persistent" } };
 
 test("Persistent Mother checks the last result and asks the original reader for missing evidence", async t => {
-  const f = fixture(t, { mother: [
+  const f = fixture(t, { childAnswer: "Findings. ".repeat(250) + "Evidence at the end", mother: [
     { decision: "retry", taskId: "read", why: "Cite the exact section." },
     { decision: "approve", checked: ["read"], why: "The section is cited." },
   ] });
@@ -56,6 +57,7 @@ test("Persistent Mother checks the last result and asks the original reader for 
   assert.equal(f.prompts("read").length, 2);
   assert.match(f.prompts("read")[1]!, /Cite the exact section/);
   assert.match(f.prompts(MOTHER)[1]!, /Observed evidence/);
+  assert.match(f.prompts(MOTHER)[1]!, /Evidence at the end/);
   assert.deepEqual(run.mother?.decisions.map(item => item.decision), ["retry", "approve"]);
 });
 
@@ -86,7 +88,7 @@ async function until<T>(read: () => T | Promise<T>, check: (value: T) => boolean
 }
 
 /** `held`: children that wait for `release(name)`. `mother`: her answers in order (then "continue"). */
-function fixture(t: TestContext, { held = [], mother = [], failFirstCheck, motherEnv = () => ({}), runner = {} }: FixtureOptions = {}) {
+function fixture(t: TestContext, { held = [], mother = [], failFirstCheck, childAnswer, motherEnv = () => ({}), runner = {} }: FixtureOptions = {}) {
   const home = fs.mkdtempSync(path.join(TEST_ROOT, "replan-test-"));
   const cwd = path.join(home, "project");
   fs.mkdirSync(cwd);
@@ -98,6 +100,7 @@ function fixture(t: TestContext, { held = [], mother = [], failFirstCheck, mothe
     const gate = repeated && held.includes(`${node.name}-retry`) ? `${node.name}-retry` : node.name;
     const env = {
       FAKE_ACP_NAME: node.name,
+      ...(!isMother && childAnswer ? { FAKE_ACP_ANSWER: childAnswer } : {}),
       FAKE_ACP_LOG: path.join(home, `${node.name}.jsonl`),
       ...(isMother
         ? {

@@ -3,6 +3,7 @@ import { attachmentInput } from "./attachments.mts";
 import { agentColor } from "../lib/love-spot.ts";
 import {
   BOARD_ACTION_HEADER, BOARD_NOTES_HEADER, BOARD_PICTURE_ID, PAINTING_FILE, PAINTING_ID, UNCHANGED_DRAWING, pinnedPages,
+  pageText, PAGE_FILE, PAGE_ID,
 } from "../lib/love-spot-context.mts";
 import { PAINTING } from "./love-spot-talk-prompt.mts";
 import { object, BridgeError, text } from "./validate.mts";
@@ -101,6 +102,10 @@ const textFile = (id: string, name: string, content: string): Attachment => ({
   text: content,
 });
 
+export function pageAttachment(key: string) {
+  return textFile(PAGE_ID, PAGE_FILE, pageText(key));
+}
+
 /** The text files that go with each message to her: the board's notes, any app action, her persona and how to paint. */
 export function messageAttachments(scene: Scene, unchanged: boolean, action: unknown, persona: string | undefined, pinned = false, appPage?: string) {
   const notes = scene.elements
@@ -110,9 +115,8 @@ export function messageAttachments(scene: Scene, unchanged: boolean, action: unk
       text: e.originalText || e.text || "",
     }));
   const seen = unchanged ? UNCHANGED_DRAWING : "";
-  const location = appPage && pinnedPages[appPage];
   const context = pinned
-    ? (location ? "Current Elpis page: " + location + ". " : "") +
+    ? (appPage ? pageText(appPage) + " " : "") +
       "The user is messaging you in your pinned chat. Respond to their words directly. " +
       "Board notes are background only. Discuss a drawing only when relevant. " +
       "Once per pinned conversation, use matilda_chat_summaries to label ordinary chats missing sidebar summaries. Do this silently and without starting other agents. " +

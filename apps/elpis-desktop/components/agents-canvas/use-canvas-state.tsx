@@ -253,8 +253,11 @@ export function useCanvasState({
   useEffect(() => {
     if (recordedRun || scheduled) return;
     if (draft) {
-      draft.save(graph);
-      return;
+      let current = true;
+      void draft.save(graph).catch(() => {
+        if (current) setNotice("Could not save this request. Keep this window open and copy your changes.");
+      });
+      return () => { current = false; };
     }
     const timer = setTimeout(() => {
       if (!saveGraph(graph)) setNotice("Could not keep the graph on this device.");

@@ -159,7 +159,7 @@ test('a saved workflow restores its editable request and shows the supervisor as
   ].join('\n');
   const run = { id: 'saved-check', rootThreadId: 'chat-b', projectCwd: '/work/demo', name: 'Release check', goal,
     status: 'succeeded', mother: { assignedThreadId: 'chat-a' }, tasks: [task('Writer', 'succeeded', { kind: 'explore' })] };
-  const f = await fixture({ cwd: '/work/demo', chat: [
+  const f = await fixture({ cwd: '/work/demo', readyThreadId: 'chat-c', chat: [
     ['supervise', briefing, JSON.stringify({ decision: 'continue', why: 'The writer checked the notes.' })],
     ['human', 'What changed?', 'The draft now includes examples.'],
   ], routes: { '/api/workflows/history': () => ({ data: [run] }), '/api/workflows': () => ({ data: [run] }) } });
@@ -167,9 +167,11 @@ test('a saved workflow restores its editable request and shows the supervisor as
     const { page } = f;
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Workflows', exact: true }).click();
-    await button('History').click();
-    await page.getByRole('region', { name: 'Workflow history' }).getByRole('button', { name: 'Open workflow', exact: true }).click();
     const board = page.getByRole('region', { name: 'Workflows', exact: true });
+    const request = board.getByRole('textbox', { name: 'Workflow request', exact: true });
+    await request.fill('Original Board draft');
+    await board.getByRole('button', { name: 'History', exact: true }).click();
+    await page.getByRole('region', { name: 'Workflow history' }).getByRole('button', { name: 'Open workflow', exact: true }).click();
     await board.getByRole('button', { name: 'Mother chat', exact: true }).click();
     const transcript = page.locator('.chat-scroll .chat-content');
     await transcript.getByText('The writer checked the notes.', { exact: true }).first().waitFor();
@@ -192,6 +194,9 @@ test('a saved workflow restores its editable request and shows the supervisor as
     await board.getByRole('button', { name: 'Edit request', exact: true }).click();
     await input.waitFor();
     assert.equal(await input.inputValue(), 'Check release notes and examples');
+    await board.getByRole('button', { name: 'Return to draft' }).click();
+    await request.waitFor();
+    assert.equal(await request.inputValue(), 'Original Board draft');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

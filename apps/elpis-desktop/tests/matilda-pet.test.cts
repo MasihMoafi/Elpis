@@ -121,12 +121,12 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   await mini.getByRole('button', { name: 'Send to Matilda', exact: true }).click();
   await log.getByText('And the second chapter?', { exact: true }).waitFor(); await mini.getByRole('status').filter({ hasText: 'Matilda is replying' }).waitFor();
   const status = mini.getByRole('status').filter({ hasText: 'Matilda is replying' });
-  const heart = status.locator('svg');
-  await heart.waitFor();
+  const heart = status.locator('.matilda-signal');
+  await heart.locator('svg').waitFor();
   const previous = await log.locator('[data-slot="bubble-content"]').last().boundingBox();
   const pulse = await heart.boundingBox();
   assert.ok(previous && pulse && pulse.y - previous.y - previous.height >= 15, 'the heart clears the last message');
-  assert.ok(await status.locator('span').evaluate(el => el.getBoundingClientRect().width <= 1));
+  assert.ok(await status.getByText('Matilda is replying', { exact: true }).evaluate(el => el.getBoundingClientRect().width <= 1));
   assert.equal(await heart.evaluate(el => el.getAnimations().length), 1);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.equal(await heart.evaluate(el => el.getAnimations().length), 0);

@@ -55,6 +55,25 @@ test("the pin shows the original words and upload while the model keeps the boar
   assert.deepEqual(item, original);
 });
 
+test("pin follow-ups update the page during a reply while keeping generated context out of the transcript", async t => {
+  const f = await fixture(t);
+  let parts: ReturnType<typeof attachmentInput> = [];
+  Object.assign(f.client, { steer: async (_id: string, input: { text: string; attachments: Parameters<typeof attachmentInput>[1] }) => {
+    parts = attachmentInput(input.text, input.attachments);
+    return { turnId: "turn-1" };
+  } });
+  await f.talk.send({ text: "First", pinned: true, appPage: "chat" });
+  await f.talk.send({ text: "Here?", pinned: true, appPage: "churn" });
+  assert.equal(parts.length, 2);
+  assert.ok(parts.some(part => part.type === "text" && part.text.includes("Current Elpis page: Observability / Codebase / Churn.")));
+  const item = { id: "follow", type: "userMessage", text: "Here?", content: parts };
+  f.client.emit("event", { type: "message", data: {
+    method: "item/completed", params: { threadId: "chat", turnId: "turn-1", item },
+  } });
+  const entry = (await f.talk.read()).entries.find(row => row.item.id === item.id);
+  assert.deepEqual(entry?.item.content, attachmentInput("Here?", []));
+});
+
 test("old board exports disappear but ambiguous uploads and same-named personal files stay visible", async t => {
   const f = await fixture(t);
   const { scene } = await f.store.read();
