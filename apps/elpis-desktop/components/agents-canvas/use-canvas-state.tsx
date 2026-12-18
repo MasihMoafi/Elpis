@@ -290,6 +290,10 @@ export function useCanvasState({
   const agents = graph.nodes.filter((node): node is Extract<CanvasNode, { type: "agent" }> => node.type === "agent");
   const chosen = agents.filter(node => selection.includes(node.id)),
     selected = chosen.length === 1 ? chosen[0] : undefined;
+  const defaultEffort = (model: MotherSettings["model"], provider: MotherSettings["provider"]) =>
+    model === ASTRA && provider === "openai" && catalog.some(item =>
+      item.model === model && item.provider === provider && item.efforts.includes("persistent"))
+      ? "persistent" : null;
   // The Father is her twin: a click on him opens her panel, which tells his part.
   const motherOpen = selection.length === 1 && (selection[0] === MOTHER || selection[0] === FATHER),
     preferAstra = !recordedRun && !scheduled && settings?.main.provider === "openai" &&
@@ -298,6 +302,7 @@ export function useCanvasState({
       brief: draft ? requestText : "",
       model: preferAstra ? ASTRA : null,
       provider: preferAstra ? "openai" : null,
+      reasoningEffort: preferAstra ? defaultEffort(ASTRA, "openai") : null,
     };
   const inspecting = motherOpen || chosen.length > 0;
   const panelOpen = boxDrag.current?.panelOpen ?? (inspecting ? inspectorOpen : patternsOpen);
@@ -305,7 +310,11 @@ export function useCanvasState({
   const setMother = (patch: Partial<MotherSettings>) =>
     setGraph(current => ({
       ...current,
-      mother: { ...(current.mother ?? mother), ...patch },
+      mother: {
+        ...(current.mother ?? mother),
+        ...(patch.model !== undefined ? { reasoningEffort: defaultEffort(patch.model, patch.provider ?? null) } : {}),
+        ...patch,
+      },
     }));
   // Loading an architecture replaces the board; Undo, offered for a while, puts the old one back.
   const [undoLoad, setUndoLoad] = useState<{ loaded: string; previous: CanvasGraph } | null>(null);

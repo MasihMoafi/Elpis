@@ -145,7 +145,7 @@ export function WorkflowPages({
                 key={recordedWorkflow?.id ?? activeDelivery?.key ?? "draft"}
                 {...(activeDelivery ? { draft: activeDelivery.draft } : {})}
                 {...(recordedWorkflow ? { recordedRun: recordedWorkflow } : {})}
-                onLeaveRecordedRun={() => setRecordedWorkflow(undefined)}
+                onLeaveRecordedRun={() => { setDelivery(undefined); setRecordedWorkflow(undefined); }}
                 onEditRequest={run => {
                   const root = run.projectCwd ?? boardFolder;
                   if (!root || !run.goal) return;

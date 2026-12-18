@@ -19,7 +19,8 @@ function required<T>(value: T | null | undefined): T { assert(value !== null && 
 const reportPlan = (body: PlanBody) => ({ name: 'Harbor review', agents: [{ key: 'evidence', title: 'Review evidence', prompt: body.goal, folders: [], doneWhen: ['Return the observed findings'], waitsFor: [] }] });
 
 test('the Mother starts on ChatGPT Astra and uses the selected route for the next plan', async () => {
-  const astra = { id: 'astra', model: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra' };
+  const astra = { id: 'astra', model: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra',
+    supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'persistent' }] };
   const sol = { id: 'sol', model: 'gpt-6.1-sol', displayName: 'Sol 6.1' };
   const f = await openCanvas({ tools: false, providerModels: { openai: [sol, astra] },
     settings: { main: { provider: 'openai', model: astra.model } } });
@@ -31,7 +32,9 @@ test('the Mother starts on ChatGPT Astra and uses the selected route for the nex
       if (index) await chooseOption(picker, 'openai|' + model.model);
       await request.fill('Design option ' + index + ' from scratch');
       const [response] = await Promise.all([f.page.waitForResponse('**/api/canvas/plan'), request.press('Enter')]);
-      assert.deepEqual(response.request().postDataJSON().motherModel, { model: model.model, provider: 'openai' });
+      assert.deepEqual(response.request().postDataJSON().motherModel, {
+        model: model.model, provider: 'openai', ...(model === astra ? { reasoningEffort: 'persistent' } : {}),
+      });
       await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).waitFor();
     }
     assert.equal(f.runs.length, 0);

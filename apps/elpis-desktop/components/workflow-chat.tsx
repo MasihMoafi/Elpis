@@ -7,6 +7,7 @@ import { AgentIdentity, agentColourSlots } from "@/components/agent-identity";
 import { ModelPicker } from "@/components/model-picker";
 import { MarkdownText } from "@/components/markdown-text";
 import { WorkflowProgress, useWorkflowTeam, workflowThreadActive } from "@/components/workflow-progress";
+import { supervisionText } from "@/lib/workflow-conversation";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { WorkflowChanges, type WorkflowReview } from "@/components/workflow-changes";
 import { WorkflowMark } from "@/components/workflow-identity";
@@ -322,6 +323,12 @@ export function WorkflowChat({
           {record.status} · {complete}/{tasks.length} tasks complete
         </span>
       </div>
+      {record.goal && (
+        <Disclosure>
+          <DisclosureSummary>Original request</DisclosureSummary>
+          <p className="whitespace-pre-wrap select-text [overflow-wrap:anywhere]" dir="auto">{record.goal}</p>
+        </Disclosure>
+      )}
       {record.review && <WorkflowChanges review={record.review} pending={pending && reviewReady} />}
       {issue && <p role="alert" className="text-destructive">{issue}</p>}
       {reviewReady && record.status === "succeeded" && (
@@ -379,7 +386,7 @@ export function WorkflowChat({
       )}
       {!ready && <p role="status">Reconnect to refresh or resume this workflow. Its saved state remains visible.</p>}
       {!tasks.length && <p>No task details have been recorded for this run.</p>}
-      <Disclosure open={!working}>
+      <Disclosure open={!working && !(record.goal && record.status === "succeeded")}>
         <DisclosureSummary>Saved attempt · {record.status}</DisclosureSummary>
         {record.error && !tasks.some(task => task.failureReason === record.error) && (
           <p className="text-destructive">{record.error}</p>
@@ -467,6 +474,7 @@ export function WorkflowChat({
                   ? ` · ${Array.isArray(decision.reasons) ? decision.reasons.join("; ") : decision.reasons}`
                   : ""}
                 {decision.delivery ? ` · ${decision.delivery}` : ""}
+                {decision.summary && <p className="text-muted-foreground">{supervisionText(decision.summary)}</p>}
               </li>
             ))}
           </ol>

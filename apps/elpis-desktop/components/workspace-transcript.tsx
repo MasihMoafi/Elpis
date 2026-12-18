@@ -14,7 +14,8 @@ import { ProjectMenu } from "@/components/project-picker";
 import { PromptRail } from "@/components/prompt-rail";
 import { HasEarlierHistory, WorkingPlacement } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
-import { motherChatId } from "@/lib/workflow-identity";
+import { workflowMembers } from "@/lib/workflow-identity";
+import { WorkflowConversationNav } from "@/components/workflow-conversation-nav";
 import { WorkflowChat } from "@/components/workflow-chat";
 import type { Entry, Model } from "@/lib/api";
 import type { createApprovalActions } from "@/lib/approval-actions";
@@ -122,11 +123,22 @@ export function WorkspaceTranscript({
   const { workflowCatalog, selectedWorkflow } = sidebarModel;
   // A chat can host several graphs. When opened from History, return to that particular run.
   const source = pages.recordedWorkflow;
-  const motherRun = selected && !selectedWorkflow && (
-    source?.rootThreadId === selected.id ? source :
-    workflowCatalog.runs.find(run => run.id === source?.id && motherChatId(run) === selected.id) ??
-    workflowCatalog.runs.find(run => !run.chatHosted && (motherChatId(run) === selected.id || run.mother?.threads?.includes(selected.id)))
-  );
+  const conversationRun = useMemo(() => {
+    const id = selected?.id;
+    if (!id) return;
+    const explicit = source && workflowCatalog.runs.find(run => run.id === source.id);
+    if (explicit && (explicit.rootThreadId === id || workflowMembers(explicit).some(member => member.threadId === id)))
+      return explicit;
+    return selectedWorkflow ?? workflowCatalog.runs.find(run =>
+      !run.chatHosted && workflowMembers(run).some(member => member.threadId === id));
+  }, [selected?.id, source, workflowCatalog.runs, selectedWorkflow]);
+  const openConversation = (id: string) => {
+    if (conversationRun) {
+      workflowCatalog.rememberMother(conversationRun, id);
+      setRecordedWorkflow({ id: conversationRun.id, rootThreadId: conversationRun.rootThreadId });
+    }
+    void openById(id);
+  };
   const { selectedChoice } = selectedModel;
   const { replaceable, replacementOptions } = replacement;
   const { earlierHeld, older } = earlier;
@@ -160,14 +172,19 @@ export function WorkspaceTranscript({
   );
   return (
     <div className="chat-scroll-wrap" data-empty={empty ? "" : undefined}>
-      {motherRun && (
-        <Button className="self-center" variant="outline" size="sm" onClick={() => {
-          setRecordedWorkflow({ id: motherRun.id, rootThreadId: motherRun.rootThreadId });
-          setWorkflowTab("board");
-          show("canvas");
-        }}>
-          Back to workflow
-        </Button>
+      {selected && conversationRun && (
+        <WorkflowConversationNav
+          run={conversationRun}
+          selected={selected.id}
+          title={workflowCatalog.identities[conversationRun.id]?.name ?? conversationRun.name ?? "Workflow"}
+          open={openConversation}
+          back={() => {
+            workflowCatalog.rememberMother(conversationRun, selected.id);
+            setRecordedWorkflow({ id: conversationRun.id, rootThreadId: conversationRun.rootThreadId });
+            setWorkflowTab("board");
+            show("canvas");
+          }}
+        />
       )}
       <div
         className="chat-scroll"
@@ -267,7 +284,7 @@ export function WorkspaceTranscript({
               {...(workflowIdentity !== undefined ? { identity: workflowIdentity } : {})}
               ready={ready && connected}
               models={models}
-              onOpenChat={id => void openById(id)}
+              onOpenChat={openConversation}
               onOpenCanvas={run => {
                 setRecordedWorkflow({ id: run.id, rootThreadId: run.rootThreadId });
                 setWorkflowTab("board");

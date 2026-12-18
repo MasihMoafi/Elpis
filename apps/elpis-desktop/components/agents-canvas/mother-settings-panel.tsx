@@ -91,7 +91,7 @@ export function MotherSettingsPanel({
           value={mother.model ? `${mother.provider ?? ""}|${mother.model}` : ""}
           onChange={event => {
             const patch = modelPatch(event.target.value);
-            setMother({ model: patch.model ?? null, provider: patch.provider ?? null, reasoningEffort: null });
+            setMother({ model: patch.model ?? null, provider: patch.provider ?? null });
           }}
         >
           {motherModelOptions()}

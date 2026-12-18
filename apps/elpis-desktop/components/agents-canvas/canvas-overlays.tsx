@@ -42,7 +42,7 @@ export function CanvasOverlays({ view }: { view: CanvasController }) {
           </section>
         ))}
       {/* Under the board, not floating on it, so it never covers the zoom buttons or the minimap. */}
-      <CanvasToolbar addAgent={view.addAgent} />
+      <CanvasToolbar view={view} />
       {view.graph.template === "recursive" && (
         <label className="canvas-round-limit">
           Round limit{" "}

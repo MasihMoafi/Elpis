@@ -24,7 +24,41 @@
 }
 .workflow-progress[data-compact] .workflow-progress-report { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 3em; }
 .workflow-progress[data-compact] details > ol { max-height: 130px; overflow: auto; }
-.agents-canvas[data-recorded] { grid-template-rows: auto minmax(440px, 1fr); overflow: auto; }
+.agents-canvas[data-recorded] { grid-template-rows: auto minmax(0, 1fr); overflow: auto; }
 .agents-canvas[data-recorded] > .canvas-header { max-height: min(36vh, 320px); overflow: auto; }
-.agents-canvas[data-recorded] > .canvas-board > :is(.react-flow, .iso-board) { min-height: 300px; }
+.agents-canvas[data-recorded] > .canvas-board > :is(.react-flow, .iso-board) { min-height: min(220px, 42%); }
 .agents-canvas[data-recorded] .canvas-log-panel { max-height: 180px; overflow: auto; }
+
+.workflow-conversation-nav,
+.workflow-request-bar {
+  display:flex;
+  align-items:center;
+  gap:var(--space-2) var(--space-3);
+  flex:none;
+  min-width:0;
+  flex-wrap:wrap;
+  padding:var(--space-2) var(--space-4);
+  background:var(--card);
+  font-size:var(--text-sm);
+}
+.workflow-conversation-nav {
+  position:relative;
+  z-index:1;
+  border-bottom:1px solid var(--hairline);
+}
+.workflow-conversation-nav [role="combobox"] { max-width:min(100%, 22rem); }
+.workflow-request-bar {
+  border-top:1px solid var(--hairline);
+  max-height:50%;
+  overflow:auto;
+}
+.workflow-request-bar > details { flex:1 1 15rem; min-width:0; }
+.workflow-request-bar > details[open] { flex-basis:100%; }
+.workflow-request-bar > details[open] .workflow-request-preview { display:none; }
+.workflow-request-bar > details > p { padding:var(--space-2) 0; max-height:16vh; overflow:auto; user-select:text; }
+.workflow-request-bar .disclosure-summary { max-width:100%; width:100%; gap:var(--space-2); }
+@container agents-canvas (max-width: 560px) {
+  .workflow-request-bar { padding:var(--space-2); }
+  .workflow-request-preview { display:none; }
+  .workflow-request-bar > details { flex-basis:auto; }
+}

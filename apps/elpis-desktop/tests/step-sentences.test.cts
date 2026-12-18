@@ -221,7 +221,7 @@ for (const scheme of ['light']) for (const input of ['pointer', 'keyboard']) {
 test('closing the newest work returns to the end without pulling a reader out of older work', async () => {
   const longReply = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} in a long final answer.`).join('\n\n');
   const f = await fixture({ height: 720, chat: [
-    ['first', 'Earlier question', longReply, [command('old')]],
+    ['first', 'Earlier question', 'Earlier result.', [command('old')]],
     ['last', 'Latest question', longReply, [command('new')]],
   ] });
   try {

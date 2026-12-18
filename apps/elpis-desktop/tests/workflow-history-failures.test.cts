@@ -158,7 +158,8 @@ test('a saved workflow restores its editable request and shows the supervisor as
     'Finished agents (summary and the file with the whole answer):', '[]', 'Remaining plan:', '[]', 'Project folders: []',
   ].join('\n');
   const run = { id: 'saved-check', rootThreadId: 'chat-b', projectCwd: '/work/demo', name: 'Release check', goal,
-    status: 'succeeded', mother: { assignedThreadId: 'chat-a' }, tasks: [task('Writer', 'succeeded', { kind: 'explore' })] };
+    status: 'succeeded', mother: { assignedThreadId: 'chat-a', threads: ['chat-c', 'chat-a'],
+      decisions: [{ decision: 'continue', summary: 'The checks cover the brief.' }] }, tasks: [task('Writer', 'succeeded', { kind: 'explore' })] };
   const f = await fixture({ cwd: '/work/demo', readyThreadId: 'chat-c', chat: [
     ['supervise', briefing, JSON.stringify({ decision: 'continue', why: 'The writer checked the notes.' })],
     ['review', 'Review candidate commit ' + 'c'.repeat(40) + '. Workflow: Release check.\n\n' + goal +
@@ -187,6 +188,29 @@ test('a saved workflow restores its editable request and shows the supervisor as
     assert.match(await transcript.innerText(), /"summary":"Example","example":true/);
     const draft = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     await draft.fill('Keep this question');
+    const chats = page.getByRole('combobox', { name: 'Workflow conversation', exact: true });
+    const choose = async (label: string, id: string) => {
+      await chats.click();
+      await page.getByRole('option', { name: label, exact: true }).click();
+      await page.locator('.chat-scroll[data-thread="' + id + '"]:not([data-switching])').waitFor();
+    };
+    await choose('Mother · Review 1', 'chat-c');
+    assert.equal(await draft.inputValue(), '');
+    await draft.fill('Review one only');
+    await button('Back to workflow').click();
+    const bar = board.getByRole('group', { name: 'Workflow conversation', exact: true });
+    await bar.getByText('Original request', { exact: true }).click();
+    await bar.locator('details[open] > p').waitFor();
+    assert.equal(await bar.locator('details[open] > p').innerText(), goal);
+    await bar.getByRole('button', { name: 'Mother chat', exact: true }).click();
+    await page.locator('.chat-scroll[data-thread="chat-c"]:not([data-switching])').waitFor();
+    assert.equal(await draft.inputValue(), 'Review one only');
+    await choose('Run details', 'chat-b');
+    const report = page.getByRole('region', { name: 'Workflow run', exact: true });
+    await report.getByText('Mother agent decisions', { exact: true }).click();
+    await report.getByText('The checks cover the brief.', { exact: true }).waitFor();
+    await choose('Mother · Latest', 'chat-a');
+    assert.equal(await draft.inputValue(), 'Keep this question');
     await button('Back to workflow').click();
     for (const iso of [false, true]) {
       if (iso) await board.getByRole('radio', { name: 'Isometric' }).click();

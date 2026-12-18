@@ -288,7 +288,8 @@ test('failed workflow follows a resumed agent and paginated descendants without 
     working = false;
     await refresh.click();
     await board.getByText('Live team · 0 working · 2 total', { exact: true }).waitFor();
-    await board.getByRole('region', { name: 'Live workflow progress', exact: true }).getByText(/Live: 0 working/).waitFor();
+    const progress = board.getByRole('region', { name: 'Live workflow progress', exact: true });
+    assert.equal(await progress.getByText(/0 working · 2 total/).count(), 1, 'one team count on the Board');
     assert.match(await board.locator('details.canvas-log-panel > summary').innerText(), /Previous attempt.*failed/, 'a live idle transition does not invent workflow success');
     await page.getByRole('radio', { name: 'Flat', exact: true }).click();
     await eventually(async () => assert.match(await board.locator('.mother-node').innerText(), /failed/));

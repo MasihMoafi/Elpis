@@ -91,7 +91,7 @@ Sidebar section headings use the theme accent and show their item counts when fo
 
 ## Workflows
 
-[Project team execution and acceptance criteria](docs/ledger-team/SPEC.md)
+[Project team execution and acceptance criteria](docs/ledger-team/SPEC.md) · [Workflow conversation](specs/workflow-conversation.md)
 
 56. Workflows has its own page, navigation entry and sidebar group. A visible sentence to the Mother agent and short pattern choices create or update a team without starting a run; the Mother builds the team the sentence names (how many agents, what each does). More patterns offers the full catalogue. New starts with an empty team; Update uses the current team. Drafts and existing boards survive refusals and intervening edits; New checkpoints the old board for Undo. Offline edits stay available and runtime actions are not replayed on reconnect. (S12, C1, R72)
 57. Keep the board focused: omit Kahn's order, waves, critical path, Father, AutoCAD selection hints and the run planner. The bar under the board only adds an agent and opens the guide; notes, the command bar and arranging are on the board's right-click menu and their keys.

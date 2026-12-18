@@ -43,13 +43,7 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
   return (
     <header className="canvas-header">
       {view.recordedRun ? (
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">{savedRecord?.name || "Saved workflow"}</span>
-          {savedRecord?.goal && (savedRecord.projectCwd || view.cwd) && view.onEditRequest && (
-            <Button size="sm" variant="outline" onClick={() => view.onEditRequest?.(savedRecord)}>
-              Edit request
-            </Button>
-          )}
+        <div className="flex flex-wrap items-center gap-2">
           {view.onEditLedgerPlan && savedRecord?.projectCwd && reportInsteadOfBoard(savedRecord) && (
             <Button size="sm" variant="outline" onClick={() => void recoverPlan()} disabled={drawing}>
               {drawing ? "Drawing…" : "Draw current Ledger"}
@@ -298,11 +292,6 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
       )}
       <div className="canvas-view-tools" role="group" aria-label="Board controls">
         <ViewToggle iso={view.iso} onChange={view.setIso} />
-        {run && !view.recordedRun && (
-          <Button variant="outline" size="sm" onClick={view.openMotherChat}>
-            Mother chat
-          </Button>
-        )}
         {run && (
           <Button
             variant="ghost"

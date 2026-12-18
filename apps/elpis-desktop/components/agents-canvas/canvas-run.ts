@@ -148,7 +148,7 @@ export function canvasRun({
       runLimitSeconds: (graph.timeLimit ?? RUN_MINUTES) * 60,
       replan: graph.replan !== false,
       ...motherSelection(mother),
-      ...(mother.brief.trim() || requestText.trim() ? { goal: mother.brief.trim() || requestText.trim() } : {}),
+      ...(mother.brief.trim() || requestText.trim() ? { goal: requestText.trim() || mother.brief.trim() } : {}),
       ...(next ? { next } : {}),
     });
   }

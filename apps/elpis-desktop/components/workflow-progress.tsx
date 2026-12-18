@@ -287,7 +287,7 @@ export function WorkflowProgress({
       aria-label="Live workflow progress"
     >
       <div className="workflow-progress-live flex flex-wrap items-center gap-2">
-        <p role="status">Live: {teamCount}</p>
+        {(!compact || !team.agents.length) && <p role="status">Live: {teamCount}</p>}
         <Button
           variant="ghost"
           size="sm"
@@ -311,9 +311,9 @@ export function WorkflowProgress({
         <span className="workflow-progress-status" role="status">
           {status(team.mother)}
         </span>
-        {team.motherId && (!compact || team.motherId !== run.rootThreadId) && (
-          <Button variant={compact ? "default" : "ghost"} size="sm" onClick={() => onOpenChat(team.motherId!)}>
-            {compact ? "Mother chat" : "Open Mother agent chat"}
+        {team.motherId && !compact && (
+          <Button variant="ghost" size="sm" onClick={() => onOpenChat(team.motherId!)}>
+            Open Mother agent chat
           </Button>
         )}
       </div>

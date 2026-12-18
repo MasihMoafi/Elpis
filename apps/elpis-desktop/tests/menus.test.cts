@@ -139,7 +139,9 @@ for (const connected of [true, false]) test(`transcription menu ${connected ? 'r
   try {
     await openSettings(f.page); await f.page.getByRole('tab', { name: 'Voice', exact: true }).click();
     const panel = f.page.getByRole('tabpanel', { name: 'Voice', exact: true });
-    await panel.getByText("ChatGPT voices for new voice chats. Claude's voices are only available in Anthropic's apps.", { exact: true }).waitFor();
+    const voice = panel.getByRole('combobox', { name: 'Voice for calls and reading', exact: true });
+    await voice.waitFor();
+    assert.equal(await voice.count(), 1);
     await panel.getByText('Advanced: transcription', { exact: true }).click();
     const control = panel.getByRole('combobox', { name: 'OpenRouter transcription model', exact: true });
     assert.equal(await controlValue(control), model ?? '');

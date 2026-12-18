@@ -6,7 +6,7 @@ import { errorText } from "./error-text.mts";
 
 export const WORKFLOW_COLOURS = ["blue", "teal", "violet", "rose", "green", "amber"] as const;
 export type WorkflowColour = (typeof WORKFLOW_COLOURS)[number];
-export type WorkflowIdentity = { id: string; name: string; colour: WorkflowColour; rootThreadId?: string };
+export type WorkflowIdentity = { id: string; name: string; colour: WorkflowColour; rootThreadId?: string; lastMotherId?: string };
 export type WorkflowRun = {
   id: string;
   rootThreadId: string;
@@ -35,6 +35,11 @@ export function motherChatId(run: Pick<WorkflowRun, "mother" | "rootThreadId">) 
   return run.mother?.assignedThreadId || run.mother?.sessionId || run.rootThreadId;
 }
 
+/** Remember a real conversation without changing which reviewer is supervising the run. */
+export function resumeMother(run: Pick<WorkflowRun, "id" | "rootThreadId" | "mother">, identity?: WorkflowIdentity) {
+  const prior = identity?.id === run.id ? identity.lastMotherId : undefined;
+  return prior && run.mother?.threads?.includes(prior) ? prior : motherChatId(run);
+}
 export type WorkflowTask = NonNullable<WorkflowRun["tasks"]>[number];
 export { workflowOwner } from "./agent-runs.mts";
 type Identities = Record<string, WorkflowIdentity>;
@@ -132,6 +137,7 @@ export function useWorkflowCatalog(enabled: boolean) {
         next[id] = {
           ...allocate(next, id, item.name, colour),
           ...(typeof item.rootThreadId === "string" ? { rootThreadId: item.rootThreadId } : {}),
+          ...(typeof item.lastMotherId === "string" ? { lastMotherId: item.lastMotherId } : {}),
         };
       }
       current.current = next;
@@ -238,7 +244,17 @@ export function useWorkflowCatalog(enabled: boolean) {
     },
     [commit, refresh],
   );
-  return { identities, runs, hydrated, error, ensure, rename, recolour, attach, refresh };
+  const rememberMother = useCallback((run: WorkflowRun, threadId: string) => {
+    const identity = current.current[run.id];
+    if (!identity || identity.lastMotherId === threadId || threadId === run.rootThreadId) return;
+    if (!workflowMembers(run).some(member => member.mother && member.threadId === threadId)) return;
+    try {
+      commit({ ...current.current, [run.id]: { ...identity, lastMotherId: threadId } });
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+  }, [commit]);
+  return { identities, runs, hydrated, error, ensure, rename, recolour, attach, refresh, rememberMother };
 }
 export type WorkflowCatalog = ReturnType<typeof useWorkflowCatalog>;
 

@@ -94,7 +94,7 @@ export function BoardPrompt({ view, starter, toggle }: {
             value={mother.model ? `${mother.provider ?? ""}|${mother.model}` : ""}
             onChange={event => {
               const patch = view.modelPatch(event.target.value);
-              view.setMother({ model: patch.model ?? null, provider: patch.provider ?? null, reasoningEffort: null });
+              view.setMother({ model: patch.model ?? null, provider: patch.provider ?? null });
             }}>
             {view.motherModelOptions()}
           </OptionSelect>
