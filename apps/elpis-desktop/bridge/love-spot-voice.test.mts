@@ -47,13 +47,13 @@ test("muting a reading discards queued audio without allowing unrelated deletes"
   assert.equal((await fetch(clip, { headers: signed })).status, 404);
 });
 
-test("Matilda's live call uses Juniper without changing the saved Cove voice for the next chat reading", async t => {
+test("Matilda’s live call and next chat reading both use the saved Cove voice", async t => {
   const f = await fixture(t, { loveSpotAudio: enabledAudio });
   f.state.voice = "cove";
   const call = await f.post("love-spot/voice/call", { sdp: offer });
   assert.equal(call.status, 200);
   await until(() => f.controls.some(event => event.type === "sdp"));
-  assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "juniper");
+  assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "cove");
   await call.body.cancel();
   await until(() => f.methods("thread/unsubscribe").length === 1);
 

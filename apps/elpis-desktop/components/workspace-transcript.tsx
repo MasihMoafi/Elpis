@@ -176,6 +176,21 @@ export function WorkspaceTranscript({
         aria-busy={awaitingTeam || undefined}
         ref={scroll}
         onClickCapture={event => {
+          const scroller = event.currentTarget;
+          const trigger = event.target instanceof Element ? event.target.closest("summary, .tool-collapse") : null;
+          const detail = trigger?.closest("details");
+          if (detail?.open && detail.matches(".activity-group, .worked-for, .step")) {
+            const turn = detail.closest(".turn");
+            if (turn && !turn.matches(".turn:has(~ .turn)")) {
+              const thread = scroller.dataset.thread;
+              requestAnimationFrame(() => {
+                if (detail.open || !scroller.contains(detail) || thread !== scroller.dataset.thread || scroller.hasAttribute("data-switching")) return;
+                announceScrollIntent();
+                stickToBottom.current = true;
+                followEnd(scroller);
+              });
+            }
+          }
           // A person opening work wants to read from its heading. Release auto-follow
           // before the native disclosure and its lazily drawn children resize the chat.
           if (event.target instanceof Element && event.target.closest("details:not([open]) > summary, [data-preserve-scroll]")) {

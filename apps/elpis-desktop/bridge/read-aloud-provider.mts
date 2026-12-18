@@ -57,6 +57,7 @@ export function createReadAloudProvider({
   kokoro,
   provider,
   subscription,
+  selectVoice,
   fetchImpl = fetch,
 }: {
   home: string;
@@ -73,7 +74,8 @@ export function createReadAloudProvider({
     preferredSpeed?: number;
   };
   provider: (source: string) => Promise<{ baseUrl: string; key: string }>;
-  subscription?: () => Promise<{ available: boolean; voices?: string[] }>;
+  subscription?: () => Promise<{ available: boolean; voices?: string[]; voice?: string }>;
+  selectVoice?: (voice: string) => Promise<{ available: boolean; voice?: string }>;
   fetchImpl?: typeof fetch;
 }) {
   const file = path.join(home, "read-aloud.json");
@@ -84,12 +86,12 @@ export function createReadAloudProvider({
   }
   let writing: Promise<unknown> = Promise.resolve();
   const prepared = new Map<string, { text: string; revision: string; at: number; speed: number; voice: string | null }>();
-  function validate(input: unknown) {
+  function validate(input: unknown, saved = false) {
     const value = object(input, ["source", "model", "voice"]) as Record<string, unknown>;
     if (typeof value.source !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.source))
       throw new BridgeError("Choose a read aloud source.");
     if (value.source === "chatgpt") {
-      if (value.model !== null || typeof value.voice !== "string" || !ID.test(value.voice))
+      if (value.model !== null || (!(saved && value.voice === null) && (typeof value.voice !== "string" || !ID.test(value.voice))))
         throw new BridgeError("Choose a ChatGPT reading voice.");
     } else if (value.source === "local") {
       if (value.model !== null || (value.voice !== null && (typeof value.voice !== "string" || !ID.test(value.voice))))
@@ -117,11 +119,15 @@ export function createReadAloudProvider({
     }
     if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || stat.size > 4096)
       throw new BridgeError("Read aloud settings are not a private, owned file.", 403);
+    let choice;
     try {
-      return validate(JSON.parse(await fs.readFile(file, "utf8")));
+      choice = validate(JSON.parse(await fs.readFile(file, "utf8")), true);
     } catch {
       throw new BridgeError("Read aloud settings could not be read. Choose a source again.", 500);
     }
+    if (choice.source !== "chatgpt" || choice.voice !== null) return choice;
+    const current = await subscription?.();
+    return { ...choice, voice: current?.voice ?? null };
   }
   async function checkSubscription(voice: string | null) {
     const status = await subscription?.();
@@ -137,8 +143,9 @@ export function createReadAloudProvider({
   }
   async function save(input: unknown) {
     const choice = validate(input);
-    if (choice.source === "chatgpt") await checkSubscription(choice.voice);
-    else if (choice.source !== "local") await provider(choice.source);
+    if (choice.source === "chatgpt") {
+      if (!selectVoice) await checkSubscription(choice.voice);
+    } else if (choice.source !== "local") await provider(choice.source);
     else if (choice.voice && !(await kokoro.voices?.())?.includes(choice.voice))
       throw new BridgeError("Choose an installed local voice.");
     const task = writing
@@ -149,7 +156,14 @@ export function createReadAloudProvider({
           throw new BridgeError("Read aloud needs an Elpis home folder you own.", 403);
         const temporary = path.join(home, `.read-aloud-${randomUUID()}.tmp`);
         try {
-          await fs.writeFile(temporary, `${JSON.stringify(choice)}\n`, { mode: 0o600, flag: "wx" });
+          // A linked reader stores only the source. The account owns the selected voice.
+          const link = choice.source === "chatgpt" && selectVoice;
+          const saved = link ? { ...choice, voice: null } : choice;
+          await fs.writeFile(temporary, `${JSON.stringify(saved)}\n`, { mode: 0o600, flag: "wx" });
+          if (link && choice.voice) {
+            const result = await link(choice.voice);
+            if (!result.available || result.voice !== choice.voice) throw new BridgeError("The selected voice was not saved.", 409);
+          }
           await fs.rename(temporary, file);
         } catch (error) {
           await fs.rm(temporary, { force: true }).catch(() => {});
@@ -162,7 +176,10 @@ export function createReadAloudProvider({
   }
   async function status() {
     const choice = await read();
-    const base = { ...choice, revision: revision(choice), ...(kokoro.hasJessica ? { hasJessica: true } : {}) };
+    const base = {
+      ...choice, revision: revision(choice), localAvailable: kokoro.available(),
+      ...(kokoro.hasJessica ? { hasJessica: true } : {}),
+    };
     if (choice.source === "local") {
       if (!kokoro.available()) return { ...base, available: false, reason: "The local GPU voice is unavailable on this computer." };
       return {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ReadAloudVoice } from "@/components/read-aloud-voice";
+import { notifyReadingChoice, useReadAloudSource } from "@/components/read-aloud-text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
@@ -317,9 +317,8 @@ function WhisperTypeSettings({
 type Speaking = { available: boolean; voices?: string[]; voice?: string };
 const named = (voice: string) => voice.charAt(0).toUpperCase() + voice.slice(1);
 
-/** The voice a voice chat speaks in: the voices the ChatGPT connection offers, saved as Elpis's `realtime.voice` and used from the next call
- * (Masih, 23 Oct: "make it configurable, the voice that is"). Without a ChatGPT sign-in there is nothing to choose, and the row says so. */
 function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: number }) {
+  const reader = useReadAloudSource(active);
   const [speaking, setSpeaking] = useState<Speaking | null>(null);
   const [pendingVoice, setPendingVoice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false),
@@ -355,9 +354,14 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
     setError("");
     setSaved(false);
     try {
-      const value = await api<Speaking>("/voice/choice", { voice });
-      if (write === request.current) setSpeaking(value);
-      else if (showing.current) await load();
+      if (voice === "installed" || voice === "af_jessica") {
+        await api("/read-aloud/settings", { source: "local", model: null, voice: voice === "installed" ? null : voice });
+      } else {
+        const value = await api<Speaking>("/voice/choice", { voice });
+        if (write === request.current) setSpeaking(value);
+        else if (showing.current) await load();
+      }
+      notifyReadingChoice();
       setSaved(true);
     } catch (e) {
       if (write === request.current) setError(message(e));
@@ -367,34 +371,43 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
     }
   }
   const voices = speaking?.available ? (speaking.voices ?? []) : [];
+  const installed = reader.localAvailable || (reader.source === "local" && reader.available);
+  const local = reader.source === "local";
+  const selected = local ? reader.voice ?? "installed"
+    : reader.source && reader.source !== "chatgpt" ? "provider"
+    : reader.source === "chatgpt" ? reader.voice ?? "" : speaking?.voice ?? "";
+  const visible = !!(voices.length || installed || reader.hasJessica);
+  const other = selected && !voices.includes(selected) && selected !== "installed" && selected !== "af_jessica";
   return (
-    <SettingsGroup title="Voice chat">
+    <SettingsGroup title="Voice">
       <SettingRow
-        title="Voice"
-        description={`${speaking && !speaking.available ? "Connect ChatGPT under Settings → Models & accounts to choose a voice. " : ""}ChatGPT voices for new voice chats. Claude's voices are only available in Anthropic's apps.`}
+        title="Voice for calls and reading"
+        description={local || selected === "provider"
+          ? `This reader works in every chat, Matilda and Love Spot. Calls use ${speaking?.voice ? named(speaking.voice) : "ChatGPT"}.`
+          : speaking && !speaking.available
+            ? "Connect ChatGPT under Models & accounts to choose a voice."
+            : "ChatGPT streams this voice for calls and Read Aloud in every chat, Matilda and Love Spot."}
       >
         <OptionSelect
-          aria-label="Voice chat voice"
+          aria-label="Voice for calls and reading"
           className="settings-choice"
-          value={voices.length ? (pendingVoice ?? speaking?.voice ?? "") : ""}
+          value={pendingVoice ?? (visible ? selected : "")}
           aria-busy={busy}
-          disabled={busy || !voices.length}
+          disabled={busy || !visible}
           onChange={e => void choose(e.target.value)}
         >
-          {voices.length ? (
-            voices.map(voice => (
-              <option key={voice} value={voice}>
-                {named(voice)}
-              </option>
-            ))
-          ) : (
-            <option value="">{speaking ? "Unavailable" : "Reading…"}</option>
+          {voices.map(voice => (
+            <option key={voice} value={voice}>{named(voice)}</option>
+          ))}
+          {(reader.hasJessica || selected === "af_jessica") && (
+            <option value="af_jessica" data-hint="Read Aloud only">Jessica</option>
           )}
+          {(installed || local) && <option value="installed" data-hint="Read Aloud only">Installed reader</option>}
+          {other && <option value={selected} disabled>{reader.voice || reader.source}</option>}
+          {(!visible || !selected) && <option value="" disabled>{speaking ? "Unavailable" : "Reading…"}</option>}
         </OptionSelect>
       </SettingRow>
-      <SettingRow title="Read aloud" description="The same voice reads replies in every chat, the pin and Love Spot. Sol and Juniper use ChatGPT.">
-        <ReadAloudVoice active={active} voices={voices} />
-      </SettingRow>
+      {reader.reason && <SettingsNotice>{reader.reason}</SettingsNotice>}
       {(busy || error || saved) && (
         <SettingsActions
           feedback={

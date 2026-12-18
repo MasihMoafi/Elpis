@@ -202,8 +202,12 @@ export function ReadAloud({
     reading.end();
     return reading.done;
   }
-  /** The selected file source warms itself when its status is read. */
-  function warm() {}
+  function warm() {
+    if (!enabled || !threadId || threadId === "love-spot" || !source.available || source.source !== "chatgpt") return;
+    if (call.current || unavailableReason) return;
+    // The bridge reuses this private thread. Only Play can send text or start audio.
+    void api("/voice/read-aloud/warm", { threadId }).catch(() => {});
+  }
   function stop() {
     pausedRef.current = false;
     setPaused(false);

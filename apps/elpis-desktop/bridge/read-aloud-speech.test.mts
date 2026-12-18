@@ -438,7 +438,7 @@ test("a missing ordinary chat does not start a different conversation or blame s
   live.controller.abort();
 });
 
-test("Matilda calls use Juniper when offered and leave the selected voice alone", async t => {
+test("Matilda calls use the selected voice on native and other providers", async t => {
   for (const provider of ["openai", "anthropic"]) {
     const f = await fixture(t);
     f.state.provider = provider;
@@ -448,7 +448,7 @@ test("Matilda calls use Juniper when offered and leave the selected voice alone"
       const response = await f.post("voice", { threadId: CHAT, sdp: offer, speaker: "matilda" }, controller.signal);
       assert.equal(response.status, 200);
       await until(() => f.methods("thread/realtime/start").length);
-      assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "juniper");
+      assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "cove");
       assert.equal(f.methods("config/batchWrite").length, 0);
     } finally { controller.abort(); }
   }

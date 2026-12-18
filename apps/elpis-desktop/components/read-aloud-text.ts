@@ -167,8 +167,18 @@ export function replayBuffer() {
 }
 
 /** The chosen read-aloud source; refresh after Settings changes it. */
+export function notifyReadingChoice() {
+  const name = "elpis-read-aloud-settings";
+  window.dispatchEvent(new Event(name));
+  if (typeof window.BroadcastChannel === "function") {
+    const channel = new BroadcastChannel(name);
+    channel.postMessage("changed");
+    channel.close();
+  }
+}
+
 type ReaderStatus = {
-  source?: string; voice?: string | null; hasJessica?: boolean; reason?: string;
+  source?: string; voice?: string | null; hasJessica?: boolean; localAvailable?: boolean; reason?: string;
   available: boolean; pending?: boolean; revision?: string;
   streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number;
 };

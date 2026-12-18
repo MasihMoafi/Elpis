@@ -29,13 +29,13 @@ for (const colorScheme of ['light']) test(`Settings → Voice saves a catalog ch
     assert.equal(await page.locator('.message.user').count(), 1);
     await page.getByText('Keep my typed message.', { exact: true }).waitFor();
     await openSettings(page, 'Voice');
-    const choice = page.getByRole('combobox', { name: 'Voice chat voice', exact: true });
+    const choice = page.getByRole('combobox', { name: 'Voice for calls and reading', exact: true });
     await choice.click(); await page.getByRole('option', { name: 'Arbor', exact: true }).click();
     await page.getByText('Voice saved.', { exact: true }).waitFor();
     const chosen = f.posts.find(row => row.path === '/api/voice/choice'); assert.ok(chosen); assert.equal(chosen.body.voice, 'arbor');
     await page.reload();
     await openSettings(page, 'Voice');
-    await page.getByRole('combobox', { name: 'Voice chat voice' }).filter({ hasText: 'Arbor' }).waitFor();
+    await page.getByRole('combobox', { name: 'Voice for calls and reading' }).filter({ hasText: 'Arbor' }).waitFor();
     assert.equal(await page.getByRole('textbox', { name: 'OpenRouter transcription model', exact: true }).isVisible(), false);
     for (const width of [1262, 760]) {
       await page.setViewportSize({ width, height: 1000 });
@@ -49,13 +49,20 @@ for (const colorScheme of ['light']) test(`Settings → Voice saves a catalog ch
   } finally { await f.close(); }
 });
 
-test('Read aloud switches between Sol, Jessica and Juniper without changing the live call', async () => {
-  let reader = { source: 'local', voice: 'af_jessica' };
+test('one Settings choice follows the active reader through two voice changes and a reload', async () => {
+  let reader: { source: string; voice: string | null } = { source: 'local', voice: null };
+  let call = 'juniper';
+  const voices = ['sol', 'juniper', 'cove'];
   const f = await fixture({ routes: {
-    '/api/voice': () => ({ available: true, voices: ['sol', 'juniper', 'cove'], voice: 'cove' }),
-    '/api/read-aloud': () => ({ ...reader, available: true, hasJessica: true }),
+    '/api/voice': () => ({ available: true, voices, voice: call }),
+    '/api/voice/choice': body => {
+      call = body.voice;
+      reader = { source: 'chatgpt', voice: call };
+      return { available: true, voices, voice: call };
+    },
+    '/api/read-aloud': () => ({ ...reader, available: true, localAvailable: true, hasJessica: true }),
     '/api/read-aloud/settings': body => {
-      reader = { source: body.voice === 'af_jessica' ? 'local' : 'chatgpt', voice: body.voice };
+      reader = { source: body.source, voice: body.voice };
       return { ...reader, model: null };
     },
     '/api/mcp': () => ({ version: '1', write: { available: true }, servers: [] }),
@@ -63,26 +70,23 @@ test('Read aloud switches between Sol, Jessica and Juniper without changing the 
   } });
   try {
     await openSettings(f.page, 'Voice');
-    const picker = f.page.getByRole('combobox', { name: 'Read aloud voice', exact: true });
-    const call = f.page.getByRole('combobox', { name: 'Voice chat voice', exact: true });
-    await call.filter({ hasText: 'Cove' }).waitFor();
-    for (const voice of ['sol', 'af_jessica', 'juniper']) {
+    const picker = f.page.getByRole('combobox', { name: 'Voice for calls and reading', exact: true });
+    await picker.filter({ hasText: 'Installed reader' }).waitFor();
+    for (const voice of ['juniper', 'sol', 'af_jessica', 'cove']) {
       await chooseOption(picker, voice);
       await eventually(async () => {
         assert.equal(reader.voice, voice);
         assert.equal(await controlValue(picker), voice);
-        assert.equal(await controlValue(call), 'cove');
+        assert.equal(call, voice === 'af_jessica' ? 'sol' : voice);
       });
     }
+    assert.deepEqual(f.posts.filter(row => row.path === '/api/voice/choice').map(row => row.body.voice), ['juniper', 'sol', 'cove']);
     assert.deepEqual(f.posts.filter(row => row.path === '/api/read-aloud/settings').map(row => row.body), [
-      { source: 'chatgpt', model: null, voice: 'sol' },
       { source: 'local', model: null, voice: 'af_jessica' },
-      { source: 'chatgpt', model: null, voice: 'juniper' },
     ]);
-    assert.ok(!f.posts.some(row => row.path === '/api/voice/choice'));
     await f.page.reload();
     await openSettings(f.page, 'Voice');
-    await picker.filter({ hasText: 'Juniper' }).waitFor();
+    await picker.filter({ hasText: 'Cove' }).waitFor();
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
@@ -286,7 +290,7 @@ test('the voice picker shows Maple while saving and restores the previous voice 
     const { page } = f;
     await openSettings(page, 'Voice');
     const panel = page.getByRole('tabpanel', { name: 'Voice', exact: true });
-    const choice = panel.getByRole('combobox', { name: 'Voice chat voice', exact: true });
+    const choice = panel.getByRole('combobox', { name: 'Voice for calls and reading', exact: true });
     await choice.filter({ hasText: 'Ember' }).waitFor();
     await chooseOption(choice, 'maple');
     assert.equal(await controlValue(choice), 'maple');
@@ -333,7 +337,7 @@ test('Voice refreshes account and MCP setup while preserving unsaved transcripti
     const { page } = f;
     await openSettings(page, 'Voice');
     const panel = page.getByRole('tabpanel', { name: 'Voice', exact: true });
-    const voice = panel.getByRole('combobox', { name: 'Voice chat voice', exact: true });
+    const voice = panel.getByRole('combobox', { name: 'Voice for calls and reading', exact: true });
     await panel.getByText('WhisperType is disabled.', { exact: true }).waitFor();
     assert.equal(await voice.isDisabled(), true);
     await panel.getByText('Advanced: transcription', { exact: true }).click();

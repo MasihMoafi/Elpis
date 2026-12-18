@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Message, MessageContent } from "@/components/ui/message";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { ReadAloudVoice } from "@/components/read-aloud-voice";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { AttachmentChips } from "@/components/attachment-chips";
@@ -353,10 +352,9 @@ function latestExchange(earlier: Entry[]) {
   return prompt ? [prompt, reply] : [reply];
 }
 
-export function MatildaMiniChat({ chat, onNavigate, moveHandle }: {
+export function MatildaMiniChat({ chat, onNavigate }: {
   chat: ReturnType<typeof useMatildaMiniChat>;
   onNavigate?: () => void;
-  moveHandle?: React.ReactNode;
 }) {
   // Her on/off is the board's; the pinned chat always works (Masih, 1 Nov: "disabling it shouldn't disrupt me from using the
   // pinned version").
@@ -504,8 +502,6 @@ export function MatildaMiniChat({ chat, onNavigate, moveHandle }: {
   return (
     <div className="matilda-mini-chat" data-profile={chat.profile} role="dialog" aria-label={`Small chat with ${name}`}>
       <div className="matilda-mini-bar">
-        {moveHandle}
-        <ReadAloudVoice />
         {bb && onNavigate && <ZenToggle />}
         <Button
           type="button"

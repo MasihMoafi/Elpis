@@ -197,6 +197,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     kokoro,
     provider: (id: unknown) => client.readAloudProvider(id),
     subscription: () => client.voiceStatus(),
+    selectVoice: voice => client.setVoice({ voice }),
     ...(options.readAloudFetch ? { fetchImpl: options.readAloudFetch } : {}),
   });
   const voice = createVoice(client, readAloud.readingVoice);

@@ -70,7 +70,9 @@ test("live voice delivers SDP privately and ends the native call when its window
     if (holdStart && request.method.endsWith("/start")) finishStart = reply;
     else queueMicrotask(reply);
   };
-  const app = await startDesktopServer({ client });
+  const elpisHome = await fs.mkdtemp(path.join(os.tmpdir(), "voice-choice-"));
+  t.after(() => fs.rm(elpisHome, { recursive: true, force: true }));
+  const app = await startDesktopServer({ client, elpisHome });
   t.after(() => app.close());
   const url = new URL(app.url),
     origin = url.origin;
@@ -116,6 +118,11 @@ test("live voice delivers SDP privately and ends the native call when its window
   assert.deepEqual(required(required(socket.sent.find(row => row.method === "config/batchWrite")).params).edits, [
     { keyPath: "realtime.voice", value: "juniper", mergeStrategy: "replace" },
   ]);
+  const readerStatus = async () => (await fetch(origin + "/api/read-aloud", { headers })).json();
+  const selected = await readerStatus();
+  assert.equal(selected.source, "chatgpt");
+  assert.equal(selected.voice, "juniper");
+  assert.equal(selected.available, true);
   assert.equal(socket.sent.filter(row => row.method === "thread/realtime/start").length, 0);
   const abort = new AbortController();
   const response = await post({ threadId: ROOT, sdp: "v=0\r\noffer" }, abort.signal);

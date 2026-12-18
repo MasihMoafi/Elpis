@@ -84,6 +84,11 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
   const controls = horizontal
     ? (shown.left > (innerWidth - size) / 2 ? "left" : "right")
     : (shown.top - chrome < (panel ? 120 : 40) ? "below" : "above");
+  const cancelMove = () => {
+    const start = drag.current;
+    if (start) put(start.left, start.top, start.size);
+    release();
+  };
   const floating = state?.pinned && (
     <section
       ref={floatRef}
@@ -134,11 +139,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
                 const double = event.detail > 1;
                 setChatOpen(open => double || !open);
               }}
-              onPointerCancel={() => {
-                const start = drag.current;
-                if (start) put(start.left, start.top, start.size);
-                release();
-              }}
+              onPointerCancel={cancelMove}
               onKeyDown={keys(false)}
               onPointerEnter={() => mood.setHovered(true)}
               onPointerLeave={() => mood.setHovered(false)}
@@ -214,19 +215,29 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         </ContextMenuContent>
       </ContextMenu>
       {chatOpen ? (
-        <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} data-corner={corner} style={{ ...panel, height: panelHeight }}>
+        <div
+          className="hud-popover matilda-mini-popup accent-scope"
+          data-side={side}
+          data-corner={corner}
+          style={{ ...panel, height: panelHeight }}
+          onPointerDown={event => {
+            const target = event.target;
+            if (event.button !== 0 || !event.isPrimary || !(target instanceof HTMLElement) || !event.currentTarget.contains(target)) return;
+            if (!target.matches(".matilda-mini-popup, .matilda-mini-chat, .matilda-mini-bar, .matilda-mini-messages, .matilda-mini-message")) return;
+            if (target.classList.contains("matilda-mini-messages")) {
+              const x = event.clientX - target.getBoundingClientRect().left - target.clientLeft;
+              if (x < 0 || x >= target.clientWidth) return;
+            }
+            event.preventDefault();
+            grab(false)(event);
+          }}
+          onPointerMove={pull}
+          onPointerUp={release}
+          onLostPointerCapture={release}
+          onPointerCancel={cancelMove}
+        >
           {alert}
-          <MatildaMiniChat chat={mini} onNavigate={() => setChatOpen(false)} moveHandle={
-            <Button type="button" variant="ghost" size="sm" className="matilda-chat-move" aria-label="Move Matilda and chat"
-              onPointerDown={grab(false)} onPointerMove={pull} onPointerUp={release} onLostPointerCapture={release}
-              onPointerCancel={() => {
-                const start = drag.current;
-                if (start) put(start.left, start.top, start.size);
-                release();
-              }}
-              onKeyDown={keys(false)}
-            />
-          } />
+          <MatildaMiniChat chat={mini} onNavigate={() => setChatOpen(false)} />
           <Tooltip content="Resize chat" detail="Drag this corner or move it with arrow keys. Double-click or press Enter to reset.">
             <Button type="button" variant="ghost" size="icon-xs" className="matilda-chat-grip" aria-label="Resize chat" {...panelGrip} />
           </Tooltip>

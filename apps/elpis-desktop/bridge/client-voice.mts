@@ -49,25 +49,19 @@ export async function impl_setVoice(this: DesktopClient, clientState: ClientStat
   return this.voiceStatus();
 }
 
-function matildaVoice({ voices, voice }: { voices: string[]; voice: string }) {
-  const preferred = ["juniper", "maple", "sol", "vale", "shimmer", "coral", "marin"];
-  if (preferred.includes(voice)) return voice;
-  return preferred.find(name => voices.includes(name)) ?? voice;
-}
-
 export async function impl_startVoice(
   this: DesktopClient,
   clientState: ClientState,
   id: unknown,
   sdp: unknown,
-  { onSpeech, matilda = false }: { matilda?: boolean; onSpeech?: (speech: { id: string; voice: unknown }) => void } = {},
+  { onSpeech }: { onSpeech?: (speech: { id: string; voice: unknown }) => void } = {},
 ) {
   threadId(id);
   text(sdp, "voice offer", 64000);
   const status = await this.voiceStatus();
   if (!status.available)
     throw new BridgeError("Voice needs a ChatGPT connection. Sign in under Settings → Connections.", 403);
-  const voice = matilda ? matildaVoice(status) : status.voice;
+  const voice = status.voice;
   const thread = await this.readThreadMetadata(id);
   await internal_attach.call(this, clientState, id);
   if (thread.modelProvider !== "openai" || /^(?:claude|agy)\//.test(thread.model ?? "")) {
@@ -78,7 +72,7 @@ export async function impl_startVoice(
       version: "v3",
       outputModality: "audio",
       model: "gpt-live-1.1-codex",
-      voice: matilda ? voice : speech.voice,
+      voice,
       prompt: null,
       clientManagedHandoffs: true,
       includeStartupContext: false,
@@ -145,7 +139,7 @@ export async function impl_createSpeechThread(this: DesktopClient, clientState: 
   if (result.thread?.ephemeral !== true || result.thread?.id === id)
     throw new BridgeError("Elpis did not create a private speech thread.", 502);
   // A warmed thread may later be used by either the board or an ordinary reading.
-  return { id: threadId(result.thread.id), voice: status.voice, matildaVoice: matildaVoice(status) };
+  return { id: threadId(result.thread.id), voice: status.voice };
 }
 
 export async function impl_startSpeechThread(
@@ -153,16 +147,16 @@ export async function impl_startSpeechThread(
   clientState: ClientState,
   raw: unknown,
   sdp: unknown,
-  { conversation, matilda = false }: { conversation?: unknown; matilda?: boolean } = {},
+  { conversation }: { conversation?: unknown } = {},
 ) {
-  const speech = raw as { id: string; voice: unknown; matildaVoice?: string };
+  const speech = raw as { id: string; voice: unknown };
   if (!clientState.side.has(speech.id)) throw new BridgeError("Unknown speech thread");
   return internal_rpc(this, clientState, "thread/realtime/start", {
     threadId: speech.id,
     version: "v3",
     outputModality: "audio",
     model: "gpt-live-1.1-codex",
-    voice: conversation || matilda ? speech.matildaVoice ?? speech.voice : speech.voice,
+    voice: speech.voice,
     prompt: conversation
       ? "You are Matilda. Converse directly with the user using the supplied Love Spot context. Answer briefly in their language as soon as their turn ends. Allow them to interrupt you. Never delegate, call tools, or claim actions you have not performed."
       : "Read each newly supplied speakable text chunk aloud exactly once, word for word, in order. Incoming audio is only a playback cue: if there is no unread chunk, remain silent. Never repeat earlier text, delegate, answer questions, or add words.",

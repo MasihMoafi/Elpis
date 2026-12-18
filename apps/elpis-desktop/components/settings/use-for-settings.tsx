@@ -1,5 +1,6 @@
 "use client";
 
+import { notifyReadingChoice } from "@/components/read-aloud-text";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -255,7 +256,7 @@ export function useKeyUses({
             await api<Choice>("/read-aloud/settings", { source: provider.id, model: pick.model, voice: pick.voice }),
           ),
         );
-        window.dispatchEvent(new Event("elpis-read-aloud-settings"));
+        notifyReadingChoice();
       } else
         setMcp(
           readMcp(
@@ -287,7 +288,7 @@ export function useKeyUses({
       }
       if (feature === "speech") {
         setSpeech(readChoice(await api<Choice>("/read-aloud/settings", DEFAULT_SPEECH)));
-        window.dispatchEvent(new Event("elpis-read-aloud-settings"));
+        notifyReadingChoice();
         return "Read aloud is back on the local GPU voice.";
       }
       setMcp(

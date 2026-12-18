@@ -3,7 +3,9 @@
 .dark { --matilda-panel:var(--card); }
 .hud-popover.love-first-chat { height:min(34rem, var(--available-height)); }
 .hud-popover:is(.love-first-chat, .matilda-mini-popup) { container:mini-panel / size; --mini-gap:var(--chat-control-gap); --mini-section:var(--chat-action-gap); display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
-.hud-popover.matilda-mini-popup { position:absolute; z-index:1; }
+.hud-popover.matilda-mini-popup { position:absolute; z-index:1; cursor:grab; touch-action:none; }
+.matilda-mini-popup :is(.matilda-mini-inbox, .matilda-mini-composer, [data-slot="bubble"], .matilda-alert) { cursor:auto; }
+.matilda-dragging .matilda-mini-popup { cursor:grabbing; }
 .matilda-mini-popup .matilda-chat-grip { position:absolute; inset:4px auto auto 4px; cursor:nwse-resize; touch-action:none; }
 .matilda-chat-grip::after { content:""; width:11px; height:11px; border:2px solid currentColor; border-width:2px 0 0 2px; border-top-left-radius:var(--radius-sm); }
 .matilda-mini-popup[data-corner="left"] .matilda-chat-grip { left:auto; right:4px; cursor:nesw-resize; }
@@ -13,10 +15,6 @@
 .matilda-mini-chat:not(:has(.matilda-mini-messages)) .matilda-mini-bar { margin-bottom:auto; }
 .matilda-mini-chat { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; font-size:min(var(--text-sm), var(--transcript-size, 14px)); }
 .matilda-mini-bar { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
-.matilda-mini-bar .matilda-chat-move { flex:1 1 24px; min-width:24px; padding:0; cursor:grab; touch-action:none; }
-.matilda-chat-move::after { content:""; width:min(32px, 85%); height:4px; background:var(--muted-foreground); border-radius:var(--radius); }
-.matilda-chat-move:active { cursor:grabbing; }
-.matilda-mini-bar .settings-choice { min-width:0; max-width:7rem; width:auto; }
 .matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
 .matilda-mini-inbox > button { min-height:var(--row-h); }
 /* Short panels keep the inline controls so the history still has room to scroll. */
@@ -72,6 +70,7 @@
    and bottom edges, inside the padding, rather than being cut mid-line. */
 .matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:calc(4 * var(--spacing)); min-height:0; flex:1 1 0; overflow:auto; overscroll-behavior:contain; padding-block:var(--fade) var(--mini-gap); padding-inline:4px; margin-inline:-4px; overflow-wrap:anywhere;
   mask-image:linear-gradient(to bottom, transparent, black var(--fade), black calc(100% - var(--mini-gap)), transparent); }
+.matilda-mini-popup .matilda-mini-messages { padding-bottom:calc(var(--mini-gap) + var(--space-3)); }
 .matilda-mini-messages > :first-child { margin-block-start:auto; }
 .matilda-mini-message, .matilda-mini-status, .matilda-mini-error { flex:none; }
 .matilda-mini-chat .matilda-mini-message { margin-bottom:0; }

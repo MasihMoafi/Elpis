@@ -218,6 +218,38 @@ for (const scheme of ['light']) for (const input of ['pointer', 'keyboard']) {
   });
 }
 
+test('closing the newest work returns to the end without pulling a reader out of older work', async () => {
+  const longReply = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} in a long final answer.`).join('\n\n');
+  const f = await fixture({ height: 720, chat: [
+    ['first', 'Earlier question', longReply, [command('old')]],
+    ['last', 'Latest question', longReply, [command('new')]],
+  ] });
+  try {
+    await f.open('chat-a');
+    const page: import('playwright-core').Page = f.page;
+    const folds = page.locator('.worked-for > summary');
+    const gap = () => page.locator('.chat-scroll').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+    const atEnd = () => page.waitForFunction(() => {
+      const el = document.querySelector('.chat-scroll')!;
+      return el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+    });
+    await folds.last().click();
+    const group = page.locator('.activity-group').last();
+    const head = group.locator('> summary');
+    await head.click();
+    assert.ok(await gap() > 200);
+    await group.locator('.activity-group-body > .tool-collapse').click();
+    await atEnd();
+    await folds.last().press('Enter');
+    await atEnd();
+    await folds.first().click();
+    await folds.first().click();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await gap() > 200, 'an earlier turn remains in view');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('fast commands advance the group count without flashing the raw script', async () => {
   const f = await fixture({ running: true });
   try {

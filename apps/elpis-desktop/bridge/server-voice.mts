@@ -100,7 +100,9 @@ export async function handleVoiceRoutes(
     return true;
   }
   if (url.pathname === "/api/voice/choice" && method === "POST") {
-    json(response, 200, await client.setVoice(await body(request)));
+    const input = object(await body(request), ["voice"]) as { voice?: unknown };
+    await readAloud.save({ source: "chatgpt", model: null, voice: input.voice });
+    json(response, 200, await client.voiceStatus());
     return true;
   }
   if (url.pathname === "/api/tools/transcription") {

@@ -418,7 +418,6 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
           })
         : client
             .startVoice(chatId, input.sdp, {
-              matilda: input.speaker === "matilda",
               onSpeech: speech => {
                 current.speech = speech;
               },

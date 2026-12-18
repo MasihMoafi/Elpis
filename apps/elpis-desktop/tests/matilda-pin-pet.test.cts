@@ -36,6 +36,11 @@ test('the pinned chat restores the latest exchange while board replies are off',
   await mini.getByText('An old answer.', { exact: true }).waitFor();
   assert.equal(await mini.getByText('An old question', { exact: true }).count(), 1);
   assert.equal(await history.count(), 0, 'the only available exchange is already visible');
+  const gap = await mini.evaluate((node: HTMLElement) => {
+    const last = node.querySelector('.matilda-mini-message:last-child')!;
+    return node.querySelector('form')!.getBoundingClientRect().top - last.getBoundingClientRect().bottom;
+  });
+  assert.ok(gap >= 20, `at least 20 pixels between the last message and draft, got ${gap}`);
   await field.fill('Hello'); await mini.getByRole('button', { name: 'Send to Matilda', exact: true }).click();
   await mini.getByText('Here now.', { exact: true }).waitFor();
   assert.equal(f.posts.find((post: { path: string }) => post.path === '/api/love-spot/talk')?.body.appPage, 'chat');
@@ -596,15 +601,26 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
   const panelBox = (await panel.boundingBox())!;
   assert.ok(controls.x >= panelBox.x + panelBox.width, 'the chat never covers the character controls');
   await panel.locator('textarea').fill('A draft\nwith three\nlines');
-  const handle = panel.getByRole('button', { name: 'Move Matilda and chat' });
-  const grab = (await handle.boundingBox())!;
-  const before = (await face.boundingBox())!;
-  await page.mouse.move(grab.x + grab.width / 2, grab.y + grab.height / 2);
+  assert.equal(await panel.getByRole('combobox').count(), 0, 'voice selection stays in Settings');
+  assert.equal(await panel.getByRole('button', { name: 'Move Matilda and chat' }).count(), 0);
+  for (const [left, top, dx] of [[160, 4, -60], [5, 270, 20], [315, 260, -30], [170, 655, 20], [90, 22, -10]] as const) {
+    const frame = (await panel.boundingBox())!;
+    const before = (await face.boundingBox())!;
+    await page.mouse.move(frame.x + left, frame.y + top);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + left + dx, frame.y + top, { steps: 6 });
+    await page.mouse.up();
+    const moved = (await face.boundingBox())!;
+    assert.equal(Math.round(moved.x - before.x), dx, `portrait follows the frame at ${left}, ${top}`);
+    assert.equal(Math.round((await panel.boundingBox())!.x - frame.x), dx);
+  }
+  const input = (await panel.locator('textarea').boundingBox())!;
+  const settled = await panel.boundingBox();
+  await page.mouse.move(input.x + 5, input.y + 8);
   await page.mouse.down();
-  await page.mouse.move(grab.x + grab.width / 2 - 60, grab.y + grab.height / 2, { steps: 6 });
+  await page.mouse.move(input.x + 58, input.y + 8, { steps: 6 });
   await page.mouse.up();
-  const moved = (await face.boundingBox())!;
-  assert.equal(Math.round(before.x - moved.x), 60);
+  assert.deepEqual(await panel.boundingBox(), settled, 'selecting the draft never drags the frame');
   assert.deepEqual(await corner(), [12, 0]);
   assert.deepEqual(await size(), start);
   assert.equal(await panel.locator('textarea').inputValue(), 'A draft\nwith three\nlines');

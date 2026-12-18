@@ -39,12 +39,12 @@ test("saving another voice retires a warmed reader before the next reply", async
   await reader.cancel().catch(() => {});
 });
 
-test("Sol reads a growing reply without changing the saved Juniper call voice", async t => {
+test("the same choice controls the saved voice and each part of a growing reply", async t => {
   const f = await fixture(t);
   const choice = { source: "chatgpt", model: null, voice: "sol" };
   assert.equal((await f.post("read-aloud/settings", { ...choice, voice: "unknown" })).status, 400);
   assert.equal((await f.post("read-aloud/settings", choice)).status, 200);
-  assert.equal((await f.client.voiceStatus()).voice, "juniper");
+  assert.equal((await f.client.voiceStatus()).voice, "sol");
   const { controller, reader, next } = await f.open("First.", { streaming: true });
   const session = await next();
   assert.equal((await next()).type, "sdp");
@@ -58,7 +58,7 @@ test("Sol reads a growing reply without changing the saved Juniper call voice", 
   f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "Second." });
   assert.equal((await next()).type, "complete");
   assert.deepEqual(f.methods("thread/realtime/appendSpeech").map(row => row.params.text), ["First.", "Second."]);
-  assert.equal(f.methods("config/batchWrite").length, 0);
+  assert.equal(f.methods("config/batchWrite").length, 1);
   controller.abort();
   await reader.cancel().catch(() => {});
 });
