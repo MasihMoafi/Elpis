@@ -119,9 +119,11 @@ const isObject = (value: unknown): value is object =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 class RequestError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  readonly refused: boolean;
+  constructor(message: string, status: number, refused = false) {
     super(message);
     this.status = status;
+    this.refused = refused;
   }
 }
 class SessionError extends Error {
@@ -135,7 +137,7 @@ export const goneChat = (error: unknown) => error instanceof RequestError && err
 export const unconfirmedDelivery = (error: unknown) => error instanceof RequestError && error.status === 0;
 export const retryableSessionError = (error: unknown) => error instanceof SessionError && error.retryable;
 export const retryableReadError = (error: unknown) => retryableSessionError(error) ||
-  (error instanceof RequestError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500));
+  (error instanceof RequestError && !error.refused && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500));
 async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
@@ -179,6 +181,9 @@ async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Prom
     throw new RequestError(
       `${message}${code ? ` (${code}${requestId ? `; request ${requestId}` : ""})` : ""}`,
       response.status,
+      // The bridge translates invalid requests and unsupported methods to 502/503.
+      // Neither becomes valid just because the transport reconnected.
+      result?.runtimeCode === -32600 || result?.runtimeCode === -32601 || result?.runtimeCode === -32602,
     );
   }
   if (!isObject(result)) throw unreadable(path.split("?")[0] ?? path);
