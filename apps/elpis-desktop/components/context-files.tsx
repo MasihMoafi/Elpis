@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/api";
+import { api, unconfirmedDelivery } from "@/lib/api";
 import { hasGoalText } from "@/lib/goal-objective.mts";
 import { openRef } from "@/lib/files-pane";
 import { isAudioPath } from "@/lib/audio-path.mts";
@@ -34,7 +34,16 @@ const groups = [
   ["skills", "SKILLS"],
 ] as const;
 const tokens = (count: number) => (count >= 1000 ? `${(count / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(count));
-const message = (cause: unknown) => errorText(cause);
+export type ContextSaveIssue<T> = { message: string; confirmedBy?: (current: T) => boolean };
+
+/** A fresh read can settle a missing reply. It cannot revoke an explicit refusal. */
+export function contextSaveIssue<T>(cause: unknown, confirmedBy: (current: T) => boolean): ContextSaveIssue<T> {
+  const message = errorText(cause);
+  return unconfirmedDelivery(cause) || (cause instanceof DOMException && cause.name === "TimeoutError")
+    ? { message, confirmedBy }
+    : { message };
+}
+
 /** A disconnected bridge must not lock the controls. A timed-out save is unconfirmed and is never replayed. */
 export async function contextRequest<T>(endpoint: string, { signal, change }: { signal?: AbortSignal; change?: object } = {}): Promise<T> {
   const controller = new AbortController(),
@@ -102,7 +111,7 @@ export function ContextFiles({
 }) {
   const [sources, setSources] = useState<Sources | null>(null),
     [error, setError] = useState("");
-  const [saveError, setSaveError] = useState("");
+  const [saveIssue, setSaveIssue] = useState<ContextSaveIssue<Sources> | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ original: string; draft: string; error: string } | null>(null);
   const request = useRef(0),
@@ -121,10 +130,11 @@ export function ContextFiles({
       const value = sourcesOf(await contextRequest<unknown>(endpoint, { signal: controller.signal }));
       if (sequence === request.current) {
         setSources(value);
+        setSaveIssue(issue => issue?.confirmedBy?.(value) ? null : issue);
         setError("");
       }
     } catch (cause) {
-      if (sequence === request.current) setError(message(cause));
+      if (sequence === request.current) setError(errorText(cause));
     } finally {
       if (readController.current === controller) {
         readController.current = null;
@@ -153,12 +163,12 @@ export function ContextFiles({
       reading.current = false;
     };
   }, [refresh, threadId]);
-  const write = async (marker: string, send: () => Promise<unknown>, onError: (error: string) => void = setSaveError) => {
+  const write = async (marker: string, send: () => Promise<unknown>, onError: (cause: unknown) => void) => {
     if (writing.current) return false;
     writing.current = true;
     setSaving(marker);
     setError("");
-    setSaveError("");
+    setSaveIssue(null);
     const sequence = ++request.current;
     try {
       const value = sourcesOf(await send());
@@ -167,19 +177,21 @@ export function ContextFiles({
         return true;
       }
     } catch (cause) {
-      if (sequence === request.current) onError(message(cause));
+      if (sequence === request.current) onError(cause);
     } finally {
       writing.current = false;
       if (sequence === request.current) setSaving(null);
     }
     return false;
   };
+  const checkAfterFailure = (confirmedBy: (current: Sources) => boolean) => (cause: unknown) =>
+    setSaveIssue(contextSaveIssue(cause, confirmedBy));
   const save = async (file: ContextFile, included: boolean) => {
     if (!file.selectable) return;
     await write(file.path, async () => {
       await contextRequest(`${base}/context-files`, { change: { path: file.path, included } });
       return contextRequest(endpoint);
-    });
+    }, checkAfterFailure(current => current.files.some(row => row.path === file.path && row.included === included)));
   };
   const open = (file: ContextFile) => {
     if (openRef({ path: file.path }, { onError: setError })) {
@@ -190,7 +202,8 @@ export function ContextFiles({
     write("goal", async () => {
       await contextRequest(`${base}/goal`, { change: action });
       return contextRequest(endpoint);
-    });
+    }, checkAfterFailure(current =>
+      "clear" in action ? current.goal === null : current.goal?.status === action.status));
   const objective = edit && hasGoalText(edit.draft) ? edit.draft.trim() : "";
   const latest = sources?.goal?.objective;
   const changed = edit && latest !== edit.original;
@@ -209,7 +222,7 @@ export function ContextFiles({
         if (!goal || goal.objective !== objective) throw new Error("Could not confirm the edited goal. Try again.");
         return { ...sources, goal };
       },
-      error => setEdit({ ...edit, error }),
+      cause => setEdit({ ...edit, error: errorText(cause) }),
     );
     if (saved) {
       setEdit(null);
@@ -223,11 +236,11 @@ export function ContextFiles({
           Loading context files…
         </p>
       )}
-      {(error || saveError) && (
+      {(error || saveIssue) && (
         <div className="context-files-error">
-          <p role="alert">{saveError || error}</p>
+          <p role="alert">{saveIssue?.message || error}</p>
           <Button size="sm" variant="ghost" disabled={saving !== null} onClick={() => {
-            setSaveError("");
+            setSaveIssue(null);
             void refresh();
           }}>
             Retry context files

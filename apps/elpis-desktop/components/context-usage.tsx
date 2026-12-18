@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ContextFiles, contextRequest } from "@/components/context-files";
+import { ContextFiles, contextRequest, contextSaveIssue, type ContextSaveIssue } from "@/components/context-files";
 import { api, retryableReadError } from "@/lib/api";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
@@ -337,10 +337,17 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
 type SwitchField = "smartPrune" | "subagents" | "rag";
 /** One copy of the switches for every view of them (the ledger and the features under the message box), so a flip in
  * one shows in the other. Each view refreshes it when it appears, so a change made in the TUI shows too. */
-let switchesNow: { state: Switches | null; saving: SwitchField | null; error: string; retryable: boolean } = {
+let switchesNow: {
+  state: Switches | null;
+  saving: SwitchField | null;
+  saveIssue: ContextSaveIssue<Switches> | null;
+  readError: string;
+  retryable: boolean;
+} = {
   state: null,
   saving: null,
-  error: "",
+  saveIssue: null,
+  readError: "",
   retryable: false,
 };
 const switchListeners = new Set<() => void>();
@@ -351,15 +358,20 @@ const publishSwitches = (next: Partial<typeof switchesNow>) => {
 const switchPath = "/context/switches";
 const firstRetryMs = 1000;
 let switchRequest = 0;
-async function refreshSwitches(saveError = "") {
+async function refreshSwitches() {
   if (switchesNow.saving) return;
   const request = ++switchRequest;
   try {
     const state = switchesOf(await contextRequest(switchPath));
-    if (request === switchRequest) publishSwitches({ state, error: saveError, retryable: false });
+    if (request !== switchRequest) return;
+    const { saveIssue } = switchesNow;
+    publishSwitches({
+      state, readError: "", retryable: false,
+      saveIssue: state && saveIssue?.confirmedBy?.(state) ? null : saveIssue,
+    });
   } catch (cause) {
     if (request === switchRequest) publishSwitches({
-      error: saveError || errorText(cause),
+      readError: errorText(cause),
       retryable: retryableReadError(cause) || (cause instanceof DOMException && cause.name === "TimeoutError"),
     });
   }
@@ -370,15 +382,15 @@ async function saveSwitch(field: SwitchField, value: boolean) {
   if (!state || switchesNow.saving) return;
   // A read started when returning to the chat can still be carrying the previous config version.
   switchRequest++;
-  publishSwitches({ saving: field, error: "", retryable: false });
+  publishSwitches({ saving: field, saveIssue: null, readError: "", retryable: false });
   try {
     const next = switchesOf(await contextRequest(switchPath, { change: { version: state.version, [field]: value } }));
     if (next?.[field] !== value) throw new Error("Could not confirm the change. Check the current setting.");
     publishSwitches({ state: next, saving: null });
   } catch (cause) {
-    const error = errorText(cause);
-    publishSwitches({ saving: null, error });
-    void refreshSwitches(error);
+    const saveIssue = contextSaveIssue<Switches>(cause, current => current[field] === value);
+    publishSwitches({ saving: null, saveIssue });
+    void refreshSwitches();
   }
 }
 /** The Smart Prune, Subagents and RAG switches (config keys: every chat, from its next turn) and a way to flip each. */
@@ -417,7 +429,10 @@ export function useContextSwitches() {
       window.removeEventListener("focus", retrySwitches);
     };
   }, [now]);
-  return { ...now, save: saveSwitch, retry: now.retryable ? retrySwitches : undefined };
+  return {
+    state: now.state, saving: now.saving, error: now.saveIssue?.message || now.readError,
+    save: saveSwitch, retry: now.retryable ? retrySwitches : undefined,
+  };
 }
 
 /** The three switches as both the ledger and the features under the message box show them. */

@@ -56,15 +56,24 @@ test('About distinguishes missing version information from loading and retries i
   assert.deepEqual(f.errors, []);
 });
 
-test('a disconnected save recovers both sets of switches without resubmitting either change', async t => {
+for (const saved of [false, true]) test(
+  `lost save replies keep both sets of switches usable without resubmitting (changes saved: ${saved})`, async t => {
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
   const file = '/api/threads/chat-a/context-files', features = '/api/context/switches';
   const routes = contextRoutes();
   const current = { version: 'v1', write: { available: true }, smartPrune: false, subagents: true, rag: true };
   const f = await fixture({ routes: {
     ...routes,
-    [file]: async (body: unknown) => { if (body) await held; return routes[file](); },
-    [features]: async (body: unknown) => { if (body) await held; return current; },
+    [file]: async (body?: { path: string; included: boolean }) => {
+      if (body && saved) routes[file](body);
+      if (body) await held;
+      return routes[file]();
+    },
+    [features]: async (body?: { smartPrune: boolean }) => {
+      if (body && saved) current.smartPrune = body.smartPrune;
+      if (body) await held;
+      return current;
+    },
   } });
   t.after(async () => { release(); await f.close(); });
   const page: Page = f.page;
@@ -84,13 +93,15 @@ test('a disconnected save recovers both sets of switches without resubmitting ei
   await page.clock.fastForward(11000);
   await popup.getByRole('alert').waitFor({ timeout: 3500 });
   await page.clock.fastForward(3500);
-  assert.match(await popup.getByRole('alert').innerText(), /could not confirm/i);
-  assert.equal(await memory.isEnabled(), true);
-  assert.equal(await memory.getAttribute('aria-checked'), 'false');
+  const confirmed = popup.getByRole('switch', { name: 'Include MEMORY.md', checked: saved, disabled: false });
+  await confirmed.waitFor({ timeout: 3500 });
+  if (!saved) assert.match(await popup.getByRole('alert').innerText(), /could not confirm/i);
+  const fileWarning = await popup.getByRole('alert').isVisible();
   await page.keyboard.press('Escape');
-  await bar.getByRole('alert').waitFor({ timeout: 3500 });
-  assert.equal(await smart.isEnabled(), true);
-  assert.equal(await smart.getAttribute('aria-pressed'), 'false');
+  await bar.getByRole('button', { name: 'Smart Prune', pressed: saved, disabled: false }).waitFor({ timeout: 3500 });
+  if (!saved) await bar.getByRole('alert').waitFor({ timeout: 3500 });
+  assert.deepEqual({ file: fileWarning, chat: await bar.getByRole('alert').isVisible() },
+    { file: !saved, chat: !saved });
   assert.deepEqual(f.posts.filter((post: { path: string }) => [file, features].includes(post.path))
     .map((post: { path: string }) => post.path), [features, file]);
   assert.equal(await f.composer.inputValue(), draft);
