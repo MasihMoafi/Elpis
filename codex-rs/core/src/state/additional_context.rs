@@ -68,7 +68,8 @@ impl AdditionalContextStore {
         let visible = items
             .filter_map(Self::fragment)
             .map(|fragment| {
-                let content = AnnotatedContent::new(fragment.content.clone(), fragment.kind.clone());
+                let content =
+                    AnnotatedContent::new(fragment.content.clone(), fragment.kind.clone());
                 let rendered = RenderedFragment::new(fragment.role, content);
                 (fragment.key.to_owned(), rendered)
             })

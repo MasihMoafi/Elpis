@@ -136,3 +136,33 @@ jobs:
         working-directory: apps/elpis-desktop
         run: |
           sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" --test --test-name-pattern='Subagents|delegation instruc' bridge/bridge-config.test.mts bridge/bridge-fork.test.mts
+
+  installed-desktop:
+    if: contains(github.event.head_commit.message, 'Before')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Fetch and verify the installed engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16967084560/zip" > prior.zip
+          echo "1ca383116fa5be1528edda0054c8ae4637bc6ef712d5be0c89395dd9b070fb6d  prior.zip" | sha256sum -c
+          unzip -p prior.zip elpis-linux-x86_64 > prior
+          echo "1148a0f38402cba3c53cff51b69aa19b6751fc3687060b682e4336a2e1006887  prior" | sha256sum -c
+          chmod +x prior
+      - name: Prepare desktop with the release dependencies
+        run: |
+          npm ci --prefix tools/elpis-claude --no-audit --no-fund --ignore-scripts
+          npm ci --prefix apps/elpis-desktop --no-audit --no-fund --ignore-scripts
+          node apps/elpis-desktop/bridge/build-resources.mts --bridge-only
+      - name: Read requests sent through the installed engine without external access
+        run: |
+          sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cts "$RUNNER_TEMP/prior" --desktop --inventory --observe

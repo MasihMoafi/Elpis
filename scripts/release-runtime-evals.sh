@@ -30,6 +30,7 @@ continuity_negative disable-dev-on-admission 'withdrawn request had the wrong de
 continuity_negative disable-added-on-admission 'on request had the wrong added-file sentinel count'
 continuity_negative disable-continuity-on-admission 'on request had the wrong GOAL sentinel count'
 node tests/compaction/replay.cts "$binary"
+node tests/compaction/replay.cts "$binary" --desktop
 positive pressure-compaction
 negative pressure-compaction --drop-pressure
 for mode in local token-budget remote-v2; do
