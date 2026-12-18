@@ -126,7 +126,7 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   const previous = await log.locator('[data-slot="bubble-content"]').last().boundingBox();
   const pulse = await heart.boundingBox();
   assert.ok(previous && pulse && pulse.y - previous.y - previous.height >= 15, 'the heart clears the last message');
-  assert.ok(await status.getByText('Matilda is replying', { exact: true }).evaluate(el => el.getBoundingClientRect().width <= 1));
+  assert.ok(await status.getByText('Matilda is replying…', { exact: true }).evaluate(el => el.getBoundingClientRect().width <= 1));
   assert.equal(await heart.evaluate(el => el.getAnimations().length), 1);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.equal(await heart.evaluate(el => el.getAnimations().length), 0);
