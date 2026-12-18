@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 import type { Locator, Page } from './playwright-types.mts';
-type VoiceBody = { voice: string; version: string; action: string; enabled: boolean; backend: string | null; everyChat?: boolean; model: string | null; text: string; listened: boolean; events: Record<string, number> };
+type VoiceBody = { source: string; voice: string; version: string; action: string; enabled: boolean; backend: string | null; everyChat?: boolean; model: string | null; text: string; listened: boolean; events: Record<string, number> };
 type VoiceFixture = { page: Page & Pick<import('playwright-core').Page, 'clock'>; composer: Locator; posts: { path: string; body: VoiceBody }[]; errors: string[]; open(id: string): Promise<void>; emit(type: string, data: unknown): void; emitLove(data: unknown): void; loveListening(): number; close(): Promise<void> };
 type VoiceOptions = { colorScheme?: string; chat?: [string, string, string][]; threads?: object[]; loveScene?: unknown; routes?: Record<string, (body: VoiceBody, url: URL, response: import('node:http').ServerResponse) => unknown> };
 const { fixture }: { fixture(options: VoiceOptions): Promise<VoiceFixture> } = require('./parity-fixture.cts');
