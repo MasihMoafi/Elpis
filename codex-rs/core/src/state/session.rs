@@ -204,6 +204,7 @@ impl SessionState {
                 true
             }
         };
+        self.additional_context = AdditionalContextStore::from_history(self.history.raw_items());
         if invalidate_reviews {
             std::mem::take(&mut self.history_reset).cancel();
         }

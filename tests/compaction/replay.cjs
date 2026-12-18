@@ -69,7 +69,7 @@ async function replay(mode) {
     } catch (error) { res.destroy(error); console.error(error.message); }
   });
   const start = async () => {
-    client = new AppServer(binary, cwd, { args: ['app-server'],
+    client = new AppServer(binary, cwd, { args: path.basename(binary) === 'codex-app-server' ? [] : ['app-server'],
       env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home } });
     client.on('request', request => client.respond(request.id, { decision: 'decline' }));
     await client.request('initialize', { clientInfo: { name: 'context_replay', version: '1' },

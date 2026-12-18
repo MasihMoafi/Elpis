@@ -3,9 +3,16 @@ use codex_utils_string::truncate_middle_with_token_budget;
 
 use crate::ContextualUserFragment;
 
+const CONTEXT_KIND_PREFIX: &str = "additional_content.";
 const MAX_ADDITIONAL_CONTEXT_VALUE_TOKENS: usize = 1_000;
 const ADDITIONAL_CONTEXT_END_MARKER_SUFFIX: &str = ">";
 const ADDITIONAL_CONTEXT_START_MARKER_PREFIX: &str = "<external_";
+
+/// Only classifications assigned by the harness identify additional context.
+/// User text that resembles a fragment is still ordinary user text.
+pub fn additional_context_key(kind: &ContentItemKind) -> Option<&str> {
+    kind.as_str().strip_prefix(CONTEXT_KIND_PREFIX)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdditionalContextUserFragment {
@@ -25,7 +32,7 @@ impl ContextualUserFragment for AdditionalContextUserFragment {
     }
 
     fn content_kind(&self) -> ContentItemKind {
-        ContentItemKind(format!("additional_content.{}", self.key))
+        ContentItemKind(format!("{CONTEXT_KIND_PREFIX}{}", self.key))
     }
 
     fn markers(&self) -> (&'static str, &'static str) {
@@ -75,7 +82,7 @@ impl ContextualUserFragment for AdditionalContextDeveloperFragment {
     }
 
     fn content_kind(&self) -> ContentItemKind {
-        ContentItemKind(format!("additional_content.{}", self.key))
+        ContentItemKind(format!("{CONTEXT_KIND_PREFIX}{}", self.key))
     }
 
     fn markers(&self) -> (&'static str, &'static str) {

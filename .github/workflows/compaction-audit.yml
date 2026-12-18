@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   compare:
+    if: contains(github.event.head_commit.message, 'Replay')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -38,3 +39,52 @@ jobs:
             sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cjs "$RUNNER_TEMP/$engine" || failed=1
           done
           exit "$failed"
+  candidate:
+    if: contains(github.event.head_commit.message, 'Rebuild')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CODEX_SKIP_BWRAP_BUILD: '1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUST_MIN_STACK: '16777216'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Install build dependencies and Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config strace iproute2 tmux
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+      - name: Download and verify the pinned sandbox V8
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/elpis-v8"
+          mkdir -p "$directory"
+          archive=librusty_v8_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.a.gz
+          binding=src_binding_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.rs
+          gh release download rusty-v8-v150.4.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
+          printf '%s  %s\n' a35c75d1f26e6a983885a45b33490a4ebe54f05050568b32b89cfb421b30b583 "$archive" \
+            7727826ae479bdb645e807239fb12d1f8e2e23de7a6cf16f5ee592690d1d8506 "$binding" > "$directory/SHA256SUMS"
+          (cd "$directory" && sha256sum -c SHA256SUMS)
+          echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
+          echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"
+
+      - name: Build only the application server
+        working-directory: codex-rs
+        run: cargo build --locked --profile dev-small -p codex-app-server --bin codex-app-server
+      - name: Replay isolated compactions against the changed server
+        run: |
+          sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cjs "$PWD/codex-rs/target/dev-small/codex-app-server"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: always() && hashFiles('codex-rs/target/dev-small/codex-app-server') != ''
+        with:
+          path: codex-rs/target/dev-small/codex-app-server
+          key: replay-app-server-${{ github.sha }}

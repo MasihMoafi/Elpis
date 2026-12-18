@@ -7,6 +7,7 @@ mod recap_prompt;
 
 pub use additional_context::AdditionalContextDeveloperFragment;
 pub use additional_context::AdditionalContextUserFragment;
+pub use additional_context::additional_context_key;
 pub use annotated_content::AnnotatedContent;
 pub use annotated_content::set_annotated_content;
 pub use annotated_content::to_annotated_content;
