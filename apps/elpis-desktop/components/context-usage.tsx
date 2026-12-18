@@ -349,6 +349,7 @@ const publishSwitches = (next: Partial<typeof switchesNow>) => {
   for (const listener of switchListeners) listener();
 };
 const switchPath = "/context/switches";
+const firstRetryMs = 1000;
 let switchRequest = 0;
 async function refreshSwitches(saveError = "") {
   if (switchesNow.saving) return;
@@ -382,6 +383,7 @@ async function saveSwitch(field: SwitchField, value: boolean) {
 }
 /** The Smart Prune, Subagents and RAG switches (config keys: every chat, from its next turn) and a way to flip each. */
 export function useContextSwitches() {
+  const retryDelay = useRef(firstRetryMs);
   const now = useSyncExternalStore(
     listener => {
       switchListeners.add(listener);
@@ -396,12 +398,17 @@ export function useContextSwitches() {
     void refreshSwitches();
   }, []);
   useEffect(() => {
-    if (!now.retryable) return;
+    if (!now.retryable) {
+      retryDelay.current = firstRetryMs;
+      return;
+    }
     // The local bridge can come back without a browser network event. Retry only the read.
     const request = switchRequest;
     const timer = setTimeout(() => {
-      if (request === switchRequest && !document.hidden) retrySwitches();
-    }, 1500);
+      if (request !== switchRequest || document.hidden) return;
+      retryDelay.current = Math.min(retryDelay.current * 2, 30000);
+      retrySwitches();
+    }, retryDelay.current);
     window.addEventListener("online", retrySwitches);
     window.addEventListener("focus", retrySwitches);
     return () => {
@@ -409,7 +416,7 @@ export function useContextSwitches() {
       window.removeEventListener("online", retrySwitches);
       window.removeEventListener("focus", retrySwitches);
     };
-  }, [now.retryable]);
+  }, [now]);
   return { ...now, save: saveSwitch, retry: now.retryable ? retrySwitches : undefined };
 }
 

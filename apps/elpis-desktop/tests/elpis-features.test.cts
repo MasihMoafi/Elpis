@@ -14,28 +14,63 @@ const defaults = { version: 'v1', write: { available: true }, smartPrune: false,
 
 const recoveryPaths = ['reconnect', 'retry', 'bridge recovery'];
 for (const way of recoveryPaths) test(`offline start restores chat settings by ${way} without resending`, async (t: import('node:test').TestContext) => {
-  let offline = true, writes = 0;
+  const { promise: ready, resolve: start } = Promise.withResolvers<void>();
+  const { promise: response, resolve: answer } = Promise.withResolvers<void>();
+  let offline = true, reads = 0, writes = 0;
   const f = await fixture({ routes: {
-    [switchPath]: (body: unknown) => {
+    [switchPath]: async (body: unknown) => {
       if (body) writes++;
-      return offline ? { __http: 503, error: 'Temporarily offline' } : { ...defaults, smartPrune: true };
+      else reads++;
+      if (offline || (way === 'bridge recovery' && reads <= 2)) {
+        await ready;
+        return { __http: 503, error: 'Temporarily offline' };
+      }
+      // The service stays unavailable until the action, even if an automatic read overlaps the click.
+      await response;
+      return { ...defaults, smartPrune: true };
     },
   } });
-  t.after(() => f.close());
+  t.after(async () => { start(); answer(); await f.close(); });
   const page: import('playwright-core').Page = f.page;
   await f.open('chat-a');
   await f.composer.fill('My draft');
+  start();
   const retry = page.getByRole('button', { name: 'Retry chat settings', exact: true });
   await retry.waitFor({ timeout: 3500 });
   offline = false;
-  if (way === 'retry') await retry.click();
-  else if (way === 'reconnect') await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  if (way !== 'bridge recovery') {
+    const reading = page.waitForRequest(r => r.url().endsWith(switchPath) && r.method() === 'GET');
+    if (way === 'retry') await retry.click();
+    else await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await reading;
+  }
+  answer();
   const prune = page.getByRole('group', { name: 'Elpis features' }).getByRole('button', { name: 'Smart Prune' });
-  await prune.waitFor({ timeout: 3500 });
+  await prune.waitFor();
   assert.equal(await prune.getAttribute('aria-pressed'), 'true');
   assert.equal(await retry.count(), 0);
   assert.equal(writes, 0);
   assert.equal(await f.composer.inputValue(), 'My draft');
+  assert.deepEqual(f.errors, []);
+});
+
+test('a permission refusal ends automatic attempts to read chat settings', async (t: import('node:test').TestContext) => {
+  let requests = 0;
+  const f = await fixture({ clockTime: Date.now(), routes: {
+    [switchPath]: () => { requests++; return { __http: 403, error: 'Permission denied' }; },
+  } });
+  t.after(() => f.close());
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  assert.equal(requests, 1);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await page.clock.fastForward(31000);
+  await f.composer.fill('Still here');
+  assert.equal(requests, 1, 'Reconnecting does not repeat the refused request');
+  assert.equal(await page.getByRole('button', { name: 'Retry chat settings' }).count(), 0);
   assert.deepEqual(f.errors, []);
 });
 
