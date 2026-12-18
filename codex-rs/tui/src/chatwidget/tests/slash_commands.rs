@@ -574,6 +574,10 @@ async fn queued_settings_selection_applies_before_next_input() {
                     }
                     // Codex parity: picking a model opens its effort levels.
                     AppEvent::OpenReasoningPopup { model } => chat.open_reasoning_popup(model),
+                    AppEvent::SelectSessionModel { model, effort } => {
+                        chat.set_model(&model);
+                        chat.set_reasoning_effort(effort);
+                    }
                     AppEvent::UpdateModel(model)
                     | AppEvent::AstraSelectedFromModelPicker { model, .. } => {
                         chat.set_model(&model)

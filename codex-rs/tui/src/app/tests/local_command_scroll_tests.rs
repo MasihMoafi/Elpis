@@ -252,7 +252,7 @@ async fn settings_confirmations_reveal_their_history_output() -> Result<()> {
                 model: "gpt-5.5".into(),
                 effort: Some(ReasoningEffortConfig::High),
             },
-            "Could not save conversation settings",
+            "Could not save reasoning effort",
         ),
         (
             AppEvent::UpdateLunaReserveReasoning {
@@ -286,7 +286,21 @@ async fn settings_confirmations_reveal_their_history_output() -> Result<()> {
                 .set_model(crate::model_catalog::LUNA_RESERVE_MODEL);
         }
         let previous_cells = app.transcript_cells.len();
+        let selecting_model = matches!(event, AppEvent::SelectSessionModel { .. });
         app.handle_event(&mut tui, &mut server, event).await?;
+        if selecting_model {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let event = tokio::time::timeout_at(deadline, events.recv())
+                    .await?
+                    .expect("settings response");
+                let done = matches!(event, AppEvent::EffortSyncNotSaved { .. });
+                app.handle_event(&mut tui, &mut server, event).await?;
+                if done {
+                    break;
+                }
+            }
+        }
         while let Ok(event) = events.try_recv() {
             app.handle_event(&mut tui, &mut server, event).await?;
         }
@@ -296,6 +310,9 @@ async fn settings_confirmations_reveal_their_history_output() -> Result<()> {
             .map(|cell| lines_to_single_string(&cell.display_lines(/*width*/ 80)))
             .collect::<Vec<_>>()
             .join("\n");
+        if selecting_model {
+            assert!(messages.contains("Model changed to gpt-5.5 high for this session only"));
+        }
         assert!(messages.contains(output), "expected {output:?}: {messages}");
     }
     tui.set_owned_screen(/*owned*/ false)?;

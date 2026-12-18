@@ -1022,7 +1022,7 @@ fn file_link_decodes_percent_encoded_bare_path_destination() {
         " (".into(),
         Span::styled(
             "Example Folder/Résumé/report.md",
-            MarkdownStyles::default().code,
+            MarkdownStyles::default().link,
         ),
         ")".into(),
     ]));

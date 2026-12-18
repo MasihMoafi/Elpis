@@ -297,7 +297,9 @@ async fn backend_banner_fallback_handles_settings_failure_and_queued_manual_sele
             let (stream, _) = listener.accept().await?;
             let mut socket = tokio_tungstenite::accept_async(stream).await?;
             let mut settings_requests = 0;
-            while let Some(frame) = socket.next().await {
+            let expected = if error_code.is_some() { 1 } else { 2 };
+            while settings_requests < expected {
+                let frame = socket.next().await.expect("expected settings request");
                 let Message::Text(text) = frame? else {
                     continue;
                 };
@@ -424,8 +426,8 @@ async fn backend_banner_fallback_handles_settings_failure_and_queued_manual_sele
                     .any(|event| matches!(event, AppEvent::CodexOp(AppCommand::UserTurn { .. })))
             );
         }
+        tokio::time::timeout(std::time::Duration::from_secs(5), fake).await???;
         server.shutdown().await?;
-        fake.await??;
     }
     Ok(())
 }

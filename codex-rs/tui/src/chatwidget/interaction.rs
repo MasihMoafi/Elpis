@@ -221,6 +221,7 @@ impl ChatWidget {
         if key_event.code == KeyCode::Enter
             && self.bottom_pane.no_modal_or_popup_active()
             && self.bottom_pane.composer_input_enabled()
+            && !self.bottom_pane.is_composer_submission_key(key_event)
             && !self.context_ledger_has_focus()
         {
             let keymap = &self.local_settings.tui.keymap;
