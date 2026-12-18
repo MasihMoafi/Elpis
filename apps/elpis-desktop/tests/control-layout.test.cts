@@ -4,6 +4,7 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const { fixture } = require('./parity-fixture.cts');
 const { contextRoutes } = require('./context-files-fixture.cts');
 const { openSettings, leaveSettings } = require('./controls.cts');
+const { assertReachable, assertUiFit } = require('./ui-fit.cts');
 
 async function checkThumb(toggle: Locator, checked: boolean) {
   await toggle.and(toggle.page().locator(`[aria-checked="${checked}"]`)).waitFor();
@@ -79,5 +80,76 @@ test('Context paints both ends of a serif filename and wraps a long mixed-langua
       box.left >= row.left && box.right <= row.right + 0.5;
   });
   assert.ok(fits, 'The entire name must fit without hiding its extension');
+  assert.deepEqual(f.errors, []);
+});
+
+const largeSerif = { 'elpis-preferences-v1': JSON.stringify({ interfaceSize: 'l', interfaceFont: 'serif', cornerStyle: 'cut' }) };
+
+test('A reply leaves the current model, effort, permissions and Context readable and usable', async t => {
+  const f = await fixture({ width: 1340, height: 740, running: true, storage: largeSerif, routes: {
+    ...contextRoutes(),
+    '/api/voice': () => ({ available: true }),
+    '/api/models': () => ({ data: [{
+      id: 'sol', model: 'sol', displayName: 'GPT-6.3-Astra',
+      supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'persistent' }],
+      serviceTiers: [{ id: 'priority', name: 'Fast' }],
+    }] }),
+  } });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  const draft = 'Keep this draft when I check my settings.';
+  await f.composer.fill(draft);
+  const row = page.getByRole('group', { name: 'Chat controls', exact: true });
+  const permissions = row.getByRole('button', { name: 'Change permissions' });
+  const context = row.getByRole('button', { name: /Context window/ });
+  await row.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+  await row.getByText('GPT-6.3-Astra', { exact: true }).waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  for (const width of [1340, 470, 455, 350]) {
+    await page.setViewportSize({ width, height: 740 });
+    await assertUiFit(row, `Chat controls at ${width}px`);
+    await assertReachable(permissions.or(context), `Context and permissions at ${width}px`);
+    for (const label of ['.model-trigger-label', '[data-composer-control="effort"] [data-slot="select-value"]']) {
+      assert.ok(await row.locator(label).evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1),
+        `${label} is readable without a tooltip at ${width}px`);
+    }
+  }
+  await page.setViewportSize({ width: 470, height: 740 });
+  await permissions.click();
+  const approval = page.getByRole('menuitem', { name: /Ask for approval/ });
+  await approval.waitFor();
+  await page.keyboard.press('Escape');
+  await approval.waitFor({ state: 'hidden' });
+  await openContext(page);
+  await page.keyboard.press('Escape');
+  assert.equal(await f.composer.inputValue(), draft);
+  assert.deepEqual(f.errors, []);
+});
+
+test('Narrow page headers fit the title, workflow tabs and route back to the draft', async t => {
+  const f = await fixture({ width: 1100, height: 720, storage: largeSerif });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await f.composer.fill('Return to this draft');
+  for (const name of ['Observability', 'Workflows']) {
+    await page.setViewportSize({ width: 1100, height: 720 });
+    await page.locator('aside.sidebar').getByRole('button', { name, exact: true }).click();
+    const header = page.locator('.workspace-header');
+    const title = header.getByRole('heading', { name, exact: true });
+    await title.waitFor();
+    await page.setViewportSize({ width: 320, height: 720 });
+    assert.ok(await title.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${name} must be readable in full`);
+    if (name === 'Workflows') {
+      const tabs = header.locator('.workflow-view-switch');
+      assert.ok(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'All three views fit');
+      await tabs.getByText('Map', { exact: true }).click();
+      await tabs.getByText('Board', { exact: true }).click();
+    }
+    await header.getByRole('button', { name: 'Back to chat' }).click();
+    await f.composer.waitFor();
+    assert.equal(await f.composer.inputValue(), 'Return to this draft');
+  }
   assert.deepEqual(f.errors, []);
 });

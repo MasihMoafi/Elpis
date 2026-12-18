@@ -441,8 +441,10 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   padding-bottom:var(--space-2);
   max-height:calc(240px + var(--space-3));
 }
-.composer-right { display:flex; align-items:center; gap:var(--composer-control-gap); min-width:0; }
-.composer-actions { display:flex; align-items:center; gap:var(--composer-control-gap); flex-shrink:0; }
+/* Wrap whole controls in tab order. An end-aligned, shrinking inner row can cover Permissions. */
+.composer-controls:has(> .composer-right) { flex-wrap:wrap; justify-content:flex-start; }
+.composer-right { display:contents; }
+.composer-actions { display:flex; align-items:center; gap:var(--composer-control-gap); flex-shrink:0; margin-inline-start:auto; }
 /* Every control on the composer's row is one --control-h box with one --icon-size glyph, as in ChatGPT (28px send, 9px
  * from the edges). Send is the one filled box, so it also keeps the glyph inset the plain buttons have on each side. */
 .composer-controls { --action-box:var(--control-h); --action-glyph:var(--icon-size); }
