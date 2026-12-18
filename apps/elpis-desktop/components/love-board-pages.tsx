@@ -10,7 +10,7 @@ import { useDrawingStyle } from "@/components/drawing-style";
 import { api, unreadable, type ProviderSettings } from "@/lib/api";
 import { loadModelsOnOpen, refreshModelCatalog, useModelCatalog } from "@/lib/model-catalog";
 import { LOVE_SPOT_AUDIO } from "@/lib/love-spot-audio";
-import { errorText } from "@/lib/error-text.mts";
+import { errorText, plainMessage } from "@/lib/error-text.mts";
 import { useMatildaSpeech } from "@/lib/matilda-speech";
 
 export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
@@ -89,9 +89,7 @@ export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
   const {
     initial,
     error,
-    setError,
     saveStatus,
-    report,
     mounted,
     currentPage,
     save,
@@ -116,32 +114,39 @@ export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
         if (mounted.current) setPagesError(errorText(e));
       });
   }, []);
+  const [settingsError, setSettingsError] = useState("");
+  const [loadingSettings, setLoadingSettings] = useState(false);
+  const settingsRequest = useRef<AbortController | null>(null);
+  const readSettings = useCallback(async () => {
+    settingsRequest.current?.abort();
+    const request = new AbortController();
+    settingsRequest.current = request;
+    setLoadingSettings(true);
+    const timeout = AbortSignal.timeout(10000);
+    try {
+      const config = await api<ProviderSettings>("/settings", undefined, AbortSignal.any([request.signal, timeout]));
+      if (request.signal.aborted) return;
+      if (!config.main || (config.providers !== undefined && !Array.isArray(config.providers)))
+        throw unreadable("Love Spot settings");
+      setSettings(config);
+      setSettingsError("");
+    } catch (e) {
+      if (request.signal.aborted) return;
+      setSettingsError(timeout.aborted ? "Settings took too long to load." : plainMessage(errorText(e)));
+    } finally {
+      if (!request.signal.aborted) setLoadingSettings(false);
+    }
+  }, []);
   const reloadAccounts = useCallback(async () => {
     setAccountRefresh(value => value + 1);
     void refreshModelCatalog();
-    try {
-      const config = await api<ProviderSettings>("/settings");
-      if (!config.main || (config.providers !== undefined && !Array.isArray(config.providers)))
-        throw unreadable("Love Spot settings");
-      if (mounted.current) setSettings(config);
-    } catch (e) {
-      report(e);
-    }
-  }, [report]);
+    await readSettings();
+  }, [readSettings]);
   useEffect(() => {
-    let active = true;
     loadModelsOnOpen();
-    api<ProviderSettings>("/settings")
-      .then(config => {
-        if (!config.main || (config.providers !== undefined && !Array.isArray(config.providers)))
-          throw unreadable("Love Spot settings");
-        if (active) setSettings(config);
-      })
-      .catch(report);
-    return () => {
-      active = false;
-    };
-  }, [report]);
+    void readSettings();
+    return () => settingsRequest.current?.abort();
+  }, [readSettings]);
   return {
     speech,
     voice,
@@ -189,9 +194,10 @@ export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
     placingAll,
     initial,
     error,
-    setError,
     saveStatus,
-    report,
+    settingsError,
+    loadingSettings,
+    readSettings,
     mounted,
     currentPage,
     save,

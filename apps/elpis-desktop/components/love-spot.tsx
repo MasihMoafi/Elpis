@@ -7,7 +7,6 @@ import { LoveSpotControls } from "./love-spot-controls";
 
 import "@/lib/love-spot-assets";
 
-import { useState } from "react";
 import { createPortal } from "react-dom";
 import { ImagePlus, X } from "lucide-react";
 import { LoveSpotIcon, ModelsIcon } from "@/components/elpis-icons";
@@ -106,6 +105,11 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
     accountsOpen,
     accountRefresh,
     error,
+    actionError,
+    setActionError,
+    settingsError,
+    loadingSettings,
+    readSettings,
     save,
     setAttempt,
     styleClassName,
@@ -117,7 +121,6 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
     lastPoint,
     dark,
   } = useLoveBoardMatilda(useLoveBoardPages(props));
-  const [modelError, setModelError] = useState("");
   const modelDisabled = !shared.settings || !settings || !choices.length;
   // Pages not kept go to the system trash after a week untouched (bridge/love-spot-store.cts, "Page lifecycle").
   const currentKept = !!pages.find(item => item.name === page?.name)?.kept;
@@ -161,9 +164,9 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
           const choice = choices.find(item => item.id === value.choiceId);
           if (value.model && !choice) return;
           const provider = value.model ? choice?.provider ?? null : null;
-          setModelError("");
+          setActionError("");
           void shared.update({ model: value.model || null, provider }).catch(cause => {
-            setModelError(plainMessage(errorText(cause, "Could not save Matilda’s model.")));
+            setActionError(plainMessage(errorText(cause, "Could not save Matilda’s model.")));
           });
         },
       }}
@@ -172,9 +175,9 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
         value: effort,
         disabled: modelDisabled || !efforts.length,
         onChange: value => {
-          setModelError("");
+          setActionError("");
           void shared.update({ effort: value || LOVE_SPOT_EFFORT }).catch(cause => {
-            setModelError(plainMessage(errorText(cause, "Could not save Matilda’s reasoning effort.")));
+            setActionError(plainMessage(errorText(cause, "Could not save Matilda’s reasoning effort.")));
           });
         },
       }}
@@ -307,14 +310,9 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
           </AlertDialogContent>
         </AlertDialog>
       )}
-      {modelError ? (
+      {error ? (
         <div className="love-spot-status" role="alert">
-          {modelError}
-          <Button variant="ghost" size="sm" onClick={() => setModelError("")}>Dismiss</Button>
-        </div>
-      ) : error && (
-        <div className="love-spot-status" role="alert">
-          {error}
+          <span>{error}</span>
           <Button
             variant="ghost"
             size="sm"
@@ -325,6 +323,18 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
           >
             Retry
           </Button>
+        </div>
+      ) : settingsError ? (
+        <div className="love-spot-status" role="alert">
+          <span>{settingsError}</span>
+          <Button variant="ghost" size="sm" disabled={loadingSettings} onClick={() => void readSettings()}>
+            Retry settings
+          </Button>
+        </div>
+      ) : actionError && (
+        <div className="love-spot-status" role="alert">
+          <span>{actionError}</span>
+          <Button variant="ghost" size="sm" onClick={() => setActionError("")}>Dismiss</Button>
         </div>
       )}
       <div className="love-spot-content">

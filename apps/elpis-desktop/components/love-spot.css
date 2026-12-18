@@ -17,7 +17,25 @@
 .love-spot .excalidraw .context-menu-item:hover, .love-spot .excalidraw .context-menu-item:focus-visible { background: var(--hover); color: var(--foreground); }
 .love-spot .excalidraw .context-menu-item:hover.dangerous .context-menu-item__label { color: var(--destructive); }
 .love-spot > [role="status"] { padding: 24px; color: var(--muted-foreground); }
-.love-spot-status { position: absolute; bottom: 58px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); color: var(--foreground); }
+.love-spot-status {
+  display:flex;
+  align-items:center;
+  align-self:center;
+  flex-wrap:wrap;
+  gap:4px 12px;
+  max-width:calc(100% - 24px);
+  max-height:min(35%, 12rem);
+  margin:4px 0;
+  padding:8px 12px;
+  overflow:auto;
+  overflow-wrap:anywhere;
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  background:var(--background);
+  color:var(--foreground);
+}
+.love-spot-status > span { flex:1 1 12rem; min-width:0; }
+.love-spot-status > button { margin-inline-start:auto; }
 .love-spot-content { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .love-spot-editor { position: relative; flex: 1; min-width: 0; height: 100%; min-height: 0; }
 /* Excalidraw's Library button is not part of Love Spot. */
@@ -54,9 +72,6 @@
   .love-spot-tools .model-picker-trigger { max-width:8rem; }
   .love-spot-tools [data-size="sm"] { padding-inline:6px; }
 }
-@container board-tools (max-width: 26rem) {
-  .love-spot-toolbar-host .love-spot-tools { flex-wrap:wrap; justify-content:flex-start; }
-}
 @container board-tools (max-width: 34rem) {
   .love-spot-pages > [aria-label="Pages"] { min-width:4rem; max-width:5rem; }
   .love-spot-tools .model-picker-trigger { max-width:6rem; padding-inline:4px; gap:4px; }
@@ -66,6 +81,12 @@
     & [data-control-label], & > [data-slot="select-value"] + * { display:none; }
   }
   .love-spot-tools .matilda-switch { font-size:0; gap:0; }
+}
+@container board-tools (max-width: 26rem) {
+  .love-spot-toolbar-host .love-spot-tools { flex-wrap:wrap; justify-content:flex-start; }
+  .love-spot-toolbar-host .love-spot-pages { flex:1 0 100%; min-width:0; }
+  .love-spot-toolbar-host .love-spot-pages > [aria-label="Pages"] { flex:auto; min-width:0; max-width:none; }
+  .love-spot-toolbar-host .love-spot-tools .model-picker-trigger { max-width:min(12rem, 100%); }
 }
 .love-spot-screenshots { flex-shrink: 0; min-width: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--background); color: var(--foreground); }
 .love-spot-screenshots-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }

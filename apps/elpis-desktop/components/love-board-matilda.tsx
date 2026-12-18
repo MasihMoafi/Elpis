@@ -21,6 +21,7 @@ import type { LoveBoardPages } from "./love-board-pages";
 import { standaloneApp, SUBSCRIPTION_CHOICE, REPLIES_KEY } from "./love-board-shared";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
 import { useSpokenTurn } from "./matilda-auto-voice";
+import { errorText, plainMessage } from "@/lib/error-text.mts";
 
 type BoardReply = { thread?: { id: string }; entries?: Entry[]; busy?: boolean; turn?: { id: string }; waitingForPicture?: boolean };
 
@@ -31,14 +32,12 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     editor,
     opening,
     boardArea,
-    report,
     page,
     placingAll,
     editorRef,
     calling,
     pageBusy,
     speech,
-    setError,
     sendWithBoard,
     mounted,
     noticeStyle,
@@ -59,6 +58,8 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     pages,
     queuedPage,
   } = previous;
+  const [actionError, setActionError] = useState("");
+  const report = useCallback((cause: unknown) => setActionError(plainMessage(errorText(cause))), []);
   const provider = chatProvider(settings?.main.model, undefined, settings?.main.provider);
   const shared = useMatildaSettings();
   const catalogState = useProviderCatalogs();
@@ -162,7 +163,7 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     threadId: boardReply?.thread?.id, turnId: boardTurn ?? null, busy: !!boardReply?.busy,
     entries: boardReply?.entries ?? [], disabled: !replies || calling,
   });
-  useEffect(() => { if (readingError) setError(readingError); }, [readingError, setError]);
+  useEffect(() => { if (readingError) setActionError(readingError); }, [readingError]);
   useEffect(() => {
     if (!boardTurn || !boardReply?.busy) return;
     return pinnedTalk.bb.subscribe(event => {
@@ -186,7 +187,7 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
       !speech?.active &&
       !editorRef.current.getAppState().editingTextElement &&
       !document.querySelector("textarea.excalidraw-wysiwyg"),
-    onError: setError,
+    onError: setActionError,
     told: ids => told(editorRef.current?.getSceneElements() ?? [], ids),
     drawingOnly: ids => {
       const elements = (editorRef.current?.getSceneElements() ?? []).filter(
@@ -238,7 +239,7 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
         receive(await api<Saved>("/love-spot/screenshots", { id, action, dataURL: file.dataURL }));
       } else await api("/love-spot/screenshots", { id, action });
       setScreenshots(shots => shots.filter(shot => shot.id !== id));
-      setError("");
+      setActionError("");
     } catch (e) {
       report(e);
     } finally {
@@ -280,7 +281,7 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
         }),
       );
       setRenaming(false);
-      setError("");
+      setActionError("");
       loadPages();
     } catch (e) {
       if (action === "delete") throw e;
@@ -339,6 +340,8 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
   });
   return {
     ...previous,
+    actionError,
+    setActionError,
     provider,
     choices,
     model,

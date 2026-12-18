@@ -7,9 +7,7 @@ export function useLoveSpotPersistence(props: Parameters<typeof useLoveSpotSaveS
   const {
     initial,
     error,
-    setError,
     saveStatus,
-    report,
     mounted,
     currentPage,
     save,
@@ -23,9 +21,7 @@ export function useLoveSpotPersistence(props: Parameters<typeof useLoveSpotSaveS
   return {
     initial,
     error,
-    setError,
     saveStatus,
-    report,
     mounted,
     currentPage,
     save,

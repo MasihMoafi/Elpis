@@ -1,0 +1,91 @@
+import type { Page } from 'playwright-core';
+const { test }: typeof import('node:test') = require('node:test');
+const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { fixture } = require('./parity-fixture.cts');
+
+async function openBoard(loadSettings: () => object, hold?: { endpoint: string; until: Promise<void> }) {
+  const drawing = {
+    scene: { elements: [], files: {}, appState: {}, page: { name: 'Current page', session: 'fixture-page' } },
+    revision: '0'.repeat(64),
+  };
+  const writes: unknown[] = [];
+  let onBoard = false;
+  const f = await fixture({
+    width: 1160, height: 840,
+    storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle: 'cut', interfaceFont: 'serif', interfaceSize: 'l' }) },
+    routes: {
+      '/api/settings': () => onBoard ? loadSettings() : settings,
+      '/api/love-spot': (body: unknown) => {
+        if (body) writes.push(body);
+        return drawing;
+      },
+      '/api/love-spot/matilda': (body: unknown) => body
+        ? { __http: 403, error: 'Replies cannot be changed here.' }
+        : { replies: true, model: null, provider: null },
+      '/api/love-spot/pages': () => ({ pages: [] }),
+      '/api/love-spot/screenshots': () => ({ screenshots: [] }),
+      '/api/models': () => ({ data: [{ id: 'demo', model: 'demo', displayName: 'Demo model', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] }),
+    },
+  });
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await f.composer.fill('Unsent words');
+  onBoard = true;
+  if (hold) await page.route('**/api/' + hold.endpoint, async route => {
+    await hold.until;
+    await route.continue();
+  }, { times: 1 });
+  await page.locator('aside.sidebar').getByRole('button', { name: 'Love Spot', exact: true }).click();
+  await page.setViewportSize({ width: 350, height: 550 });
+  const board = page.locator('.love-spot');
+  return { f, page, writes, alert: board.getByRole('alert'), editor: board.locator('.excalidraw').first() };
+}
+
+const settings = { main: { model: 'demo' }, providers: [] };
+const failure = { __http: 503, error: 'Could not load settings. Check the connection and try again.' };
+
+for (const timing of ['before', 'after']) {
+  test(`retrying settings that failed ${timing} the drawing loaded never saves the drawing`, async t => {
+    const gate = Promise.withResolvers<void>();
+    let reads = 0;
+    const endpoint = timing === 'before' ? 'love-spot' : 'settings';
+    let online = false;
+    const { f, page, writes, editor, alert } = await openBoard(() => {
+      if (!online) return failure;
+      reads++;
+      return settings;
+    }, { endpoint, until: gate.promise });
+    t.after(async () => { gate.resolve(); await f.close(); });
+    await (timing === 'before' ? alert : editor).waitFor();
+    gate.resolve();
+    await editor.waitFor();
+    await alert.waitFor();
+    const model = page.getByRole('group', { name: "Matilda's model" }).getByRole('combobox', { name: 'Model' });
+    assert.ok(await model.isDisabled());
+    online = true;
+    await alert.getByRole('button', { name: /retry/i }).click();
+    await alert.waitFor({ state: 'hidden' });
+    assert.equal(writes.length, 0);
+    assert.equal(reads, 1);
+    assert.ok(await model.isEnabled());
+    const title = page.getByRole('button', { name: 'Pages', exact: true }).getByText('Current page');
+    assert.ok(await title.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    await page.getByRole('button', { name: 'Back to chat' }).click();
+    assert.equal(await f.composer.inputValue(), 'Unsent words');
+    assert.deepEqual(f.errors, []);
+  });
+}
+
+test('a refused change to Matilda replies leaves the board alone', async t => {
+  const { f, page, editor, alert, writes } = await openBoard(() => settings);
+  t.after(() => f.close());
+  await editor.waitFor();
+  const replies = page.locator('.love-spot-tools').getByRole('switch');
+  await replies.click();
+  await alert.getByText('Replies cannot be changed here.').waitFor();
+  assert.equal(await replies.getAttribute('aria-checked'), 'true');
+  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  await alert.waitFor({ state: 'hidden' });
+  assert.equal(writes.length, 0);
+  assert.deepEqual(f.errors, []);
+});
