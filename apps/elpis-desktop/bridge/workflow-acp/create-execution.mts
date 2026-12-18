@@ -29,6 +29,7 @@ export function createExecution({
   spill,
   queueSupervision,
   decide,
+  reviewCompletion,
   logLine,
   budget,
   finishCheckpoints,
@@ -55,6 +56,7 @@ export function createExecution({
   spill: ReturnType<typeof createRunOutputs>["spill"];
   queueSupervision: ReturnType<typeof createSupervision>["queueSupervision"];
   decide: ReturnType<typeof createReplanning>["decide"];
+  reviewCompletion: ReturnType<typeof createReplanning>["reviewCompletion"];
   logLine: ReturnType<typeof createRunProgress>["logLine"];
   budget: NonNullable<WorkflowOptions["budget"]>;
   finishCheckpoints: ReturnType<typeof createSupervision>["finishCheckpoints"];
@@ -348,7 +350,25 @@ export function createExecution({
           };
           kick();
         };
-        while (record.tasks.some(t => !ended.has(t.status)) || replan.pending) {
+        const repeated = new Set<string>();
+        while (true) {
+          if (!replan.pending && record.tasks.every(t => ended.has(t.status))) {
+            if (controller.signal.aborted || !record.replan || record.motherModel?.reasoningEffort !== "persistent" ||
+              round !== (record.roundLimit ?? 1) || !record.tasks.every(settled)) break;
+            // Only independent, read-only leaves can safely repeat without invalidating later work.
+            const repeatable = new Set(record.tasks.filter(t => t.status === "succeeded" && !repeated.has(t.id) &&
+              (t.kind === "explore" || t.kind === "verify") && !t.writeScopes.length && !paid(t) && !t.ledgerTaskId &&
+              !isolation && !record.tasks.some(other => other.dependsOn.includes(t.id))).map(t => t.id));
+            const retry = await reviewCompletion(record, root, controller, repeatable);
+            if (!retry) break;
+            const task = byId.get(retry.taskId)!;
+            repeated.add(task.id);
+            answers.delete(task.id);
+            task.status = "pending";
+            task.result = null;
+            task.supervisorInstruction = retry.reason;
+            await save(record);
+          }
           for (const task of record.tasks.filter(t => t.status === "pending")) {
             if (controller.signal.aborted) {
               task.status = "cancelled";

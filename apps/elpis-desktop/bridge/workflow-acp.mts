@@ -72,7 +72,7 @@ export function createWorkflowRuns(
     controls,
     permission,
   });
-  const { decide } = createReplanning({
+  const { decide, reviewCompletion } = createReplanning({
     motherRoute,
     motherOf,
     logLine,
@@ -109,6 +109,7 @@ export function createWorkflowRuns(
     spill,
     queueSupervision,
     decide,
+    reviewCompletion,
     logLine,
     budget,
     finishCheckpoints,

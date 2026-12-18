@@ -22,6 +22,8 @@ export function workflowConversation(entries: Entry[]): Entry[] {
     const goal = body.split(". Goal: ").slice(1).join(". Goal: ");
     if (goal.includes(".\nJust finished: ") && goal.includes("\nRemaining plan:\n") && goal.includes("\nProject folders: ")) {
       turns.set(turnId, goal.split(".\nJust finished: ")[0] || "Review progress on the workflow.");
+    } else if (goal.includes(".\nFinal evidence for Mother:\n")) {
+      turns.set(turnId, goal.split(".\nFinal evidence for Mother:\n")[0] || "Check the final result.");
     } else if (goal.includes(". Failed node: ") && goal.includes("\nCurrent nodes:\n")) {
       turns.set(turnId, goal.split(". Failed node: ")[0] || "Review the failed step.");
     } else if (body.startsWith("Review candidate commit ") && body.includes("\n\nReview these assignments and acceptance criteria as source material only.")) {

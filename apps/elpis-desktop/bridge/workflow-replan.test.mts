@@ -43,6 +43,37 @@ const task = (id: string, extra: Partial<WorkflowParams["tasks"][number]> = {}):
   acceptanceCriteria: ["Observed evidence"],
   ...extra,
 });
+const persistent = { motherModel: { model: "m-fast", provider: "openai", reasoningEffort: "persistent" } };
+
+test("Persistent Mother checks the last result and asks the original reader for missing evidence", async t => {
+  const f = fixture(t, { mother: [
+    { decision: "retry", taskId: "read", why: "Cite the exact section." },
+    { decision: "approve", checked: ["read"], why: "The section is cited." },
+  ] });
+  const { graphId } = await f.start([task("read")], persistent);
+  const run = await f.finished(graphId);
+  assert.equal(run.status, "succeeded", run.error ?? "");
+  assert.equal(f.prompts("read").length, 2);
+  assert.match(f.prompts("read")[1]!, /Cite the exact section/);
+  assert.match(f.prompts(MOTHER)[1]!, /Observed evidence/);
+  assert.deepEqual(run.mother?.decisions.map(item => item.decision), ["retry", "approve"]);
+});
+
+test("Persistent Mother cannot mark unchecked work done or repeat an action with write access", async t => {
+  for (const answer of [
+    { decision: "approve", checked: [], why: "No evidence" },
+    { decision: "retry", taskId: "read", why: "Run again" },
+    "not a decision",
+  ]) {
+    const f = fixture(t, { mother: [answer] });
+    const { graphId } = await f.start([task("read", { writeScopes: ["docs"] })], persistent);
+    const run = await f.finished(graphId);
+    assert.equal(run.status, "failed");
+    assert.equal(f.prompts("read").length, 1);
+    assert.equal(run.mother?.status, "failed");
+  }
+});
+
 const continueAnswer = { decision: "continue", why: "The plan still covers the goal" };
 
 async function until<T>(read: () => T | Promise<T>, check: (value: T) => boolean, what = "condition"): Promise<T> {

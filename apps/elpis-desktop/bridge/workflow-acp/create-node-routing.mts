@@ -109,6 +109,9 @@ export function createNodeRouting({
       const spec = fullAccess(
         nodeSpec({ name: owner.title, prompt: instructions, model: route.model, provider: route.provider }, env),
       );
+      if (owner === record.mother && record.motherModel?.reasoningEffort && Array.isArray(route.efforts) &&
+          !route.efforts.includes(record.motherModel.reasoningEffort))
+        throw new BridgeError("Mother’s selected thinking level is unavailable. Choose a level offered by her model.", 409);
       const effort = options.lowEffort
         ? lowEffort(route)
         : owner.reasoningEffort && Array.isArray(route.efforts) && !route.efforts.includes(owner.reasoningEffort)
