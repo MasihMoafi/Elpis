@@ -105,6 +105,7 @@ if (process.argv.includes("app-server")) {
     server.listen(sock);
   } else readline.createInterface({ input: process.stdin }).on("line", (line) => handle(JSON.parse(line), (m) => process.stdout.write(`${JSON.stringify(m)}\n`)));
 } else {
+  await import("./board-scale.fixture.mts");
   test("a chat's workflow tool runs a script through the bridge to the end, only when the person asked (WR1, WR5, WR6)", { timeout: 60_000 }, async (t) => {
     const root = createTestTempDir(path.join(os.tmpdir(), "wf-bridge-"));
     // This fixture tests workflow tools, not the independently starting Elpis router. Keep its sessions out of the
