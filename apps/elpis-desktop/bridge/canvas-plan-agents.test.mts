@@ -111,7 +111,7 @@ function motherClient(fail = false, silent = false) {
       data: provider === "local"
         ? [{ model: "custom" }]
         : provider === "openai"
-          ? [{ model: "native" }]
+          ? [{ model: "native", supportedReasoningEfforts: [{ reasoningEffort: "persistent" }] }]
           : [{ model: "claude/sonnet" }, { model: "agy/gemini" }],
     }),
     providers: async () => ({
@@ -138,6 +138,16 @@ test("plans on the selected Mother connection, using its own model list and wire
     assert.equal(!!turn.outputSchema, !!motherModel.provider);
     if (!motherModel.provider) assert.match(turn.input[0]!.text, /matching this JSON Schema/);
   }
+});
+
+test("planning sends the selected Mother effort and never silently substitutes a different level", async () => {
+  const client = motherClient();
+  const motherModel = { model: "native", provider: "openai", reasoningEffort: "persistent" };
+  await planCanvas(client, { ...BODY, motherModel });
+  assert.equal(client.sent.find(row => row.method === "turn/start")!.params.effort, "persistent");
+  const invalid = motherClient();
+  await refused(planCanvas(invalid, { ...BODY, motherModel: { ...motherModel, reasoningEffort: "high" } }), 409, /thinking level/);
+  assert.equal(invalid.sent.some(item => item.method === "thread/start"), false);
 });
 
 test("rejects unavailable or mismatched Mother choices before starting a conversation", async () => {

@@ -1,21 +1,26 @@
+import { CONFIG_OPTIONS } from "./elpis-features.mts";
 import { bridgedProviderOf } from "../lib/bridged-models.mts";
 import type { DesktopClient } from "./client.mts";
 import { BridgeError, object, text } from "./validate.mts";
 import {
   MOTHER_ROUTE, resolveMother, workflowModelRoutes,
-  type MotherModel, type MotherRoute, type MotherIntent, type Candidates, type Eligible,
+  type MotherModel, type MotherRoute, type MotherIntent, type Candidates, type Eligible, type CatalogModel,
 } from "./workflow-models.mts";
 
 type MotherClient = Pick<DesktopClient, "settings"> & Partial<Pick<DesktopClient, "models" | "providers">>;
 
 export function parseMother(value: unknown): MotherModel {
-  const input = object(value, ["model", "provider"]) as Record<string, unknown>;
+  const input = object(value, ["model", "provider", "reasoningEffort"]) as Record<string, unknown>;
   const model = text(input.model, "Mother model", 200);
   if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/.test(model)) throw new BridgeError("Invalid Mother model");
-  if (input.provider === undefined) return { model };
+  const level = input.reasoningEffort;
+  if (level !== undefined && (typeof level !== "string" || !CONFIG_OPTIONS.reasoningEffort.values.includes(level)))
+    throw new BridgeError("Choose a thinking level offered by Mother's model.");
+  const route: MotherModel = level ? { model, reasoningEffort: level } : { model };
+  if (input.provider === undefined) return route;
   const provider = text(input.provider, "Mother model provider", 64);
   if (!/^[a-z][a-z0-9_-]*$/.test(provider)) throw new BridgeError("Invalid Mother model provider");
-  return { model, provider };
+  return { ...route, provider };
 }
 
 export async function choices(client: MotherClient, catalogPromise?: ReturnType<DesktopClient["models"]>) {
@@ -51,7 +56,10 @@ async function selectedMother(client: MotherClient, route: MotherRoute, options:
   const configured = settings.providers?.find(item => item.id === provider);
   if (configured?.needsKey || (provider !== "openai" && !configured && provider !== settings.main?.provider)) return [];
   const listed = await client.models({ provider }).catch(() => null);
-  if (!listed?.data.some(item => item.model === model)) return [];
+  const option: CatalogModel | undefined = listed?.data.find(item => item.model === model);
+  if (!listed || !option) return [];
+  if (route.reasoningEffort && !option.supportedReasoningEfforts?.some(item => item.reasoningEffort === route.reasoningEffort))
+    throw new BridgeError("Mother’s selected thinking level is unavailable. Choose a level offered by her model.", 409);
   if (provider === "openai" && providers?.openai?.auth?.method !== "API key")
     return workflowModelRoutes(listed.data, providers ?? {});
   return [route];

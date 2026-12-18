@@ -9,7 +9,7 @@ type Provider = {
   auth?: { state?: string; method?: string | null };
   usage?: Usage;
 };
-type CatalogModel = {
+export type CatalogModel = {
   model: string;
   isDefault?: boolean;
   supportedReasoningEfforts?: { reasoningEffort: string }[];

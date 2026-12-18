@@ -133,6 +133,23 @@ test('streaming Read aloud begins before synthesis finishes and speed changes du
       return { rate: audio.playbackRate, pitch: audio.preservesPitch };
     });
     assert.deepEqual(playback, { rate: 1.5, pitch: true });
+    const statusPath = '**/api/read-aloud';
+    await f.page.route(statusPath, (route: import('playwright').Route) => route.abort());
+    const missed = f.page.waitForEvent('requestfailed', (r: import('playwright').Request) => r.url().endsWith('/api/read-aloud'));
+    await f.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await missed;
+    await f.open('chat-b');
+    const before = await f.page.evaluate(() => (window as Window & { __readingAudio?: HTMLAudioElement }).__readingAudio!.currentTime);
+    await f.page.waitForFunction((time: number) => {
+      const audio = (window as Window & { __readingAudio?: HTMLAudioElement }).__readingAudio!;
+      return !audio.paused && audio.currentTime > time;
+    }, before);
+    await f.page.unroute(statusPath);
+    const recovered = f.page.waitForResponse('**/api/read-aloud');
+    await f.page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await recovered;
+    await f.open('chat-a');
+    assert.equal(prepared, 3, 'an interrupted refresh and navigation must not restart synthesis');
     await reply.getByRole('button', { name: 'Stop reading aloud', exact: true }).click();
     await f.page.reload(); await f.open('chat-a');
     await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();

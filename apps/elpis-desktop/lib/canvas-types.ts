@@ -74,6 +74,7 @@ export type CanvasEdge = {
  * what the user left empty, and the model of her chat (the run's root). */
 export type MotherSettings = {
   brief: string;
+  reasoningEffort?: string | null | undefined;
   model: string | null;
   provider: string | null;
 };

@@ -474,6 +474,7 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     shared,
     modelPatch,
     motherModelOptions,
+    motherEfforts: catalog.find(item => item.model === mother.model && item.provider === canonicalProvider(mother.provider))?.efforts ?? [],
     modelOptions,
     subscriptionOptions,
     mixed,

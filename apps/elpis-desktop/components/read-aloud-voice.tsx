@@ -50,7 +50,7 @@ export function ReadAloudVoice({ voices, active = true }: { voices?: string[]; a
         onChange={event => void choose(event.target.value)}>
         {options.map(name => <option key={name} value={name} data-hint="ChatGPT">{name === "sol" ? "Sol" : "Juniper"}</option>)}
         {jessica && <option value="af_jessica" data-hint="Installed reader">Jessica</option>}
-        <option value="installed">Installed reader</option>
+        <option value="installed">Installed reader{reader.streaming ? " · Streaming" : ""}</option>
         {!options.includes(selected) && selected !== "installed" && selected !== "af_jessica" && (
           <option value={selected} disabled>{reader.voice || reader.source}</option>
         )}

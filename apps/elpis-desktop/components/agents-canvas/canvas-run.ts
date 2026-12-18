@@ -1,3 +1,4 @@
+import { motherSelection } from "./mother-route";
 import { launchKey, requestChanged } from "./graph-key";
 import type { WorkflowIdentity } from "@/lib/workflow-identity";
 import { executionGraph } from "@/lib/canvas";
@@ -146,9 +147,7 @@ export function canvasRun({
       ...runPayload(rootThreadId, name, tasks, limit, repository),
       runLimitSeconds: (graph.timeLimit ?? RUN_MINUTES) * 60,
       replan: graph.replan !== false,
-      ...(mother.model
-        ? { motherModel: { model: mother.model, ...(mother.provider ? { provider: mother.provider } : {}) } }
-        : {}),
+      ...motherSelection(mother),
       ...(mother.brief.trim() || requestText.trim() ? { goal: mother.brief.trim() || requestText.trim() } : {}),
       ...(next ? { next } : {}),
     });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, sessionReady } from "@/lib/api";
+import { api, retryableReadError } from "@/lib/api";
 
 export type Playback = {
   chatReader: string;
@@ -178,27 +178,40 @@ export function useReadAloudSource(enabled = true) {
     if (!enabled) return;
     let active = true,
       request = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 1000;
     const load = () => {
+      clearTimeout(retry);
       const current = ++request;
-      void sessionReady()
-        .then(() => api<ReaderStatus>("/read-aloud"))
-        .then(
-          result => {
-            if (active && current === request) setSource(result);
-          },
-          () => {
-            if (active && current === request) setSource({ available: false });
-          },
-        );
+      void api<ReaderStatus>("/read-aloud").then(
+        result => {
+          if (!active || current !== request) return;
+          delay = 1000;
+          setSource(result);
+        },
+        error => {
+          if (!active || current !== request) return;
+          if (!retryableReadError(error)) {
+            setSource({ available: false });
+            return;
+          }
+          // A missed settings refresh isn't a voice change. Never replay a speech request.
+          retry = setTimeout(load, delay);
+          delay = Math.min(delay * 2, 30000);
+        },
+      );
     };
     load();
     const channel = typeof window.BroadcastChannel === "function" ? new BroadcastChannel("elpis-read-aloud-settings") : null;
     if (channel) channel.onmessage = load;
     window.addEventListener("elpis-read-aloud-settings", load);
     window.addEventListener("focus", load);
+    window.addEventListener("online", load);
     return () => {
       active = false;
+      clearTimeout(retry);
       channel?.close();
+      window.removeEventListener("online", load);
       window.removeEventListener("elpis-read-aloud-settings", load);
       window.removeEventListener("focus", load);
     };

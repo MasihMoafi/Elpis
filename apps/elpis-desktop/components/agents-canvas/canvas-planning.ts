@@ -1,3 +1,4 @@
+import { motherSelection } from "./mother-route";
 import { useReactFlow } from "@xyflow/react";
 import { api, providerLabel } from "@/lib/api";
 import {
@@ -168,9 +169,7 @@ export function canvasPlanning({
           folders: project.folders ?? [],
           agents: boardForPlan(scope ?? base),
           maxAgents: limit,
-          ...(mother.model
-            ? { motherModel: { model: mother.model, ...(mother.provider ? { provider: mother.provider } : {}) } }
-            : {}),
+          ...motherSelection(mother),
         },
         stop.signal,
       );

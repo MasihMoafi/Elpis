@@ -19,6 +19,7 @@ export function MotherSettingsPanel({
   planning,
   modelPatch,
   motherModelOptions,
+  motherEfforts,
   graph,
   run,
   setGraph,
@@ -41,6 +42,7 @@ export function MotherSettingsPanel({
   | "planning"
   | "modelPatch"
   | "motherModelOptions"
+  | "motherEfforts"
   | "graph"
   | "run"
   | "setGraph"
@@ -87,12 +89,23 @@ export function MotherSettingsPanel({
           value={mother.model ? `${mother.provider ?? ""}|${mother.model}` : ""}
           onChange={event => {
             const patch = modelPatch(event.target.value);
-            setMother({ model: patch.model ?? null, provider: patch.provider ?? null });
+            setMother({ model: patch.model ?? null, provider: patch.provider ?? null, reasoningEffort: null });
           }}
         >
           {motherModelOptions()}
         </OptionSelect>
       </label>
+      {motherEfforts.length > 0 && (
+        <label>
+          Thinking
+          <OptionSelect aria-label="Mother thinking level" value={mother.reasoningEffort ?? ""}
+            disabled={!!planning || Boolean(run && !over(run))}
+            onChange={event => setMother({ reasoningEffort: event.target.value || null })}>
+            <option value="">Automatic</option>
+            {motherEfforts.map(level => <option key={level} value={level}>{level}</option>)}
+          </OptionSelect>
+        </label>
+      )}
       {/* One switch for the whole run (1 Nov): when a child succeeds she may add, cancel or steer agents, at most 5 times. */}
       <label
         className="canvas-mother-switch"
