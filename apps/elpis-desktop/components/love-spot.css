@@ -73,7 +73,7 @@
   min-height:calc(var(--header-h) - 1px);
 }
 /* Move the tools below navigation before the page picker needs a row of its own. */
-.love-spot-toolbar-host { flex:1 1 min(48rem, 100%); min-width:0; order:2; }
+.love-spot-toolbar-host { flex:1 1 min(max(38.5rem, 616px), 100%); min-width:0; order:2; }
 .love-spot-toolbar-host, .love-spot:has(> .love-spot-tools) { container: board-tools / inline-size; }
 .love-spot-toolbar-host .love-spot-tools { padding-inline: 0; border: 0; }
 .love-spot-tools .dictation-control { margin: 0; }
@@ -97,7 +97,7 @@
   .love-spot-tools .effort-short { display:inline; }
   .love-spot-pages > [aria-label="Pages"] { max-width:9rem; }
 }
-@container board-tools (max-width: 44rem) {
+@container board-tools (max-width: max(48rem, 768px)) {
   .love-spot-tools, .love-spot-pages { gap:4px; }
   .love-spot-pages > [aria-label="Pages"] { max-width:6rem; }
   .love-spot-tools .model-picker-trigger { max-width:8rem; }
@@ -116,7 +116,7 @@
 @container board-tools (max-width: 38rem) {
   .love-spot-toolbar-host .love-spot-pages { flex:1 0 100%; min-width:0; }
   .love-spot-toolbar-host .love-spot-pages > [aria-label="Pages"] { flex:auto; min-width:0; max-width:none; }
-  .love-spot-toolbar-host .love-spot-tools .model-picker-trigger { max-width:min(12rem, 100%); }
+  .love-spot-toolbar-host .love-spot-tools .model-picker-trigger { max-width:min(12rem, 100cqi); }
 }
 .love-spot-screenshots { flex-shrink: 0; min-width: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--background); color: var(--foreground); }
 .love-spot-screenshots-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }

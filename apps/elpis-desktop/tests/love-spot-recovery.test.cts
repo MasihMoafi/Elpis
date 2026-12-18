@@ -90,6 +90,54 @@ test('a refused change to Matilda replies leaves the board alone', async t => {
   assert.deepEqual(f.errors, []);
 });
 
+test('a short model menu keeps the provider separate and lets me restore the app default', async t => {
+  const saved: unknown[] = [];
+  const current = { replies: true, model: 'choice-0', provider: 'openai' };
+  const names = ['GPT-6.3-Astra', 'GPT-6.3-Sol', 'GPT-6.2-Medium', 'GPT-5.5-Pro', 'GPT-5.4-mini', 'GPT-4o'];
+  const f = await fixture({
+    width: 1160, height: 840,
+    storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle: 'cut', interfaceFont: 'serif', interfaceSize: 'l' }) },
+    routes: {
+      '/api/settings': () => ({ main: { model: 'choice-1' }, providers: [] }),
+      '/api/love-spot/matilda': (change: unknown) => {
+        if (!change) return current;
+        saved.push(change);
+        return { matilda: { ...current, model: null, provider: null } };
+      },
+      '/api/models': () => ({ data: names.map((displayName, index) => ({
+        displayName, model: 'choice-' + index, id: 'choice-' + index, supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
+      })) }),
+    },
+  });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await f.composer.fill('Unsent words');
+  await page.locator('aside.sidebar').getByRole('button', { name: 'Love Spot', exact: true }).click();
+  await page.setViewportSize({ width: 320, height: 460 });
+  const picker = page.getByRole('group', { name: "Matilda's model" }).getByRole('combobox');
+  await picker.click();
+  const choice = page.getByRole('option').getByText('GPT-6.3-Astra', { exact: true });
+  await choice.waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  assert.ok(await choice.evaluate(el => {
+    const text = document.createRange();
+    text.selectNodeContents(el.firstChild!);
+    return text.getClientRects().length === 1;
+  }), 'The short model name must fit on one line');
+  const reset = page.getByRole('button', { name: 'Use app default' });
+  assert.ok(await reset.evaluate(el => {
+    const b = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+  }), 'The option to restore the default must stay in reach when the list scrolls');
+  await reset.click();
+  await picker.getByText('GPT-6.3-Sol', { exact: true }).waitFor();
+  assert.deepEqual(saved, [{ model: null, provider: null }]);
+  await page.getByRole('button', { name: 'Back to chat' }).click();
+  assert.equal(await f.composer.inputValue(), 'Unsent words');
+  assert.deepEqual(f.errors, []);
+});
+
 test('the last drawing tool opens from inside a narrow board with large text', async t => {
   const { f, page, editor } = await openBoard(() => settings);
   t.after(() => f.close());
