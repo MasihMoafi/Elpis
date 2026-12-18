@@ -94,8 +94,13 @@ test('the last drawing tool opens from inside a narrow board with large text', a
   const { f, page, editor } = await openBoard(() => settings);
   t.after(() => f.close());
   await editor.waitFor();
-  for (const width of [320, 465]) {
+  const heading = page.getByRole('heading', { name: 'Love Spot', exact: true });
+  const titleOffset = () => heading.evaluate(title =>
+    title.getBoundingClientRect().top - title.closest('main')!.getBoundingClientRect().top);
+  const original = await titleOffset();
+  for (const width of [1100, 320, 465]) {
     await page.setViewportSize({ width, height: 640 });
+    assert.ok(Math.abs((await titleOffset()) - original) < 1, `The toolbar moved the title at ${width}px`);
     const more = editor.getByRole('button', { name: 'More tools', exact: true });
     await more.waitFor();
     const area = await editor.boundingBox(), hit = await more.boundingBox();

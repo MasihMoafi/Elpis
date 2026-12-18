@@ -67,8 +67,13 @@
 }
 /* The title keeps the shared left edge of every page (16 px); only the toolbar's side is tighter. */
 .workspace-header:has(> .love-spot-toolbar-host) { flex-wrap:wrap; gap:0 8px; padding-inline:16px 12px; }
-.workspace-header:has(> .love-spot-toolbar-host) > .header-titles { flex: 0 1 auto; }
-.love-spot-toolbar-host { flex:1 1 min(28rem, 100%); min-width:0; order:2; }
+.workspace-header:has(> .love-spot-toolbar-host) > .header-titles {
+  flex:0 1 auto;
+  align-items:center;
+  min-height:calc(var(--header-h) - 1px);
+}
+/* Move the tools below navigation before the page picker needs a row of its own. */
+.love-spot-toolbar-host { flex:1 1 min(48rem, 100%); min-width:0; order:2; }
 .love-spot-toolbar-host, .love-spot:has(> .love-spot-tools) { container: board-tools / inline-size; }
 .love-spot-toolbar-host .love-spot-tools { padding-inline: 0; border: 0; }
 .love-spot-tools .dictation-control { margin: 0; }
@@ -85,7 +90,7 @@
 .love-spot-tools [data-composer-control="effort"] [data-control-label] { overflow:hidden; text-overflow:ellipsis; }
 .love-spot-tools > [role="status"] { white-space:nowrap; }
 /* The sidebar and zoom determine how much room the controls actually have. */
-@container board-tools (max-width: 64rem) {
+@container board-tools (max-width: max(64rem, 1024px)) {
   .love-spot-tools .love-spot-label, .love-spot-tools .model-trigger-provider { display:none; }
   .love-spot-tools .model-picker-trigger { max-width:10rem; }
   .love-spot-tools .effort-long { display:none; }
