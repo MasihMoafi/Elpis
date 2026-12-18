@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { workflowThreadActive } from "@/components/workflow-progress";
+import { reviewState } from "@/lib/roadmap";
 import {
   PATTERNS,
   PATTERN_TEAMS,
@@ -84,7 +85,7 @@ export function useCanvasBoardModel(previous: CanvasState) {
   const runState: MotherData["run"] = recordedRun && workflowThreadActive(liveTeam.mother)
     ? "running"
     : run
-      ? ended(run.status)
+      ? reviewState(previous.savedRecord) ?? ended(run.status)
       : "idle";
   const fatherState: MotherData["run"] = run?.father?.threadId ? ended(run.father.status) : "idle";
   const ledgerDefault = agents.some(node => node.data.ledgerTaskId)

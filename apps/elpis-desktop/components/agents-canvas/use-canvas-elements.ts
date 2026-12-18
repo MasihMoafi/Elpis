@@ -62,7 +62,7 @@ export function useCanvasElements({
   setRenamingFrame: React.Dispatch<React.SetStateAction<string | null>>;
   focusBoard: () => void | undefined;
   selection: string[];
-  runState: "running" | "failed" | "cancelled" | "idle" | "finished";
+  runState: MotherData["run"];
   onHandle: (id: string, end: HandleEnd, event: ReactMouseEvent) => void;
   identity: WorkflowIdentity | undefined;
   states: { [x: string]: { status: TaskStatus; chat: string | null; activity?: string | undefined } };

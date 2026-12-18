@@ -8,6 +8,7 @@ import { ModelPicker } from "@/components/model-picker";
 import { MarkdownText } from "@/components/markdown-text";
 import { WorkflowProgress, useWorkflowTeam, workflowThreadActive } from "@/components/workflow-progress";
 import { supervisionText } from "@/lib/workflow-conversation";
+import { reviewState } from "@/lib/roadmap";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { WorkflowChanges, type WorkflowReview } from "@/components/workflow-changes";
 import { WorkflowMark } from "@/components/workflow-identity";
@@ -326,7 +327,7 @@ export function WorkflowChat({
           {identity?.name || record.name || "Workflow"}
         </h2>
         <span role="status">
-          {record.repair ? "Correction needed" : record.status} · {complete}/{tasks.length} tasks complete
+          {reviewState(record) ?? record.status} · {complete}/{tasks.length} tasks complete
         </span>
       </div>
       {record.goal && (

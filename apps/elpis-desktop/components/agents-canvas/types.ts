@@ -2,6 +2,7 @@ import { type MouseEvent as ReactMouseEvent } from "react";
 import { type XYPosition } from "@xyflow/react";
 import { type WorkflowRunRef, type RecordedWorkflow } from "@/components/workflow-chat";
 import type { WorkflowCatalog, WorkflowIdentity } from "@/lib/workflow-identity";
+import type { ReviewState } from "@/lib/roadmap";
 import { type Model, type Thread } from "@/lib/api";
 import { type AgentData, type CanvasEdge, type CanvasGraph, type RunTask, type TaskStatus } from "@/lib/canvas";
 import type * as React from "react";
@@ -66,7 +67,7 @@ export type AgentNodeData = AgentData & {
 };
 
 export type MotherData = {
-  run: "idle" | "running" | "finished" | "cancelled" | "failed";
+  run: "idle" | "running" | "finished" | "cancelled" | "failed" | ReviewState;
   children: number;
   limit: number;
   identity?: WorkflowIdentity | undefined;

@@ -6,6 +6,7 @@ import { MenuRow } from "@/components/ui/menu-row";
 import { ExchangeDialogue, useExchanges } from "@/components/roadmap-connections";
 import { MOTHER, PATTERNS } from "@/lib/canvas";
 import { over } from "./run-state";
+import { reviewState } from "@/lib/roadmap";
 import { CanvasToolbar } from "./canvas-toolbar";
 
 export function BoardExchange({ from, to, view, edge, close }: {
@@ -26,7 +27,7 @@ export function CanvasOverlays({ view }: { view: CanvasController }) {
         (view.recordedRun ? (
           <Disclosure className="canvas-log-panel" aria-label={over(view.run) ? "Previous attempt" : "Run record"}>
             <DisclosureSummary>
-              {over(view.run) ? "Previous attempt" : "Run record"} · {view.run.status} ·{" "}
+              {over(view.run) ? "Previous attempt" : "Run record"} · {reviewState(view.savedRecord) ?? view.run.status} ·{" "}
               {view.savedRecord?.tasks?.filter(task => ["succeeded", "completed"].includes(task.status ?? "")).length ??
                 0}
               /{view.savedRecord?.tasks?.length ?? 0} tasks complete

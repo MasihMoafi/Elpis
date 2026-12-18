@@ -102,9 +102,17 @@ test('a specific correction stays in the same chat and requires a fresh review b
     const fix = run.getByRole('button', { name: 'Fix with Mother' });
     const apply = run.getByRole('button', { name: 'Review and apply' });
     await fix.waitFor();
+    await run.getByText('Needs a fix · 1/1 tasks complete', { exact: true }).waitFor();
     assert.equal(await apply.count(), 0);
+    await run.getByRole('button', { name: 'Open workflow canvas', exact: true }).click();
+    const board = f.page.getByRole('region', { name: 'Workflows', exact: true });
+    await board.locator('.mother-node').filter({ hasText: 'Needs a fix' }).waitFor();
+    await board.locator('details.canvas-log-panel > summary').filter({ hasText: 'Needs a fix' }).waitFor();
+    await board.getByRole('button', { name: 'View changes', exact: true }).click();
+    await fix.waitFor();
     await fix.click();
     await apply.waitFor();
+    await run.getByText('Review pending · 1/1 tasks complete', { exact: true }).waitFor();
     await run.getByText('View changes', { exact: true }).click();
     await run.getByText('+Send your question.', { exact: true }).waitFor();
     assert.deepEqual(calls, [{ repairCommit: saved.repair.commit }]);

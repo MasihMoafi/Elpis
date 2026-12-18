@@ -107,6 +107,16 @@ export function reportInsteadOfBoard(run: RecordedWorkflow) {
     work[0]?.instruction?.split("\n").some(line => line.trim() === request);
 }
 
+export type ReviewState = "Needs a fix" | "Not applied" | "Review pending" | "In review";
+
+export function reviewState(run?: Pick<RecordedWorkflow, "status" | "review" | "repair">): ReviewState | undefined {
+  if (!run?.review) return;
+  if (run.review.status === "reviewing") return "In review";
+  if (!passed(run) || run.review.status !== "ready") return;
+  if (run.repair) return "Needs a fix";
+  return run.review.error ? "Not applied" : "Review pending";
+}
+
 export function workflowCompletion(run: RecordedWorkflow) {
   const stages = workflowStages(run);
   const remaining = stages.flatMap((stage, index) =>
@@ -124,7 +134,7 @@ export function workflowCompletion(run: RecordedWorkflow) {
     stages.some(stage => !stage.tasks?.length) ? "Checklist unavailable" :
     remaining.length ? "" : reportInsteadOfBoard(run) ? "Report checked · Ledger steps were not drawn" :
     ledgerReview ? "Review verified · Check the Ledger before closing items" : "Run verified";
-  return { status, remaining };
+  return { status: reviewState(run) ?? status, remaining };
 }
 
 export type Connection = { from: string; to: string; kind: "Messages" | "Depends on" | "Delegated"; messages: Exchange[] };

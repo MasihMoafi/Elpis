@@ -9,8 +9,10 @@ import { WorkflowMark } from "@/components/workflow-identity";
 import { resumeMother, type WorkflowCatalog, type WorkflowRun as CatalogRun } from "@/lib/workflow-identity";
 import { errorText } from "@/lib/error-text.mts";
 import { runFailure, type FailedRun } from "@/lib/workflow-failure";
+import { reviewState } from "@/lib/roadmap";
+import type { RecordedWorkflow } from "@/components/workflow-chat";
 
-type WorkflowRun = FailedRun & Pick<CatalogRun, "mother"> & {
+type WorkflowRun = FailedRun & Pick<CatalogRun, "mother"> & Pick<RecordedWorkflow, "review" | "repair"> & {
   id: string;
   name?: string;
   removable?: boolean;
@@ -116,7 +118,7 @@ export function WorkflowHistory({
                       {name}
                     </strong>
                     <small>
-                      {run.status}
+                      {reviewState(run) ?? run.status}
                       {run.tasks
                         ? ` · ${run.tasks.filter(task => task.status === "succeeded" || task.status === "completed").length}/${run.tasks.length} tasks complete`
                         : ""}

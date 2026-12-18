@@ -310,7 +310,7 @@ export function WorkflowProgress({
           {...(team.mother?.modelProvider === undefined ? {} : { provider: team.mother.modelProvider })}
         />
         <span className="workflow-progress-status" role="status">
-          {status(team.mother)}
+          {team.mother?.status?.type === "notLoaded" && run.mother?.threads?.length ? "Idle" : status(team.mother)}
         </span>
         {team.motherId && !compact && (
           <Button variant="ghost" size="sm" onClick={() => onOpenChat(team.motherId!)}>

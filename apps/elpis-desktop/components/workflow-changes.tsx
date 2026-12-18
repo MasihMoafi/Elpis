@@ -21,9 +21,9 @@ export function WorkflowChanges({ review, pending }: { review: WorkflowReview; p
   return (
     <div className="min-w-0 space-y-2 rounded-md border border-border p-3">
       <p role="status">{status}</p>
-      {review.source && <p className="text-muted-foreground break-all">{review.source}</p>}
       <Disclosure>
         <DisclosureSummary>View changes</DisclosureSummary>
+        {review.source && <p className="break-all">Project folder · {review.source}</p>}
         {!merged && review.path && <p className="break-all">Working folder · {review.path}</p>}
         {review.stat && <pre className="overflow-auto text-xs">{review.stat}</pre>}
         {review.diffTruncated && <p>Only part of the diff is shown.</p>}

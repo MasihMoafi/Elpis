@@ -81,7 +81,7 @@ async function internal_workflowRecords(this: DesktopClient, clientState: Client
       native.push({ ...record, tasks, rootThreadId, chatHosted: true });
     }
   }
-  const byId = new Map([...native, ...saved].map(record => [record.id, record]));
+  const byId = new Map([...native, ...saved.map(presentRun)].map(record => [record.id, record]));
   return [...byId.values()].sort((a, b) => (b.startedAt ?? b.createdAt ?? 0) - (a.startedAt ?? a.createdAt ?? 0));
 }
 
