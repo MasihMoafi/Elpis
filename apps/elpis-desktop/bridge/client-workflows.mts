@@ -112,7 +112,7 @@ export async function impl_undoWorkflowHistory(this: DesktopClient, clientState:
 
 function presentRun(run: WorkflowRecord) {
   const repair = reviewRepair(run);
-  return repair ? { ...run, repair: { commit: repair.review.commit, title: repair.writer.title } } : run;
+  return repair ? { ...run, repair: { commit: repair.review.commit, taskId: repair.writer.id, title: repair.writer.title } } : run;
 }
 
 export async function impl_workflows(this: DesktopClient, clientState: ClientState, id: unknown) {

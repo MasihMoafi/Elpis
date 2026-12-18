@@ -179,8 +179,8 @@
 .agent-node-mark[data-check="running"] { box-shadow:inset 0 0 0 2px var(--context); border-top-color:transparent; animation:spin 1s linear infinite; background:conic-gradient(var(--context) 0 25%, transparent 25%); -webkit-mask:radial-gradient(circle, transparent 5px, currentColor 5.5px); }
 .agent-node[data-status="succeeded"] { border-color:color-mix(in oklch, var(--success) 60%, var(--border)); }
 .agent-node-mark[data-check="succeeded"] { background:var(--success); color:var(--background); box-shadow:none; }
-.agent-node[data-status="failed"], .agent-node[data-status="blocked"] { border-color:var(--destructive); }
-.agent-node-mark[data-check="failed"], .agent-node-mark[data-check="blocked"] { background:var(--destructive); color:var(--background); box-shadow:none; }
+.agent-node:is([data-status="failed"], [data-status="blocked"], [data-status="revision"]) { border-color:var(--destructive); }
+.agent-node-mark:is([data-check="failed"], [data-check="blocked"], [data-check="revision"]) { background:var(--destructive); color:var(--background); box-shadow:none; }
 .agent-node[data-status="pending"], .agent-node[data-status="cancelled"] { opacity:.75; }
 @media (prefers-reduced-motion:reduce) { .agent-node-mark[data-check="running"] { animation:none; } }
 /* Quick create: either + adds one successor linked only from this agent, shown on hover or focus. */
@@ -302,7 +302,7 @@
 .iso-ring[data-check="pending"] { stroke:var(--muted-foreground); }
 .iso-ring[data-check="running"] { stroke:var(--context); stroke-width:2; stroke-dasharray:10 6; animation:iso-turn 1.2s linear infinite; }
 .iso-ring[data-check="succeeded"] { stroke:var(--success); stroke-width:2.5; stroke-dasharray:none; }
-.iso-ring:is([data-check="failed"], [data-check="blocked"]) { stroke:var(--destructive); stroke-width:2.5; stroke-dasharray:none; }
+.iso-ring:is([data-check="failed"], [data-check="blocked"], [data-check="revision"]) { stroke:var(--destructive); stroke-width:2.5; stroke-dasharray:none; }
 @keyframes iso-turn { to { stroke-dashoffset:-32; } }
 .iso-lift { transition:transform .15s ease; }
 .iso-node:is(:hover, [data-hot]) .iso-lift { transform:translateY(-4px); }

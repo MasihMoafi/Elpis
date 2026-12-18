@@ -102,7 +102,7 @@ export type CanvasGraph = {
   replan?: boolean;
 };
 /** A task's state from /api/workflows, shared by ACP runs and retained native history. */
-export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "blocked" | "cancelled";
+export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "blocked" | "cancelled" | "revision";
 /** `reasoningEffort` is the agent's thinking level, checked by its adapter and model. */
 export type RunTask = {
   ledgerTaskId?: string;

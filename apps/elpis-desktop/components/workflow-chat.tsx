@@ -8,7 +8,7 @@ import { ModelPicker } from "@/components/model-picker";
 import { MarkdownText } from "@/components/markdown-text";
 import { WorkflowProgress, useWorkflowTeam, workflowThreadActive } from "@/components/workflow-progress";
 import { supervisionText } from "@/lib/workflow-conversation";
-import { reviewState } from "@/lib/roadmap";
+import { workflowStatusLine } from "@/lib/roadmap";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { WorkflowChanges, type WorkflowReview } from "@/components/workflow-changes";
 import { WorkflowMark } from "@/components/workflow-identity";
@@ -49,7 +49,7 @@ export type RecordedTask = {
 export type RecordedWorkflow = Omit<WorkflowRun, "tasks" | "mother"> & {
   tasks?: RecordedTask[];
   review?: WorkflowReview;
-  repair?: { commit: string; title: string };
+  repair?: { commit: string; taskId: string; title: string };
   error?: string | null;
   endedAt?: number;
   mother?: WorkflowRun["mother"] & {
@@ -305,8 +305,7 @@ export function WorkflowChat({
       setPending(false);
     }
   }
-  const tasks = record.tasks ?? [],
-    complete = tasks.filter(task => ["succeeded", "completed"].includes(task.status ?? "")).length;
+  const tasks = record.tasks ?? [];
   const liveColours = agentColourSlots(
     team.agents.map(thread => ({
       ...thread,
@@ -327,7 +326,7 @@ export function WorkflowChat({
           {identity?.name || record.name || "Workflow"}
         </h2>
         <span role="status">
-          {reviewState(record) ?? record.status} · {complete}/{tasks.length} tasks complete
+          {workflowStatusLine(record)}
         </span>
       </div>
       {record.goal && (

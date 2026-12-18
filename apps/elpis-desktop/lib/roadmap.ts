@@ -117,6 +117,12 @@ export function reviewState(run?: Pick<RecordedWorkflow, "status" | "review" | "
   return run.review.error ? "Not applied" : "Review pending";
 }
 
+export function workflowStatusLine(run: Pick<RecordedWorkflow, "status" | "review" | "repair"> & { tasks?: { status?: string }[] }) {
+  const status = reviewState(run) ?? run.status;
+  if (run.repair) return `${status} · ${run.repair.title}`;
+  return run.tasks ? `${status} · ${run.tasks.filter(passed).length}/${run.tasks.length} tasks complete` : status;
+}
+
 export function workflowCompletion(run: RecordedWorkflow) {
   const stages = workflowStages(run);
   const remaining = stages.flatMap((stage, index) =>

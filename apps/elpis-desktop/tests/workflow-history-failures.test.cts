@@ -87,7 +87,7 @@ test('a specific correction stays in the same chat and requires a fresh review b
   const saved = {
     id: 'repair', rootThreadId: 'chat-a', name: 'Help files', status: 'succeeded',
     tasks: [task('Guide', 'succeeded', { kind: 'implement' })],
-    repair: { commit: 'a'.repeat(40), title: 'Guide' },
+    repair: { commit: 'a'.repeat(40), taskId: 'Guide', title: 'Guide' },
     review: { status: 'ready', error: 'Add the missing send step.', diff: '+Type your question.' },
   };
   const calls: unknown[] = [];
@@ -102,11 +102,13 @@ test('a specific correction stays in the same chat and requires a fresh review b
     const fix = run.getByRole('button', { name: 'Fix with Mother' });
     const apply = run.getByRole('button', { name: 'Review and apply' });
     await fix.waitFor();
-    await run.getByText('Needs a fix · 1/1 tasks complete', { exact: true }).waitFor();
+    await run.getByText('Needs a fix · Guide', { exact: true }).waitFor();
     assert.equal(await apply.count(), 0);
     await run.getByRole('button', { name: 'Open workflow canvas', exact: true }).click();
     const board = f.page.getByRole('region', { name: 'Workflows', exact: true });
     await board.locator('.mother-node').filter({ hasText: 'Needs a fix' }).waitFor();
+    await board.locator('.agent-node').filter({ hasText: 'Guide' }).getByRole('img', { name: 'Needs a fix', exact: true }).waitFor();
+    assert.equal(await board.getByRole('img', { name: 'Check passed', exact: true }).count(), 0);
     await board.locator('details.canvas-log-panel > summary').filter({ hasText: 'Needs a fix' }).waitFor();
     await board.getByRole('button', { name: 'View changes', exact: true }).click();
     await fix.waitFor();

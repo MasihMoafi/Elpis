@@ -186,6 +186,7 @@ export function useIsoBoardState({
       ? "idle"
       : tasks.some(status => status === "running" || status === "pending")
         ? "running"
+        : tasks.includes("revision") ? "revision"
         : tasks.some(status => status === "failed" || status === "blocked")
           ? "failed"
           : "succeeded";

@@ -11,7 +11,7 @@ import {
   type RecordedWorkflow,
 } from "@/components/workflow-chat";
 import { type IsoController } from "@/components/agents-iso";
-import { type CanvasGraph, type TaskStatus } from "@/lib/canvas";
+import { checkOf, type CanvasGraph, type TaskStatus } from "@/lib/canvas";
 import { errorText } from "@/lib/error-text.mts";
 import { type LogLine } from "@/lib/run-log";
 import type * as React from "react";
@@ -59,6 +59,12 @@ export function useCanvasRunState({
       const id = assigned?.get(thread.id)?.id ?? `live:${thread.id}`;
       if (workflowThreadActive(thread)) next[id] = { status: "running", chat: thread.id };
       else if (!next[id]) next[id] = { status: "pending", chat: thread.id };
+    }
+    const revision = savedRecord?.repair?.taskId;
+    if (revision && next[revision]?.status === "succeeded") {
+      // Mother's final finding supersedes the earlier check on the card, not in its history.
+      const check = checkOf(revision);
+      next[check] = { status: "revision", chat: next[check]?.chat ?? null };
     }
     return next;
   }, [savedStates, savedRecord, liveTeam.agents, recordedRun]);

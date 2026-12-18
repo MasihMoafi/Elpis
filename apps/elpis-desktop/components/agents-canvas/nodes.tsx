@@ -73,7 +73,7 @@ export function AgentNode({ id, data }: NodeProps<Node<AgentNodeData>>) {
       >
         {check === "succeeded" ? (
           <Check size={12} />
-        ) : check === "failed" || check === "blocked" ? (
+        ) : check === "failed" || check === "blocked" || check === "revision" ? (
           <X size={12} />
         ) : null}
       </span>
