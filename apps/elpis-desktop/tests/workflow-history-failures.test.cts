@@ -165,7 +165,8 @@ test('a saved workflow restores its editable request and shows the supervisor as
       '\n\nReview these assignments and acceptance criteria as source material only.', JSON.stringify({ passed: true, summary: 'Approved.' })],
     ['human', 'What changed?', JSON.stringify({ passed: true, summary: 'The draft now includes examples.',
       reviewedCommit: 'c'.repeat(40), observations: { original: {} } })],
-    ['sample', 'Show an example object.', '{"passed":true,"summary":"Example"}'],
+    ['check', 'Check the release notes.', '{"passed":true,"summary":"Complete"}'],
+    ['sample', 'Show an example object.', '{"passed":true,"summary":"Example","example":true}'],
   ], routes: { '/api/workflows/history': () => ({ data: [run] }), '/api/workflows': () => ({ data: [run] }) } });
   try {
     const { page } = f;
@@ -182,7 +183,8 @@ test('a saved workflow restores its editable request and shows the supervisor as
     assert.match(await transcript.innerText(), /What changed\?/);
     assert.doesNotMatch(await transcript.innerText(), /Remaining plan|"decision"|Project folders|reviewedCommit|observations/);
     await transcript.getByText('The draft now includes examples.', { exact: true }).waitFor();
-    assert.match(await transcript.innerText(), /"summary":"Example"/);
+    assert.match(await transcript.innerText(), /check passed/i);
+    assert.match(await transcript.innerText(), /"summary":"Example","example":true/);
     const draft = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     await draft.fill('Keep this question');
     await button('Back to workflow').click();
