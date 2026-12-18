@@ -1,0 +1,40 @@
+name: Replay synthetic compactions
+on:
+  push:
+    branches: [verify/compaction-audit-1218]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Verify the two engine archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17129343153/zip" > elpis.zip
+          echo "b75027f3a4764e13709266ea97b16eeeb7a4a3e7d91b81f3930469e6ef20fda1  elpis.zip" | sha256sum -c
+          unzip -p elpis.zip elpis-linux-x86_64 > elpis
+          gh release download rust-v0.162.0 -R openai/codex -p codex-x86_64-unknown-linux-musl.tar.gz
+          echo "8daf67f6261161aa5939d8d42a516032d760406216779d7ce6040f242140ff73  codex-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c
+          tar xzf codex-x86_64-unknown-linux-musl.tar.gz
+          mv codex-x86_64-unknown-linux-musl codex
+          chmod +x elpis codex
+          sha256sum elpis codex
+      - name: Replay without external network access
+        run: |
+          failed=0
+          for engine in elpis codex; do
+            echo "## $engine"
+            sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cjs "$RUNNER_TEMP/$engine" || failed=1
+          done
+          exit "$failed"
