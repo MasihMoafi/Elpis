@@ -2,7 +2,7 @@
 
 import type { BoardPage, PageList } from "./love-spot-types.ts";
 
-import { type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { Check, ChevronDown, Trash2 } from "lucide-react";
 import { ModelsIcon, PinIcon, PlusIcon } from "@/components/elpis-icons";
@@ -100,6 +100,15 @@ export function LoveSpotControls({
     renaming,
     pageName,
   } = pageControls;
+  const pagesTrigger = useRef<HTMLButtonElement>(null);
+  const editingName = useRef(false);
+  useEffect(() => {
+    if (renaming) editingName.current = true;
+    else if (!pageBusy && editingName.current) {
+      editingName.current = false;
+      if (document.activeElement === document.body) pagesTrigger.current?.focus({ preventScroll: true });
+    }
+  }, [pageBusy, renaming]);
   return (
     <div className="navbar love-spot-tools accent-scope">
       <div className="love-spot-pages">
@@ -113,6 +122,7 @@ export function LoveSpotControls({
           <DropdownMenuTrigger
             render={
               <Button
+                ref={pagesTrigger}
                 variant="outline"
                 size="sm"
                 aria-label="Pages"
@@ -232,6 +242,7 @@ export function LoveSpotControls({
         </Button>
         {renaming && (
           <form
+            aria-label="Rename page"
             className="flex items-center gap-1"
             onSubmit={event => {
               event.preventDefault();

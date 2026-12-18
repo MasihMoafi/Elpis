@@ -6,6 +6,56 @@ const { contextRoutes } = require('./context-files-fixture.cts');
 const { openSettings, leaveSettings } = require('./controls.cts');
 const { assertReachable, assertUiFit } = require('./ui-fit.cts');
 
+test('narrow Settings keeps both search prompts readable and accepts a keyboard shortcut', async t => {
+  const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'mono', interfaceSize: 'l' }) } });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await openSettings(page, 'Keyboard shortcuts');
+  await page.setViewportSize({ width: 320, height: 610 });
+  await page.evaluate(async () => { await document.fonts.ready; });
+  for (const label of ['Search settings', 'Search keyboard shortcuts']) {
+    const field = page.getByLabel(label, { exact: true });
+    const gap = await field.evaluate((input: HTMLInputElement) => {
+      const style = getComputedStyle(input, '::placeholder'), context = document.createElement('canvas').getContext('2d');
+      if (!context || !input.placeholder) throw Error('Missing search hint');
+      context.font = style.font || [style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+      const box = getComputedStyle(input);
+      return input.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight) - context.measureText(input.placeholder).width;
+    });
+    assert.ok(gap >= 0, label + ' needs ' + Math.ceil(-gap) + ' more pixels');
+  }
+  const field = page.getByLabel('Search keyboard shortcuts', { exact: true });
+  await field.press('Control+Shift+k');
+  assert.equal(await field.inputValue(), 'Ctrl+Shift+K');
+  assert.deepEqual(f.errors, []);
+});
+
+test('About distinguishes missing version information from loading and retries in place', async t => {
+  let reads = 0;
+  const version = { version: '0.4.1', commit: null, releaseNotes: 'https://github.com/MasihMoafi/Elpis/releases' };
+  const f = await fixture({
+    storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', interfaceSize: 'l' }) },
+    routes: { '/api/about': () => ++reads === 1 ? {} : version },
+  });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await openSettings(page, 'About');
+  await page.setViewportSize({ width: 320, height: 610 });
+  const panel = page.getByRole('tabpanel', { name: 'About' });
+  await panel.getByRole('alert').waitFor();
+  assert.equal(await panel.getByText('Loading…', { exact: true }).count(), 0);
+  assert.equal(await panel.getByRole('link', { name: 'Release notes' }).count(), 0);
+  await panel.getByRole('button', { name: 'Retry' }).click();
+  await panel.getByText(version.version, { exact: true }).waitFor();
+  const missing = panel.getByText('Unavailable in this installation', { exact: true });
+  assert.ok(await missing.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  assert.equal(await panel.getByRole('link', { name: 'Release notes' }).getAttribute('href'), version.releaseNotes);
+  assert.equal(reads, 2);
+  assert.deepEqual(f.errors, []);
+});
+
 test('a disconnected save recovers both sets of switches without resubmitting either change', async t => {
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
   const file = '/api/threads/chat-a/context-files', features = '/api/context/switches';

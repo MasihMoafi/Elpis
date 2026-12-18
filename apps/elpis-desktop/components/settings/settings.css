@@ -208,5 +208,10 @@
   .settings-mode .settings-nav > .back-link span { display:none; }
   .settings-mode .settings-nav > .settings-title { grid-column:2 / 4; }
 }
+@container workspace (max-width:22rem) {
+  .settings-mode .settings-layout > .settings-nav { padding-inline:8px; column-gap:4px; }
+  .settings-mode .settings-nav > .settings-title { font-size:var(--text-base); }
+  .settings-mode .settings-nav > .search-field { padding-inline:6px; gap:4px; }
+}
 /* Settings search hides rows that miss its words (lib/use-settings-row-filter.ts, specs/settings.md S8). */
 .settings-page [data-search-miss] { display:none; }

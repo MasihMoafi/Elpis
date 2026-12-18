@@ -62,7 +62,7 @@ export function ShortcutSettings() {
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
       <SearchField
         aria-label="Search keyboard shortcuts"
-        placeholder="Search actions or press a key combination"
+        placeholder="Type or press a shortcut"
         value={query}
         onChange={event => setQuery(event.target.value)}
         onKeyDown={event => {

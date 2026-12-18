@@ -37,11 +37,34 @@
 .love-spot-status > span { flex:1 1 12rem; min-width:0; }
 .love-spot-status > button { margin-inline-start:auto; }
 .love-spot-content { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.love-spot-editor { position: relative; flex: 1; min-width: 0; height: 100%; min-height: 0; }
+.love-spot-editor { position: relative; flex: 1; min-width: 0; height: 100%; min-height: 0; container:love-canvas / inline-size; }
+/* The editor can be narrow even when its host window is wide. Share the available row with More tools. */
+@container love-canvas (max-width: 29rem) {
+  .love-spot .App-toolbar--mobile > .Stack {
+    width:calc(100cqi - 24px);
+    grid-auto-columns:minmax(0, 1fr);
+    gap:min(3px, .58cqi);
+    place-items:center;
+  }
+  .love-spot .App-toolbar--mobile .App-toolbar__divider { display:none; }
+  .love-spot .App-toolbar--mobile > .Stack > :is(.ToolIcon, button),
+  .love-spot .App-toolbar--mobile .ToolIcon__icon { width:100%; min-width:0; }
+}
 /* Excalidraw's Library button is not part of Love Spot. */
 .love-spot-editor .sidebar-trigger__label-element { display: none; }
-/* Keep the tools together. Only move their entire row below the title when it cannot fit beside the chat buttons. */
-.love-spot-tools { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 8px; flex-shrink: 0; min-height: 44px; padding: 4px 16px; border-bottom: 1px solid var(--border); background: var(--background); color: var(--foreground); }
+.love-spot-tools {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-start;
+  align-items:center;
+  gap:8px;
+  flex-shrink:0;
+  min-height:44px;
+  padding:4px 16px;
+  border-bottom:1px solid var(--border);
+  background:var(--background);
+  color:var(--foreground);
+}
 /* The title keeps the shared left edge of every page (16 px); only the toolbar's side is tighter. */
 .workspace-header:has(> .love-spot-toolbar-host) { flex-wrap:wrap; gap:0 8px; padding-inline:16px 12px; }
 .workspace-header:has(> .love-spot-toolbar-host) > .header-titles { flex: 0 1 auto; }
@@ -50,9 +73,12 @@
 .love-spot-toolbar-host .love-spot-tools { padding-inline: 0; border: 0; }
 .love-spot-tools .dictation-control { margin: 0; }
 .love-spot-writing[data-active="false"] { display:none; }
-.love-spot-tools { justify-content:safe flex-end; overflow-x:auto; }
 .love-spot-tools > * { flex:none; }
 .love-spot-pages { display:flex; align-items:center; gap:8px; margin-right:auto; }
+.love-spot-pages:has(> form) { flex:1 1 18rem; min-width:min(100%, 15rem); }
+.love-spot-pages:has(> form) > button { display:none; }
+.love-spot-pages > form { width:100%; min-width:0; }
+.love-spot-pages > form > input { flex:1; min-width:0; }
 .love-spot-pages > [aria-label="Pages"] { max-width:12rem; }
 .love-spot-tools .model-picker-trigger { max-width:18rem; }
 .love-spot-tools [data-composer-control="effort"] { max-width:9rem; }
@@ -82,8 +108,7 @@
   }
   .love-spot-tools .matilda-switch { font-size:0; gap:0; }
 }
-@container board-tools (max-width: 26rem) {
-  .love-spot-toolbar-host .love-spot-tools { flex-wrap:wrap; justify-content:flex-start; }
+@container board-tools (max-width: 38rem) {
   .love-spot-toolbar-host .love-spot-pages { flex:1 0 100%; min-width:0; }
   .love-spot-toolbar-host .love-spot-pages > [aria-label="Pages"] { flex:auto; min-width:0; max-width:none; }
   .love-spot-toolbar-host .love-spot-tools .model-picker-trigger { max-width:min(12rem, 100%); }
@@ -100,7 +125,7 @@
 .love-spot-tools .dictation-status:empty { display: none; }
 /* The renderer's existing theme owns colour; no remote component stylesheet is loaded. */
 .love-spot-screenshots-heading > button { margin-left: auto; align-self: center; }
-.side-body .love-spot-tools { flex-wrap:wrap; height:auto; gap:var(--space-2); padding:var(--space-2) var(--space-3); justify-content:flex-start; }
+.side-body .love-spot-tools { height:auto; gap:var(--space-2); padding:var(--space-2) var(--space-3); }
 .side-body .love-spot-pages { flex:1 0 100%; min-width:0; flex-wrap:wrap; }
 .side-body .love-spot-pages > [aria-label="Pages"] { max-width:min(16rem, 55%); }
 .side-body .love-spot-tools :is(.matilda-switch, .love-spot-pages) { margin-right:auto; }

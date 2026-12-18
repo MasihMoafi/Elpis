@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, unreadable } from "@/lib/api";
 import { AppUpdate } from "@/components/app-update";
 import { Button } from "@/components/ui/button";
 import { SettingRow, SettingsGroup, SettingsHeader, SettingsNotice } from "@/components/settings/rows";
@@ -14,7 +14,13 @@ export function AboutSettings() {
   async function load() {
     setError("");
     try {
-      setIdentity(await api<Identity>("/about"));
+      const current = await api<Identity>("/about");
+      if (typeof current?.version !== "string" || !current.version.trim() ||
+          (current.commit != null && typeof current.commit !== "string") ||
+          typeof current.releaseNotes !== "string" || !current.releaseNotes.startsWith("https://")) {
+        throw unreadable("the installed Elpis version");
+      }
+      setIdentity(current);
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -22,17 +28,18 @@ export function AboutSettings() {
   useEffect(() => {
     void load();
   }, []);
+  const pending = error ? "Unavailable" : "Loading…";
   return (
     <div aria-label="About">
       <SettingsHeader title="About" description="Installed Elpis version and updates." />
       <SettingsGroup>
         <SettingRow title="Installed version">
-          <span>{identity?.version ?? "Loading…"}</span>
+          <span className="wrap-anywhere">{identity?.version ?? pending}</span>
         </SettingRow>
         <SettingRow title="Commit">
-          <span className="settings-path">
-            <bdi>{identity ? (identity.commit ?? "Unavailable in this installation") : "Loading…"}</bdi>
-          </span>
+          <bdi className="max-w-full wrap-anywhere font-mono text-xs text-muted-foreground">
+            {identity ? (identity.commit || "Unavailable in this installation") : pending}
+          </bdi>
         </SettingRow>
         <SettingRow title="Updates" description="Restart applies an update already installed on this device.">
           <AppUpdate showCurrent />

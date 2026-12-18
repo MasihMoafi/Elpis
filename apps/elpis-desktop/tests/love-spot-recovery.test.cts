@@ -89,3 +89,48 @@ test('a refused change to Matilda replies leaves the board alone', async t => {
   assert.equal(writes.length, 0);
   assert.deepEqual(f.errors, []);
 });
+
+test('the last drawing tool opens from inside a narrow board with large text', async t => {
+  const { f, page, editor } = await openBoard(() => settings);
+  t.after(() => f.close());
+  await editor.waitFor();
+  for (const width of [320, 465]) {
+    await page.setViewportSize({ width, height: 640 });
+    const more = editor.getByRole('button', { name: 'More tools', exact: true });
+    await more.waitFor();
+    const area = await editor.boundingBox(), hit = await more.boundingBox();
+    assert.ok(area && hit && hit.width >= 23.5 && hit.x + hit.width <= area.x + area.width + 1,
+      `More tools is inside the drawing at ${width}px`);
+    await more.click();
+    const frame = page.getByText('Frame tool', { exact: true });
+    await frame.waitFor();
+    await page.keyboard.press('Escape');
+    await frame.waitFor({ state: 'hidden' });
+  }
+  assert.deepEqual(f.errors, []);
+});
+
+test('renaming a page has writing room and returns to the page selector on cancel', async t => {
+  const { f, page, editor, writes } = await openBoard(() => settings);
+  t.after(() => f.close());
+  await editor.waitFor();
+  const pages = page.getByRole('button', { name: 'Pages', exact: true });
+  for (const exit of ['Escape', 'Cancel']) {
+    await pages.click();
+    await page.getByRole('menuitem', { name: 'Rename page' }).click();
+    const name = page.getByRole('textbox', { name: 'Page name' });
+    await name.fill('Design notes');
+    assert.ok(await name.evaluate(input => input.clientWidth >= 120), 'The current name needs usable editing space');
+    const form = page.getByRole('form', { name: 'Rename page' });
+    await form.getByRole('button', { name: 'Save', exact: true }).click({ trial: true });
+    if (exit === 'Escape') await name.press('Escape');
+    else await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await pages.waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Pages');
+    assert.equal(await pages.innerText(), 'Current page');
+  }
+  await page.getByRole('button', { name: 'Back to chat' }).click();
+  assert.equal(await f.composer.inputValue(), 'Unsent words');
+  assert.equal(writes.length, 0);
+  assert.deepEqual(f.errors, []);
+});
