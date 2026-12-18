@@ -1,0 +1,33 @@
+name: Check current Codex and desktop changes
+on:
+  push:
+    branches: [work/matilda-heart-1218]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: contains(github.event.head_commit.message, 'Upstream')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 52158f7f97e68227b49e27663058445085df9583
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Fetch and verify the stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download rust-v0.179.0 -R openai/codex -p codex-x86_64-unknown-linux-musl.tar.gz
+          echo "8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74  codex-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c
+          tar xzf codex-x86_64-unknown-linux-musl.tar.gz
+          mv codex-x86_64-unknown-linux-musl codex
+          chmod +x codex
+          sha256sum codex
+      - name: Observe actual requests over loopback
+        run: |
+          sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cts "$RUNNER_TEMP/codex" --observe
