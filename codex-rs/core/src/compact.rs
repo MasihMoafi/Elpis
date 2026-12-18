@@ -110,9 +110,8 @@ pub(crate) fn carry_turn_context(
     if !matches!(phase, CompactionPhase::PreTurn | CompactionPhase::MidTurn) {
         return replacement;
     }
-    let is_context = |item: &ResponseItemEnvelope| {
-        crate::state::AdditionalContextStore::is_fragment(&item.item)
-    };
+    let is_context =
+        |item: &ResponseItemEnvelope| crate::state::AdditionalContextStore::is_fragment(&item.item);
     let current = source
         .iter()
         .filter(|item| is_context(item))

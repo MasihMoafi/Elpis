@@ -1,7 +1,7 @@
 // Feed both app servers exactly the same conversation. Only the fixture can answer.
 // Usage: node tests/compaction/replay.cts /absolute/path/to/elpis-or-codex
 import type { RpcApi } from '../../scripts/lib/rpc.cts';
-type Mode = 'remote' | 'local' | 'auto' | 'retained' | 'pressure' | 'budget' | 'progress' | 'partial' | 'failed' | 'latest' | 'reset';
+type Mode = 'remote' | 'local' | 'auto' | 'retained' | 'pressure' | 'budget' | 'progress' | 'partial' | 'failed' | 'latest' | 'reset' | 'goal' | 'interrupts';
 type Fields = Record<string, unknown>;
 function fields(value: unknown): Fields {
   assert(value && typeof value === 'object' && !Array.isArray(value));
@@ -24,7 +24,7 @@ const binary = process.argv[2];
 assert(binary && path.isAbsolute(binary));
 const model = 'gpt-5.6-terra';
 const markers = ['AMBER_OLD', 'CEDAR_NEW', 'PENDING_JOB', 'POLICY_A', 'POLICY_B',
-  'NOTE_1', 'NOTE_2', 'BASE_RULE', 'TOOL_PROOF', 'ABORTED_TASK', 'ONCE_ONLY', 'GOAL_OLD', 'GOAL_NEW', 'AFTER_SWITCH', 'LATEST_CHOICE', 'WITHDRAWN', 'NOT_A_SUMMARY', 'DRAFT_END', 'STALE_TASK'];
+  'NOTE_1', 'NOTE_2', 'BASE_RULE', 'TOOL_PROOF', 'ABORTED_TASK', 'ONCE_ONLY', 'GOAL_OLD', 'GOAL_NEW', 'AFTER_SWITCH', 'LATEST_CHOICE', 'WITHDRAWN', 'NOT_A_SUMMARY', 'DRAFT_END', 'STALE_TASK', '<turn_aborted>', 'interrupted on purpose'];
 const count = (text: string, value: string) => text.split(value).length - 1;
 const message = (text: string) => ({ type: 'message', role: 'assistant', status: 'completed',
   content: [{ type: 'output_text', text, annotations: [] }] });
@@ -59,6 +59,7 @@ async function replay(mode: Mode) {
   const manual = mode === 'local' || mode === 'remote';
   const incomplete = mode === 'progress' || mode === 'partial' || mode === 'failed';
   const held = Promise.withResolvers<void>();
+  const active = Promise.withResolvers<void>();
   const server = http.createServer(async (req, res) => {
     try {
       if (!req.url.endsWith('/responses')) return res.writeHead(404).end();
@@ -72,14 +73,19 @@ async function replay(mode: Mode) {
         Object.entries(counts).filter(([,n]) => n).map(([m,n]) => m + '=' + n).join(' '),
         summaries.join(','), tools.map(pair => pair[0]).join(','), 'images=' + frame.images,
         'permissions=' + frame.permissions, 'choice=' + frame.choice);
-      if (phase === 'interrupt') {
+      if (phase === 'interrupt' || phase === 'goal-active') {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.flushHeaders();
-        held.resolve();
+        if (phase === 'interrupt') held.resolve();
+        else active.resolve();
         return;
       }
       let item: Fields;
       if (trigger) item = { type: 'compaction', encrypted_content: 'SEALED_' + (++checkpoint) };
+      else if (phase === 'read-goal' && !called) {
+        called = true;
+        item = { type: 'function_call', call_id: 'check_1', name: 'get_goal', arguments: '{}' };
+      }
       else if (local && incomplete && phase === 'incomplete') {
         item = { ...message('NOT_A_SUMMARY'), phase: mode === 'partial' ? 'partial_answer' : 'commentary' };
       } else if (local) item = message('SUMMARY_' + (++checkpoint));
@@ -170,6 +176,32 @@ async function replay(mode: Mode) {
     threadId = threadIdOf(created);
     await client.request('thread/name/set', { threadId, name: 'Replay' });
     await turn('seed', 'Choose AMBER_OLD. Keep PENDING_JOB open.', false);
+    if (mode === 'goal') {
+      for (const objective of ['GOAL_OLD', 'GOAL_NEW']) {
+        await client.request('thread/goal/set', { threadId, origin: 'user', status: 'paused', objective });
+      }
+      await turn('correction', 'Correction. Use CEDAR_NEW.');
+      await complete('goal-compact', 'thread/compact/start', {});
+      await turn('read-goal', 'Read the saved goal.');
+      await complete('goal-compact-again', 'thread/compact/start', {});
+      phase = 'goal-active';
+      const timeout = setTimeout(() => active.reject(Error('No automatic goal continuation')), 15000);
+      try {
+        await Promise.all([active.promise, client.request('thread/goal/set', {
+          threadId, origin: 'user', status: 'active',
+        })]);
+      } finally { clearTimeout(timeout); }
+      return frames;
+    }
+    if (mode === 'interrupts') {
+      await turn('interrupt', 'ABORTED_TASK');
+      await turn('correct', 'Correction. Use CEDAR_NEW.');
+      await complete('shrink', 'thread/compact/start', {});
+      await turn('next', 'Which one?');
+      await complete('shrink-again', 'thread/compact/start', {});
+      await turn('last', 'Continue.');
+      return frames;
+    }
     if (incomplete) {
       await turn('correction', 'Correction. Use CEDAR_NEW.');
       await complete('valid', 'thread/compact/start', {});
@@ -243,7 +275,7 @@ async function replay(mode: Mode) {
   } finally { await stop(); server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
 const boundary: Mode[] = ['progress', 'partial', 'failed', 'latest', 'reset'];
-const modes: Mode[] = process.argv.includes('--boundary') ? boundary
+const modes: Mode[] = process.argv.includes('--extra') ? ['goal', 'interrupts', 'auto'] : process.argv.includes('--boundary') ? boundary
   : ['remote', 'local', 'auto', 'retained', 'budget', 'pressure', ...boundary];
 (async () => {
   for (const mode of modes) {
@@ -256,7 +288,7 @@ const modes: Mode[] = process.argv.includes('--boundary') ? boundary
 })();
 function verify(mode: Mode, frames: Frame[]) {
   const phaseNames = {
-    auto: ['auto-next'], pressure: ['pressure-next'], latest: ['next'], reset: ['default'],
+    goal: [], interrupts: ['next', 'last'], auto: ['auto-next'], pressure: ['pressure-next'], latest: ['next'], reset: ['default'],
     failed: ['recover'], partial: ['recover'], progress: ['recover'],
   };
   const recurring = mode === 'local' || mode === 'remote' || mode === 'retained' || mode === 'budget';

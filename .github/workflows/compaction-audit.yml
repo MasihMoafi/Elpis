@@ -41,7 +41,7 @@ jobs:
           failed=0
           for engine in prior elpis codex; do
             echo "## $engine"
-            sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cts "$RUNNER_TEMP/$engine" --observe --boundary || failed=1
+            sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cts "$RUNNER_TEMP/$engine" --observe --extra || failed=1
           done
           exit "$failed"
   candidate:
