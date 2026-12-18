@@ -52,6 +52,21 @@ export function createRunApi({
 }) {
   return {
     busy: () => active.size > 0 || mergingSources.size > 0,
+    async reviewProject(thread: string, cwd: string | undefined) {
+      // Only a merged reviewer's discarded checkout can return to the original project.
+      if (!cwd || path.basename(cwd) !== "integration") return;
+      const id = path.basename(path.dirname(cwd));
+      if (!/^[0-9a-f-]{36}$/.test(id)) return;
+      await load();
+      const run = records.get(id), review = run?.review;
+      if (run?.cleanup?.status !== "done" || run.mother?.assignedThreadId !== thread ||
+          review?.status !== "merged" || !("path" in review) || review.path !== cwd || !run.projectCwd) return;
+      const home = path.join(path.dirname(review.source), path.basename(review.source) + "-elpis", "workflows", id);
+      if (path.join(home, "integration") !== cwd) return;
+      const project = await fs.realpath(run.projectCwd).catch(() => undefined);
+      if (!project || project !== run.projectCwd || !(project === review.source || project.startsWith(review.source + path.sep))) return;
+      return project;
+    },
     async list(rootThreadId?: string) {
       await load();
       return structuredClone(

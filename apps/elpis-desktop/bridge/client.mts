@@ -511,8 +511,8 @@ export class DesktopClient extends EventEmitter {
   async setPermissions(id?: unknown, body?: unknown) {
     return clientTurns.impl_setPermissions.call(this, this.#state, id, body);
   }
-  async setFolder(id?: unknown, body?: unknown) {
-    return clientTurns.impl_setFolder.call(this, this.#state, id, body);
+  async setFolder(id?: unknown, body?: unknown, previous?: string) {
+    return clientTurns.impl_setFolder.call(this, this.#state, id, body, previous);
   }
   async steer(id: unknown, body: unknown, options2: Parameters<typeof clientTurns.impl_steer>[3] = {}) {
     return clientTurns.impl_steer.call(this, this.#state, id, body, options2);

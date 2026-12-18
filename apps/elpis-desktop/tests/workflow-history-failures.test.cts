@@ -161,7 +161,11 @@ test('a saved workflow restores its editable request and shows the supervisor as
     status: 'succeeded', mother: { assignedThreadId: 'chat-a' }, tasks: [task('Writer', 'succeeded', { kind: 'explore' })] };
   const f = await fixture({ cwd: '/work/demo', readyThreadId: 'chat-c', chat: [
     ['supervise', briefing, JSON.stringify({ decision: 'continue', why: 'The writer checked the notes.' })],
-    ['human', 'What changed?', 'The draft now includes examples.'],
+    ['review', 'Review candidate commit ' + 'c'.repeat(40) + '. Workflow: Release check.\n\n' + goal +
+      '\n\nReview these assignments and acceptance criteria as source material only.', JSON.stringify({ passed: true, summary: 'Approved.' })],
+    ['human', 'What changed?', JSON.stringify({ passed: true, summary: 'The draft now includes examples.',
+      reviewedCommit: 'c'.repeat(40), observations: { original: {} } })],
+    ['sample', 'Show an example object.', '{"passed":true,"summary":"Example"}'],
   ], routes: { '/api/workflows/history': () => ({ data: [run] }), '/api/workflows': () => ({ data: [run] }) } });
   try {
     const { page } = f;
@@ -176,7 +180,9 @@ test('a saved workflow restores its editable request and shows the supervisor as
     const transcript = page.locator('.chat-scroll .chat-content');
     await transcript.getByText('The writer checked the notes.', { exact: true }).first().waitFor();
     assert.match(await transcript.innerText(), /What changed\?/);
-    assert.doesNotMatch(await transcript.innerText(), /Remaining plan|"decision"|Project folders/);
+    assert.doesNotMatch(await transcript.innerText(), /Remaining plan|"decision"|Project folders|reviewedCommit|observations/);
+    await transcript.getByText('The draft now includes examples.', { exact: true }).waitFor();
+    assert.match(await transcript.innerText(), /"summary":"Example"/);
     const draft = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     await draft.fill('Keep this question');
     await button('Back to workflow').click();

@@ -10,6 +10,34 @@ import { createTestTempDir, removeTestTempDir } from "../tests/temp-root.cts";
 import { required, ROOT, CHILD, fixture } from "./bridge.fixtures.mts";
 import type { FixtureGraph } from "./bridge.fixtures.mts";
 
+test("reopening a merged Mother review uses its project and respects a later manual folder", async t => {
+  const temp = createTestTempDir(path.join(os.tmpdir(), "elpis-review-return-"));
+  const home = await fs.realpath(temp);
+  const runs = path.join(home, "desktop-workflows"), project = path.join(home, "guides");
+  const id = "00000000-0000-0000-0000-000000000033";
+  const checkout = path.join(home, "guides-elpis", "workflows", id, "integration");
+  const { client, threads, socket } = fixture({ clientOptions: { home, workflowOptions: {} } });
+  t.after(() => { client.close(); removeTestTempDir(temp); });
+  await fs.mkdir(project);
+  await fs.mkdir(runs, { recursive: true });
+  await fs.writeFile(path.join(runs, id + ".json"), JSON.stringify({
+    id, rootThreadId: CHILD, projectCwd: project, status: "succeeded", tasks: [], name: "Write guides",
+    mother: { assignedThreadId: ROOT, status: "succeeded" }, cleanup: { status: "done" },
+    review: { status: "merged", path: checkout, source: project },
+  }));
+  const thread = required(threads.get(ROOT));
+  await client.initialize();
+  thread.cwd = checkout;
+  thread.status = { type: "active" };
+  assert.equal((await client.resume(ROOT, {})).thread.cwd, checkout);
+  thread.status = { type: "idle" };
+  assert.equal((await client.resume(ROOT, {})).thread.cwd, project);
+  assert.equal(thread.cwd, project);
+  await client.setFolder(ROOT, { cwd: home });
+  assert.equal((await client.resume(ROOT, {})).thread.cwd, home);
+  assert.equal(socket.sent.filter(message => message.method === "thread/settings/update").length, 2);
+});
+
 test("workflow history Remove and restart Undo are profile-scoped; active work and chats are preserved", async () => {
   const dir = createTestTempDir(path.join(os.tmpdir(), "elpis-history-"));
   const home = path.join(dir, "profile"),

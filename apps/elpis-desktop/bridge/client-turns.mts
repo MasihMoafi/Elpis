@@ -296,7 +296,7 @@ export async function impl_setPermissions(this: DesktopClient, clientState: Clie
 
 /** Moves a chat to another folder for later turns through the engine's thread/settings/update `cwd`. The running turn
  * keeps its captured environment. Only an existing folder is accepted. Returns the folder the engine reports. */
-export async function impl_setFolder(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {
+export async function impl_setFolder(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown, previous?: string) {
   const body = object(raw, ["cwd"]) as { cwd?: unknown };
   if (typeof body.cwd !== "string" || !path.isAbsolute(body.cwd))
     throw new BridgeError("Choose a folder by its full path");
@@ -308,7 +308,8 @@ export async function impl_setFolder(this: DesktopClient, clientState: ClientSta
     throw new BridgeError("That folder does not exist");
   }
   return internal_mutate(clientState, id, async () => {
-    await internal_current.call(this, clientState, id);
+    const current = await internal_current.call(this, clientState, id);
+    if (previous && (current.cwd !== previous || current.status?.type === "active")) return { cwd: current.cwd };
     await awaitSettingsUpdate(this, clientState, id, { threadId: id, cwd });
     const { thread: now } = await internal_rpc(this, clientState, "thread/read", {
       threadId: id,

@@ -19,6 +19,7 @@ function reviewInstructions(commit: string) {
   };
   return [
     "You are the Mother agent, the workflow coordinator. Independently review the integrated candidate and focused checks.",
+    "These review instructions and the JSON format apply only to this turn. Answer later user questions in normal prose.",
     "Read and run checks only. Do not change files, commit, merge, delegate or push.",
     "Exercise the original user action, a hard variation and a protected neighboring behavior on this exact commit.",
     "For each, give a distinct input, expected and actual behavior, and the evidence location. A child report or test count alone is insufficient.",

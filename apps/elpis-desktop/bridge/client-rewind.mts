@@ -405,6 +405,10 @@ export async function impl_resume(this: DesktopClient, clientState: ClientState,
       ...(clientState.historyOnly.has(id) ? { followingLive: false } : {}),
     };
   }
+  if (metadata.status?.type !== "active" && !metadata.archived) {
+    const project = await clientState.workflowRuns.reviewProject(metadata.id, metadata.cwd);
+    if (project) await this.setFolder(id, { cwd: project }, metadata.cwd);
+  }
   // A chat already followed (the list follows running ones) is read again, so its mode, Plan and effort still show.
   // An archived chat opens read from the engine, without following it: the engine resumes it only once it is back.
   let archived = false;
