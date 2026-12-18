@@ -53,7 +53,7 @@ export async function contextRequest<T>(endpoint: string, { signal, change }: { 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      api<T>(endpoint, change, controller.signal),
+      api<T>(endpoint, change, controller.signal, { deduplicate: change !== undefined }),
       new Promise<T>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();

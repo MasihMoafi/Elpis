@@ -91,7 +91,7 @@ test("context files validate thread, path and boolean before forwarding writes",
   assert.equal(sent.length, before);
 });
 test("context files HTTP routes require authentication and preserve the engine response", async t => {
-  const { client, files } = fixture();
+  const { client, files, sent } = fixture();
   await client.initialize();
   const app = await startDesktopServer({
     client,
@@ -122,6 +122,26 @@ test("context files HTTP routes require authentication and preserve the engine r
   });
   assert.equal(saved.status, 200);
   assert.equal((await saved.json()).files[0]?.included, false);
+  const submit = (key: string, included: boolean, target = endpoint) => fetch(target, {
+    method: "POST",
+    headers: { ...headers, "Idempotency-Key": key },
+    body: JSON.stringify({ path: files[0]!.path, included }),
+  });
+  const saves = () => sent.filter(item => item.method === "thread/contextFiles/set").length;
+  const first = crypto.randomUUID();
+  const before = saves();
+  const copies = await Promise.all([submit(first, true), submit(first, true)]);
+  for (const copy of copies) {
+    assert.equal(copy.status, 200);
+    assert.equal((await copy.json()).files[0]?.included, true);
+  }
+  assert.equal(saves(), before + 1);
+  assert.equal((await submit(first, false)).status, 409);
+  assert.equal((await submit(first, true, endpoint.replace(ID, crypto.randomUUID()))).status, 409);
+  assert.equal((await submit(crypto.randomUUID(), false)).status, 200);
+  assert.equal((await submit(first, true)).status, 200);
+  assert.equal(saves(), before + 2);
+  assert.equal(files[0]!.included, false, "an older delivery cannot undo a later click");
   assert.equal(
     (await fetch(endpoint, { method: "POST", headers, body: JSON.stringify({ path: "/x", included: "yes" }) })).status,
     400,

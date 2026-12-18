@@ -304,7 +304,7 @@ export async function handleThreadRoutes(
       return true;
     }
     if (method === "POST") {
-      json(response, 200, await client.setContextFile(id, await body(request)));
+      json(response, 200, await state.writeContext(request, input => client.setContextFile(id, input)));
       return true;
     }
   }
@@ -317,7 +317,7 @@ export async function handleThreadRoutes(
       return true;
     }
     if (action === "goal" && method === "POST") {
-      json(response, 200, await client.setGoal(id, await body(request)));
+      json(response, 200, await state.writeContext(request, input => client.setGoal(id, input)));
       return true;
     }
     if (action === "session-context" && method === "GET") {

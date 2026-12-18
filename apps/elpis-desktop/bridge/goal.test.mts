@@ -81,7 +81,9 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
   assert.ok(cookie);
   const headers = { Origin: url.origin, Cookie: cookie, "Content-Type": "application/json" };
   const get = () => fetch(endpoint, { headers }).then(r => r.json());
-  const post = (body: unknown) => fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body) });
+  const post = (body: unknown, key = crypto.randomUUID()) => fetch(endpoint, {
+    method: "POST", headers: { ...headers, "Idempotency-Key": key }, body: JSON.stringify(body),
+  });
   assert.deepEqual(await get(), { goal: null });
   const saved = await post({ objective: "Pass the focused checks." });
   assert.equal(saved.status, 200);
@@ -89,7 +91,13 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
   await post({ status: "paused" });
   assert.equal((await get()).goal.status, "paused");
   const edit = { objective: "Check هدف\u200cها again.", expectedObjective: "Pass the focused checks." };
-  assert.equal((await post({ edit })).status, 200);
+  const editKey = crypto.randomUUID();
+  const writes = () => calls.filter(call => call.method === "thread/goal/set").length;
+  const beforeEdit = writes();
+  assert.equal((await post({ edit }, editKey)).status, 200);
+  assert.equal((await post({ edit }, editKey)).status, 200);
+  assert.equal(writes(), beforeEdit + 1);
+  assert.equal((await post({ edit })).status, 409);
   assert.deepEqual(await get(), { goal: { threadId: ID, objective: edit.objective, status: "paused" } });
   assert.deepEqual(calls.findLast(call => call.method === "thread/goal/set")?.params, {
     threadId: ID, objective: edit.objective, origin: "user",

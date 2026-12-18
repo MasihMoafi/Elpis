@@ -96,8 +96,14 @@ test("the ledger switches write the keys the TUI ledger writes: Smart Prune and 
   });
   const cookie = required(required(auth.headers.get("set-cookie")).split(";")[0]);
   assert.equal((await (await request("GET", null, { Cookie: cookie })).json()).subagents, false);
-  const saved = await request("POST", { version: "user-version", subagents: true }, { Cookie: cookie });
+  const reload = { Cookie: cookie, "Idempotency-Key": crypto.randomUUID() };
+  const enable = { version: "user-version", subagents: true };
+  const count = writes().length;
+  const saved = await request("POST", enable, reload);
   assert.equal(saved.status, 200);
+  assert.equal((await request("POST", enable, { "Idempotency-Key": reload["Idempotency-Key"] })).status, 401);
+  assert.equal((await request("POST", enable, reload)).status, 200);
+  assert.equal(writes().length, count + 1);
   assert.deepEqual(required(writes().at(-1)).edits, [
     { keyPath: "features.multi_agent", value: true, mergeStrategy: "replace" },
   ]);

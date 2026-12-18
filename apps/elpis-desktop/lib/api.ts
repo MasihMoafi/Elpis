@@ -138,7 +138,7 @@ export const unconfirmedDelivery = (error: unknown) => error instanceof RequestE
 export const retryableSessionError = (error: unknown) => error instanceof SessionError && error.retryable;
 export const retryableReadError = (error: unknown) => retryableSessionError(error) ||
   (error instanceof RequestError && !error.refused && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500));
-async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function call<T>(path: string, body?: unknown, signal?: AbortSignal, writeKey?: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(
@@ -147,7 +147,7 @@ async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Prom
         ? { cache: "no-store", ...(signal ? { signal } : {}) }
         : {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(writeKey && { "Idempotency-Key": writeKey }) },
             body: JSON.stringify(body),
             ...(signal ? { signal } : {}),
           },
@@ -239,11 +239,14 @@ const BUSY = /Another operation on this conversation is pending/,
   BUSY_RETRIES = 5,
   BUSY_WAIT_MS = 150;
 export const DICTATION_CHANGED = "elpis:dictation-changed";
-export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function api<T>(
+  path: string, body?: unknown, signal?: AbortSignal, options?: { deduplicate: boolean },
+): Promise<T> {
   await sessionReady();
   for (let attempt = 0; ; attempt++) {
     try {
-      const result = await call<T>(path, body, signal);
+      // The browser can retransmit a single fetch. An explicit retry after a busy response is a new attempt.
+      const result = await call<T>(path, body, signal, options?.deduplicate ? crypto.randomUUID() : undefined);
       if (path === "/mcp" && body && typeof body === "object" && "name" in body && body.name === "whispertype")
         window.dispatchEvent(new Event(DICTATION_CHANGED));
       return result;

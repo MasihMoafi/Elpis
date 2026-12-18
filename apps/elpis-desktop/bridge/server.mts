@@ -33,6 +33,7 @@ import {
   applyFrameHeaders,
   applySecurityHeaders,
   body,
+  createContextWriter,
   json,
   requestDiagnostics,
   same,
@@ -224,6 +225,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
   /** @type {import('./server-http.mts').ServerState} */
   const state: import("./server-http.mts").ServerState = {
     client,
+    writeContext: createContextWriter(),
     options,
     trash,
     loveSpot,

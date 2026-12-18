@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { BridgeError } from "./validate.mts";
 import { CanvasPlanningFailure } from "./canvas-plan.mts";
 import { MAX_BRIDGE_MESSAGE_BYTES } from "./client-paths.mts";
@@ -20,6 +20,7 @@ export type PageQuery = {
 };
 export type ServerState = {
   client: import("./client.mts").DesktopClient;
+  writeContext: ReturnType<typeof createContextWriter>;
   options: { elpisHome?: string; workspaceStore?: import("./router/chats.mts").ChatWorkspace; [key: string]: unknown };
   trash: Awaited<ReturnType<typeof import("./trash.mts").createTrash>>;
   loveSpot: ReturnType<typeof import("./love-spot-store.cts").createLoveSpot>;
@@ -180,6 +181,35 @@ export async function body(
   } catch {
     throw new BridgeError("Invalid JSON");
   }
+}
+
+/** Share one result when a reused connection closes before the browser receives any response. */
+export function createContextWriter() {
+  const pending = new Map<string, { fingerprint: string; result: Promise<unknown> }>();
+  return async (
+    request: import("node:http").IncomingMessage,
+    write: (input: Record<string, unknown>) => Promise<unknown>,
+  ) => {
+    const input = await body(request);
+    const key = request.headers["idempotency-key"];
+    if (key === undefined) return write(input);
+    if (typeof key !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(key)) throw new BridgeError("Invalid change ID");
+    const fingerprint = createHash("sha256").update(JSON.stringify([request.method, request.url, input])).digest("hex");
+    const previous = pending.get(key);
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) throw new BridgeError("This ID belongs to another change.", 409);
+      return previous.result;
+    }
+    if (pending.size >= 256) throw new BridgeError("Too many settings changes. Try again in a moment.", 429);
+    const result = write(input);
+    pending.set(key, { fingerprint, result });
+    try {
+      return await result;
+    } finally {
+      // Keep replies just past the renderer's ten-second timeout. Never share them between servers.
+      setTimeout(() => pending.delete(key), 15000).unref();
+    }
+  };
 }
 
 export function json(response: import("node:http").ServerResponse, status: number, value: unknown): void {

@@ -170,11 +170,10 @@ export async function handleSettingsRoutes(
     return true;
   }
   if (url.pathname === "/api/context/switches") {
-    json(
-      response,
-      200,
-      method === "GET" ? await client.contextSwitches() : await client.saveContextSwitches(await body(request)),
-    );
+    const switches = method === "GET"
+      ? await client.contextSwitches()
+      : await state.writeContext(request, input => client.saveContextSwitches(input));
+    json(response, 200, switches);
     return true;
   }
   if (url.pathname === "/api/hooks") {
