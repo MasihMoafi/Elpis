@@ -31,3 +31,43 @@ jobs:
       - name: Observe actual requests over loopback
         run: |
           sudo -n unshare -n sh -ec 'ip link set lo up; exec runuser -u runner -- "$@"' sh "$(command -v node)" tests/compaction/replay.cts "$RUNNER_TEMP/codex" --observe
+  screens:
+    if: contains(github.event.head_commit.message, 'Screens')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    env:
+      ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/pw/node_modules/playwright-core
+      ELPIS_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - name: Browser and bridge
+        run: |
+          npm ci --no-fund --no-audit --ignore-scripts
+          node bridge/build-resources.mts
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+      - name: Installed renderer baseline
+        if: contains(github.event.head_commit.message, 'Baseline')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17173242047/zip" > "$RUNNER_TEMP/renderer.zip"
+          echo "edea40160b923ac5ecdff300cccf248f1b58440dc424111a310509d8a09da2fe  $RUNNER_TEMP/renderer.zip" | sha256sum -c
+          unzip -qo "$RUNNER_TEMP/renderer.zip" -d out
+      - name: Build this revision
+        if: "!contains(github.event.head_commit.message, 'Baseline')"
+        run: npm run -s build
+      - name: Inspect navigation and captured surfaces
+        run: |
+          cp ../../.github/workflows/inspect-desktop.cjs tests/inspect-desktop.cjs
+          ELPIS_UI_HEADED=1 xvfb-run -a -s '-screen 0 1536x960x24' node tests/inspect-desktop.cjs
