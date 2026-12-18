@@ -165,8 +165,8 @@ async function replay(mode: Mode) {
     ].join('\n'));
     fs.writeFileSync(path.join(home, 'hooks.json'), '{}');
     await start();
-    const opts = { cwd, model, approvalPolicy: 'never', sandbox: 'read-only' };
-    const created = await client.request('thread/start', { ...opts, developerInstructions: 'BASE_RULE' });
+    const opts = { cwd, model, approvalPolicy: 'never', sandbox: 'read-only', developerInstructions: 'BASE_RULE' };
+    const created = await client.request('thread/start', opts);
     threadId = threadIdOf(created);
     await client.request('thread/name/set', { threadId, name: 'Replay' });
     await turn('seed', 'Choose AMBER_OLD. Keep PENDING_JOB open.', false);
@@ -242,9 +242,9 @@ async function replay(mode: Mode) {
     return frames;
   } finally { await stop(); server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
-const modes: Mode[] = process.argv.includes('--boundary')
-  ? ['progress', 'partial', 'failed', 'latest', 'reset']
-  : ['remote', 'local', 'auto', 'retained', 'budget', 'pressure'];
+const boundary: Mode[] = ['progress', 'partial', 'failed', 'latest', 'reset'];
+const modes: Mode[] = process.argv.includes('--boundary') ? boundary
+  : ['remote', 'local', 'auto', 'retained', 'budget', 'pressure', ...boundary];
 (async () => {
   for (const mode of modes) {
     try {
@@ -255,18 +255,59 @@ const modes: Mode[] = process.argv.includes('--boundary')
   }
 })();
 function verify(mode: Mode, frames: Frame[]) {
-  const expected = mode === 'auto' ? ['auto-next'] : mode === 'pressure' ? ['pressure-next']
-    : ['after1', 'after2', 'after3', 'resume', 'fork', 'resolved'];
+  const phaseNames = {
+    auto: ['auto-next'], pressure: ['pressure-next'], latest: ['next'], reset: ['default'],
+    failed: ['recover'], partial: ['recover'], progress: ['recover'],
+  };
+  const recurring = mode === 'local' || mode === 'remote' || mode === 'retained' || mode === 'budget';
+  const expected = recurring ? ['after1', 'after2', 'after3', 'resume', 'fork', 'resolved'] : phaseNames[mode];
+  const checkCurrent = (frame: Frame) => {
+    const { phase, counts } = frame;
+    assert.deepEqual(frame.policyRole, ['developer'], phase + ' policy');
+    assert.deepEqual(frame.noteRole, ['user'], phase + ' note');
+    for (const key of ['POLICY_A', 'NOTE_1', 'WITHDRAWN', 'ONCE_ONLY', 'NOT_A_SUMMARY']) {
+      assert.equal(counts[key], 0, phase + ' stale ' + key);
+    }
+    assert.equal(counts.BASE_RULE, 1, phase + ' instructions');
+    assert.equal(frame.permissions, 1, phase + ' permissions');
+    assert.equal(frame.tools.length, 0, phase + ' tools');
+    if (mode !== 'budget') {
+      assert.equal(frame.choice, 'cedar', phase);
+      assert.equal(counts.CEDAR_NEW, 1, phase + ' correction');
+      assert.equal(counts.PENDING_JOB, 1, phase + ' unfinished item');
+    }
+    assert.equal(frame.summaries.length, mode === 'budget' ? 0 : 1, phase + ' checkpoint');
+  };
   for (const phase of expected) {
     const matches = frames.filter(frame => frame.phase === phase && !frame.trigger && !frame.local);
     assert.equal(matches.length, 1, phase);
     for (const frame of matches) {
-      assert.deepEqual(frame.policyRole, ['developer'], phase + ' policy');
-      assert.deepEqual(frame.noteRole, ['user'], phase + ' note');
-      assert.equal(frame.counts.ONCE_ONLY, 0, phase);
-      assert.equal(frame.counts.BASE_RULE, 1, phase);
-      assert.equal(frame.tools.length, 0, phase);
-      if (mode !== 'budget') assert.equal(frame.choice, 'cedar', phase);
+      checkCurrent(frame);
+      if (phase === 'recover') {
+        assert.deepEqual(frame.summaries, ['SUMMARY_1']);
+        assert.equal(frame.counts.STALE_TASK, 1);
+      }
+      if (recurring && mode !== 'budget') {
+        const generation = phase === 'resolved' ? 4 : phase === 'after1' ? 1 : phase === 'after2' ? 2 : 3;
+        assert.deepEqual(frame.summaries, [(mode === 'local' ? 'SUMMARY_' : 'SEALED_') + generation]);
+        assert.equal(frame.images, mode === 'remote' ? 1 : 0);
+      }
     }
   }
+  if (mode === 'auto') {
+    const sequence = frames.filter(frame => frame.phase === 'auto-tool');
+    assert.deepEqual(sequence.map(frame => frame.trigger), [false, true, false]);
+    const resumed = sequence.at(-1);
+    assert(resumed);
+    checkCurrent(resumed);
+  }
+  for (const frame of frames) {
+    if (frame.tools.length) {
+      assert.deepEqual(frame.tools, [['function_call', 'check_1'], ['function_call_output', 'check_1']]);
+    }
+    if (frame.local || frame.trigger) {
+      for (const key of ['POLICY_A', 'NOTE_1', 'WITHDRAWN']) assert.equal(frame.counts[key], 0, key);
+    }
+  }
+  console.log(mode, 'verified');
 }

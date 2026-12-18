@@ -4574,6 +4574,11 @@ impl Session {
         true
     }
 
+    pub(crate) async fn compaction_snapshot(&self) -> ContextManager {
+        let state = self.state.lock().await;
+        state.history.compaction_snapshot(&state.additional_context)
+    }
+
     pub(crate) async fn clone_history(&self) -> ContextManager {
         let state = self.state.lock().await;
         state.clone_history()
@@ -4632,7 +4637,7 @@ impl Session {
         world_state: Arc<WorldState>,
     ) {
         let turn_context = step_context.turn.as_ref();
-        let history = self.clone_history().await;
+        let history = self.compaction_snapshot().await;
         let input_goal_ids = crate::context::UserGoalUpdate::message_ids(history.raw_items());
         let retained_client_developer_messages =
             if self.enabled(Feature::RetainClientDeveloperMessages) {

@@ -311,6 +311,15 @@ async fn run_remote_compact_task_inner_impl(
         analytics_details.cached_input_tokens = Some(token_usage.cached_input_tokens);
         analytics_details.cache_write_input_tokens = Some(token_usage.cache_write_input_tokens);
     }
+    let turn_context_items = prompt_input
+        .iter()
+        .zip(&prompt_input_metadata)
+        .filter(|(item, _)| crate::state::AdditionalContextStore::is_fragment(item))
+        .map(|(item, metadata)| ResponseItemEnvelope {
+            item: item.clone(),
+            metadata: metadata.clone(),
+        })
+        .collect::<Vec<_>>();
     let candidates = eligible_groups(
         prompt_input,
         prompt_input_metadata,
@@ -329,6 +338,11 @@ async fn run_remote_compact_task_inner_impl(
     )
     .await?;
     let (compacted_history, retained_images) = finish_history(retained, compaction_output);
+    let compacted_history = crate::compact::carry_turn_context(
+        compaction_metadata.phase(),
+        &turn_context_items,
+        compacted_history,
+    );
     analytics_details.retained_image_count = Some(retained_images);
     let (new_window_number, new_window_ids) = sess.advance_auto_compact_window().await;
     let (new_history, world_state_baseline) = build_compaction_replacement_history(

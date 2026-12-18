@@ -93,3 +93,14 @@ jobs:
         with:
           path: codex-rs/target/dev-small/codex-app-server
           key: replay-app-server-${{ github.sha }}
+      - name: Check retention ordering and incomplete summary handling
+        if: "!cancelled()"
+        working-directory: codex-rs
+        env:
+          RUST_TEST_THREADS: '1'
+        run: |
+          cargo test --profile dev-small --locked -p codex-core --lib -- \
+            compact_remote_v2::retention::tests:: \
+            compact::tests::empty_manual_compaction_does_not_reuse_an_earlier_answer \
+            compact::tests::repeated_compaction_keeps_latest_correction_without_replaying_the_old_summary \
+            compact::tests::local_compaction_respects_tool_metadata_state

@@ -46,6 +46,7 @@ use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
@@ -97,6 +98,28 @@ pub(crate) async fn build_compaction_replacement_history(
         assemble_compaction_history(compacted_history, prefix, context),
         snapshot,
     )
+}
+
+/// During an automatic compaction the client has no opportunity to resubmit
+/// the current turn's context before the next sample. Keep its original roles.
+pub(crate) fn carry_turn_context(
+    phase: CompactionPhase,
+    source: &[ResponseItemEnvelope],
+    mut replacement: Vec<ResponseItemEnvelope>,
+) -> Vec<ResponseItemEnvelope> {
+    if !matches!(phase, CompactionPhase::PreTurn | CompactionPhase::MidTurn) {
+        return replacement;
+    }
+    let is_context = |item: &ResponseItemEnvelope| {
+        crate::state::AdditionalContextStore::is_fragment(&item.item)
+    };
+    let current = source
+        .iter()
+        .filter(|item| is_context(item))
+        .cloned()
+        .collect();
+    replacement.retain(|item| !is_context(item));
+    insert_initial_context_before_last_real_user_or_summary(replacement, current)
 }
 
 fn assemble_compaction_history(
@@ -281,7 +304,7 @@ async fn run_compact_task_inner_impl(
         .await;
     let initial_input_for_turn: ResponseInputItem = ResponseInputItem::from(input);
 
-    let mut history = sess.clone_history().await;
+    let mut history = sess.compaction_snapshot().await;
     let input_goal_ids = UserGoalUpdate::message_ids(history.raw_items());
     history.record_items(
         &[initial_input_for_turn.into()],
@@ -397,6 +420,11 @@ async fn run_compact_task_inner_impl(
         // belongs to this compaction turn.
         summary_item.set_turn_id_if_missing(&turn_context.sub_id);
     }
+    let new_history = carry_turn_context(
+        compaction_metadata.phase(),
+        history.annotated_items(),
+        new_history,
+    );
     let (window_number, window_ids) = sess.advance_auto_compact_window().await;
 
     let (new_history, world_state_baseline) = build_compaction_replacement_history(
@@ -814,6 +842,18 @@ async fn drain_to_completed(
         };
         match event {
             Ok(ResponseEvent::OutputItemDone(item)) => {
+                // Progress is neither a checkpoint nor part of the conversation being
+                // compacted. Providers without phase tags still use untagged answers.
+                if matches!(
+                    &item,
+                    ResponseItem::Message {
+                        role,
+                        phase: Some(MessagePhase::Commentary | MessagePhase::PartialAnswer),
+                        ..
+                    } if role == "assistant"
+                ) {
+                    continue;
+                }
                 if let Some(text) =
                     last_assistant_message_from_item(&item, /*plan_mode*/ false)
                 {

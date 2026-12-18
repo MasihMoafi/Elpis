@@ -42,7 +42,7 @@ pub(super) async fn run_remote_compact_v2_attempt(
     additional_instructions: Option<&str>, // Elpis: `/compact <text>`
 ) -> CodexResult<RemoteCompactV2Attempt> {
     let turn_context = &step_context.turn;
-    let mut history = sess.clone_history().await;
+    let mut history = sess.compaction_snapshot().await;
     let input_goal_ids = UserGoalUpdate::message_ids(history.raw_items());
     let tools_in_history = step_context.settings.model_info.use_responses_lite
         && history

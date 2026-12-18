@@ -121,6 +121,38 @@ fn exchanges(groups: Vec<Group>, budget: RetainedImageBudget) -> Vec<Exchange> {
     result
 }
 
+// A single long answer must not consume the entire window ahead of the
+// instruction it answers. Use the recent-tail allowance for its excerpt.
+fn bound_oversized_reply(exchange: &mut Exchange, limit: usize, budget: RetainedImageBudget) {
+    if exchange.tokens <= limit || exchange.groups.len() < 2 {
+        return;
+    }
+    let first = &exchange.groups[0];
+    if !matches!(&first.source.item, ResponseItem::Message { role, .. } if role == "user") {
+        return;
+    }
+    let reply_cost = exchange
+        .tokens
+        .saturating_sub(group_cost(first, budget).total);
+    if reply_cost <= limit.div_ceil(4) {
+        return;
+    }
+    let reserve = approx_token_count(&format!("…{} tokens truncated…", u64::MAX));
+    let available = limit.div_ceil(4).saturating_sub(reserve);
+    let answers = exchange
+        .groups
+        .drain(1..)
+        .flat_map(HistoryItemGroup::into_items)
+        .collect();
+    let excerpt = truncate_retained_messages(answers, available, budget);
+    exchange.groups.extend(v2_history_item_groups(excerpt));
+    exchange.tokens = exchange
+        .groups
+        .iter()
+        .map(|group| group_cost(group, budget).total)
+        .fold(0usize, usize::saturating_add);
+}
+
 pub(super) async fn select(
     groups: Vec<Group>,
     limit: usize,
@@ -136,7 +168,10 @@ pub(super) async fn select(
             .flat_map(HistoryItemGroup::into_items)
             .collect());
     }
-    let exchanges = exchanges(groups, budget);
+    let mut exchanges = exchanges(groups, budget);
+    for exchange in &mut exchanges {
+        bound_oversized_reply(exchange, limit, budget);
+    }
     let gap_cost = approx_token_count(GAP);
     let mut keep = vec![false; exchanges.len()];
     let mut remaining = limit;
@@ -386,6 +421,23 @@ mod tests {
             tail.clone(),
         ];
         assert_eq!(compact(input, 60, r#"{"ranges":[]}"#).await, vec![tail]);
+    }
+
+    #[tokio::test]
+    async fn an_oversized_reply_does_not_evict_the_correction_it_answers() {
+        let pending = line("user", "Check the last two files.");
+        let correction = line("user", "Correction. Keep both files local.");
+        let reply = line("assistant", &"long output ".repeat(100));
+        let input = vec![pending.clone(), correction.clone(), reply];
+        let selected = compact(input, 128, "").await;
+        assert_eq!(selected.first(), Some(&pending));
+        assert_eq!(selected.get(1), Some(&correction));
+        let total: usize = selected
+            .iter()
+            .map(|item| message_text_token_count(&item.item))
+            .sum();
+        assert!(total <= 128);
+        assert_eq!(compact(selected.clone(), 128, "").await, selected);
     }
 
     #[tokio::test]
