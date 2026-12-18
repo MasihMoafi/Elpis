@@ -194,6 +194,7 @@ export function WorkspaceSidebar({
           className="new-chat"
           variant="ghost"
           aria-label="New chat"
+          title={shortcutTitle("New chat", "new-chat", preferences)}
           data-shortcut={shortcutHint("new-chat", preferences)}
           aria-current={view === "chat" && !selected ? "page" : undefined}
           onClick={newChat}
@@ -252,6 +253,7 @@ export function WorkspaceSidebar({
       <SearchField
         ref={searchInput}
         hint={shortcutHint("search", preferences)}
+        title={shortcutTitle("Search chats", "search", preferences)}
         aria-label="Search conversations"
         placeholder="Search chats"
         maxLength={200}

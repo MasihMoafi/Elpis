@@ -270,6 +270,14 @@ button:disabled { cursor:not-allowed; }
 .kbd { display:inline-flex; align-items:center; height:22px; padding:0 7px; border:1px solid var(--border); border-bottom-width:2px; background:var(--background); font:500 var(--text-small)/1 var(--ui-font, Inter, system-ui, sans-serif); color:var(--foreground); white-space:nowrap; }
 .kbd-hint, [data-shortcut]::after { flex-shrink:0; margin-left:auto; padding-left:12px; font:500 var(--text-small)/1 var(--mono); color:var(--subtle-foreground); white-space:nowrap; }
 [data-shortcut]::after { content:attr(data-shortcut); }
+/* The row gap already separates the hint. Reserve the label before showing optional shortcuts. */
+.sidebar .kbd-hint, .nav-list [data-shortcut]::after { padding-left:0; }
+@container (width < calc(9rem + 108px)) {
+  .sidebar > .search-field > .kbd-hint { display:none; }
+}
+@container (width < calc(11rem + 36px)) {
+  .nav-list [data-shortcut]::after { content:none; }
+}
 /* Let each scrollbar use the outer gutter. The rows size to the sidebar content box
    whether Chromium draws a scrollbar, overlays one or hides it. Leave room for the selection glow. */
 .sidebar > :is(.nav-list, .thread-list) { margin-inline-end:calc(-1 * var(--scrollbar-size)); }

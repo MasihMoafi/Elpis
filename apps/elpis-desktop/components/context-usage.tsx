@@ -397,8 +397,18 @@ export function useContextSwitches() {
   }, []);
   useEffect(() => {
     if (!now.retryable) return;
+    // The local bridge can come back without a browser network event. Retry only the read.
+    const request = switchRequest;
+    const timer = setTimeout(() => {
+      if (request === switchRequest && !document.hidden) retrySwitches();
+    }, 1500);
     window.addEventListener("online", retrySwitches);
-    return () => window.removeEventListener("online", retrySwitches);
+    window.addEventListener("focus", retrySwitches);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", retrySwitches);
+      window.removeEventListener("focus", retrySwitches);
+    };
   }, [now.retryable]);
   return { ...now, save: saveSwitch, retry: now.retryable ? retrySwitches : undefined };
 }

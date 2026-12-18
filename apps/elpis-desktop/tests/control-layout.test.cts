@@ -168,6 +168,43 @@ test('A reply leaves the current model, effort, permissions and Context readable
   assert.deepEqual(f.errors, []);
 });
 
+test('narrow sidebar keeps navigation and Search chats whole, including after a resize', async t => {
+  const f = await fixture({ width: 1340, height: 840, storage: largeSerif });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await f.composer.fill('Unsent words');
+  const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' });
+  const search = sidebar.getByRole('textbox', { name: 'Search conversations' });
+  const edge = sidebar.getByRole('separator', { name: 'Resize sidebar' });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  for (const width of [256, 200, 376]) {
+    const box = (await edge.boundingBox())!;
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + width - (await sidebar.boundingBox())!.width, y, { steps: 3 });
+    await page.mouse.up();
+    await page.waitForFunction(w => Math.abs(document.querySelector('aside.sidebar')!.getBoundingClientRect().width - w) < 1, width);
+    const fits = await search.evaluate((input: HTMLInputElement) => {
+      const measure = document.createElement('canvas').getContext('2d')!;
+      const style = getComputedStyle(input, '::placeholder');
+      measure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return input.clientWidth >= measure.measureText(input.placeholder).width;
+    });
+    assert.ok(fits, `The whole placeholder must fit at ${width}px`);
+    const clipped = await sidebar.locator('.nav-list button').evaluateAll(nodes =>
+      nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.textContent));
+    assert.deepEqual(clipped, [], `Navigation clipped at ${width}px`);
+    if (width === 376) await sidebar.getByText('Ctrl+Shift+K', { exact: true }).waitFor();
+    await page.keyboard.press('Control+Shift+K');
+    await search.and(page.locator(':focus')).waitFor({ timeout: 3500 });
+    await search.press('Escape');
+    assert.equal(await f.composer.inputValue(), 'Unsent words');
+  }
+  assert.deepEqual(f.errors, []);
+});
+
 test('Narrow page headers fit the title, workflow tabs and route back to the draft', async t => {
   const f = await fixture({ width: 1100, height: 720, storage: largeSerif });
   t.after(() => f.close());

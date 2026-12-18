@@ -12,7 +12,7 @@ const { fixture } = require('./parity-fixture.cts');
 const switchPath = '/api/context/switches';
 const defaults = { version: 'v1', write: { available: true }, smartPrune: false, subagents: true, rag: true };
 
-for (const way of ['reconnect', 'retry']) test(`chat settings recover after an offline start by ${way} without sending anything`, async (t: import('node:test').TestContext) => {
+for (const way of ['reconnect', 'retry', 'bridge recovery']) test(`chat settings recover after an offline start by ${way} without sending anything`, async (t: import('node:test').TestContext) => {
   let offline = true, writes = 0;
   const f = await fixture({ routes: {
     [switchPath]: (body: unknown) => {
@@ -28,10 +28,7 @@ for (const way of ['reconnect', 'retry']) test(`chat settings recover after an o
   await retry.waitFor({ timeout: 3500 });
   offline = false;
   if (way === 'retry') await retry.click();
-  else {
-    await page.context().setOffline(true);
-    await page.context().setOffline(false);
-  }
+  else if (way === 'reconnect') await page.evaluate(() => window.dispatchEvent(new Event('online')));
   const prune = page.getByRole('group', { name: 'Elpis features' }).getByRole('button', { name: 'Smart Prune' });
   await prune.waitFor({ timeout: 3500 });
   assert.equal(await prune.getAttribute('aria-pressed'), 'true');
