@@ -38,15 +38,18 @@ test('the pinned chat restores the latest exchange while board replies are off',
   assert.equal(await history.count(), 0, 'the only available exchange is already visible');
   await field.fill('Hello'); await mini.getByRole('button', { name: 'Send to Matilda', exact: true }).click();
   await mini.getByText('Here now.', { exact: true }).waitFor();
+  assert.equal(f.posts.find((post: { path: string }) => post.path === '/api/love-spot/talk')?.body.appPage, 'chat');
+  await mini.getByText('Here now.', { exact: true }).waitFor();
   assert.equal(f.posts.filter((post: { path: string }) => post.path === '/api/love-spot/talk').at(-1).body.pinned, true, 'sent as her pinned chat, which works while she is off');
-  assert.equal(await mini.getByText('An old answer.', { exact: true }).count(), 0, 'what is said now shows; earlier stays hidden');
+  await mini.getByText('An old answer.', { exact: true }).waitFor();
   await history.click();
   await mini.getByText('An old question', { exact: true }).waitFor();
   assert.equal(await mini.getByRole('button', { name: 'Hide earlier messages', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.keyboard.press('Escape'); await mini.waitFor({ state: 'hidden' });
   await presence.getByRole('button', { name: 'Chat with Matilda', exact: true }).click(); await mini.waitFor();
   await mini.getByText('Here now.', { exact: true }).waitFor();
-  assert.equal(await mini.getByText('An old question', { exact: true }).count(), 0, 'history closes on reopening');
+  await mini.getByText('An old question', { exact: true }).waitFor();
+  assert.equal(await mini.getByText('Here now.', { exact: true }).count(), 1, 'reopening restores the exchange once');
   await page.keyboard.press('Escape'); await mini.waitFor({ state: 'hidden' });
   await presence.getByRole('button', { name: 'Chat with Matilda', exact: true }).hover();
   await page.getByRole('button', { name: 'Unpin Matilda', exact: true }).click();
@@ -368,8 +371,8 @@ test('pinned chat accepts text and images during a reply', async (t: import('nod
       text.top - frame.top - box.clientTop + field.clientTop + parseFloat(style.paddingTop),
     ].map(Math.round);
   });
-  assert.deepEqual(editor, [21, 19], 'the main draft uses the smaller inset inside its border');
-  assert.deepEqual(insets, [25, 23, 0, 16], 'the pin keeps its roomier inset, aligned text and image gap');
+  assert.deepEqual(editor, [21, 19], 'the main draft keeps its inset inside the border');
+  assert.deepEqual(insets, [13, 11, 0, 16], 'the pin uses less padding than the main field and keeps images aligned');
   const second = post();
   await send.click();
   const body = (await second).postDataJSON();
@@ -586,7 +589,25 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
     return [avatar.left - frame.right, avatar.bottom - frame.bottom].map(Math.round);
   });
   assert.deepEqual(await corner(), [12, 0]);
+  await face.hover();
+  const bar = page.locator('.matilda-float-controls');
+  await bar.getByRole('button').first().waitFor();
+  const controls = (await bar.boundingBox())!;
+  const panelBox = (await panel.boundingBox())!;
+  assert.ok(controls.x >= panelBox.x + panelBox.width, 'the chat never covers the character controls');
   await panel.locator('textarea').fill('A draft\nwith three\nlines');
+  const handle = panel.getByRole('button', { name: 'Move Matilda and chat' });
+  const grab = (await handle.boundingBox())!;
+  const before = (await face.boundingBox())!;
+  await page.mouse.move(grab.x + grab.width / 2, grab.y + grab.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grab.x + grab.width / 2 - 60, grab.y + grab.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const moved = (await face.boundingBox())!;
+  assert.equal(Math.round(before.x - moved.x), 60);
+  assert.deepEqual(await corner(), [12, 0]);
+  assert.deepEqual(await size(), start);
+  assert.equal(await panel.locator('textarea').inputValue(), 'A draft\nwith three\nlines');
   for (const [x, y] of [[720, 550], [70, 120], [1370, 1000], [1180, 380]] as const) {
     const rect = (await face.boundingBox())!;
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -813,4 +834,21 @@ test('Matilda fits short replies, wraps long messages and leaves an empty draft 
   assert.ok(await height() > empty);
   assert.equal(await log.evaluate(e => e.scrollWidth - e.clientWidth), 0);
   assert.deepEqual(f.errors, []);
+});
+
+test('Love Spot opens its linked chat with its sidebar group hidden and keeps the previous draft', async () => {
+  const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ sidebarLove: false }) }, routes: {
+    '/api/love-spot/companion': () => ({ pinned: false, threadId: 'chat-b', face: FACE_DATA_URL, reason: '' }),
+  } });
+  try {
+    await f.open('chat-a');
+    await f.composer.fill('Keep this draft');
+    await f.page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Love Spot', exact: true }).click();
+    await f.page.getByRole('button', { name: 'Love Spot chat', exact: true }).click();
+    await f.page.locator('.thread-row.active[data-thread-id="chat-b"]').waitFor();
+    await f.open('chat-a');
+    assert.equal(await f.composer.inputValue(), 'Keep this draft');
+    assert.equal(f.posts.some((post: { path: string }) => post.path.startsWith('/api/love-spot/talk')), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
 });

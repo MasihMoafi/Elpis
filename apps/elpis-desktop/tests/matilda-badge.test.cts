@@ -30,7 +30,7 @@ for (const colorScheme of ['light']) test(`an answer read in her small chat leav
   assert.deepEqual(f.errors, []);
 });
 
-test('clicking Matilda again shows the latest exchange once and keeps older messages in history', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
+test('Matilda fits earlier exchanges and lets the user collapse history', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
   const reply = 'The notes are ready.';
   const f = await loveSpotFixture({ reply });
   t.after(() => f.close());
@@ -54,8 +54,8 @@ test('clicking Matilda again shows the latest exchange once and keeps older mess
   await mini.waitFor({ state: 'hidden' });
   await avatar.click();
   await latest.waitFor();
-  await answers.waitFor();
-  assert.equal(await first.count(), 0);
+  await answers.last().waitFor();
+  await first.waitFor();
   await mini.getByRole('button', { name: 'Show earlier messages' }).click();
   await first.waitFor();
   assert.equal(await answers.count(), 2, 'one identical reply per turn, without duplicating the preview');
@@ -135,8 +135,7 @@ for (const first of ['stream', 'send']) test(`a reply stays visible when ${first
   await page.waitForFunction(() => (document.querySelector('textarea[aria-label="Message Matilda"]') as HTMLTextAreaElement | null)?.value === '');
   assert.equal(await conversation.getByText('How are you?', { exact: true }).count(), 1);
   assert.equal(f.turns.filter((turn: { text?: string }) => turn.text === 'How are you?').length, 1);
-  // Once he sends a new message, the previous exchange moves into history.
-  assert.equal(await mini.getByText('An old question', { exact: true }).count(), 0);
+  await mini.getByText('An old question', { exact: true }).waitFor();
   await mini.getByRole('button', { name: 'Show earlier messages', exact: true }).click();
   await mini.getByText('An old question', { exact: true }).waitFor();
   assert.deepEqual(f.errors, []);

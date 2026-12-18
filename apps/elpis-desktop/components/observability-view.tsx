@@ -155,6 +155,7 @@ export function ObservabilityView({
     <div
       className="observability"
       data-view={ledgerOnly ? "ledger" : "observability"}
+      data-observation={page}
       aria-label={ledgerOnly ? "Ledger" : "Observability"}
     >
       <div className="section-toolbar observability-bar">

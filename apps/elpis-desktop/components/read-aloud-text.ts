@@ -5,6 +5,7 @@ import { api, sessionReady } from "@/lib/api";
 
 export type Playback = {
   chatReader: string;
+  threadId: string;
   automatic: boolean;
   controller: AbortController;
   peer: RTCPeerConnection | null;

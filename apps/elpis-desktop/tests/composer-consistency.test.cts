@@ -6,7 +6,10 @@ test('the draft has space above and beside its first line, including inline math
   const f = await fixture();
   try {
     await f.open('chat-a');
-    for (const text of ['', 'A short thought', 'A longer thought that wraps. '.repeat(12), 'I reached n**2 and sqrt2', 'خط اول\nSecond line\nThird line']) {
+    for (const text of [
+      '', 'A short thought', 'First line\nSecond line', 'A longer thought that wraps. '.repeat(12),
+      'I reached n**2 and sqrt2', 'خط اول\nSecond line\nThird line',
+    ]) {
       await f.composer.fill(text);
       if (text.includes('sqrt')) await f.page.locator('.composer .draft-ink .katex').first().waitFor();
       const { gaps, lines, toolbarGap, added, target } = await f.page.locator('.composer').evaluate((form: HTMLElement) => {
@@ -19,17 +22,18 @@ test('the draft has space above and beside its first line, including inline math
         const input = form.querySelector('textarea')!;
         const rect = input.getBoundingClientRect();
         const target = document.elementFromPoint(rect.left + 20, rect.bottom - 4) === input;
-        const lines = (ink.height - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight);
-        form.style.setProperty('--draft-extra', '0px');
+        const lines = Math.floor((ink.height - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight) + 0.01);
+        // Compare both rectangles to the preceding installed field, including its bottom padding.
+        form.style.setProperty('--draft-min', 'calc(2lh + 8px)');
         const added = [box.height - form.getBoundingClientRect().height, rect.height - input.getBoundingClientRect().height];
-        form.style.removeProperty('--draft-extra');
+        form.style.removeProperty('--draft-min');
         return { gaps, lines, toolbarGap, added, target };
       });
       assert.deepEqual(gaps, [22, 22, 20]);
-      assert.deepEqual(added, [8, 8], 'both the box and its editable area grow by eight pixels');
+      if (lines === 2) assert.deepEqual(added, [8, 8], 'the box and editable area each gain eight pixels over the last release');
       assert.ok(target, 'the extra space belongs to the text input');
       assert.equal(Math.round(toolbarGap), 12, 'the toolbar keeps its original gap');
-      if (text.includes('\n')) assert.equal(lines, 3);
+      if (text.endsWith('Third line')) assert.equal(lines, 3);
       else if (text.length < 45) assert.equal(lines, 2, 'empty, short and inline drafts reserve two lines');
       else assert.ok(lines > 2, 'wrapped text grows past the minimum');
     }

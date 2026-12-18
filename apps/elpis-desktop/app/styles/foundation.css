@@ -67,7 +67,7 @@ html { font-size:var(--interface-size, 16px); }
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
 .composer { --draft-space:var(--chat-step-gap); --draft-min:2lh; }
-.matilda-mini-composer { --draft-space:var(--chat-action-gap); }
+.matilda-mini-composer { --draft-space:0px; }
 .composer, .matilda-mini-composer {
   --draft-inset:calc(var(--chat-content-inset) + var(--draft-space));
   --draft-block:calc(var(--chat-content-block) + var(--draft-space));

@@ -12,6 +12,7 @@ import type { useSessionSplit } from "@/components/session-split";
 import { TabStrip } from "@/components/tab-strip";
 import { AgentAssignment } from "@/components/agent-task";
 import { Button } from "@/components/ui/button";
+import { LoveSpotChatButton } from "@/components/love-spot-chat-button";
 import { agentModelLabel, title, type Approval, type Model, type Thread } from "@/lib/api";
 import { isAgentRun } from "@/lib/agent-runs.mts";
 import type { createChatNavigation } from "@/lib/chat-navigation";
@@ -222,6 +223,7 @@ export function WorkspaceHeader({
           </div>
         ) : metadata}
       </div>
+      {view === "loveSpot" && <LoveSpotChatButton openById={openById} />}
       {(view === "canvas" || view === "observability" || view === "ledger" || view === "loveSpot") && (
         <Button type="button" variant="ghost" size="sm" className="order-2 shrink-0"
           aria-label="Back to chat" title="Back to chat" onClick={() => show("chat")}>

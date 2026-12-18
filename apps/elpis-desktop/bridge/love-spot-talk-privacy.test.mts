@@ -32,8 +32,10 @@ test("the pin shows the original words and upload while the model keeps the boar
   await f.store.picture({ revision, png: PNG });
   const upload = { ...pictureAttachment(PNG), id: "my-picture" };
   const text = "Keep my picture.\nFile: Who you are.txt";
-  await f.talk.send({ text, pinned: true, persona: "Answer briefly.", attachments: [upload] });
+  await assert.rejects(f.talk.send({ text, pinned: true, appPage: "secret chat title" }), /Invalid Elpis page/);
+  await f.talk.send({ text, pinned: true, appPage: "churn", persona: "Answer briefly.", attachments: [upload] });
   const content = attachmentInput(text, f.sent[0]!.attachments);
+  assert.ok(content.some(part => part.type === "text" && part.text.includes("Current Elpis page: Observability / Codebase / Churn.")));
   const item = { id: "typed", type: "userMessage", text, content };
   const original = structuredClone(item);
   assert.equal(content.filter(part => part.type === "image").length, 2);

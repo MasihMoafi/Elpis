@@ -435,9 +435,12 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .empty-state h2 { font-family:var(--ui-font); font-weight:300; letter-spacing:.01em; }
 .dark .empty-state .empty-mark { filter:drop-shadow(0 0 18px color-mix(in srgb, var(--primary) 35%, transparent)); }
 .composer-controls { margin-top:12px; }
-/* Keep the extra writing space inside the focusable field, including the math overlay. */
-.composer-frame > .composer { --draft-extra:var(--space-2); --draft-min:calc(2lh + var(--draft-extra)); }
-.composer-frame > .composer > .draft-editor > :is(textarea, .draft-ink) { padding-bottom:var(--draft-extra); }
+/* Grow the writable area itself. The toolbar gap and the first line stay put. */
+.composer-frame > .composer { --draft-min:calc(2lh + var(--space-4)); }
+.composer-frame > .composer > .draft-editor > :is(textarea, .draft-ink) {
+  padding-bottom:var(--space-2);
+  max-height:calc(240px + var(--space-2));
+}
 .composer-right { display:flex; align-items:center; gap:var(--composer-control-gap); min-width:0; }
 .composer-actions { display:flex; align-items:center; gap:var(--composer-control-gap); flex-shrink:0; }
 /* Every control on the composer's row is one --control-h box with one --icon-size glyph, as in ChatGPT (28px send, 9px

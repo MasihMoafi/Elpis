@@ -46,9 +46,11 @@ export function ReadingControls() {
   const label = speech.paused ? "Resume reading aloud" : "Pause reading aloud";
   return (
     <>
-      <Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={speech.paused ? speech.resume : speech.pause}>
-        {speech.paused ? <Play /> : <Pause />}
-      </Button>
+      {speech.canPause && (
+        <Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={speech.paused ? speech.resume : speech.pause}>
+          {speech.paused ? <Play /> : <Pause />}
+        </Button>
+      )}
       <Button variant="ghost" size="icon-xs" aria-label="Stop reading aloud" title="Stop reading aloud" onClick={speech.stop}>
         <StopIcon />
       </Button>

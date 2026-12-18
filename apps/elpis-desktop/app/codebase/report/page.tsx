@@ -42,7 +42,7 @@ function Project({ report, hidden, notice }: {
     content.current?.scrollTo(0, 0);
   }
   return (
-    <div className="codebase" hidden={hidden}>
+    <div className="codebase" data-report={active.id} hidden={hidden}>
       <nav aria-label="Codebase sections"><div>
         <Choice label="Report section" value={active.id}
           options={pages.map(page => ({ value: page.id, label: page.title }))}

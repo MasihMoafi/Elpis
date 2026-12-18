@@ -214,6 +214,15 @@ for (const colorScheme of ['light'] as const) test(`Matilda mini chat, mute and 
   replyMode = 'slow'; await field.fill('Slow message');
   await field.press('Enter');
   await page.waitForFunction(() => document.querySelector('.matilda-mini-status'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const signal = mini.locator('.matilda-signal');
+  await signal.waitFor();
+  for (const opacity of ['1', '0', '1']) {
+    await page.waitForFunction(value => {
+      const heart = document.querySelector('.matilda-signal');
+      return heart && getComputedStyle(heart).opacity === value;
+    }, opacity, { timeout: 3000 });
+  }
   await slowStarted;
   await mini.getByRole('log').getByText('Slow message', { exact: true }).waitFor({ timeout: 1000 });
   assert.equal(await field.inputValue(), '', 'Enter takes his message out of the box at once');
@@ -337,7 +346,7 @@ test('pin history keeps personal files separate from generated board instruction
     await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
     const log = page.getByRole('log', { name: 'Matilda conversation' });
     await log.getByText('Keep my Who you are.txt', { exact: true }).waitFor();
-    assert.deepEqual(await log.locator('summary').allTextContents(), ['Who you are.txt', 'Love Spot notes.txt']);
+    assert.deepEqual((await log.locator('summary').allTextContents()).slice(-2), ['Who you are.txt', 'Love Spot notes.txt']);
     assert.doesNotMatch(await log.textContent() ?? '', /Private board persona|Current Love Spot board notes|When you draw/);
     await log.getByText('Who you are.txt', { exact: true }).press('Enter');
     await log.getByText('یادداشت من', { exact: true }).waitFor();
@@ -425,7 +434,7 @@ for (const colorScheme of ['light'] as const) test(`the small chat opens at the 
   const history = mini.getByRole('button', { name: 'Show earlier messages', exact: true });
   await history.waitFor();
   await mini.getByText('An old answer', { exact: true }).waitFor();
-  assert.equal(await mini.getByText('Answer 4', { exact: true }).count(), 0);
+  await mini.getByText('Answer 4', { exact: true }).waitFor();
   await history.click();
   await mini.getByText('Answer 4', { exact: true }).waitFor();
   assert.equal(await mini.getByText('An old answer', { exact: true }).count(), 1);

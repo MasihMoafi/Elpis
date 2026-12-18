@@ -26,7 +26,7 @@ import { api, unreadable, type Entry } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
-import { BOARD_NOTES_HEADER, loveSpotContextIndices } from "@/lib/love-spot-context.mts";
+import { BOARD_NOTES_HEADER, loveSpotContextIndices, pinnedPages } from "@/lib/love-spot-context.mts";
 import { fileAttachment } from "@/components/chat-message-parts";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { noticeOf } from "@/lib/workflow-notice";
@@ -66,6 +66,19 @@ function received(value: Conversation, profile: MatildaProfile) {
       return { ...entry, item: { ...item, content } };
     }),
   };
+}
+
+function currentPage() {
+  const shell = document.querySelector<HTMLElement>(".app-shell[data-workspace]");
+  const view = shell?.dataset.workspace;
+  if (!view || !Object.hasOwn(pinnedPages, view)) return;
+  if (view !== "observability") return view;
+  const page = shell?.querySelector<HTMLElement>(".observability")?.dataset.observation;
+  if (!page || !Object.hasOwn(pinnedPages, page)) return view;
+  if (page !== "codebase") return page;
+  const frame = shell?.querySelector<HTMLIFrameElement>('iframe[title="Codebase"]');
+  const section = frame?.contentDocument?.querySelector<HTMLElement>(".codebase[data-report]:not([hidden])")?.dataset.report;
+  return section && Object.hasOwn(pinnedPages, section) ? section : page;
 }
 
 /** Keep the conversation and unsent text in the companion, independent of popup mounting and the main chat. */
@@ -220,10 +233,11 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     setDraft("");
     // Wait only for the previous submission to acquire its turn, never for the reply.
     const character = bb ? pinnedCharacterId(readPreferences()) : undefined;
-    submissions.current = submissions.current.then(() => post(id, sent, attachments, character));
+    const page = bb ? currentPage() : undefined;
+    submissions.current = submissions.current.then(() => post(id, sent, attachments, character, page));
   }
 
-  async function post(id: string, sent: string, attachments: typeof pictures.images, character: string | undefined) {
+  async function post(id: string, sent: string, attachments: typeof pictures.images, character: string | undefined, page: string | undefined) {
     sending.current = true;
     streamedWhileSending.current = null;
     setPosting(true);
@@ -235,6 +249,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
           text: sent,
           ...(attachments.length ? { attachments } : {}),
           pinned: true,
+          ...(page ? { appPage: page } : {}),
           ...(character ? { persona: savedPersona(character), portrait: await selectedBoardPortrait(character) } : {}),
         }),
         profile,
@@ -338,7 +353,11 @@ function latestExchange(earlier: Entry[]) {
   return prompt ? [prompt, reply] : [reply];
 }
 
-export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof useMatildaMiniChat>; onNavigate?: () => void }) {
+export function MatildaMiniChat({ chat, onNavigate, moveHandle }: {
+  chat: ReturnType<typeof useMatildaMiniChat>;
+  onNavigate?: () => void;
+  moveHandle?: React.ReactNode;
+}) {
   // Her on/off is the board's; the pinned chat always works (Masih, 1 Nov: "disabling it shouldn't disrupt me from using the
   // pinned version").
   const bb = chat.profile === "bb";
@@ -440,9 +459,12 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
   const current = withSubmittedMessages(fresh, chat.outgoing, chat.profile);
   const restored = chat.earlier && !current.length ? latestExchange(before) : [];
+  const [fillCount, setFillCount] = useState<number | null>(0);
+  const recent = before.slice(before.findLastIndex(notice) + 1);
+  const limit = Math.max(restored.length, fillCount ?? 0);
   const visible = chat.history
-    ? before.filter((entry, index) => index >= before.length - chat.shownEarlier || restored.includes(entry))
-    : restored;
+    ? before.filter((entry, index) => index >= before.length - Math.max(chat.shownEarlier, limit) || restored.includes(entry))
+    : limit > restored.length ? recent.slice(-limit) : restored;
   const entries = [...visible, ...current];
   const threadId = bb ? chat.conversation.thread?.id : undefined;
   const visibleTurns = JSON.stringify(entries.filter(entry =>
@@ -462,19 +484,27 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     newest = last ? `${last.turnId}:${last.item.id}:${message(last).length}` : "";
   useLayoutEffect(() => {
     if (log.current) followEnd(log.current);
-  }, [newest, chat.history]);
+  }, [newest, chat.history, limit]);
   const hasMessages = entries.length > 0;
   useLayoutEffect(() => {
     const list = log.current;
     if (!list) return;
-    // A growing draft or attachment takes space from the conversation.
-    const resize = new ResizeObserver(() => stillAtEnd(list, true));
+    const fill = () => {
+      if (chat.history || fillCount === null || !chat.earlier || !list.clientHeight) return;
+      if (limit < recent.length && list.scrollHeight <= list.clientHeight) setFillCount(limit + 1);
+    };
+    fill();
+    const resize = new ResizeObserver(() => {
+      stillAtEnd(list, true);
+      fill();
+    });
     resize.observe(list);
     return () => resize.disconnect();
-  }, [hasMessages]);
+  }, [hasMessages, chat.history, chat.earlier, fillCount, limit, recent.length, newest]);
   return (
     <div className="matilda-mini-chat" data-profile={chat.profile} role="dialog" aria-label={`Small chat with ${name}`}>
       <div className="matilda-mini-bar">
+        {moveHandle}
         <ReadAloudVoice />
         {bb && onNavigate && <ZenToggle />}
         <Button
@@ -499,7 +529,10 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
             aria-label={chat.history ? "Hide earlier messages" : "Show earlier messages"}
             title={chat.history ? "Hide earlier messages" : "Show earlier messages"}
             aria-pressed={chat.history}
-            onClick={() => chat.setHistory(open => !open)}
+            onClick={() => {
+              if (chat.history) setFillCount(null);
+              chat.setHistory(open => !open);
+            }}
           >
             <History size={14} />
           </Button>
@@ -556,7 +589,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
       )}
       {(chat.posting || chat.conversation.busy) && (
         <p className="matilda-mini-status" role="status">
-          {bb && <LoveSpotIcon size={20} aria-hidden="true" />}
+          {bb && <span className="matilda-signal" aria-hidden="true"><LoveSpotIcon size={20} /></span>}
           <span className={bb ? "sr-only" : undefined}>{name} is replying…</span>
         </p>
       )}

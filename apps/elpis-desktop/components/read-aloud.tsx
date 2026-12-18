@@ -263,11 +263,11 @@ export function ReadAloud({
   }, []);
   useEffect(() => {
     setError(null);
-    // Live calls belong to their chat. User-started playback belongs to the window.
-    if (call.current) stop();
+    // A user-started reading follows the window. An idle connection stays with its original chat.
+    if (call.current?.idle || call.current?.automatic) stop();
   }, [threadId]);
   useEffect(() => {
-    if ((!enabled || unavailableReason) && call.current) stop();
+    if ((!enabled || unavailableReason) && call.current?.automatic) stop();
   }, [enabled, unavailableReason]);
 
   const chatReader = source.source === "chatgpt" ? source.voice : null;
@@ -325,7 +325,7 @@ export function ReadAloud({
     if (!chatReader) return speakFile(id, text, literal);
     const open = call.current;
     // A call kept open after a read takes this reply's text; it reads it as soon as it arrives.
-    if (!onSession && open?.idle && !open.automatic && open.chatReader === chatReader && open.session && enabled && chatId) {
+    if (!onSession && open?.idle && !open.automatic && open.threadId === chatId && open.chatReader === chatReader && open.session && enabled && chatId) {
       if (open.timer) clearTimeout(open.timer);
       Object.assign(open, { idle: false, complete: false, audible: false, draining: false, timer: null, reply: id });
       setError(null);
@@ -349,6 +349,7 @@ export function ReadAloud({
     }
     const current: Playback = {
       chatReader,
+      threadId: chatId,
       automatic: !!onSession,
       controller: new AbortController(),
       peer: null,
@@ -578,7 +579,8 @@ export function ReadAloud({
       fail(errorText(cause, "Read aloud could not start."));
     }
   }
-  const background = !!local.current && local.current.threadId !== threadId;
+  const background = (!!local.current && local.current.threadId !== threadId) ||
+    (!!call.current && !call.current.automatic && !call.current.idle && call.current.threadId !== threadId);
   return (
     <SpeechContext.Provider
       value={

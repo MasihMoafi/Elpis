@@ -166,7 +166,7 @@ test('a saved workflow restores its editable request and shows the supervisor as
   try {
     const { page } = f;
     const button = (name: string) => page.getByRole('button', { name, exact: true });
-    await button('Workflows').click();
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Workflows', exact: true }).click();
     await button('History').click();
     await page.getByRole('region', { name: 'Workflow history' }).getByRole('button', { name: 'Open workflow', exact: true }).click();
     const board = page.getByRole('region', { name: 'Workflows', exact: true });

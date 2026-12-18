@@ -83,7 +83,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
   const horizontal = panel && side === "top";
   const controls = horizontal
     ? (shown.left > (innerWidth - size) / 2 ? "left" : "right")
-    : (shown.top - chrome < 40 ? "below" : "above");
+    : (shown.top - chrome < (panel ? 120 : 40) ? "below" : "above");
   const floating = state?.pinned && (
     <section
       ref={floatRef}
@@ -216,7 +216,17 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
       {chatOpen ? (
         <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} data-corner={corner} style={{ ...panel, height: panelHeight }}>
           {alert}
-          <MatildaMiniChat chat={mini} onNavigate={() => setChatOpen(false)} />
+          <MatildaMiniChat chat={mini} onNavigate={() => setChatOpen(false)} moveHandle={
+            <Button type="button" variant="ghost" size="sm" className="matilda-chat-move" aria-label="Move Matilda and chat"
+              onPointerDown={grab(false)} onPointerMove={pull} onPointerUp={release} onLostPointerCapture={release}
+              onPointerCancel={() => {
+                const start = drag.current;
+                if (start) put(start.left, start.top, start.size);
+                release();
+              }}
+              onKeyDown={keys(false)}
+            />
+          } />
           <Tooltip content="Resize chat" detail="Drag this corner or move it with arrow keys. Double-click or press Enter to reset.">
             <Button type="button" variant="ghost" size="icon-xs" className="matilda-chat-grip" aria-label="Resize chat" {...panelGrip} />
           </Tooltip>

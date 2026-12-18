@@ -1,5 +1,18 @@
 // Native history stores the generated text files alongside the person's words.
 // Recognize the complete bundle in send order, never an attachment by its name alone.
+// Only app-owned names may leave the workspace. Never forward a title, path, selection or document.
+export const pinnedPages: Readonly<Record<string, string>> = {
+  chat: "Chat", canvas: "Workflows", agentsGuide: "Guide to managing agents", ledger: "Ledger", mother: "Elpis",
+  loveSpot: "Love Spot", customize: "Customize", settings: "Settings", observability: "Observability",
+  trajectory: "Observability / Trajectory", prune: "Observability / Smart Prune", codebase: "Observability / Codebase",
+  code: "Observability / Codebase / Code",
+  churn: "Observability / Codebase / Churn",
+  docs: "Observability / Codebase / Docs",
+  worktrees: "Observability / Codebase / Worktrees",
+  review: "Observability / Codebase / Code review",
+  ready: "Observability / Codebase / Repository setup",
+  dups: "Observability / Codebase / Duplicates",
+};
 export const BOARD_NOTES_HEADER = "Current Love Spot board notes (by colour):\n";
 export const UNCHANGED_DRAWING = "\nThe drawing is as it was in the last picture you saw.";
 export const BOARD_ACTION_HEADER = "The app executed this direct request. Report the actual result briefly; do not execute it again. ";

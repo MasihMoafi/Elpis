@@ -577,7 +577,7 @@ function createSession({
         const drawn = board && drawing(board.scene),
           unchanged = !!threadId && seen.get(threadId) === drawn;
         const action = board && await companion?.command(body.text, board.scene.page.session);
-        const attachments: Attachment[] = board ? messageAttachments(board.scene, unchanged, action, body.persona, pinned) : [];
+        const attachments: Attachment[] = board ? messageAttachments(board.scene, unchanged, action, body.persona, pinned, body.appPage) : [];
         attachments.push(...images);
         // The board sends the revision it exported and must match it; the small chat elsewhere sends none and gets the
         // picture only while it still shows the drawing.

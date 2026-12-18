@@ -1,7 +1,9 @@
 /* The chat keeps its chosen dimensions when space permits. Only the conversation scrolls. */
 :root { --matilda-panel:var(--recessed); }
 .dark { --matilda-panel:var(--card); }
-.hud-popover.matilda-mini-popup { container:mini-panel / size; --mini-gap:var(--chat-control-gap); --mini-section:var(--chat-action-gap); position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
+.hud-popover.love-first-chat { height:min(34rem, var(--available-height)); }
+.hud-popover:is(.love-first-chat, .matilda-mini-popup) { container:mini-panel / size; --mini-gap:var(--chat-control-gap); --mini-section:var(--chat-action-gap); display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
+.hud-popover.matilda-mini-popup { position:absolute; z-index:1; }
 .matilda-mini-popup .matilda-chat-grip { position:absolute; inset:4px auto auto 4px; cursor:nwse-resize; touch-action:none; }
 .matilda-chat-grip::after { content:""; width:11px; height:11px; border:2px solid currentColor; border-width:2px 0 0 2px; border-top-left-radius:var(--radius-sm); }
 .matilda-mini-popup[data-corner="left"] .matilda-chat-grip { left:auto; right:4px; cursor:nesw-resize; }
@@ -11,6 +13,9 @@
 .matilda-mini-chat:not(:has(.matilda-mini-messages)) .matilda-mini-bar { margin-bottom:auto; }
 .matilda-mini-chat { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; font-size:min(var(--text-sm), var(--transcript-size, 14px)); }
 .matilda-mini-bar { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
+.matilda-mini-bar .matilda-chat-move { flex:1 1 24px; min-width:24px; padding:0; cursor:grab; touch-action:none; }
+.matilda-chat-move::after { content:""; width:min(32px, 85%); height:4px; background:var(--muted-foreground); border-radius:var(--radius); }
+.matilda-chat-move:active { cursor:grabbing; }
 .matilda-mini-bar .settings-choice { min-width:0; max-width:7rem; width:auto; }
 .matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
 .matilda-mini-inbox > button { min-height:var(--row-h); }
@@ -73,6 +78,7 @@
 .matilda-mini-message { font-size:inherit; }
 .matilda-mini-message [data-slot="bubble-content"] {
   display:flex; flex-direction:column; width:100%; min-width:0;
+  padding:var(--space-2) var(--space-3);
   gap:var(--mini-gap); font-size:inherit; line-height:1.5; overflow-wrap:anywhere; word-break:normal;
   border-radius:inherit; corner-shape:inherit; border-color:var(--hairline); color:inherit;
 }
@@ -90,10 +96,10 @@
 .matilda-mini-status { display:flex; align-items:center; position:relative; color:var(--muted-foreground); }
 @keyframes matilda-pulse {
   0%, 100% { opacity:1; }
-  50% { opacity:.28; }
+  50% { opacity:0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .matilda-mini-status > svg { animation:matilda-pulse 1.5s ease-in-out infinite; }
+  .matilda-mini-status .matilda-signal { display:inline-flex; animation:matilda-pulse 1.2s steps(1, end) infinite; }
 }
 .matilda-mini-error { display:flex; align-items:center; gap:var(--mini-gap); color:var(--destructive); }
 /* Pinned Matilda floats over the app (matilda-companion.tsx): her face moves her, the corner handle resizes her, and
@@ -127,6 +133,9 @@ html.matilda-dragging { user-select:none; -webkit-user-select:none; }
 .matilda-face:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
 .matilda-resize { position:absolute; left:-3px; top:-3px; width:14px; height:14px; padding:0; border:2px solid var(--primary); border-right:0; border-bottom:0; background:transparent; cursor:nwse-resize; }
 .matilda-float-controls { position:absolute; right:0; bottom:calc(100% + 4px); display:flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--hairline); background:var(--background); }
+.matilda-float:has(> .matilda-mini-popup:not([data-side="top"])) .matilda-float-controls {
+  z-index:2; width:max-content; max-width:100%; flex-wrap:wrap; justify-content:center;
+}
 .matilda-float[data-controls="below"] .matilda-float-controls { top:calc(100% + 4px); bottom:auto; }
 .matilda-float :is(.matilda-resize, .matilda-float-controls) { opacity:0; pointer-events:none; transition:opacity 120ms; }
 /* A focused draft still permits hovering. Hidden controls leave the chat underneath clickable. */
