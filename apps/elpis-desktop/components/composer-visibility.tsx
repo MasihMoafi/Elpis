@@ -82,7 +82,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
   const toolbar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (main && toolbar.current) return fitChatControls(toolbar.current);
-  }, [main, preferences.interfaceFont, preferences.interfaceSize]);
+  }, [main, preferences.interfaceFont, preferences.interfaceFontName, preferences.interfaceSize]);
   const failure = <p role="alert" className="px-2 text-xs text-destructive">Could not save chat controls. Try again.</p>;
 
   function save(patch: Partial<Preferences>, menu: "visibility" | "labels" = "visibility") {
