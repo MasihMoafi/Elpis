@@ -2986,6 +2986,10 @@ impl Session {
             .get::<GuardianReviewSessionManager>()
     }
 
+    pub(crate) async fn is_last_started_turn(&self, turn_id: &str) -> bool {
+        self.state.lock().await.last_started_turn_id.as_deref() == Some(turn_id)
+    }
+
     pub(crate) async fn is_private_guardian_reviewer(&self) -> bool {
         self.state
             .lock()

@@ -77,7 +77,7 @@ impl Session {
             if let Some(turn_id) = hook_stop {
                 // TurnAborted also sets the public status to Interrupted for a hook stop.
                 // Never let an old hook stop override a newer turn's user interruption.
-                if self.state.lock().await.last_started_turn_id.as_deref() != Some(turn_id) {
+                if !self.is_last_started_turn(turn_id).await {
                     return;
                 }
                 ThreadIdleCause::Completed

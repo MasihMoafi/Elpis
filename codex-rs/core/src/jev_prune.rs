@@ -588,7 +588,7 @@ pub(crate) async fn decide(
             Err(_) => bail!("invalid Jev request budget"),
         };
         if CALLS
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 (count < limit).then_some(count + 1)
             })
             .is_err()

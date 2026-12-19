@@ -14,6 +14,7 @@ use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadStartInput;
 use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
+use codex_protocol::models::input_text;
 use serde_json::json;
 
 use crate::config::Config;
@@ -99,7 +100,7 @@ impl ContextContributor for PersonalExtension {
                 if matches!(previous, PreviousWorldStateSection::Known(previous) if previous.get("body").and_then(serde_json::Value::as_str) == body.as_deref()) {
                     return (snapshot, None);
                 }
-                let fragment = body.as_ref().map(|body| RenderedWorldStateFragment::new("user", ("", ""), body.clone()));
+                let fragment = body.as_ref().map(|body| RenderedWorldStateFragment::new("user", ("", ""), input_text(body.clone())));
                 (snapshot, fragment)
             }).with_retained_fragment_matcher(|role, text| role == "user" && text.starts_with(PREFIX))
                 .with_single_history_slot(visible)]

@@ -1372,6 +1372,7 @@ impl CodexThread {
                 None => self.session.resolve_multi_agent_version_for_model(
                     self.selected_model_info().await.as_ref(),
                     &config,
+                    self.session_source(),
                 ),
             }
             .uses_v2_runtime()
