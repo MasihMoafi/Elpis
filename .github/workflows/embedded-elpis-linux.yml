@@ -1,5 +1,7 @@
 name: Elpis Linux verification
 
+# gh workflow run embedded-elpis-linux.yml --ref <branch> -f verification=build -f build_profile=distribution
+# Use verification=full for the full runtime suite. Branch checks use the fast profile.
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +11,11 @@ on:
         default: full
         type: choice
         options: [check, follow-check, goals, continuity, routing, compaction, terminal, ui, full, build]
+      build_profile:
+        description: 'Runtime for build and full runs. Version tags always use distribution.'
+        type: choice
+        default: distribution
+        options: [distribution, fast]
       runtime_run:
         description: 'Successful Linux verification run to reuse for terminal checks'
         type: string
@@ -35,8 +42,11 @@ on:
 permissions:
   contents: read
 
+env:
+  ELPIS_BUILD_PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'distribution' || inputs.build_profile || 'fast' }}
+
 concurrency:
-  group: elpis-linux-${{ github.ref }}-${{ inputs.verification || 'full' }}
+  group: elpis-linux-${{ github.ref }}-${{ inputs.verification || 'full' }}-${{ startsWith(github.ref, 'refs/tags/v') && 'distribution' || inputs.build_profile || 'fast' }}
   # A newer run of the same branch replaces an older one instead of queuing behind it (1 Nov: runs waited 30+ min
   # for superseded ones). Release tags still run to the end.
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -65,7 +75,7 @@ jobs:
           jq -e --arg repo "$GITHUB_REPOSITORY" '
             .conclusion == "success" and .event == "workflow_dispatch" and .head_repository.full_name == $repo
             and .path == ".github/workflows/embedded-elpis-linux.yml"' <<< "$info"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" --jq '[.artifacts[] | select(.name == "elpis-linux-x86_64" and .expired == false)] | length' | grep -qx 1
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" --jq '[.artifacts[] | select((.name == "elpis-linux-x86_64" or .name == "elpis-linux-x86_64-fast") and .expired == false)] | length' | grep -qx 1
           sha=$(jq -er .head_sha <<< "$info")
           git merge-base --is-ancestor "$sha" HEAD
           git diff --exit-code "$sha" HEAD -- codex-rs tools/elpis-claude
@@ -158,11 +168,6 @@ jobs:
       CODEX_SKIP_BWRAP_BUILD: '1'
       CARGO_BUILD_JOBS: '2'
       RUST_TEST_THREADS: '1'
-      CARGO_PROFILE_RELEASE_LTO: 'false'
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
-      CARGO_PROFILE_RELEASE_DEBUG: 'none'
-      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -277,7 +282,7 @@ jobs:
   build:
     if: github.event_name != 'workflow_dispatch' || inputs.verification == 'full' || inputs.verification == 'ui' || inputs.verification == 'build'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 330
     outputs:
       runtime_id: ${{ steps.diagnostic.outputs.artifact-id }}
       version: ${{ steps.version.outputs.version }}
@@ -287,12 +292,10 @@ jobs:
     env:
       COMPILER_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.verification == 'build' && inputs.compiler_cache }}
       CODEX_SKIP_BWRAP_BUILD: '1'
-      CARGO_BUILD_JOBS: ${{ inputs.verification == 'build' && '4' || '2' }}
+      # Bound concurrent optimizers on small runners. Only the fast runtime raises this.
+      CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
       RUST_TEST_THREADS: '1'
-      CARGO_PROFILE_RELEASE_LTO: 'false'
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
       CARGO_PROFILE_RELEASE_DEBUG: 'none'
       CARGO_PROFILE_RELEASE_STRIP: 'symbols'
     steps:
@@ -300,6 +303,8 @@ jobs:
         with:
           fetch-depth: 50
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        # UI checks have a separate Rust test runner and need no cached release runtime.
+        if: inputs.verification != 'ui'
         id: cargo_cache
         with:
           path: |
@@ -308,12 +313,12 @@ jobs:
             ${{ env.COMPILER_CACHE != 'true' && (inputs.verification == 'build' && 'codex-rs/target/release' || 'codex-rs/target') || '' }}
           # Compiler caching reuses crates individually. Do not fetch a second, overlapping target archive.
           # The cache service versions the registry-only and target archives by their distinct paths.
-          key: elpis-040-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ env.COMPILER_CACHE == 'true' && 'sources' || github.sha }}
+          key: elpis-040-${{ env.ELPIS_BUILD_PROFILE }}-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ env.COMPILER_CACHE == 'true' && 'sources' || github.sha }}
           # A Cargo.lock change (a new crate) must not mean a cold build: fall back to the newest cache of any lock
           # (5 Nov: a cold build took ~100 min against ~20 min warm).
           restore-keys: |
-            elpis-040-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
-            elpis-040-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-
+            elpis-040-${{ env.ELPIS_BUILD_PROFILE }}-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+            elpis-040-${{ env.ELPIS_BUILD_PROFILE }}-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
@@ -384,16 +389,20 @@ jobs:
         uses: lockyer-labs/setup-build-caching@3a847ce6490f96158e387405f5a0ef551369aadf # v0.1.1
         with:
           backend: gha
-          gha-version: elpis-release-v1
+          gha-version: elpis-release-${{ env.ELPIS_BUILD_PROFILE }}-v1
           version: '0.21.0'
           token: ''
       - name: Build the runtime, Code Mode host, and sandbox
         id: runtime_build
         if: ${{ !cancelled() && inputs.verification != 'ui' }}
         working-directory: codex-rs
-        env:
-          CARGO_BUILD_JOBS: '4'
         run: |
+          # Distribution inherits Cargo's release optimization and the workspace's thin LTO and four codegen units.
+          if [[ "$ELPIS_BUILD_PROFILE" == fast ]]; then
+            export CARGO_BUILD_JOBS=4 CARGO_PROFILE_RELEASE_LTO=false \
+              CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
+          fi
+          echo "Building $ELPIS_BUILD_PROFILE runtime with $CARGO_BUILD_JOBS Cargo jobs"
           # Discard protocol variants inherited from caches with rewritten source times.
           cargo clean -p codex-app-server-protocol
           cargo build --release --locked -p codex-cli --bin codex -p codex-code-mode-host --bin codex-code-mode-host
@@ -409,7 +418,8 @@ jobs:
         working-directory: codex-rs/target/release
         run: |
           printf '%s\n' "$GITHUB_SHA" > runtime-source.txt
-          sha256sum elpis codex-code-mode-host bwrap > runtime-SHA256SUMS
+          printf '%s\n' "$ELPIS_BUILD_PROFILE" > runtime-profile.txt
+          sha256sum elpis codex-code-mode-host bwrap runtime-profile.txt > runtime-SHA256SUMS
       - name: Preserve unverified runtime for parallel terminal checks
         id: diagnostic
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
@@ -422,6 +432,7 @@ jobs:
             codex-rs/target/release/codex-code-mode-host
             codex-rs/target/release/bwrap
             codex-rs/target/release/runtime-source.txt
+            codex-rs/target/release/runtime-profile.txt
             codex-rs/target/release/runtime-SHA256SUMS
           if-no-files-found: error
           retention-days: 7
@@ -613,7 +624,6 @@ jobs:
           key: elpis-040-tests-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             elpis-040-tests-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
-            elpis-040-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
             elpis-040-tests-${{ runner.os }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -818,6 +828,7 @@ jobs:
         working-directory: codex-rs/target/release
         run: |
           test "$(cat runtime-source.txt)" = "$GITHUB_SHA"
+          test "$(cat runtime-profile.txt)" = "$ELPIS_BUILD_PROFILE"
           sha256sum --check runtime-SHA256SUMS
       - name: Package Linux binaries and Debian installer
         shell: bash
@@ -850,7 +861,7 @@ jobs:
         run: bash tests/install/clean_linux.sh "dist/elpis_${ELPIS_VERSION}_amd64.deb"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: elpis-linux-x86_64
+          name: elpis-linux-x86_64${{ env.ELPIS_BUILD_PROFILE == 'fast' && '-fast' || '' }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7
