@@ -125,6 +125,31 @@ test("a finished Read aloud call kept open yields to a new voice call instead of
   await until(() => f.methods("thread/unsubscribe").length >= 1);
 });
 
+test("retransmitted speech is consumed once and intentional repetition stays intact", async t => {
+  const f = await fixture(t);
+  const { controller, reader, next } = await f.open("Start.", { streaming: true });
+  const { id } = await next();
+  await next();
+  const post = (key: string, text = "Again.") => f.post("voice/read-aloud/more", { id, text }, undefined, key);
+  const done = (text: string) => f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text });
+  try {
+    await f.post("voice/read-aloud/ready", { id });
+    await until(() => f.methods("thread/realtime/appendSpeech").length === 1);
+    const deliveries = await Promise.all([post("first"), post("first"), post("second")]);
+    assert.deepEqual(deliveries.map(reply => reply.status), [200, 200, 200]);
+    assert.equal((await post("first", "Wrong text.")).status, 409);
+    await f.post("voice/read-aloud/more", { id, done: true });
+    done("Start.");
+    await until(() => f.methods("thread/realtime/appendSpeech").length === 2);
+    done("Again.");
+    await until(() => f.methods("thread/realtime/appendSpeech").length === 3);
+    done("Again.");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.methods("thread/realtime/appendSpeech").map(row => row.params.text), ["Start.", "Again.", "Again."]);
+    assert.equal((await next()).type, "complete");
+  } finally { controller.abort(); await reader.cancel().catch(() => {}); }
+});
+
 test("a second streamed reply on the same connection waits for its own last words", async t => {
   const f = await fixture(t);
   const { controller, reader, next } = await f.open("One.", { streaming: true });

@@ -219,12 +219,12 @@ export async function fixture(t: TestContext, { loveSpotAudio }: { loveSpotAudio
   const url = new URL(app.url),
     token = new URLSearchParams(url.hash.slice(1)).get("token");
   let cookie = "";
-  const post = async (route: string, body: unknown, signal?: AbortSignal) => {
+  const post = async (route: string, body: unknown, signal?: AbortSignal, key?: string) => {
     const request = Readable.from([Buffer.from(JSON.stringify(body))]);
     Object.assign(request, {
       method: "POST",
       url: "/api/" + route,
-      headers: { host: url.host, cookie, origin: url.origin, "content-type": "application/json" },
+      headers: { host: url.host, cookie, origin: url.origin, "content-type": "application/json", ...(key && { "idempotency-key": key }) },
     });
     const response = new EventEmitter() as TestResponse,
       headers = new Map<string, string>();

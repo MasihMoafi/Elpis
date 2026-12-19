@@ -113,7 +113,7 @@ export function ReadAloud({
       if (source.streaming) {
         const result = await api<{ url: string }>("/read-aloud/prepare", {
           ...request, ...(source.nativeTempo ? { speed: generatedSpeed } : {}),
-        });
+        }, controller.signal);
         if (!/^\/api\/read-aloud\/audio\/[a-f0-9-]{36}$/.test(result.url)) throw new Error("The local reader returned an invalid audio address.");
         const stream = fetch(result.url, { signal: controller.signal });
         stream.catch(() => {});
@@ -140,7 +140,16 @@ export function ReadAloud({
       wake = () => {};
     const prepare = () => {
       while (played + voiced.length < pieces.length && voiced.length < VOICED_AHEAD) {
-        const next = voice(pieces[played + voiced.length]!);
+        const piece = pieces[played + voiced.length]!;
+        // The installed reader has a single queue. Start the next job once the previous
+        // request has reached the reader, without waiting for its audio to finish.
+        const previous = source.streaming && voiced.at(-1);
+        const next = previous ? previous.then(async clip => {
+          const response = await clip.stream;
+          if (response && !response.ok) throw new Error("The reader could not start this passage.");
+          controller.signal.throwIfAborted();
+          return voice(piece);
+        }) : voice(piece);
         next.catch(() => {});
         voiced.push(next);
       }
@@ -163,8 +172,22 @@ export function ReadAloud({
           mine.generatedSpeed = clip.speed;
           audio.defaultPlaybackRate = audio.playbackRate = speedRef.current / mine.generatedSpeed;
           if (stream) {
-            const complete = await playStreamingAudio(audio, url, controller.signal, stream, () => !pausedRef.current);
-            if (complete && !controller.signal.aborted) replay.remember(key, complete);
+            let currentKey = key;
+            const complete = await playStreamingAudio(audio, url, controller.signal, stream, () => !pausedRef.current, async received => {
+              // Keep one decoder across consecutive passages. A failed next job must
+              // leave the current audio free to finish before its error is shown.
+              const next = await voiced[1]?.catch(() => undefined);
+              if (!next?.stream || next.speed !== clip.speed) return;
+              const response = await next.stream.catch(() => undefined);
+              if (!response?.ok || !response.body || controller.signal.aborted) return;
+              if (received) replay.remember(currentKey, received);
+              currentKey = next.key;
+              void voiced.shift();
+              played++;
+              prepare();
+              return response;
+            });
+            if (complete && !controller.signal.aborted) replay.remember(currentKey, complete);
           } else {
             audio.src = url;
             audio.playbackRate = speedRef.current / mine.generatedSpeed;
@@ -322,7 +345,8 @@ export function ReadAloud({
       queue = queue.then(async current => {
         if (!current || call.current !== current) return null;
         try {
-          await api("/voice/read-aloud/more", { id: current.session, ...(text ? { text } : { done: true }) }, current.controller.signal);
+          await api("/voice/read-aloud/more", { id: current.session, ...(text ? { text } : { done: true }) },
+            current.controller.signal, { deduplicate: true });
           return current;
         } catch (cause) {
           if (call.current === current) {
@@ -377,7 +401,7 @@ export function ReadAloud({
       try {
         open.tempo?.begin(speedRef.current);
         if (call.current !== open) return;
-        await api("/voice/read-aloud/more", { id: open.session, text }, open.controller.signal);
+        await api("/voice/read-aloud/more", { id: open.session, text }, open.controller.signal, { deduplicate: true });
         if (call.current === open) onSession?.(open);
         return;
       } catch (cause) {
@@ -445,13 +469,20 @@ export function ReadAloud({
         void drain().catch(cause => fail(errorText(cause, "Read aloud could not finish.")));
       }, 1500);
     };
-    let requests = 0, accepted = 0, speaking = 0;
+    let requests = 0, accepted = 0, speaking = 0, prompted = 0;
     let prompt: ReturnType<typeof setTimeout> | undefined;
     const cancelPrompt = () => {
       if (prompt) clearTimeout(prompt);
       prompt = undefined;
     };
+    let handoffTimeout: ReturnType<typeof setTimeout> | undefined;
+    const clearHandoff = () => {
+      clearTimeout(handoffTimeout);
+      handoffTimeout = undefined;
+    };
+    current.controller.signal.addEventListener("abort", clearHandoff, { once: true });
     const heard = () => {
+      clearHandoff();
       speaking = Math.max(speaking, accepted, requests);
       cancelPrompt();
     };
@@ -528,7 +559,9 @@ export function ReadAloud({
         void cueBuffer
           .then(buffer => {
             // Sound can start after the last sample, including while the cue is decoding.
-            if (call.current !== current || sequence !== requests || sequence <= speaking || detectSpeech()) return;
+            if (call.current !== current || current.complete || sequence !== requests ||
+                sequence <= speaking || sequence <= prompted || detectSpeech()) return;
+            prompted = sequence;
             const trigger = silence.createBufferSource();
             trigger.buffer = buffer;
             trigger.connect(sink);
@@ -536,7 +569,7 @@ export function ReadAloud({
           })
           .catch(cause => fail(errorText(cause, "The voice playback cue could not load.")));
       const promptIfQuiet = () => {
-        if (requests <= speaking || accepted < requests || prompt) return;
+        if (current.complete || requests <= speaking || requests <= prompted || accepted < requests || prompt) return;
         const sequence = requests;
         prompt = setTimeout(() => {
           prompt = undefined;
@@ -561,8 +594,16 @@ export function ReadAloud({
             promptIfQuiet();
           }
           if (event.type === "output_transcript.added") heard();
-          if (event.type === "error" || event.type === "delegation.created")
-            fail("Read aloud could not deliver this reply. Stop and try again explicitly.");
+          // A live voice can request a handoff while audio is already arriving. A reader
+          // never executes it. Only a transport error or missing audio ends the reading.
+          if (event.type === "delegation.created" && !current.complete && !handoffTimeout) {
+            cancelPrompt();
+            handoffTimeout = setTimeout(() => {
+              if (!detectSpeech()) fail("The voice stopped reading. Elpis did not resend the passage.");
+            }, 15000);
+          }
+          if (event.type === "error")
+            fail(current.audible ? "The voice stopped before it finished." : "The voice could not start. Check Settings → Voice.");
         } catch {
           /* Non-JSON transport events carry no playback state. */
         }
@@ -652,6 +693,7 @@ export function ReadAloud({
             }
             if (event.type === "sdp" && event.sdp) await peer.setRemoteDescription({ type: "answer", sdp: event.sdp });
             if (event.type === "cue") {
+              clearHandoff();
               requests++;
               watchPlayback();
               promptIfQuiet();
@@ -660,6 +702,7 @@ export function ReadAloud({
             if (event.type === "stopped") stop();
             // The last transcript ends with its audio; a moment later the reply is done, and the call stays open a minute.
             if (event.type === "complete") {
+              heard();
               current.complete = true;
               watchPlayback();
               finish();

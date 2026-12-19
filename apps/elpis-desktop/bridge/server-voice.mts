@@ -90,7 +90,7 @@ export async function handleVoiceRoutes(
     return true;
   }
   if (url.pathname === "/api/voice/read-aloud/more" && method === "POST") {
-    json(response, 200, voice.more(await body(request, 8 * 1024 * 1024)));
+    json(response, 200, await state.writeContext(request, async input => voice.more(input), 8 * 1024 * 1024));
     return true;
   }
   if (url.pathname === "/api/voice/read-aloud/warm" && method === "POST") {

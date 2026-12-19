@@ -48,6 +48,7 @@ function voicePeer(background: boolean) {
       this.ontrack?.({ track: out.stream.getAudioTracks()[0]! });
       this.channel.onmessage(new MessageEvent('message', { data: JSON.stringify({ type: 'session.started' }) }));
       this.channel.onmessage(new MessageEvent('message', { data: JSON.stringify({ type: 'session.context.appended' }) }));
+      if (!background) this.channel.onmessage(new MessageEvent('message', { data: JSON.stringify({ type: 'delegation.created' }) }));
     }
     close() { void this.sound.close(); }
   } });
@@ -175,6 +176,7 @@ test('background reading avoids extra cues and repeated deliveries', async (t: i
   assert.deepEqual(f.words, ['Manual reply.', 'Manual reply.']);
   let attempts = 0;
   await page.route('**/api/voice/read-aloud/more', route => {
+    assert.ok(route.request().headers()['idempotency-key']);
     attempts++;
     return route.fulfill({ status: 503, json: { error: 'Delivery uncertain.' } });
   });
