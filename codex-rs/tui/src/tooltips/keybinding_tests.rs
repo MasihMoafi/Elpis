@@ -108,6 +108,22 @@ fn reasoning_tip_requires_both_bindings() {
 }
 
 #[test]
+fn leader_tip_respects_the_ledger_and_explicit_leader_keys() {
+    let template = "Press {key:global.leader}.";
+    for (settings, expected) in [
+        ("", None),
+        ("[global]\nleader = 'ctrl-x'", Some("Press `` ⌃x ``.")),
+        ("[global]\nleader = 'f9'", Some("Press `` f9 ``.")),
+        ("[global]\nleader = []", None),
+    ] {
+        let config = toml::from_str(settings).unwrap();
+        let keymap = RuntimeKeymap::from_config(&config).unwrap();
+        let tip = render_tooltip(template, Some(&keymap));
+        assert_eq!(tip.as_deref(), expected, "{settings}");
+    }
+}
+
+#[test]
 fn subsequent_tips_reflect_remapped_bindings() {
     for (configured, label) in [
         (json!("f12"), Some("f12")),

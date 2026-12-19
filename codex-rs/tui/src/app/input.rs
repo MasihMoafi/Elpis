@@ -220,9 +220,7 @@ impl App {
             && !self.sidebar_has_focus()
             && !self.transcript_view.has_active_interaction()
             && !self.backtrack.overlay_preview_active
-            && !self
-                .keymap
-                .configured_ledger_ctrl_x_is_used(&self.local_settings.tui.keymap, contexts)
+            && !self.keymap.configured_ledger_ctrl_x_is_used(contexts)
         {
             return Some(key_event);
         }

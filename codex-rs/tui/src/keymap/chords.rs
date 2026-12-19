@@ -417,6 +417,7 @@ impl RuntimeChordBinding {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RuntimeChordKeymap {
     pub(crate) leader: Vec<KeyBinding>,
+    pub(super) explicit_leader: bool,
     pub(crate) bindings: Vec<RuntimeChordBinding>,
     configured_specs: Vec<(KeymapActionId, Vec<String>)>,
 }

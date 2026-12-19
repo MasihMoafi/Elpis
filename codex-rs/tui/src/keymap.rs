@@ -775,21 +775,31 @@ impl RuntimeKeymap {
 
     /// The Ledger takes Ctrl+X ahead of the implicit leader on the main chat surface.
     /// Preserve explicit shortcuts, including symbolic chords using the default leader.
-    pub(crate) fn configured_ledger_ctrl_x_is_used(
-        &self,
-        config: &TuiKeymap,
-        contexts: KeymapContextSet,
-    ) -> bool {
+    pub(crate) fn configured_ledger_ctrl_x_is_used(&self, contexts: KeymapContextSet) -> bool {
         let ctrl_x = key_hint::ctrl(KeyCode::Char('x'));
         self.has_single_binding(
             KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
             contexts,
-        ) || (config.global.leader.is_some() && self.chords.leader.contains(&ctrl_x))
+        ) || (self.chords.explicit_leader && self.chords.leader.contains(&ctrl_x))
             || self.chords.bindings.iter().any(|binding| {
                 binding.chord.prefix == ctrl_x
                     && contexts.contains_action(binding.action)
                     && self.chords.configured_specs(binding.action).is_some()
             })
+    }
+
+    pub(crate) fn chat_leader_hint(&self) -> Option<KeyBinding> {
+        let leader = *self.chords.leader.first()?;
+        let chat = KeymapContextSet::new(KeymapContext::Global)
+            .with(KeymapContext::Chat)
+            .with(KeymapContext::Composer)
+            .with(KeymapContext::Editor);
+        if leader == key_hint::ctrl(KeyCode::Char('x'))
+            && !self.configured_ledger_ctrl_x_is_used(chat)
+        {
+            return None;
+        }
+        Some(leader)
     }
 
     /// Return built-in defaults.
@@ -3543,11 +3553,7 @@ mod tests {
         ] {
             let config = toml::from_str(settings).expect("keymap");
             let runtime = RuntimeKeymap::from_config(&config).expect("resolve shortcuts");
-            assert_eq!(
-                runtime.configured_ledger_ctrl_x_is_used(&config, chat),
-                claimed,
-                "{settings}"
-            );
+            assert_eq!(runtime.configured_ledger_ctrl_x_is_used(chat), claimed, "{settings}");
         }
     }
 

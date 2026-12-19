@@ -3,9 +3,6 @@ source: tui/src/tooltips/keybinding_tests.rs
 expression: "lines.iter().map(|line| format!(\"{line:?}\")).collect::<Vec<_>>().join(\"\\n\")"
 ---
 Line::from("Default")
-Line::from_iter([Span::from("Tip:").fg(Color::Reset).bold(), Span::from(" The leader key is "), Span::from("⌃x").fg(Color::Rgb(166, 227, 161)), Span::from(". Press it to")])
-Line::from("begin common key chords.")
-Line::default()
 Line::from_iter([Span::from("Tip:").fg(Color::Reset).bold(), Span::from(" Press "), Span::from("⌥n").fg(Color::Rgb(166, 227, 161)), Span::from(" to queue a message while")])
 Line::from("Elpis is working. It will be sent when")
 Line::from("Elpis finishes its turn.")

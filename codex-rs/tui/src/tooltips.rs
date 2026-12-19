@@ -151,7 +151,7 @@ pub(crate) fn render_tooltip(mut template: &str, keymap: Option<&RuntimeKeymap>)
         let (context, action) = action.split_once('.')?;
         let keymap = keymap?;
         let label = if (context, action) == ("global", "leader") {
-            keymap.chords.leader.first()?.display_label()
+            keymap.chat_leader_hint()?.display_label()
         } else {
             let action = keymap_action_id(context, action)?;
             keymap

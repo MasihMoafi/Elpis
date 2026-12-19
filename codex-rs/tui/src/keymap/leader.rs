@@ -14,6 +14,7 @@ use crossterm::event::KeyEvent;
 use itertools::Itertools;
 
 pub(super) fn resolve(config: &TuiKeymap, chords: &mut RuntimeChordKeymap) -> Result<(), String> {
+    chords.explicit_leader = config.global.leader.is_some();
     let default = key_hint::ctrl(KeyCode::Char('x'));
     let shadowed = config.global.leader.is_none()
         && (configured_context_alias_is_used(config, "ctrl-x")
