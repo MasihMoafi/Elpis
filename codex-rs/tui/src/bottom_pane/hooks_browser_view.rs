@@ -571,17 +571,17 @@ impl HooksBrowserView {
         let footer = Line::from(spans);
         footer.dim().render(hint_area, buf);
     }
-}
-
-impl BottomPaneView for HooksBrowserView {
-    fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
-        crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
-    }
 
     fn move_selection(&mut self, action: ListAction) {
         let len = self.page_len();
         self.state
             .apply_vertical_action(action, len, MAX_POPUP_ROWS.min(len.max(1)));
+    }
+}
+
+impl BottomPaneView for HooksBrowserView {
+    fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
+        crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
     fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {

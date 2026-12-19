@@ -818,7 +818,8 @@ impl ChatWidget {
     /// several groups for a subscription, leave the breakdown to /usage.
     fn status_line_limits(&self) -> Option<&RateLimitSnapshotDisplay> {
         let limits = &self.rate_limit_snapshots_by_limit_id;
-        let Some(provider) = super::elpis_providers::bridged_provider_of_model(self.current_model())
+        let Some(provider) =
+            super::elpis_providers::bridged_provider_of_model(self.current_model())
         else {
             return limits.get("codex");
         };

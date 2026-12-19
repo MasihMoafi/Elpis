@@ -194,17 +194,17 @@ impl SkillsToggleView {
     fn rows_height(&self, rows: &[GenericDisplayRow]) -> u16 {
         (rows.len().clamp(/*min*/ 1, MAX_POPUP_ROWS) as u16).saturating_add(/*rhs*/ 2)
     }
-}
-
-impl BottomPaneView for SkillsToggleView {
-    fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
-        crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
-    }
 
     fn move_selection(&mut self, action: ListAction) {
         let len = self.visible_len();
         self.state
             .apply_vertical_action(action, len, Self::max_visible_rows(len));
+    }
+}
+
+impl BottomPaneView for SkillsToggleView {
+    fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
+        crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
     fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
