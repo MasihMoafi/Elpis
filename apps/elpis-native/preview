@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Open only the offline demo. Never start the installed Elpis engine.
+set -euo pipefail
+cd "$(dirname "$0")"
+exec ./target/debug/elpis-native --demo --profile "${XDG_STATE_HOME:-$HOME/.local/state}/elpis-native/demo" "$@"
