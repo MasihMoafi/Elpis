@@ -1144,7 +1144,7 @@ test("Credits route reaches both engine requests with the prefix even on a later
   });
   await schedule.runNow(task.id);
   const started = socket.sent.filter(item => item.method === "thread/start" || item.method === "turn/start");
-  assert.deepEqual(started.map(item => [item.method, item.params.model, item.params.modelProvider, item.params.effort]), [
+  assert.deepEqual(started.map(item => [item.method, item.params?.model, item.params?.modelProvider, item.params?.effort]), [
     ["thread/start", model, undefined, undefined], ["turn/start", model, undefined, "high"],
   ]);
   requirementsRead.requirements = { modelProvider: "openai" };

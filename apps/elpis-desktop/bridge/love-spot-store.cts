@@ -363,11 +363,16 @@ function createLoveSpotImpl({
   // The full chat, board and pin share one preference. Only the currently linked chat may change it.
   // Import an older thread's setting once. A late resume or temporary model downgrade cannot replace a pick.
   async function linkedEffort(id: string, change?: { saved: unknown } | { resumed: unknown }) {
-    if ((await linkedThread(boardLink)) !== id) return;
+    // A broken board link must not prevent unrelated chats from opening.
+    if ((await linkedThread(boardLink).catch(() => null)) !== id) return;
+    if (!change) {
+      const current = await readMatilda();
+      return current.effortChosen && (await linkedThread(boardLink)) === id ? current.effort : undefined;
+    }
     return locked(async () => {
       if ((await linkedThread(boardLink)) !== id) return;
       const current = await readMatilda();
-      const value = change && ("saved" in change ? change.saved : !current.effortChosen && change.resumed);
+      const value = "saved" in change ? change.saved : !current.effortChosen && change.resumed;
       if (typeof value === "string" && (!current.effortChosen || current.effort !== value) &&
           (await import("./elpis-features.mts")).CONFIG_OPTIONS.reasoningEffort.values.includes(value))
         return (await readMatilda({ effort: value })).effort;

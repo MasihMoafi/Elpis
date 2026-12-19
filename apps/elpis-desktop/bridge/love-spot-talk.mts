@@ -412,7 +412,7 @@ function createSession({
     for (const id of new Set([currentId, sourceId].filter(Boolean))) {
       if (id === stale || id === missingId) continue;
       const live = await client.resume(id, {});
-      if (id === currentId && live.thread?.reasoningEffort)
+      if (id && id === currentId && live.thread?.reasoningEffort)
         await store.linkedEffort(id, { resumed: live.thread.reasoningEffort });
       if (live.activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
     }
@@ -555,8 +555,11 @@ function createSession({
         await load();
         await work;
         if (bb) await talkVoice.refresh();
+        const pinnedEffort = pinned && bb && threadId && activeTurnId ? await store.linkedEffort(threadId) : undefined;
         if (pinned && threadId && activeTurnId) {
+          const effort = body.effort ?? pinnedEffort;
           const result = await client.steer(threadId, {
+            ...(effort ? { effort } : {}),
             expectedTurnId: activeTurnId,
             text: body.text,
             attachments: bb && body.appPage ? [pageAttachment(body.appPage), ...images] : images,
