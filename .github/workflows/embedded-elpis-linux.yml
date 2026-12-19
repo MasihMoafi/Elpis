@@ -10,7 +10,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, follow-check, goals, continuity, routing, compaction, terminal, ui, full, build]
+        options: [check, compile, follow-check, goals, continuity, routing, compaction, terminal, ui, full, build]
       build_profile:
         description: 'Runtime for build and full runs. Version tags always use distribution.'
         type: choice
@@ -163,7 +163,7 @@ jobs:
           key: ${{ steps.schema_cache.outputs.cache-primary-key }}
 
   check:
-    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity' || inputs.verification == 'routing')
+    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'compile' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity' || inputs.verification == 'routing')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -251,7 +251,7 @@ jobs:
           CARGO_INCREMENTAL: '0'
         run: cargo test --profile dev-small --locked -p codex-app-server --test all -- auto_compaction_emits_started_and_completed_items
       - name: Check core, UI, CLI and their tests
-        if: inputs.verification == 'check'
+        if: inputs.verification == 'check' || inputs.verification == 'compile'
         working-directory: codex-rs
         env:
           CARGO_BUILD_JOBS: '4'
