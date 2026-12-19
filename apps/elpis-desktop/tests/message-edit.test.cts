@@ -12,7 +12,7 @@ const user = (turnId: string, id: string, text: string, picture = false) => ({ t
   ...(picture ? [{ type: 'image', name: 'sample.png', url: `data:image/png;base64,${PNG.toString('base64')}` }] : []),
 ] } });
 const reply = (turnId: string, text: string) => ({ turnId, item: { id: `reply-${turnId}`, type: 'agentMessage', text } });
-type Locator = { evaluate<T>(fn: (element: Element) => T): Promise<T>; locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
+type Locator = { evaluate<T>(fn: (element: Element) => T): Promise<T>; locator(selector: string): Locator; last(): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
 type Page = {
   locator(selector: string): Locator;
   getByRole(role: string, options: object): Locator;
@@ -221,13 +221,14 @@ function assertSameLayout(before: MessageLayout, after: MessageLayout) {
 }
 
 for (const { label, prompt, picture = false } of [
+  { label: 'single glyph', prompt: 'i' },
   { label: 'short', prompt: 'OK' },
   { label: 'wrapped', prompt: 'Keep the original line breaks while reviewing this paragraph together. '.repeat(4).trim() },
   { label: 'mixed Persian and English', prompt: 'لطفاً نسخه English را بررسی کن' },
   { label: 'attached image', prompt: 'Describe the picture', picture: true },
 ]) {
   test(`sent message Edit keeps the layout in place · ${label}`, t => using(t, {}, async ({ page, composer, posts }) => {
-    const turn = page.locator('.user-turn').filter({ hasText: prompt });
+    const turn = page.locator('.user-turn').last();
     const body = turn.locator('.message-body');
     const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
     const draft = 'Keep this separate draft';

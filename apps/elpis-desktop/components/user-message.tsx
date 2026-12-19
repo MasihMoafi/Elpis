@@ -300,7 +300,7 @@ export function UserMessage({
       }
     >
       <div
-        className="message user"
+        className={editing ? "message user editing" : "message user"}
         onClick={editing ? undefined : editFromPointer}
         onDoubleClick={editing ? undefined : editFromPointer}
       >
@@ -318,7 +318,7 @@ export function UserMessage({
             <>
               <div aria-hidden="true" className="message-edit-size">
                 {draft}
-                {(!draft || draft.endsWith("\n")) && "\u200b"}
+                {draft.endsWith("\n") && "\u200b"}
               </div>
               <MessageInput
                 ref={field}

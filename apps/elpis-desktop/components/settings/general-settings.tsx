@@ -116,7 +116,7 @@ function DefaultFolder({ folder, onSave }: { folder: string; onSave: (folder: st
       ) : (
         <form
           className="settings-folder"
-          onSubmit={submit}
+          onSubmit={event => void submit(event)}
           onKeyDown={event => {
             if (editing === null || event.key !== "Escape" || event.nativeEvent.isComposing) return;
             event.preventDefault();

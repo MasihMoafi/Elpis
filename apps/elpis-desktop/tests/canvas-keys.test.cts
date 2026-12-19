@@ -208,6 +208,7 @@ test('flat and isometric views share new editing commands, frame names, note tex
       await f.page.keyboard.press('Control+g');
       const title = f.canvas.locator('.canvas-frame-title');
       const field = title.getByRole('textbox', { name: 'Frame name', exact: true });
+      await title.getByText('Frame', { exact: true }).waitFor();
       const initial = await title.innerText(), bounds = await titleGeometry(title);
       await f.page.keyboard.press('F2'); await field.waitFor();
       assert.deepEqual(await titleGeometry(title), bounds);

@@ -99,7 +99,8 @@
 /* The text stays in normal flow. The field occupies exactly its ink area, even beside attachments. */
 .message.user .message-body:has(> .message-edit-size) { position:relative; }
 .message.user .message-body[data-clamped]:has(> .message-edit-size) { overflow:clip; }
-.message-edit-size { visibility:hidden; min-height:1lh; min-width:1ch; }
+.message-edit-size { visibility:hidden; min-height:1lh; }
+.message-edit-size:empty { min-width:1ch; }
 .message-body > textarea.inline-field {
   position:absolute; inset:0; height:100%; padding-inline:var(--text-bleed);
   white-space:pre-wrap; overflow-wrap:anywhere; field-sizing:fixed;
