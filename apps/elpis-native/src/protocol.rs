@@ -9,7 +9,7 @@ type Output = (Vec<Value>, Vec<Event>);
 
 enum Pending {
     Initialize,
-    Start(String, String),
+    Start(String),
     Resume(String, String),
     Turn(String),
     Interrupt(String, String),
@@ -89,8 +89,7 @@ impl Protocol {
             return Output::default();
         }
         let mut params = json!({
-            "cwd": self.project, "permissions": ":read-only", "approvalPolicy": "never",
-            "developerInstructions": "Answer in text only. Do not use tools or perform actions."
+            "cwd": self.project, "permissions": ":read-only", "approvalPolicy": "never"
         });
         let request = match command {
             Command::Resume { id, thread } => {
@@ -116,7 +115,7 @@ impl Protocol {
                     params["ephemeral"] = json!(false);
                     // Paginated threads omit the transcript even with excludeTurns=false.
                     params["historyMode"] = json!("legacy");
-                    self.request("thread/start", params, Pending::Start(id, text))
+                    self.request("thread/start", params, Pending::Start(id))
                 }
             }
             Command::Stop { .. } => unreachable!(),
@@ -193,7 +192,7 @@ impl Protocol {
                     .collect();
                 (self.interrupt(&id).into_iter().collect(), events)
             }
-            Pending::Start(id, text) => {
+            Pending::Start(id) => {
                 if self.runs[&id].stopping {
                     self.runs.remove(&id);
                     return (vec![], vec![Event::Done { id, stopped: true }]);
@@ -201,11 +200,10 @@ impl Protocol {
                 let Some(thread) = self.checked_thread(result).filter(|_| !failed) else {
                     return self.error(id, "Elpis could not confirm a read-only chat.");
                 };
+                // The window must save the thread link before it releases the first prompt.
+                self.runs.remove(&id);
                 self.threads.insert(id.clone(), thread.clone());
-                (
-                    vec![self.start_turn(id.clone(), text)],
-                    vec![Event::Bound { id, thread }],
-                )
+                (vec![], vec![Event::Bound { id, thread }])
             }
             Pending::Resume(id, thread) => {
                 if failed || self.checked_thread(result).as_ref() != Some(&thread) {
@@ -225,7 +223,9 @@ impl Protocol {
 
     fn checked_thread(&self, result: &Value) -> Option<String> {
         let thread = nonempty(&result["thread"]["id"])?;
-        (result["approvalPolicy"] == "never"
+        (result["cwd"].as_str().map(std::path::Path::new) == Some(self.project.as_path())
+            && result["thread"]["cwd"] == result["cwd"]
+            && result["approvalPolicy"] == "never"
             && result["sandbox"]["type"] == "readOnly"
             && result["sandbox"]
                 .get("networkAccess")

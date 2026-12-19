@@ -51,12 +51,6 @@ pub fn render(ui: &mut Ui, state: &mut ChatState) {
     let theme = Theme::new(ui);
     ui.visuals_mut().override_text_color = Some(theme.ink);
     let mut shortcut = |key| ui.input_mut(|input| input.consume_key(Modifiers::CTRL, key));
-    if shortcut(Key::Q) {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-    }
-    if shortcut(Key::S) {
-        state.dirty = true;
-    }
     if shortcut(Key::N) {
         state.new_chat();
     }
@@ -173,7 +167,7 @@ fn navigation(ui: &mut Ui, state: &mut ChatState, theme: &Theme) {
                     ScrollArea::vertical()
                 };
                 scroll.id_salt("chat-list").show(ui, |ui| {
-                    let last = ui.id().with("last-selection");
+                    let last = ui.scope_id().with("last-selection");
                     let changed = ui.data_mut(|data| {
                         let previous = data.get_temp::<usize>(last);
                         data.insert_temp(last, state.selected);
@@ -303,14 +297,14 @@ fn composer(ui: &mut Ui, state: &mut ChatState, id: Id, height: f32, theme: &The
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.horizontal(|ui| {
         ui.set_min_height(20.0);
-        if busy {
-            let text = if stopping { "Stopping…" } else { "Working" };
-            ui.label(RichText::new(text).size(13.0).color(theme.accent_text));
-        }
-        if !stopping && let Some(progress) = &chat.progress {
-            ui.add(Label::new(RichText::new(progress).size(13.0).color(theme.muted)).truncate())
-                .on_hover_text(progress);
-        }
+        let status = match (stopping, chat.progress.as_deref(), busy) {
+            (true, _, _) => "Stopping…",
+            (_, Some(progress), _) => progress,
+            (_, _, true) => "Working",
+            _ => return,
+        };
+        ui.add(Label::new(RichText::new(status).size(13.0).color(theme.accent_text)).truncate())
+            .on_hover_text(status);
     });
     ui.add_space(18.0);
     let edge = if focused { AMBER } else { theme.edge };

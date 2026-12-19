@@ -77,7 +77,11 @@ fn first_turn(protocol: &mut Protocol) -> Value {
         id: "chat".into(),
         thread: "thread".into(),
     }));
-    let turn = only_request(requests, "turn/start");
+    assert!(
+        requests.is_empty(),
+        "turn started before the window saved its thread"
+    );
+    let turn = only_request(protocol.command(send()).0, "turn/start");
     assert_eq!(turn["params"]["threadId"], "thread");
     assert_eq!(turn["params"]["input"][0]["text"], "  سلام\n");
     turn
@@ -261,4 +265,15 @@ fn paginated_history_is_never_presented_as_an_empty_chat() {
     let (requests, events) = protocol.receive(reply(&request, result));
     assert!(requests.is_empty());
     assert!(matches!(events.as_slice(), [Event::Error { id, .. }] if id == "chat"));
+}
+
+#[test]
+fn a_different_working_directory_cannot_receive_the_prompt() {
+    let mut protocol = connected();
+    let start = only_request(protocol.command(send()).0, "thread/start");
+    let mut result = thread_result(json!({"type": "readOnly"}));
+    result["thread"]["cwd"] = json!("/elsewhere");
+    let (requests, events) = protocol.receive(reply(&start, result));
+    assert!(requests.is_empty());
+    assert!(matches!(events.as_slice(), [Event::Error { .. }]));
 }

@@ -30,6 +30,7 @@ struct Desktop {
     backend: Backend,
     profile: Profile,
     save_failed: bool,
+    confirm_close: bool,
 }
 
 impl Desktop {
@@ -45,19 +46,20 @@ impl Desktop {
         }
     }
 
-    fn flush(&mut self, ctx: &egui::Context) {
+    fn flush(&mut self, ctx: &egui::Context, manual_save: bool) {
         let commands = self.state.take_commands();
         if std::mem::take(&mut self.state.dirty) {
             let saved = self.profile.save(&self.state.chats, self.state.selected);
             if let Err(error) = saved {
-                self.state.status = format!("Could not save. {error}");
+                self.state.status = format!("Unsaved · {error} · Ctrl+S to retry");
                 self.save_failed = true;
-            } else if self.save_failed {
+            } else if self.save_failed || manual_save {
                 self.save_failed = false;
+                self.confirm_close = false;
                 self.state.status = if self.state.connected {
-                    "Saved"
+                    "Draft saved"
                 } else {
-                    "Offline"
+                    "Offline · draft saved"
                 }
                 .into();
             }
@@ -68,10 +70,7 @@ impl Desktop {
             if self.save_failed
                 && let Command::Send { id, .. } = command
             {
-                self.state.event(Event::Error {
-                    id,
-                    text: "Message not sent. Save the draft and try again.".into(),
-                });
+                self.state.unsent(&id);
                 continue;
             }
             match &mut self.backend {
@@ -94,8 +93,43 @@ impl Desktop {
 impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.update_session(ui.ctx());
+        let (quit, save, closing) = ui.input_mut(|input| {
+            (
+                input.consume_key(egui::Modifiers::CTRL, egui::Key::Q),
+                input.consume_key(egui::Modifiers::CTRL, egui::Key::S),
+                input.viewport().close_requested(),
+            )
+        });
         chat_ui::render(ui, &mut self.state);
-        self.flush(ui.ctx());
+        self.state.dirty |= save || ((quit || closing) && self.save_failed);
+        self.flush(ui.ctx(), save);
+        if quit || closing {
+            if self.save_failed {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.confirm_close = true;
+            } else if quit {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        if self.confirm_close {
+            egui::Window::new("Unsaved changes")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ui.ctx(), |ui| {
+                    ui.label("The draft could not be saved. Copy it before quitting.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Keep editing").clicked() {
+                            self.confirm_close = false;
+                        }
+                        if ui.button("Quit without saving").clicked() {
+                            self.confirm_close = false;
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                });
+        }
     }
 }
 
@@ -190,6 +224,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 backend,
                 profile,
                 save_failed: false,
+                confirm_close: false,
             }))
         }),
     )?;

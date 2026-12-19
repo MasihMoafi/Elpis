@@ -154,12 +154,40 @@ impl ChatState {
         self.dirty = true;
     }
 
+    pub fn unsent(&mut self, id: &str) {
+        let Some(index) = self.chats.iter().position(|chat| chat.id == id) else {
+            return;
+        };
+        let chat = &mut self.chats[index];
+        // Roll back the optimistic row only when dispatch has not happened.
+        if chat
+            .messages
+            .last()
+            .is_some_and(|last| last.role == "user" && Some(&last.text) == chat.pending.as_ref())
+        {
+            chat.messages.pop();
+            if chat.messages.is_empty() {
+                chat.title = "New chat".into();
+            }
+        }
+        self.finish(index);
+    }
+
     pub fn stopping(&self) -> bool {
         self.stopping.contains(&self.chats[self.selected].id)
     }
 
     pub fn stop(&mut self) {
         let chat = &self.chats[self.selected];
+        if let Some(position) = self
+            .commands
+            .iter()
+            .position(|command| matches!(command, Command::Send { id, .. } if *id == chat.id))
+        {
+            self.commands.remove(position);
+            self.unsent(&chat.id.clone());
+            return;
+        }
         if self.connected && chat.busy && self.stopping.insert(chat.id.clone()) {
             self.commands.push(Command::Stop {
                 id: chat.id.clone(),
@@ -237,13 +265,20 @@ impl ChatState {
             Event::Error { text, .. } if self.restoring.contains(&chat.id) => {
                 chat.progress = Some(format!("Could not restore chat. {text}"));
             }
-            Event::Bound { thread, .. } if chat.busy && chat.thread.is_none() => {
+            Event::Bound { id, thread } if chat.busy && chat.thread.is_none() => {
                 chat.thread = Some(thread);
                 self.dirty = true;
+                if self.stopping.contains(&id) {
+                    self.unsent(&id);
+                } else if let Some(text) = &chat.pending {
+                    self.commands.push(Command::Send {
+                        id,
+                        text: text.clone(),
+                    });
+                }
             }
             Event::Delta { text, .. } if chat.busy && !text.is_empty() => {
-                chat.pending = None;
-                self.dirty = true;
+                self.dirty |= chat.pending.take().is_some() || chat.thread.is_none();
                 if !self.stopping.contains(&chat.id) {
                     match chat.messages.last_mut() {
                         Some(last) if last.role == "assistant" => last.text.push_str(&text),
@@ -377,6 +412,23 @@ mod tests {
             assert_eq!(session.chats[1].draft, "  سلام\nworld ");
             assert_eq!(session.selected, 0);
         }
+    }
+
+    #[test]
+    fn first_prompt_can_be_cancelled_before_the_new_thread_is_saved() {
+        let mut state = session();
+        state.send();
+        state.take_commands();
+        let id = state.chats[0].id.clone();
+        state.event(Event::Bound {
+            id,
+            thread: "durable".into(),
+        });
+        state.stop();
+        assert!(state.take_commands().is_empty());
+        assert_eq!(state.chats[0].draft, "  سلام\nworld ");
+        assert!(state.chats[0].messages.is_empty());
+        assert!(!state.chats[0].busy);
     }
 
     #[test]
