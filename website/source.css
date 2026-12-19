@@ -108,6 +108,44 @@
     linear-gradient(90deg, rgba(255,255,255,.018) 1px, transparent 1px);
   background-size: auto, 64px 64px, 64px 64px;
 }
+
+.release-demo {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, .66fr) minmax(0, 1.65fr);
+  gap: clamp(2rem, 5vw, 5rem);
+  align-items: center;
+  border-bottom: 1px solid var(--color-base-300);
+  padding-block: clamp(3rem, 8vh, 6rem);
+}
+#team-map { position: absolute; inset: 0 auto auto 0; }
+.release-copy .section-copy { margin-top: 1.5rem; }
+.release-choices { display: grid; gap: .5rem; margin-top: 2rem; }
+.release-choices .btn { width: 100%; justify-content: space-between; padding-inline: 1rem; }
+.release-choices .btn span { font: 500 .8rem ui-monospace, monospace; }
+.release-choices .btn[aria-current="true"] { background: var(--color-primary); color: var(--color-primary-content); }
+.release-player, .release-copy { min-width: 0; }
+.release-player video {
+  width: 100%; aspect-ratio: 16 / 9; height: auto;
+  border-radius: var(--radius-box); border: 1px solid var(--color-base-300);
+  background: #101919; object-fit: contain;
+}
+.release-player figcaption {
+  margin-top: 1rem; line-height: 1.55; font-size: .95rem;
+  color: color-mix(in srgb, var(--color-base-content) 78%, transparent);
+}
+@media (max-width: 880px) {
+  .release-demo { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding-block: 2.5rem; }
+  .release-copy br { display: none; }
+  .release-copy em::before { content: " "; }
+  .release-copy .section-copy { margin-top: 1rem; }
+  .release-choices { margin-top: 1.25rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .release-choices .btn { padding-inline: .75rem; }
+}
+@media (max-width: 390px) {
+  .release-choices .btn { padding-inline: .45rem; font-size: .8rem; }
+  .release-choices .btn span { font-size: .7rem; }
+}
 .hero-flow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .hero-flow path { fill: none; stroke: color-mix(in oklab, var(--color-base-content) 12%, transparent); stroke-width: 1; }
 .hero-flow circle { fill: var(--color-warning); opacity: .8; filter: drop-shadow(0 0 9px var(--color-warning)); }

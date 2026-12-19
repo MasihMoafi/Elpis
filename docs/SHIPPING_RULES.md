@@ -45,11 +45,18 @@ A local `cargo build`, or a working local terminal, proves nothing about a fresh
   environment and verify startup. Get Masih’s manual acceptance and permission
   before pushing a tag. Even a full [selector run](LOCAL_BUILD_RULES.md#checked-verification-selector)
   leaves those steps outstanding.
-- The tag workflow creates the release with the terminal packages. The
+- The tag workflow creates a draft release with the terminal packages. The
   [desktop workflow](../.github/workflows/desktop-packages.yml) attaches the
   AppImage, update metadata, desktop Debian package and checksums. See
   [package compatibility](LOCAL_BUILD_RULES.md#desktop-packages-appimage-and-desktop-deb).
-- Check `gh release view <tag>` for the expected version and assets. A tag
+- Keep the previous release available while the files arrive. Check
+  `gh release view <tag>` for both desktop packages, the update metadata,
+  the terminal files and their checksums. Run
+  `gh workflow run release-smoke.yml --ref <tag> -f tag=<tag>` on the draft.
+  Once the download and startup checks pass, publish the complete draft
+  with `gh release edit <tag> --draft=false --latest` and repeat the same
+  checks to exercise the public installers.
+- Check the published version and assets while signed out. A tag
   can exist after a failed run, and the two workflows can finish separately.
   Inspect the published files before retrying.
 

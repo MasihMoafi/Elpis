@@ -5,20 +5,35 @@
   </picture>
 </h1>
 
-<p align="center"><b>The ultimate harness: the perfect home for your agents.</b></p>
+<p align="center"><b>Plan a coding task, see who owns each step and review the result before it lands.</b></p>
 <p align="center"><i>You put an agent into an Elpis, and it becomes Elpis. Be Elpis, my friend.</i></p>
 
-<p align="center">A coding agent should see only what you chose to show it, and a team of agents should touch only what each was given. Elpis is an agent harness for Linux, built on OpenAI's Codex, for people who run coding agents: a terminal app and a desktop app where you decide what every agent knows, design teams of agents on a board, and watch every step they take.</p>
+<p align="center">Elpis is a Linux desktop and terminal app built on OpenAI’s Codex. Choose the files and instructions an agent sees. Give each writer a workspace and inspect the combined changes before applying them.</p>
 
-<p align="center">Alpha · v0.5.4 · Linux x86_64 · in daily use by its author</p>
+<p align="center">Alpha · v0.5.5 · Linux x86_64 · in daily use by its author</p>
 
 <p align="center"><a href="https://github.com/MasihMoafi/Elpis/releases">Releases</a> · <a href="https://elpis.masihmoafi.com">Website</a> · <a href="docs/GUIDE.md">Technical guide</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="LICENSE">License</a></p>
 
 ## Demo
 
-<p align="center"><img src="website/assets/technical/elpis-demo.gif" alt="Elpis in the terminal: the agent reads the project, a long search result is shortened before the model sees it, and the reply arrives with 87% of the context left"></p>
+[![Elpis Map showing the voice, workflow and context teams in a sample release review](website/assets/technical/team-map-poster.png)](https://elpis.masihmoafi.com/#team-map)
 
-<p align="center"><img src="website/assets/technical/workflows-team.gif" alt="Workflows: the Mother agent designs a code-review team of eight agents in four waves, shown flat and in isometric, runs it and checks each agent's work"></p>
+**Desktop recordings with sample data** · [Draw and edit a plan · 19 seconds](https://elpis.masihmoafi.com/#demo) · [Find a worker’s chat · 26 seconds](https://elpis.masihmoafi.com/#team-map)
+
+### New in 0.5.5
+
+- Draw the open Ledger tasks on the Board. Edit a step, inspect its dependencies and choose when to start. Follow the review back to the original conversation.
+- Pick up a chat after a disconnect with the unsent draft intact. Context edits survive a lost save confirmation.
+- Keep listening when you switch chats. Matilda can reuse the ChatGPT voice connection between replies in the same conversation.
+
+[Full release notes](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5)
+
+<details>
+<summary>Terminal demo</summary>
+
+<p align="center"><img src="website/assets/technical/elpis-demo.gif" alt="The terminal shortens a long search result before sending it to the model."></p>
+
+</details>
 
 ## Quick start
 
@@ -28,18 +43,18 @@ This command installs both apps, the desktop app and the terminal app, on Linux 
 curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/main/scripts/install.sh | bash
 ```
 
-Then run `elpis-app` for the desktop app or `elpis` for the terminal app. Sign in with ChatGPT or Claude, or set up a provider. Claude models run through your own [Claude Code](https://code.claude.com) install. Open a chat and look at its Context Ledger before you send the first message.
+Then run `elpis-app` for the desktop app or `elpis` for the terminal app. Sign in with ChatGPT or Claude, or set up a provider. Claude models run through your own [Claude Code](https://code.claude.com) install. Open Context to see which instructions and files will go into the first message.
 
 <details>
 <summary>Other ways to install</summary>
 
-From the [v0.5.4 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4); every file has a SHA-256 checksum:
+Choose a package from the [v0.5.5 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5). Each package has a matching SHA-256 checksum.
 
-- **Ubuntu, Debian:** `sudo apt install ./elpis_0.5.4_amd64.deb ./elpis-desktop_0.5.4_amd64.deb`
-- **Fedora, Arch, Omarchy, any Linux:** `chmod +x Elpis-0.5.4-x86_64.AppImage`, then run it; add `elpis` to run the terminal app.
+- **Ubuntu 24.04 or Debian 13 and later** — `sudo apt install ./elpis_0.5.5_amd64.deb ./elpis-desktop_0.5.5_amd64.deb`
+- **Fedora, Arch and Omarchy** — Run `chmod +x Elpis-0.5.5-x86_64.AppImage`, then `./Elpis-0.5.5-x86_64.AppImage`. Add `elpis` to open the terminal app.
 - **Arch, Omarchy (native package):** `git clone https://github.com/MasihMoafi/Elpis && cd Elpis/packaging/aur/elpis-bin && makepkg -si`
-- **Terminal app only:** `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.4/scripts/install-elpis.sh | bash`
-- **Terminal app with npm:** `npm install -g elpis-cli`, then `elpis`. The first run downloads the v0.5.4 release and checks its SHA-256.
+- **Terminal app only:** `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.5/scripts/install-elpis.sh | bash`
+- **Terminal app with npm:** `npm install -g elpis-cli`, then `elpis`. The first run downloads the v0.5.5 release and checks its SHA-256.
 
 Both apps share one engine and one state folder, `~/.elpis-next`.
 </details>
@@ -69,18 +84,18 @@ Elpis keeps Codex's Rust engine, its tools and its sandbox, and adds its control
 
 - **Context Ledger.** It shows every instruction file, file and memory an agent receives, with its token cost. You include or exclude each one.
   <img src="website/assets/technical/context-ledger.webp" alt="The Context Ledger in the Elpis terminal app: each instruction file with its token cost and an INCLUDED mark" width="420">
-- **Workflows.** You describe a job. The Mother agent does it herself, or designs a team on a board you can edit. Patterns: Sequential, Parallel, Kahn graph waves, Recursive and Voting.
+- **Workflows.** Describe the job to Mother or ask her to draw the open tasks from your project Ledger. Edit the Board, check which steps can run together and open a worker’s conversation from the Map. A failed review can go back to that writer and checker without repeating the finished work.
 
-  ![Workflows: the Mother agent designs a team, runs it and checks each agent's work](website/assets/technical/workflows.gif)
+  [![Four Ledger tasks on the Board. The two middle checks can run in parallel before the final review.](website/assets/technical/plan-shown.png)](https://elpis.masihmoafi.com/#demo)
 
 - **Observability & Codebase Health.** Every request, tool call, token and cache hit sits on one Trajectory timeline (desktop Observability page and terminal `/dashboard`), alongside a **Codebase** dashboard for any Git project: size, churn, duplicates, worktrees, Clean Code metrics (DRY blocks, function length/args, commented-out code, naming), bounded linter checks (`ruff`, `biome`, `oxlint`, `eslint`), and agent-readiness history.
 - **Read Aloud, Automations & Skills.** Hear replies with local Kokoro or supported API voices, schedule recurring prompts/workflows, and manage reusable `SKILL.md` skills and MCP servers directly in the desktop app.
 - **One app for every model.** GPT, Claude, Gemini and OpenRouter, through your ChatGPT or Claude subscription or an API key. You can switch models without losing the thread, and import chats from Claude Code and Codex.
-- **Two apps, one engine.** A desktop app (four themes, light and dark) and a terminal app share sessions and state. In the terminal, the Agent command center shows each helper under its parent chat.
+- **Two apps, one engine.** A desktop app with light and dark themes and a terminal app share sessions and state. In the terminal, the Agent command center shows each helper under its parent chat.
 
   ![The Agent command center in the Elpis terminal app, with example tasks: GPT and Claude helpers under their parent chat, each model in its own colour](website/assets/technical/tui-agent-command-center.webp)
 
-- **Love Spot.** A drawing board where Matilda, the app's companion, answers and draws with you.
+- **Love Spot.** Draw beside a chat, paste a screenshot and mark the part you want Matilda to inspect.
 
   ![Love Spot: Matilda answers on the drawing board](website/assets/technical/lovespot.gif)
 
@@ -160,7 +175,6 @@ Upstream Codex gives Elpis its Rust turn loop, tool execution, patch handling, s
 ## Next
 
 - **Matilda as the one agent you talk to.** She routes work to the right agents, sets up workflows, keeps schedules and reminds you, on the model of DeepSeek Harness's super agent.
-- **Automations.** Prompts and workflows that run on a schedule, set with a calendar or asked for in one sentence.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and report a bug.
 
