@@ -106,13 +106,18 @@ test("includes workflow runs with their agents and real states", () => {
   assert.deepEqual(graph.edges, [{ source: "workflow:run", target: "thread:agent" }]);
 });
 
-test("adds at most thirty recent independent chats when requested", () => {
-  const threads = Array.from({ length: 32 }, (_, index) => thread(`chat${index}`, { updatedAt: index }));
+test("Show all chats includes every standalone chat once, newest first, without archived chats", () => {
+  const threads = Array.from({ length: 132 }, (_, index) => thread(`chat${index}`, { updatedAt: index }));
   assert.equal(buildSessionsMap({ threads }).nodes.length, 0);
-  const nodes = buildSessionsMap({ threads, showAllChats: true }).nodes;
-  assert.equal(nodes.length, 30);
-  assert.equal(nodes[0]?.threadId, "chat31");
-  assert.equal(nodes.some(node => node.threadId === "chat0"), false);
+  const { nodes } = buildSessionsMap({
+    threads: [...threads, thread("chat0"), thread("old", { archived: true })], showAllChats: true,
+  });
+  assert.deepEqual(nodes.map(node => node.threadId), threads.map(item => item.id).reverse());
+});
+
+test("a standalone chat without a title does not expose the first message", () => {
+  const { nodes } = buildSessionsMap({ threads: [{ id: "untitled", preview: "PRIVATE_TEXT" }], showAllChats: true });
+  assert.deepEqual(nodes.map(node => node.title), ["Untitled"]);
 });
 
 test("shows thread attention and live status", () => {

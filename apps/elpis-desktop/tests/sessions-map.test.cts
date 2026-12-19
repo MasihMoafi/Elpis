@@ -356,6 +356,34 @@ for (const colorScheme of ['light', 'dark']) test(`sessions map navigation and r
   } finally { await f.close(); }
 });
 
+test('Fit view reaches the first and last cards on a tall all-chats Map', async () => {
+  const nodes = Array.from({ length: 180 }, (_, i) => ({
+    id: 'thread:solo-' + i, threadId: 'solo-' + i, title: 'Chat ' + i, kind: 'chat', state: 'idle',
+  }));
+  const f = await fixture({ width: 1100, height: 750, storage: { 'elpis-workflows-view-v1': 'map' },
+    routes: { '/api/sessions-map': (_body: unknown, url: URL) =>
+      ({ nodes: url.searchParams.get('all') ? nodes : [], edges: [] }) } });
+  try {
+    const page: import('playwright-core').Page = f.page;
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Sessions map' });
+    await map.getByRole('switch', { name: 'Show all chats' }).click();
+    const cards = map.locator('.react-flow__node');
+    await cards.nth(nodes.length - 1).waitFor();
+    await map.getByRole('button', { name: /fit view/i }).click();
+    await page.waitForFunction(count => {
+      const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
+      const cards = document.querySelectorAll('.react-flow__node');
+      return pane && cards.length === count && Array.from(cards).every(card => {
+        const box = card.getBoundingClientRect();
+        return box.width > 0 && box.top >= pane.top && box.bottom <= pane.bottom &&
+          box.left >= pane.left && box.right <= pane.right;
+      });
+    }, nodes.length, { timeout: 5000 });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('empty map keeps its switch and can show independent chats', async () => {
   const f = await fixture({ storage: { 'elpis-workflows-view-v1': 'map' }, routes: { '/api/sessions-map': (_body: unknown, url: URL) =>
     url.searchParams.get('all') ? { nodes: [graph.nodes[2]], edges: [] } : { nodes: [], edges: [] } } });
