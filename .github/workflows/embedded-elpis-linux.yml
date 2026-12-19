@@ -10,7 +10,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, diagnostic, compile, follow-check, goals, continuity, routing, compaction, terminal, ui, full, build]
+        options: [check, compile, follow-check, goals, continuity, routing, compaction, terminal, ui, full, build]
       build_profile:
         description: 'Runtime for build and full runs. Version tags always use distribution.'
         type: choice
@@ -52,54 +52,6 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  diagnostic:
-    if: github.event_name == 'workflow_dispatch' && inputs.verification == 'diagnostic'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    env:
-      RUNTIME_SHA: '1287f907cc3bdf842f736361497ba3d2a6688f9b'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 50
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: '50527394370'
-          name: unverified-diagnostic-runtime
-          path: runtime
-      - name: Check the package inputs
-        working-directory: runtime
-        run: |
-          test "$(cat runtime-source.txt)" = "$RUNTIME_SHA"
-          sha256sum --check runtime-SHA256SUMS
-          chmod +x elpis codex-code-mode-host bwrap
-          install -Dm755 bwrap codex-resources/bwrap
-          echo "$PWD/codex-resources" >> "$GITHUB_PATH"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: '24'
-      - name: Install launcher dependencies
-        run: |
-          # This disposable runner must permit the namespaces that the sandbox tests create.
-          # https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md
-          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
-            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
-          npm ci --prefix tools/elpis-claude --ignore-scripts
-          npm ci --prefix apps/elpis-desktop --ignore-scripts
-      - name: Check revocation with a scripted provider
-        id: revocation
-        run: node scripts/subagents-switch-runtime.test.cts "$PWD/runtime/elpis"
-      - name: Check Claude usage in an isolated terminal
-        if: "!cancelled() && steps.revocation.outcome != 'skipped'"
-        run: node scripts/terminal-usage.test.cts "$PWD/runtime/elpis"
-
   terminal:
     if: github.event_name == 'workflow_dispatch' && inputs.verification == 'terminal'
     runs-on: ubuntu-24.04
