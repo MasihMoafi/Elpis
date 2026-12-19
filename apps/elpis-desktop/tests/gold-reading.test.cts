@@ -44,13 +44,17 @@ async function checkLinkContrast(page: Page) {
 async function checkContextPaint(page: Page, included = false) {
   await page.locator('.composer .context-ring').click();
   const popup = page.getByRole('dialog', { name: 'Context window usage' });
-  await popup.getByRole('switch', { name: 'Include MEMORY.md', checked: included }).waitFor();
-  const { labels, surface, switches } = await popup.evaluate(panel => {
+  const memory = popup.getByRole('switch', { name: 'Include MEMORY.md', checked: included });
+  await memory.waitFor();
+  await memory.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await memory.evaluate(async node => { await Promise.all(node.getAnimations().map(anim => anim.finished)); });
+  const { labels, surface, switches, focus } = await popup.evaluate(panel => {
     const ctx = document.createElement('canvas').getContext('2d')!;
     // Sample the painted colour, including transparency and theme colour mixes.
-    const paint = (node: Element) => {
+    const paint = (node: Element, overlay?: string) => {
       ctx.clearRect(0, 0, 1, 1);
-      const fills = [];
+      const fills = overlay ? [overlay] : [];
       for (let layer: Element | null = node; layer; layer = layer.parentElement) fills.push(getComputedStyle(layer).backgroundColor);
       for (const fill of fills.reverse()) {
         ctx.fillStyle = fill;
@@ -64,7 +68,10 @@ async function checkContextPaint(page: Page, included = false) {
       on: track.getAttribute('aria-checked') === 'true',
       fill: paint(track), thumb: paint(track.querySelector('[data-slot="switch-thumb"]')!),
     }));
-    return { labels, switches, surface: paint(panel) };
+    const focused = panel.querySelector('[role="switch"]:focus-visible');
+    const outline = focused && getComputedStyle(focused);
+    const focus = outline && outline.outlineStyle !== 'none' ? paint(panel, outline.outlineColor) : null;
+    return { labels, switches, surface: paint(panel), focus };
   });
   assert.ok(labels.length && switches.some(item => item.on) && switches.some(item => item.on === included));
   for (const { on, fill, thumb } of switches) {
@@ -72,6 +79,8 @@ async function checkContextPaint(page: Page, included = false) {
     if (!on) assert.ok(contrast(fill, surface) >= 3, `Off switch ${fill} on ${surface}`);
   }
   for (const ink of labels) assert.ok(contrast(ink, surface) >= 4.5, `Context label ${ink} on ${surface}`);
+  assert.ok(focus, 'Keyboard focus must remain visible on the switch');
+  assert.ok(contrast(focus, surface) >= 3, `Switch focus ${focus} on ${surface}`);
   await page.keyboard.press('Escape');
 }
 

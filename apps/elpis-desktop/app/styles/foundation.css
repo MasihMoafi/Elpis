@@ -115,7 +115,8 @@ html { font-size:var(--interface-size, 16px); }
 .hud-cut-sm { border-radius:var(--corner-radius-sm, var(--cut-sm) 0); }
 /* Forced colours otherwise paint both the track and thumb with Canvas. */
 @media (forced-colors: active) {
-  [data-slot="switch"] { forced-color-adjust:none; background:CanvasText; box-shadow:none; outline-color:Highlight; }
+  [data-slot="switch"] { forced-color-adjust:none; background:CanvasText; box-shadow:none; }
+  [data-slot="switch"]:focus-visible { outline-color:CanvasText; }
   [data-slot="switch-thumb"] { background:Canvas; }
   [data-slot="switch"][data-checked] { background:Highlight; }
   [data-slot="switch"][data-checked] [data-slot="switch-thumb"] { background:HighlightText; }
@@ -193,7 +194,7 @@ summary::-webkit-details-marker { display:none; }
 .disclosure-chevron { flex:none; align-self:center; color:var(--muted-foreground); }
 details[open] > .disclosure-summary > .disclosure-chevron { transform:rotate(90deg); }
 button:disabled { cursor:not-allowed; }
-:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+:focus-visible { outline:2px solid var(--accent-text); outline-offset:2px; }
 /* Chromium can focus a scrolling region without a tabindex. Keep its outline inside the clipped pane. */
 :where(:root[data-corners="rounded"] :is(div, section, main, nav, aside, article, ul, ol, pre):is(:not([role]), [role="region"], [role="log"], [role="tabpanel"]):not([contenteditable])):focus-visible {
   border-radius:var(--corner-radius-sm);
