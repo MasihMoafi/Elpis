@@ -60,7 +60,10 @@ test('a pinned chat keeps the saved effort through a late resume and draft selec
     release();
     await f.page.locator('.thread-row.active').getByText('Reconnected report', { exact: true }).waitFor();
     assert.equal(await controlValue(effort), 'high');
-    await f.composer.press('Control+Home');
+    // Ctrl+Home scrolls the transcript. Collapse the draft selection at its start instead.
+    await f.composer.press('Control+a');
+    await f.composer.press('ArrowLeft');
+    assert.equal(await f.composer.evaluate((box: HTMLTextAreaElement) => box.selectionEnd), 0);
     await f.composer.press('Shift+ArrowDown');
     assert.ok(await f.composer.evaluate((box: HTMLTextAreaElement) => box.selectionEnd > box.selectionStart));
     assert.equal(await f.composer.inputValue(), draft);
