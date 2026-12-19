@@ -103,5 +103,11 @@
 .fe-window .cm-lineNumbers .cm-gutterElement { padding:0 12px 0 10px; }
 .fe-window .cm-cursor { border-left-color:var(--foreground); }
 .fe-window .fe-find-hit { color:inherit; }
-.file-image { display:flex; align-items:flex-start; justify-content:center; flex:1; min-height:0; overflow:auto; padding:12px; background:var(--card); }
-.file-image img { max-width:100%; height:auto; image-rendering:auto; border:1px solid var(--hairline); }
+.file-preview-error { overflow:auto; overflow-wrap:anywhere; }
+.file-preview-error p { margin:0 0 8px; }
+.file-image { flex:1; min-height:0; overflow:auto; padding:12px; background:var(--card); }
+.file-image > button { display:block; margin-inline:auto; width:max-content; max-width:100%; padding:0; border:0; background:none; cursor:zoom-in; }
+.file-image > button:disabled { opacity:1; }
+.file-image > button[data-actual] { max-width:none; cursor:zoom-out; }
+.file-image > [role="status"] + button { visibility:hidden; }
+.file-image img { display:block; max-width:100%; height:auto; }

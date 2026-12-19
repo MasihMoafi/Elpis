@@ -523,6 +523,109 @@ test('find in file: Ctrl+F opens a bar that counts and steps through the matches
   } finally { await f.close(); }
 });
 
+const reviewPreview = async (page: Page, name: string) => {
+  const folder = process.env.ELPIS_REVIEW_SHOTS;
+  if (!folder) return;
+  await fs.mkdir(folder, { recursive: true });
+  await page.screenshot({ path: path.join(folder, name + '.png'), animations: 'disabled' });
+};
+
+test('Files recovers an interrupted picture without losing the chat draft', async () => {
+  const f = await open({ width: 1560, height: 860, colorScheme: 'light' });
+  const name = 'نقشه overview.png';
+  const picture = f.view.getByRole('img', { name, exact: true });
+  const draft = f.page.getByLabel('Message Elpis', { exact: true });
+  const retry = f.view.getByRole('button', { name: 'Retry preview' });
+  try {
+    const data = await f.page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1800;
+      canvas.height = 1200;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#ecf6f5'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = ctx.fillStyle = '#186c64';
+      ctx.lineWidth = 6; ctx.font = '58px sans-serif'; ctx.textAlign = 'center';
+      for (let i = 0; i < 3; i++) {
+        const x = 70 + 580 * i;
+        ctx.strokeRect(x, 444, 500, 300);
+        if (i) ctx.fillRect(x - 80, 590, 80, 6);
+        ctx.fillText(['Draft', 'Review', 'Delivery'][i]!, x + 250, 608);
+      }
+      return canvas.toDataURL().split(',')[1]!;
+    });
+    const file = path.join(CWD, name);
+    const bytes = Buffer.from(data, 'base64');
+    await fs.writeFile(file, bytes);
+    await draft.fill('Keep the draft.');
+    await openFilesTab(f, 680);
+    let attempts = 0;
+    await f.page.route('**/api/file/asset?**', route => ++attempts === 1 ? route.abort() : route.continue());
+    await f.row(name).click();
+    await f.view.getByRole('alert').waitFor({ timeout: 3500 });
+    assert.equal(await picture.count(), 0, 'a broken image must not be left in Files');
+    assert.equal(attempts, 1);
+    await reviewPreview(f.page, 'preview-unavailable');
+    await retry.focus(); await retry.press('Enter');
+    await eventually(async () => assert.equal(await picture.evaluate(node => (node as HTMLImageElement).naturalWidth), 1800));
+    assert.equal(attempts, 2);
+    assert.equal(await f.view.getByRole('alert').count(), 0);
+    assert.equal(await draft.inputValue(), 'Keep the draft.');
+    await reviewPreview(f.page, 'preview-restored');
+    const original = await picture.boundingBox();
+    assert.ok(original && original.width < 900);
+    await picture.click();
+    await eventually(async () => assert.ok(((await picture.boundingBox())?.width ?? 0) >= 1800));
+    await f.page.keyboard.press('Escape');
+    await eventually(async () => assert.equal((await picture.boundingBox())?.width, original.width));
+    await fs.writeFile(file, bytes.subarray(0, 24));
+    await f.side.getByRole('button', { name: 'Refresh files', exact: true }).click();
+    await retry.waitFor({ timeout: 3500 });
+    await fs.unlink(file);
+    await retry.click();
+    await f.view.getByRole('alert').filter({ hasText: /No such file|no longer|not found|find this file/i }).waitFor();
+    await fs.writeFile(file, bytes);
+    await retry.click();
+    await picture.waitFor();
+    assert.equal(await draft.inputValue(), 'Keep the draft.');
+    assert.equal(await f.tabs.getByRole('tab').count(), 1);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('the active chat tab stays inside the strip when Files narrows a chat', async () => {
+  const f = await open({ width: 1480, height: 850, colorScheme: 'dark' });
+  try {
+    const tabs = f.page.getByRole('tablist', { name: 'Chat tabs' });
+    await f.page.locator('.thread-row[data-thread-id="chat-b"] .thread-link').click({ button: 'middle' });
+    await f.page.locator('.thread-row[data-thread-id="chat-c"] .thread-link').click({ button: 'middle' });
+    const last = tabs.getByRole('tab').last();
+    await last.click();
+    await openFilesTab(f, 768);
+    const checkTab = (narrow: boolean) => eventually(async () => {
+      const { visible, close, overflow } = await tabs.evaluate(list => {
+        const area = list.getBoundingClientRect();
+        const active = list.querySelector('.task-tab.active')!;
+        const box = active.getBoundingClientRect();
+        const end = active.lastElementChild!.getBoundingClientRect();
+        return {
+          visible: box.left >= area.left - 1 && box.right <= area.right + 1,
+          close: active.contains(document.elementFromPoint(end.right - 2, end.top + end.height / 2)),
+          overflow: list.scrollWidth > list.clientWidth,
+        };
+      });
+      if (narrow) assert.equal(overflow, true, 'exercise a narrow tab strip');
+      assert.ok(visible && close, 'the active tab including its close control stays on screen');
+    });
+    await checkTab(true);
+    await reviewPreview(f.page, 'split-active-tab');
+    await tabs.getByRole('tab').first().click();
+    await checkTab(false);
+    await last.click();
+    await checkTab(true);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('the tree can be hidden and shown; large text is paged, binary says so, and an image shows as itself', async () => {
   await fs.mkdir(CWD, { recursive: true });
   const f = await open();

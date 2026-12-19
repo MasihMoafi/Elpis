@@ -8,7 +8,7 @@ import { useFileActions } from "@/components/file-actions";
 import { fileKind } from "@/components/file-cards";
 import { FileEditor } from "@/components/file-editor";
 import { MarkdownText } from "@/components/markdown-text";
-import { HtmlFilePreview, LargeTextPreview } from "@/components/file-preview";
+import { FilePreviewError, HtmlFilePreview, ImageFilePreview, LargeTextPreview } from "@/components/file-preview";
 import { FileTree } from "@/components/file-tree";
 import { FolderIcon } from "@/components/elpis-icons";
 import { resolveRef } from "@/lib/file-refs";
@@ -32,6 +32,7 @@ import {
   edit,
   fileScope,
   isDirty,
+  loadDoc,
   openFile,
   paneIn,
   refresh,
@@ -93,6 +94,7 @@ function FileViewer({ cwd, file, doc }: { cwd: string; file: OpenFile; doc: Doc 
     selectedPassage.current = "";
   }, [file.path]);
   let body: React.ReactNode;
+  const retry = () => void loadDoc(cwd, file.path);
   if (!doc || doc.status === "loading")
     body = (
       <p className="files-note" role="status">
@@ -104,12 +106,7 @@ function FileViewer({ cwd, file, doc }: { cwd: string; file: OpenFile; doc: Doc 
       const target = resolveRef({ path: `${abs.replace(/\/+$/, "")}/${path}` }, cwd);
       void openFile(cwd, target.rel, { preview: !keep, line, endLine: line, show: true });
     }} />;
-  else if (doc.status === "error")
-    body = (
-      <p className="files-note files-error" role="alert">
-        {doc.message}
-      </p>
-    );
+  else if (doc.status === "error") body = <FilePreviewError message={doc.message} retry={retry} />;
   else if ((doc.status === "ready" || doc.status === "preview") && html && !source)
     body = (
       <HtmlFilePreview
@@ -165,11 +162,7 @@ function FileViewer({ cwd, file, doc }: { cwd: string; file: OpenFile; doc: Doc 
         />
       );
   else if (doc.status === "image")
-    body = (
-      <div className="file-image">
-        <img src={doc.src} alt={nameOf(file.path)} />
-      </div>
-    );
+    body = <ImageFilePreview key={abs} src={doc.src} name={nameOf(file.path)} retry={retry} />;
   else if (doc.status === "pdf") body = <iframe className="file-pdf" title={`Preview of ${file.path}`} src={doc.src} />;
   else if (doc.status === "large")
     body = (

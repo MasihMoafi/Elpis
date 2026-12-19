@@ -186,11 +186,15 @@ export function toggleDir(cwd: string, dir: string) {
   patchPane(cwd, { expanded: open ? pane.expanded.filter(item => item !== dir) : [...pane.expanded, dir] });
   if (!open) void loadDir(cwd, dir, pane.hidden);
 }
-/** Reads the tree and the names again (the agent adds and removes files). */
+/** Refresh the tree and any failed or replaced picture, leaving editors alone. */
 export function refresh(cwd: string) {
   const pane = paneOf(cwd);
   for (const dir of ["", ...pane.expanded]) void loadDir(cwd, dir, pane.hidden, true);
   if (state.names[cwd]) void loadNames(cwd, true);
+  if (pane.active) {
+    const status = state.docs[docKey(cwd, pane.active)]?.status;
+    if (status === "image" || status === "error") void loadDoc(cwd, pane.active);
+  }
 }
 export function setHidden(cwd: string, hidden: boolean) {
   patchPane(cwd, { hidden });
