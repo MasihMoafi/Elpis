@@ -199,7 +199,7 @@ export function ObservabilityView({
                 codebase.choose(root);
               }} />
             )}
-            {addRepository && <Button variant="outline" size="sm" onClick={pickRepository}
+            {addRepository && <Button variant="outline" size="sm" onClick={() => void pickRepository()}
               disabled={adding} disabledReason="Choosing a repository…" aria-busy={adding}
               aria-label="Add repository" title="Choose a local Git repository">
               {adding ? "Choosing…" : "Add repository"}
