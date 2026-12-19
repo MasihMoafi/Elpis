@@ -5,28 +5,28 @@ expression: "crate::chatwidget::tests::helpers::normalize_snapshot_paths(snapsho
 ---
 owned=false
 startup:
+     /tmp/project
 
 
 › draft during startup
-
 
 attached:
 
-
 › draft during startup
 
-  GPT-6.1-Sol default · /tmp/project
+  GPT-6.3-Astra default · /tmp/project
+
 
 owned=true
 startup:
                                                 │
+                                                │
+                                                │
 › draft during startup                          │
-                                                │
-                                                │
                                                 │
 attached:
                                                 │
 › draft during startup                          │
                                                 │
-  GPT-6.1-Sol default · /tmp/project            │
+  GPT-6.3-Astra default · /tmp/project          │
                                                 │

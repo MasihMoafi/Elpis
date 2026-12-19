@@ -186,6 +186,7 @@ fn unavailable_thread_dispatches_recovery_and_local_commands() {
         SlashCommand::MultiAgents,
         SlashCommand::Quit,
         // Elpis: /exit, /status and /rollout are on the hidden list (R8), so they cannot be typed.
+        SlashCommand::Usage,
         SlashCommand::DebugConfig,
         SlashCommand::Pwd,
         SlashCommand::Copy,
@@ -194,7 +195,7 @@ fn unavailable_thread_dispatches_recovery_and_local_commands() {
         let (mut composer, _) = new_test_composer();
         composer.blocks_direct_input = true;
         let text = format!("/{}", command.command());
-        if command == SlashCommand::Status {
+        if command == SlashCommand::Usage {
             for ch in text.chars() {
                 composer.handle_restricted_key(
                     KeyCode::Char(ch).into(),
@@ -212,7 +213,7 @@ fn unavailable_thread_dispatches_recovery_and_local_commands() {
             InputResult::Command(command),
         );
         assert_eq!(composer.current_text(), "");
-        if command == SlashCommand::Status {
+        if command == SlashCommand::Usage {
             composer.handle_restricted_key(
                 KeyCode::F(7).into(),
                 RestrictedInputMode::UnavailableThread,
@@ -291,7 +292,7 @@ fn unavailable_thread_accepts_highlighted_recovery_completion() {
 
 #[test]
 fn unavailable_thread_vim_escape_and_search_keep_popup_closed() {
-    for text in ["/sub", "/raw "] {
+    for text in ["/sub", "/usage "] {
         let (mut composer, _) = new_test_composer();
         composer.enable_vim_in_insert_mode();
         for ch in text.chars() {
@@ -323,7 +324,7 @@ fn disconnected_vim_submit_after_escape_dispatches_the_complete_command() {
     let (mut composer, _) = new_test_composer();
     composer.enable_vim_in_insert_mode();
     let mode = RestrictedInputMode::Disconnected;
-    for ch in "/feedback".chars() {
+    for ch in "/config".chars() {
         composer.handle_restricted_key(KeyCode::Char(ch).into(), mode);
     }
     composer.handle_restricted_key(KeyCode::Esc.into(), mode);
@@ -331,7 +332,7 @@ fn disconnected_vim_submit_after_escape_dispatches_the_complete_command() {
     assert!(composer.draft.textarea.is_vim_normal_mode());
     assert_eq!(
         composer.handle_restricted_key(KeyCode::Enter.into(), mode),
-        InputResult::Command(SlashCommand::Feedback)
+        InputResult::Command(SlashCommand::Config)
     );
 }
 
@@ -354,7 +355,7 @@ fn disconnected_menu_keeps_its_selection_across_redraws_and_restores_the_catalog
         composer.handle_restricted_key(KeyCode::Tab.into(), mode),
         InputResult::None
     );
-    assert_eq!(composer.current_text(), "/rc ");
+    assert_eq!(composer.current_text(), "/config ");
 
     composer.set_text_content("/model".into(), Vec::new(), Vec::new());
     terminal
@@ -382,19 +383,24 @@ fn disconnected_menu_keeps_its_selection_across_redraws_and_restores_the_catalog
     );
 }
 
-#[test]
-fn disconnected_popup_never_retargets_export_to_exit() {
-    let (mut composer, _) = new_test_composer();
-    composer.set_text_content("/ex".into(), Vec::new(), Vec::new());
-    composer.handle_key_event(KeyCode::Down.into());
-    let ActivePopup::Command(popup) = &composer.popups.active else {
+// In Elpis /export is unlisted and /exit is hidden. Use two commands that
+// really do trade places when the server connection drops.
+fn select_compact(composer: &mut ChatComposer) {
+    let ActivePopup::Command(popup) = &mut composer.popups.active else {
         panic!("expected command popup");
     };
+    popup.restore_selection(Some(CommandItem::Builtin(SlashCommand::Compact)));
     assert_eq!(
         popup.selected_item(),
-        Some(CommandItem::Builtin(SlashCommand::Export))
+        Some(CommandItem::Builtin(SlashCommand::Compact))
     );
+}
 
+#[test]
+fn disconnected_popup_never_retargets_compact_to_config() {
+    let (mut composer, _) = new_test_composer();
+    composer.set_text_content("/co".into(), Vec::new(), Vec::new());
+    select_compact(&mut composer);
     let mode = RestrictedInputMode::Disconnected;
     // Enter can arrive before the first offline frame.
     assert_eq!(
@@ -403,39 +409,48 @@ fn disconnected_popup_never_retargets_export_to_exit() {
     );
     composer.sync_popups();
     composer.handle_restricted_key(KeyCode::Tab.into(), mode);
-    assert_eq!(composer.current_text(), "/ex");
+    assert_eq!(composer.current_text(), "/co");
     composer.handle_restricted_key(KeyCode::Down.into(), mode);
     assert_eq!(
         composer.handle_restricted_key(KeyCode::Enter.into(), mode),
-        InputResult::Command(SlashCommand::Exit)
+        InputResult::Command(SlashCommand::Config)
     );
 }
 
 #[test]
 fn disconnected_popup_does_not_submit_the_draft_when_the_cursor_splits_the_name() {
     let (mut composer, _) = new_test_composer();
-    composer.set_text_content("/exit".into(), Vec::new(), Vec::new());
-    // Filter on the prefix before the cursor, while the full draft is a valid command.
-    for key in [KeyCode::End, KeyCode::Left, KeyCode::Left, KeyCode::Down] {
-        composer.handle_key_event(key.into());
+    composer.set_text_content("/config".into(), Vec::new(), Vec::new());
+    // Filter on /co while the full draft is a valid offline command.
+    composer.handle_key_event(KeyCode::End.into());
+    for _ in 0..4 {
+        composer.handle_key_event(KeyCode::Left.into());
     }
-    let ActivePopup::Command(popup) = &composer.popups.active else {
-        panic!("expected command popup");
-    };
+    select_compact(&mut composer);
+    let mode = RestrictedInputMode::Disconnected;
     assert_eq!(
-        popup.selected_item(),
-        Some(CommandItem::Builtin(SlashCommand::Export))
-    );
-    assert_eq!(
-        composer.handle_restricted_key(KeyCode::Enter.into(), RestrictedInputMode::Disconnected),
+        composer.handle_restricted_key(KeyCode::Enter.into(), mode),
         InputResult::None
     );
-    assert_eq!(composer.current_text(), "/exit");
-    composer.handle_restricted_key(KeyCode::End.into(), RestrictedInputMode::Disconnected);
+    assert_eq!(composer.current_text(), "/config");
+    composer.handle_restricted_key(KeyCode::End.into(), mode);
     assert_eq!(
-        composer.handle_restricted_key(KeyCode::Enter.into(), RestrictedInputMode::Disconnected),
-        InputResult::Command(SlashCommand::Exit)
+        composer.handle_restricted_key(KeyCode::Enter.into(), mode),
+        InputResult::Command(SlashCommand::Config)
     );
+}
+
+#[test]
+fn disconnected_input_cannot_run_hidden_commands_or_quit_from_a_prefix() {
+    for text in ["/ex", "/exit", "/feedback", "/qu"] {
+        let (mut composer, _) = new_test_composer();
+        composer.set_text_content(text.into(), Vec::new(), Vec::new());
+        assert_eq!(
+            composer.handle_restricted_key(KeyCode::Enter.into(), RestrictedInputMode::Disconnected),
+            InputResult::None
+        );
+        assert_eq!(composer.current_text(), text);
+    }
 }
 
 #[test]
@@ -613,9 +628,23 @@ fn disconnected_completion_checks_the_full_command_and_task_state() {
     composer.handle_paste("/config".into());
     assert_eq!(
         composer.handle_restricted_key(KeyCode::Enter.into(), mode),
+        InputResult::Command(SlashCommand::Config)
+    );
+
+    // All disconnected commands are local and usable during a turn. In an
+    // unavailable thread, /new is allowed only after the current turn ends.
+    let mode = RestrictedInputMode::UnavailableThread;
+    composer.set_text_content("/new".into(), Vec::new(), Vec::new());
+    assert_eq!(
+        composer.handle_restricted_key(KeyCode::Enter.into(), mode),
         InputResult::None
     );
-    assert_eq!(composer.current_text(), "/config");
+    assert_eq!(composer.current_text(), "/new");
+    composer.set_task_running(/*running*/ false);
+    assert_eq!(
+        composer.handle_restricted_key(KeyCode::Enter.into(), mode),
+        InputResult::Command(SlashCommand::New)
+    );
 }
 
 #[test]
