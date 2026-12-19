@@ -67,8 +67,8 @@ pub fn render(ui: &mut Ui, state: &mut ChatState) {
     let Some(chat) = state.chats.get(state.selected) else {
         return;
     };
-    let editor = Id::new(("draft", &chat.id));
-    let last = Id::new("last-chat-editor");
+    let editor = Id::unique(("draft", &chat.id));
+    let last = Id::unique("last-chat-editor");
     let switched = ui.data_mut(|data| data.get_temp::<Id>(last) != Some(editor));
     if switched {
         ui.data_mut(|data| data.insert_temp(last, editor));
@@ -173,6 +173,12 @@ fn navigation(ui: &mut Ui, state: &mut ChatState, theme: &Theme) {
                     ScrollArea::vertical()
                 };
                 scroll.id_salt("chat-list").show(ui, |ui| {
+                    let last = ui.id().with("last-selection");
+                    let changed = ui.data_mut(|data| {
+                        let previous = data.get_temp::<usize>(last);
+                        data.insert_temp(last, state.selected);
+                        previous != Some(state.selected)
+                    });
                     let mut choice = None;
                     for (i, chat) in state.chats.iter().enumerate() {
                         let width = if compact { 152.0 } else { ui.available_width() };
@@ -190,11 +196,11 @@ fn navigation(ui: &mut Ui, state: &mut ChatState, theme: &Theme) {
                         } else {
                             chat.title.clone()
                         };
-                        if ui
-                            .add_sized([width, 34.0], row)
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
+                        let response = ui.add_sized([width, 34.0], row).on_hover_text(hint);
+                        if changed && state.selected == i {
+                            response.scroll_to_me(None);
+                        }
+                        if response.clicked() {
                             choice = Some(i);
                         }
                     }
@@ -204,7 +210,7 @@ fn navigation(ui: &mut Ui, state: &mut ChatState, theme: &Theme) {
                 });
             };
             if compact {
-                ui.horizontal(contents);
+                ui.horizontal_centered(contents);
             } else {
                 contents(ui);
             }

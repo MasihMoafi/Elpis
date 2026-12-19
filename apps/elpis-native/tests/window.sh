@@ -13,6 +13,7 @@ cleanup() {
         kill "$pid" 2>/dev/null || true
         wait "$pid" || true
     fi
+    if [[ -d $scratch/profile ]]; then chmod 0700 "$scratch/profile"; fi
     rm -rf -- "$scratch"
 }
 trap cleanup EXIT
@@ -50,6 +51,20 @@ expect_saved() {
     done
     echo "Chat state never matched $1" >&2
     cat "$workspace" >&2
+    exit 1
+}
+
+expect_composer() {
+    local copied
+    printf %s 'clipboard cleared' | xclip -selection clipboard
+    xdotool key ctrl+a ctrl+c
+    for attempt in {1..40}; do
+        kill -0 "$pid"
+        copied=$(timeout 2s xclip -selection clipboard -o)
+        if [[ $copied == "$1" ]]; then return; fi
+        sleep 0.05
+    done
+    echo "Composer copied '$copied' instead of '$1'" >&2
     exit 1
 }
 
@@ -101,22 +116,36 @@ xdotool key ctrl+2
 expect_saved '.selected == 1 and .chats[1].draft == $draft'
 xdotool key ctrl+s
 quit_chat
-printf %s 'clipboard cleared' | xclip -selection clipboard
 start_chat
-xdotool key ctrl+a ctrl+c
-for attempt in {1..40}; do
-    copied=$(timeout 2s xclip -selection clipboard -o)
-    if [[ $copied == "$draft" ]]; then break; fi
-    sleep 0.05
-done
-if [[ $copied != "$draft" ]]; then
-    echo "Restored composer copied '$copied' instead of '$draft'" >&2
-    exit 1
-fi
+expect_composer "$draft"
 xdotool type 'x'
 expect_saved '.chats[1].draft == "x"'
 xdotool key ctrl+z
 expect_saved '.chats[1].draft == $draft'
 frame wide 1120 700
 frame narrow 580 640
+
+# Deny creation of the temporary save file while retaining the last good draft.
+chmod 0500 "$scratch/profile"
+if [[ -w $scratch/profile ]]; then
+    echo "The save failure check requires an unprivileged user" >&2
+    exit 1
+fi
+replacement='preserve this unsent draft'
+xdotool key ctrl+a
+xdotool type "$replacement"
+expect_composer "$replacement"
+xdotool key Return
+expect_composer "$replacement"
+xdotool key ctrl+q
+expect_composer "$replacement"
+expect_saved '.chats[1].draft == $draft and .chats[1].messages == []'
+timeout 6s import -window "$window" frames/save-failed.png
+chmod 0700 "$scratch/profile"
+quit_chat
+start_chat
+expect_composer "$replacement"
+draft=$replacement
+expect_saved '.selected == 1 and (.chats[1] | .draft == $draft and .pending == null
+    and .busy == false and all(.messages[]; .role == "system"))'
 quit_chat

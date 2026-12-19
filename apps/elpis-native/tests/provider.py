@@ -30,6 +30,10 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/v1/responses":
             return self.send_error(404)
+        try:
+            chat = json.loads(Path("profile/workspace.json").read_text())["chats"][0]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            chat = None
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         required = body.get("text", {}).get("format", {}).get("schema", {}).get("required", [])
         if "title" in required:
@@ -38,6 +42,13 @@ class Provider(BaseHTTPRequestHandler):
         text = "".join(p.get("text", "") for p in users[-1]["content"])
         with open("requests", "a") as log:
             print(json.dumps(text), file=log)
+        if not isinstance(chat, dict):
+            return self.send_error(400, "Request arrived before the first chat was saved")
+        thread = chat.get("thread")
+        if not isinstance(thread, str) or not thread.strip():
+            return self.send_error(400, "Request arrived before the thread ID was saved")
+        if chat.get("pending") != text:
+            return self.send_error(400, "Saved pending text does not match the request")
         if text == "plant a garden":
             self.reply("first", "Summer flowers", " are blooming")
         elif text == "another season":
