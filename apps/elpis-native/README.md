@@ -4,10 +4,10 @@ This standalone Rust preview opens a project in its own window. It runs alongsid
 
 ## Try it offline
 
-Use a fresh profile for each project. With a built copy of `elpis-native`, run the following command from the project directory.
+Run `./preview` from this directory after the build. Use `./preview --light` for the light theme. To try a different project, choose a fresh profile and run the following command from that project directory.
 
 ```sh
-elpis-native --demo --profile "$HOME/.local/state/elpis-native/demo"
+elpis-native --demo --profile "$HOME/.local/state/elpis-native/other-demo"
 ```
 
 The demo echoes each message in two parts without contacting a model. Start another chat while a reply is arriving. Return to the first chat and press Escape to stop it. Close and reopen with the same project and profile to recover drafts and history.

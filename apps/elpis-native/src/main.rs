@@ -17,7 +17,8 @@ use profile::Profile;
 use session::{Command, Event};
 use std::path::PathBuf;
 
-const USAGE: &str = "elpis-native --profile DIR [--project DIR] (--demo | --engine ABSOLUTE_PATH)";
+const USAGE: &str =
+    "elpis-native --profile DIR [--project DIR] [--light] (--demo | --engine ABSOLUTE_PATH)";
 
 enum Backend {
     Demo(Demo),
@@ -114,6 +115,8 @@ impl eframe::App for Desktop {
         }
         if self.confirm_close {
             egui::Window::new("Unsaved changes")
+                .fade_in(false)
+                .frame(egui::Frame::window(ui.style()).fill(ui.visuals().window_fill().to_opaque()))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -160,9 +163,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut project = None;
     let mut engine = None;
     let mut demo = false;
+    let mut light = false;
     while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--demo") if !demo => demo = true,
+            Some("--light") if !light => light = true,
             Some("--profile") if directory.is_none() => {
                 directory = Some(PathBuf::from(args.next().ok_or(USAGE)?))
             }
@@ -203,6 +208,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "Elpis Native",
         options,
         Box::new(move |cc| {
+            if light {
+                cc.egui_ctx.set_theme(egui::Theme::Light);
+            }
             install_fonts(&cc.egui_ctx);
             let backend = if let Some(binary) = engine {
                 match Engine::open(&binary, &directory, &project, cc.egui_ctx.clone()) {

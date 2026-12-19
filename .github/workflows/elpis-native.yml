@@ -63,3 +63,10 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
+      - name: Retain the tested Linux preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: elpis-native-linux
+          path: apps/elpis-native/target/debug/elpis-native
+          if-no-files-found: error
+          retention-days: 2

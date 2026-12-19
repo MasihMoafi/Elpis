@@ -2,7 +2,9 @@
 # Run from apps/elpis-native under xvfb-run with a 1440x1000 display.
 set -euo pipefail
 scratch=$(mktemp -d)
-workspace=$scratch/profile/workspace.json
+export XDG_STATE_HOME=$scratch/state
+profile=$XDG_STATE_HOME/elpis-native/demo
+workspace=$profile/workspace.json
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 export HOME=$scratch XDG_RUNTIME_DIR=$scratch
 unset WAYLAND_DISPLAY
@@ -13,13 +15,13 @@ cleanup() {
         kill "$pid" 2>/dev/null || true
         wait "$pid" || true
     fi
-    if [[ -d $scratch/profile ]]; then chmod 0700 "$scratch/profile"; fi
+    if [[ -d $profile ]]; then chmod 0700 "$profile"; fi
     rm -rf -- "$scratch"
 }
 trap cleanup EXIT
 
 start_chat() {
-    target/debug/elpis-native --demo --profile "$scratch/profile" &
+    ./preview "$@" &
     pid=$!
     window=$(timeout 15s xdotool search --sync --onlyvisible --limit 1 --pid "$pid")
     xdotool windowfocus --sync "$window"
@@ -126,8 +128,8 @@ frame wide 1120 700
 frame narrow 580 640
 
 # Deny creation of the temporary save file while retaining the last good draft.
-chmod 0500 "$scratch/profile"
-if [[ -w $scratch/profile ]]; then
+chmod 0500 "$profile"
+if [[ -w $profile ]]; then
     echo "The save failure check requires an unprivileged user" >&2
     exit 1
 fi
@@ -141,11 +143,22 @@ xdotool key ctrl+q
 expect_composer "$replacement"
 expect_saved '.chats[1].draft == $draft and .chats[1].messages == []'
 timeout 6s import -window "$window" frames/save-failed.png
-chmod 0700 "$scratch/profile"
+chmod 0700 "$profile"
 quit_chat
-start_chat
+start_chat --light
 expect_composer "$replacement"
 draft=$replacement
 expect_saved '.selected == 1 and (.chats[1] | .draft == $draft and .pending == null
     and .busy == false and all(.messages[]; .role == "system"))'
+quit_chat
+
+# Select an existing conversation and open a fresh one with the pointer.
+start_chat --light
+xdotool mousemove --window "$window" 90 148 click 1
+expect_saved '.selected == 0'
+timeout 6s import -window "$window" frames/light.png
+xdotool mousemove --window "$window" 90 72 click 1
+expect_saved '.selected == 2 and .chats[2].draft == "" and .chats[1].draft == $draft'
+xdotool type 'new from mouse'
+expect_saved '.chats[2].draft == "new from mouse"'
 quit_chat
