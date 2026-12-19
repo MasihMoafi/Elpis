@@ -794,15 +794,16 @@ fn narrow_wrapped_record_selection_crosses_disclosure_without_copying_control() 
     let heading = rows
         .iter()
         .position(|row| row.contains("shell: a long"))
-        .unwrap() as u16;
+        .unwrap_or_else(|| panic!("missing row in {rows:?}")) as u16;
+    let disclosure = "Hide details";
     let control = rows
         .iter()
-        .position(|row| row.contains("Show less"))
-        .unwrap() as u16;
+        .position(|row| row.contains(disclosure))
+        .unwrap_or_else(|| panic!("missing row in {rows:?}")) as u16;
     let diff = rows
         .iter()
         .position(|row| row.contains("-old wording"))
-        .unwrap() as u16;
+        .unwrap_or_else(|| panic!("missing row in {rows:?}")) as u16;
     assert!(heading < control && control < diff, "{rows:?}");
     let down = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
@@ -832,7 +833,7 @@ fn narrow_wrapped_record_selection_crosses_disclosure_without_copying_control() 
     let selected = view.selected_text(&cells).expect("selected record text");
     assert!(selected.contains("long tool heading"), "{selected}");
     assert!(selected.contains("-old wording"), "{selected}");
-    assert!(!selected.contains("Show less"), "{selected}");
+    assert!(!selected.contains(disclosure), "{selected}");
 }
 
 #[test]

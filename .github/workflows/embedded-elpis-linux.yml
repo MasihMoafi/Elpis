@@ -228,7 +228,8 @@ jobs:
             startup_draft_ owned_startup_preserves_loading_until_resume_replay_is_applied queue_shortcuts_ \
             ledger_ctrl_x_yields_only_to_configured_shortcuts_on_the_active_surface tooltips::keybinding_tests \
             rate_limit_recovery_tests:: chat_composer::reconnect::tests:: a_claude_subscription_model_shows_ \
-            click_opens_the_painted_event_after_scrolling filtering_long_skill_names_preserves_the_matching_row
+            click_opens_the_painted_event_after_scrolling filtering_long_skill_names_preserves_the_matching_row \
+            narrow_wrapped_record_selection_crosses_disclosure_without_copying_control
           cargo test --profile dev-small --locked -p codex-core --lib -- compact::tests::
       - name: Check ownership, accounting and recovery for goals
         if: inputs.verification == 'goals'

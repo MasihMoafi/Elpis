@@ -446,7 +446,8 @@ fn disconnected_input_cannot_run_hidden_commands_or_quit_from_a_prefix() {
         let (mut composer, _) = new_test_composer();
         composer.set_text_content(text.into(), Vec::new(), Vec::new());
         assert_eq!(
-            composer.handle_restricted_key(KeyCode::Enter.into(), RestrictedInputMode::Disconnected),
+            composer
+                .handle_restricted_key(KeyCode::Enter.into(), RestrictedInputMode::Disconnected),
             InputResult::None
         );
         assert_eq!(composer.current_text(), text);
