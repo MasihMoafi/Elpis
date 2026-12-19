@@ -74,7 +74,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/ws": "^8.18.2",
-    "electron": "44.7.0",
+    "electron": "45.7.0",
     "expect": "30.5.2",
     "jest-mock": "30.5.2",
     "jscpd": "5.4.3",
