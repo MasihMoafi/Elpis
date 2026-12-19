@@ -71,7 +71,7 @@ capture() {
 start_app() {
     setsid "${clean[@]}" DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
         XDG_RUNTIME_DIR="$scratch/runtime" LIBGL_ALWAYS_SOFTWARE=1 \
-        target/debug/elpis-native --profile "$profile" --project "$scratch/project" \
+        "${ELPIS_NATIVE_BIN:-target/debug/elpis-native}" --profile "$profile" --project "$scratch/project" \
         --engine "$ELPIS_TEST_ENGINE" >>"$scratch/app.log" 2>&1 &
     pid=$!
     window=$(timeout 20 xdotool search --sync --onlyvisible --pid "$pid" --limit 1)

@@ -13,13 +13,14 @@ concurrency:
 jobs:
   chat:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: apps/elpis-native
     env:
       CARGO_TERM_COLOR: never
       LIBGL_ALWAYS_SOFTWARE: '1'
+      ELPIS_NATIVE_BIN: ${{ github.workspace }}/apps/elpis-native/target/release/elpis-native
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -34,10 +35,22 @@ jobs:
           path: |
             ~/.cargo/registry
             apps/elpis-native/target
-          key: linux-native-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
+          key: linux-native-release-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
+          restore-keys: linux-native-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
+      - name: Return formatting suggestions for the changed Rust files
+        run: |
+          cargo fmt
+          git diff -- '*.rs' > rustfmt.patch
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-rustfmt
+          path: apps/elpis-native/rustfmt.patch
+          retention-days: 1
       - name: Build the standalone desktop
         id: build
-        run: cargo build --locked
+        run: |
+          cargo build --locked --release
+          stat -c 'Native executable size %s bytes' "$ELPIS_NATIVE_BIN"
       - name: Cache the compiled dependencies
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -92,6 +105,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: elpis-native-linux
-          path: apps/elpis-native/target/debug/elpis-native
+          path: apps/elpis-native/target/release/elpis-native
           if-no-files-found: error
           retention-days: 2

@@ -11,6 +11,7 @@ mod protocol;
 #[cfg(test)]
 mod protocol_tests;
 mod session;
+mod writer;
 
 use chat_state::ChatState;
 use chat_ui::{Action, Surface};
@@ -31,7 +32,10 @@ struct Desktop {
     notice: Option<String>,
     state: ChatState,
     backend: Backend,
-    profile: Profile,
+    writer: writer::Writer,
+    manual_save: bool,
+    quitting: bool,
+    discard: bool,
     save_failed: bool,
     confirm_close: bool,
 }
@@ -82,13 +86,12 @@ impl Desktop {
     }
 
     fn flush(&mut self, ctx: &egui::Context, manual_save: bool) {
-        let commands = self.state.take_commands();
-        if std::mem::take(&mut self.state.dirty) {
-            let saved = self.profile.save(&self.state.chats, self.state.selected);
+        self.manual_save |= manual_save;
+        if let Some(saved) = self.writer.poll(&mut self.state) {
             if let Err(error) = saved {
                 self.state.status = format!("Unsaved · {error} · Ctrl+S to retry");
                 self.save_failed = true;
-            } else if self.save_failed || manual_save {
+            } else if self.save_failed || self.manual_save {
                 self.save_failed = false;
                 self.confirm_close = false;
                 self.state.status = if self.state.connected {
@@ -98,9 +101,10 @@ impl Desktop {
                 }
                 .into();
             }
+            self.manual_save = false;
             ctx.request_repaint();
         }
-        for command in commands {
+        for command in self.state.deliverable(self.writer.busy) {
             // Save outgoing text before delivery. A storage failure must never block Stop.
             if self.save_failed
                 && let Command::Send { id, .. } = command
@@ -116,6 +120,10 @@ impl Desktop {
 
 impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        if self.discard {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         self.backend.update(&mut self.state, ui.ctx());
         let (quit, save, closing) = ui.input_mut(|input| {
             (
@@ -135,20 +143,25 @@ impl eframe::App for Desktop {
         }
         self.state.dirty |= save || ((quit || closing) && self.save_failed);
         self.flush(ui.ctx(), save);
-        if quit || closing {
+        self.quitting |= quit || closing;
+        if self.quitting {
             if self.browser.is_running() || board_error.is_some() {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quitting = false;
                 if self.browser.is_running() {
                     self.notice =
                         Some("Close the temporary browser windows before quitting Elpis.".into());
                 }
                 ui.ctx().request_repaint();
+            } else if self.writer.busy {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
             } else if self.save_failed {
+                self.quitting = false;
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.confirm_close = true;
-            } else if quit {
+            } else if !closing {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -165,7 +178,9 @@ impl eframe::App for Desktop {
                         if ui.button("Keep editing").clicked() {
                             self.confirm_close = false;
                         }
-                        if ui.button("Quit without saving").clicked() {
+                        if ui.add_enabled(!self.writer.busy && !self.browser.is_running()
+                            && self.surface == Surface::Chat, egui::Button::new("Quit without saving")).clicked() {
+                            self.discard = true;
                             self.confirm_close = false;
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                         }
@@ -265,7 +280,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 notice: None,
                 state,
                 backend,
-                profile,
+                writer: writer::Writer::start(profile, demo, cc.egui_ctx.clone())?,
+                manual_save: false,
+                quitting: false,
+                discard: false,
                 save_failed: false,
                 confirm_close: false,
             }))

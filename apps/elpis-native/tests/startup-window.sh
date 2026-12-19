@@ -3,7 +3,7 @@
 set -euo pipefail
 : "${DISPLAY:?run under xvfb-run}" "${XAUTHORITY:?run under xvfb-run}"
 cd "$(dirname "$0")/.."
-binary=$PWD/target/debug/elpis-native
+binary=${ELPIS_NATIVE_BIN:-$PWD/target/debug/elpis-native}
 frames=$PWD/frames
 mkdir -p "$frames"
 umask 077

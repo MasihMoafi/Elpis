@@ -195,6 +195,18 @@ impl ChatState {
         }
     }
 
+    // Keep unsaved sends here so Stop can still cancel them before dispatch.
+    // Stop and history requests have no dependency on a draft write.
+    pub fn deliverable(&mut self, saving: bool) -> Vec<Command> {
+        if !saving {
+            return self.take_commands();
+        }
+        let (waiting, ready) = self.take_commands().into_iter()
+            .partition(|cmd| matches!(cmd, Command::Send { .. }));
+        self.commands = waiting;
+        ready
+    }
+
     pub fn take_commands(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.commands)
     }
@@ -544,6 +556,21 @@ mod tests {
             assert_eq!(session.chats[1].draft, "  سلام\nworld ");
             assert_eq!(session.selected, 0);
         }
+    }
+
+    #[test]
+    fn a_send_waits_for_storage_but_cancellation_does_not() {
+        let mut state = session();
+        state.send();
+        assert!(state.deliverable(true).is_empty());
+        state.stop();
+        assert!(state.deliverable(false).is_empty());
+        assert_eq!(state.chats[0].draft, "  سلام\nworld ");
+        state.send();
+        let id = state.chats[0].id.clone();
+        assert!(matches!(state.deliverable(false).as_slice(), [Command::Send { .. }]));
+        state.stop();
+        assert_eq!(state.deliverable(true), [Command::Stop { id }]);
     }
 
     #[test]
