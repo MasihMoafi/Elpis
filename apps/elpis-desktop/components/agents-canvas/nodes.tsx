@@ -186,17 +186,20 @@ export function FrameNode({ data }: NodeProps<Node<FrameData>>) {
   return (
     <div className="canvas-frame">
       <div className="canvas-frame-title" onClick={data.onPick}>
-        {data.renaming ? (
-          <CanvasTextEdit
-            label="Frame name"
-            value={data.title}
-            maxLength={120}
-            onSave={data.onName}
-            onCancel={() => data.onName(null)}
-          />
-        ) : (
-          <strong>{data.title}</strong>
-        )}
+        <strong>
+          {data.renaming ? (
+            <CanvasTextEdit
+              inline
+              label="Frame name"
+              value={data.title}
+              maxLength={120}
+              onSave={data.onName}
+              onCancel={() => data.onName(null)}
+            />
+          ) : (
+            data.title
+          )}
+        </strong>
       </div>
     </div>
   );

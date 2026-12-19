@@ -89,14 +89,25 @@
 .message-actions .copy-status { font-size:var(--text-xs); }
 /* The folded viewport scrolls independently. At either edge the transcript takes over. */
 .message.user .message-body[data-clamped] { max-height:288px; overflow-y:auto; }
-.message.user .message-body[data-more-below] { mask-image:linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
+.message.user .message-body[data-more-below]:not(:has(> textarea)) { mask-image:linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
 /* Let the rounded card carry focus without clipping the selection inside it. */
-.message.user:has(> :is(.message-body, textarea):focus-visible) {
+.message.user:has(> .message-body:focus-visible, > .message-body > textarea:focus) {
   outline:2px solid var(--primary); outline-offset:-2px;
 }
-.message.user > :is(.message-body, textarea):focus-visible { outline:none; }
+.message.user > .message-body:focus-visible, .message-body > textarea.inline-field:focus-visible { outline:none; }
 .message.user .message-fold { display:flex; margin:2px -3px 0 auto; }
-.message.user.editing { width:min(100%, 680px); max-width:100%; display:flex; flex-direction:column; gap:var(--chat-control-gap); white-space:normal; }
+/* The text stays in normal flow. The field occupies exactly its ink area, even beside attachments. */
+.message.user .message-body:has(> .message-edit-size) { position:relative; }
+.message.user .message-body[data-clamped]:has(> .message-edit-size) { overflow:clip; }
+.message-edit-size { visibility:hidden; min-height:1lh; min-width:1ch; }
+.message-body > textarea.inline-field {
+  position:absolute; inset:0; height:100%; padding-inline:var(--text-bleed);
+  white-space:pre-wrap; overflow-wrap:anywhere; field-sizing:fixed;
+}
+.message-edit-actions {
+  display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap;
+  gap:4px var(--chat-control-gap); margin-top:var(--chat-action-gap); max-width:100%;
+}
 .code-block { position:relative; margin:0 0 14px; min-width:0; max-width:100%; }
 .code-block > pre { margin:0; }
 .code-block-bar { display:flex; align-items:center; justify-content:flex-end; gap:4px; min-height:28px; margin-bottom:4px; color:var(--muted-foreground); }
@@ -406,14 +417,13 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   margin-bottom:var(--draft-attachment-gap);
   max-height:min(25dvh, 12.5rem); overflow-y:auto; scroll-padding-block:var(--chat-control-gap);
 }
-.message.user.editing > textarea { border:0; padding-block:0; background:transparent; }
 /* Keep the bevel on the card. Give glyphs and selections room on either side without moving the text. */
-.composer .draft-editor > :is(textarea, .draft-ink), .message.user > :is(.message-body, textarea) {
+.composer .draft-editor > :is(textarea, .draft-ink), .message.user > .message-body {
   --text-bleed:4px;
   margin-inline:calc(-1 * var(--text-bleed)); padding-inline:var(--text-bleed);
   border-radius:0; font-size:var(--transcript-size, 14px); line-height:22px;
 }
-.draft-editor > :is(textarea, .draft-ink), .message.user.editing > textarea { width:calc(100% + 2 * var(--text-bleed)); }
+.draft-editor > :is(textarea, .draft-ink) { width:calc(100% + 2 * var(--text-bleed)); }
 .composer .draft-editor > :is(textarea, .draft-ink) { padding-right:calc(var(--text-bleed) + var(--draft-inset) - var(--toolbar-inset)); }
 .draft-editor { position:relative; min-width:0; }
 .draft-ink {

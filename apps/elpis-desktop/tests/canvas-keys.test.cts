@@ -147,6 +147,54 @@ test('Ctrl+right-drag cuts crossed wires once, Escape cancels, and unmodified ri
   } finally { await f.close(); }
 });
 
+// Compare the actual text slot as well as the surrounding label, including at flat-board zoom.
+const titleGeometry = (title: Locator) => title.evaluate(element => {
+  const text = element.querySelector('input') ?? element.querySelector(':scope > strong, :scope > span');
+  if (!text) throw Error('Missing canvas title');
+  const box = element.getBoundingClientRect(), slot = text.getBoundingClientRect(), style = getComputedStyle(text);
+  return {
+    width: box.width, height: box.height,
+    slot: [slot.x - box.x, slot.y - box.y, slot.width, slot.height],
+    type: [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight],
+  };
+});
+
+test('isometric agent rename keeps the badge and saved label size until commit', async () => {
+  const f = await editing();
+  try {
+    await f.canvas.getByRole('radio', { name: 'Isometric', exact: true }).click();
+    await f.canvas.locator('.iso-node[data-id="a"]').click(); await f.fit();
+    const label = f.canvas.locator('.iso-label[data-for="a"]');
+    const field = label.getByRole('textbox', { name: 'Rename agent', exact: true });
+    await label.hover();
+    const before = await titleGeometry(label), position = await label.boundingBox();
+    await label.dblclick(); await field.waitFor();
+    assert.deepEqual(await titleGeometry(label), before);
+    assert.deepEqual(await label.boundingBox(), position);
+    assert.ok(await label.locator('.iso-badge').isVisible());
+    await field.fill('بازبینی Review '.repeat(5));
+    for (const key of ['Enter', 'Escape']) {
+      await field.evaluate((input, key) => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, isComposing: true })), key);
+      assert.ok(await field.isVisible());
+    }
+    assert.deepEqual(await titleGeometry(label), before);
+    await field.press('Escape'); await field.waitFor({ state: 'detached' });
+    assert.equal(agentOf(await f.saved(), 'a').data.title, 'A');
+    assert.deepEqual(await label.boundingBox(), position);
+    assert.deepEqual(await titleGeometry(label), before);
+    await label.dblclick(); await field.fill('Review');
+    assert.deepEqual(await titleGeometry(label), before);
+    await field.press('Enter'); await field.waitFor({ state: 'detached' });
+    assert.equal(agentOf(await f.saved(), 'a').data.title, 'Review');
+    const saved = await titleGeometry(label);
+    assert.equal(saved.height, before.height);
+    assert.ok(saved.width > before.width);
+    await label.dblclick(); await field.waitFor();
+    assert.deepEqual(await titleGeometry(label), saved);
+    await field.press('Escape');
+  } finally { await f.close(); }
+});
+
 test('flat and isometric views share new editing commands, frame names, note text and the same history', async () => {
   const f = await editing();
   try {
@@ -157,7 +205,19 @@ test('flat and isometric views share new editing commands, frame names, note tex
       await f.page.keyboard.press('Alt+ArrowRight'); const beforeB = before.nodes.find(n => n.id === 'b'); assert.ok(beforeB); assert.equal(nodeOf(await f.saved(), 'b').position.x, beforeB.position.x + 20);
       await f.page.keyboard.press('Control+z'); assert.deepEqual(geometry(await f.saved()), before);
       await f.page.keyboard.press('m'); assert.equal(agentOf(await f.saved(), 'b').data.muted, true); await f.page.keyboard.press('Control+z');
-      await f.page.keyboard.press('Control+g'); await f.page.keyboard.press('F2'); const field = f.canvas.getByRole('textbox', { name: 'Frame name', exact: true }); await field.fill('Shared stage'); await f.page.keyboard.press('Enter'); await off(f);
+      await f.page.keyboard.press('Control+g');
+      const title = f.canvas.locator('.canvas-frame-title');
+      const field = title.getByRole('textbox', { name: 'Frame name', exact: true });
+      const initial = await title.innerText(), bounds = await titleGeometry(title);
+      await f.page.keyboard.press('F2'); await field.waitFor();
+      assert.deepEqual(await titleGeometry(title), bounds);
+      await field.fill('Discard'); await field.press('Escape'); await field.waitFor({ state: 'detached' });
+      assert.equal(await title.innerText(), initial);
+      assert.deepEqual(await titleGeometry(title), bounds);
+      await f.page.keyboard.press('F2'); await field.fill('Shared stage');
+      assert.deepEqual(await titleGeometry(title), bounds);
+      await field.press('Enter'); await field.waitFor({ state: 'detached' }); await off(f);
+      assert.deepEqual(await titleGeometry(title), bounds);
       assert.equal(frameOf(await f.saved()).title, 'Shared stage'); await f.page.keyboard.press('Control+Shift+g'); assert.equal((await f.saved()).frames.length, 0);
       const view = () => f.canvas.locator(iso ? '.iso-world' : '.react-flow__viewport').getAttribute(iso ? 'transform' : 'style');
       const originalView = await view(); await f.page.keyboard.press('-'); await f.page.waitForTimeout(300); assert.notEqual(await view(), originalView); await f.page.keyboard.press('0');

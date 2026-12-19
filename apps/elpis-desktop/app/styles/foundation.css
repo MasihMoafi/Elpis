@@ -438,6 +438,15 @@ button:disabled { cursor:not-allowed; }
 .empty-state h2 { font-family:var(--ui-font); font-size:var(--text-title); line-height:1.2; letter-spacing:-.02em; font-weight:500; margin:0; }
 .empty-state .empty-mark { width:147px; height:72px; margin-bottom:12px; }
 .empty-state p { margin:0; color:var(--muted-foreground); max-width:440px; font-size:var(--text-base); }
+/* The surrounding label or bubble owns the dimensions and type of an in-place edit. */
+.inline-field {
+  display:block; width:100%; min-width:0; min-height:0;
+  margin:0; border:0; border-radius:0; padding:0; background:transparent;
+  font:inherit; letter-spacing:inherit; text-align:inherit; color:inherit;
+}
+input.inline-field { height:1lh; }
+textarea.inline-field { height:auto; resize:none; }
+.inline-field:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 .message { margin-bottom:22px; min-width:0; overflow-wrap:anywhere; }
 .message.user { background:var(--card); border:1px solid var(--hairline); margin-left:auto; width:fit-content; max-width:70%; white-space:pre-wrap; }
 .message.agent .speaker { font-size:var(--text-xs); font-weight:600; color:var(--muted-foreground); margin-bottom:6px; }

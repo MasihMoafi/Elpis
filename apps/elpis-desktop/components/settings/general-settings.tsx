@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -30,6 +30,8 @@ const message = (error: unknown) => errorText(error);
 function DefaultFolder({ folder, onSave }: { folder: string; onSave: (folder: string) => void }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState("");
+  // A late folder resolution cannot save a cancelled or superseded draft.
+  const revision = useRef(0);
   const desktop = typeof window !== "undefined" ? window.elpisDesktop : undefined;
   async function choose() {
     setError("");
@@ -43,18 +45,59 @@ function DefaultFolder({ folder, onSave }: { folder: string; onSave: (folder: st
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError("");
-    const value = editing?.trim() ?? "";
+    if (editing === null) return;
+    const value = editing.trim();
     if (!value.startsWith("/")) {
       setError("Enter an absolute folder path, such as /home/you/projects.");
       return;
     }
+    const request = ++revision.current;
     try {
-      onSave(desktop?.resolveFolder ? await desktop.resolveFolder(value) : value);
+      const resolved = desktop?.resolveFolder ? await desktop.resolveFolder(value) : value;
+      if (request !== revision.current) return;
+      onSave(resolved);
       setEditing(null);
     } catch (cause) {
-      setError(message(cause));
+      if (request === revision.current) setError(message(cause));
     }
   }
+  function cancel() {
+    revision.current++;
+    setEditing(null);
+    setError("");
+  }
+  const path = (
+    <span className={`settings-path${folder ? "" : " unset"}`} title={editing === null && folder ? folder : undefined}>
+      {folder ? <MiddlePath text={folder} /> : <bdi>Elpis default</bdi>}
+      {editing !== null && (
+        <Input
+          variant="inline"
+          aria-label="Default folder for new chats"
+          aria-invalid={!!error}
+          autoFocus
+          value={editing}
+          placeholder="/home/you/projects"
+          onChange={event => {
+            revision.current++;
+            setEditing(event.target.value);
+            setError("");
+          }}
+        />
+      )}
+    </span>
+  );
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={() => (desktop?.chooseFolder ? void choose() : setEditing(folder))}>
+        Change
+      </Button>
+      {folder && (
+        <Button type="button" variant="ghost" onClick={() => onSave("")}>
+          Reset
+        </Button>
+      )}
+    </>
+  );
   return (
     <SettingRow
       title="Default folder for new chats"
@@ -68,46 +111,27 @@ function DefaultFolder({ folder, onSave }: { folder: string; onSave: (folder: st
         )
       }
     >
-      {editing === null ? (
-        <>
-          <span className={`settings-path${folder ? "" : " unset"}`} title={folder || undefined}>
-            {folder ? <MiddlePath text={folder} /> : <bdi>Elpis default</bdi>}
-          </span>
-          <Button variant="outline" onClick={() => (desktop?.chooseFolder ? void choose() : setEditing(folder))}>
-            Change
-          </Button>
-          {folder && (
-            <Button variant="ghost" onClick={() => onSave("")}>
-              Reset
-            </Button>
-          )}
-        </>
+      {desktop?.chooseFolder ? (
+        <>{path}{actions}</>
       ) : (
         <form
-          className="flex min-w-0 flex-wrap gap-2"
-          onSubmit={event => {
-            void submit(event);
+          className="settings-folder"
+          onSubmit={submit}
+          onKeyDown={event => {
+            if (editing === null || event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            cancel();
           }}
         >
-          <Input
-            aria-label="Default folder for new chats"
-            className="w-64 max-w-full"
-            autoFocus
-            value={editing}
-            placeholder="/home/you/projects"
-            onChange={event => setEditing(event.target.value)}
-          />
-          <Button type="submit">Save</Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => {
-              setEditing(null);
-              setError("");
-            }}
-          >
-            Cancel
-          </Button>
+          {path}
+          <div className="settings-folder-actions">
+            <div className={editing !== null ? "invisible" : undefined}>{actions}</div>
+            <div className={editing === null ? "invisible" : undefined}>
+              <Button type="submit">Save</Button>
+              <Button type="button" variant="ghost" onClick={cancel}>Cancel</Button>
+            </div>
+          </div>
         </form>
       )}
     </SettingRow>

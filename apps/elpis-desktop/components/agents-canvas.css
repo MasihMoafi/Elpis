@@ -270,8 +270,11 @@
 .iso-world { transition:transform 250ms ease; }
 .iso-board[data-panning] .iso-world { transition:none; }
 .canvas-flow-edit { position:absolute; z-index:25; width:min(300px, calc(100% - 16px)); padding:8px; border:1px solid var(--hairline); border-radius:6px; background:var(--card); }
-.canvas-text-edit { width:100%; min-width:0; height:28px; font:inherit; }
-.iso-label:has(.canvas-text-edit) { width:176px; padding:3px; z-index:5; }
+.canvas-flow-edit .canvas-text-edit { width:100%; min-width:0; height:28px; font:inherit; }
+.iso-label:has(.canvas-text-edit) { z-index:5; }
+/* Keep the saved title in layout so typing never changes the collision box. */
+.iso-label > span:has(.canvas-text-edit) { position:relative; overflow:visible; }
+.iso-label .canvas-text-edit { position:absolute; inset:0; }
 .iso-flow-label { position:absolute; pointer-events:auto; max-width:176px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; transform:translate(-50%, -100%); padding:2px 7px; border:1px solid var(--hairline); border-radius:4px; color:var(--foreground); background:var(--card); font-size:var(--text-xs); line-height:18px; cursor:text; }
 .iso-flow-leader { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; stroke:var(--muted-foreground); stroke-width:1; stroke-dasharray:2 3; }
 .canvas-flow-leader { fill:none; pointer-events:none; stroke:var(--xy-edge-stroke); stroke-width:1; stroke-dasharray:2 3; }

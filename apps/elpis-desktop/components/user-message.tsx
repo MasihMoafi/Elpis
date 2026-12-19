@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -208,7 +208,9 @@ export function UserMessage({
   }
   // A long message of his shows its first lines, with a chevron to open the rest, as ChatGPT does (27 Oct: "when a
   // message is too long there should be an option to collapse it"); the chevron sits in the message, not elsewhere.
-  // Hooks stay above the editing return, so opening Edit never changes the hook order (1 Nov: Edit crashed the message).
+  const editForm = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const editStart = useRef<{ offset: number | undefined; scroll: number } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
@@ -218,7 +220,7 @@ export function UserMessage({
   };
   useLayoutEffect(() => {
     const element = bodyRef.current;
-    if (!element) return;
+    if (!element || editing) return;
     const check = () => {
       setLong(element.scrollHeight > LONG_MESSAGE_PX + 8);
       markOverflow(element);
@@ -228,66 +230,20 @@ export function UserMessage({
     observer.observe(element);
     return () => observer.disconnect();
   }, [body, editing, folded]);
-  if (editing)
-    return (
-      <form
-        className="message user editing"
-        aria-label="Edit message"
-        onSubmit={e => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <MessageInput
-          aria-label="Edited message"
-          value={draft}
-          rows={3}
-          autoFocus
-          disabled={busy}
-          onChange={e => setDraft(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === "Escape" && !busy) cancel();
-            if (isSendKey(e)) {
-              e.preventDefault();
-              if (!e.repeat) e.currentTarget.form?.requestSubmit();
-            }
-          }}
-        />
-        <p className="text-xs text-muted-foreground">
-          {editNote ??
-            `${
-              attachments.length
-                ? "Sending replaces this message and everything after it; its attachments stay with it."
-                : "Sending replaces this message and everything after it."
-            } The earlier version stays one click away.`}
-        </p>
-        {(editError || error) && (
-          <p role="alert" className="text-sm text-destructive">
-            {editError || error}
-          </p>
-        )}
-        <div
-          className="flex justify-end gap-2"
-          onClickCapture={event => {
-            // A double-click can land on Send or Cancel after the first click changes the layout.
-            if (event.detail > 1) {
-              event.preventDefault();
-              event.stopPropagation();
-            }
-          }}
-        >
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={cancel}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" disabled={busy || !onEdit || !draft.trim()}>
-            {busy ? "Sending…" : "Send"}
-          </Button>
-        </div>
-      </form>
-    );
+  useLayoutEffect(() => {
+    const input = field.current;
+    if (!editing || !input) return;
+    const start = editStart.current;
+    editStart.current = null;
+    input.focus({ preventScroll: true });
+    const offset = start?.offset ?? (input.scrollHeight > input.clientHeight ? 0 : input.value.length);
+    input.setSelectionRange(offset, offset);
+    input.scrollTop = start?.scroll ?? 0;
+  }, [editing]);
   const whole = () => copyText ?? [body, ...attachments].filter(Boolean).join("\n");
-  const startEditing = () => {
-    if (!onEdit || busy) return;
+  const startEditing = (offset?: number) => {
+    if (!onEdit || busy || editing) return;
+    editStart.current = { offset, scroll: bodyRef.current?.scrollTop ?? 0 };
     setDraft(body);
     setError("");
     setEditing(true);
@@ -298,7 +254,19 @@ export function UserMessage({
     if (!(target instanceof Element) || target.closest("a, button, input, textarea, select, summary, [role=button], [role=link]")) return;
     // A drag also ends with a click. Leave its selection intact for Copy and Quote.
     if (event.type === "click" && window.getSelection()?.isCollapsed === false) return;
-    if (bodyRef.current?.contains(target) || (event.type === "dblclick" && target === event.currentTarget)) startEditing();
+    const element = bodyRef.current;
+    if (!element?.contains(target)) {
+      if (event.type === "dblclick" && target === event.currentTarget) startEditing();
+      return;
+    }
+    // A rendered formula or link can have different offsets from its source.
+    const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+    if (caret && element.contains(caret.offsetNode) && element.textContent === body) {
+      const prefix = document.createRange();
+      prefix.setStart(element, 0);
+      prefix.setEnd(caret.offsetNode, caret.offset);
+      startEditing(prefix.toString().length);
+    } else startEditing();
   };
   const actions: MessageAction[] = [
     ...replyAction(onReply),
@@ -312,7 +280,7 @@ export function UserMessage({
             menuLabel: "Edit and retry",
             title: "Edit and resend",
             icon: <Pencil size={14} />,
-            run: startEditing,
+            run: () => startEditing(),
           },
         ]
       : []),
@@ -331,18 +299,50 @@ export function UserMessage({
         />
       }
     >
-      <div className="message user" onClick={editFromPointer} onDoubleClick={editFromPointer}>
+      <div
+        className="message user"
+        onClick={editing ? undefined : editFromPointer}
+        onDoubleClick={editing ? undefined : editFromPointer}
+      >
         {replyContent}
         <div
           ref={bodyRef}
-          onCopy={copyMath}
+          onCopy={editing ? undefined : copyMath}
           className="message-body"
           dir="auto"
           data-clamped={folded ? "" : undefined}
-          tabIndex={folded ? 0 : undefined}
+          tabIndex={folded && !editing ? 0 : undefined}
           onScroll={event => markOverflow(event.currentTarget)}
         >
-          {bodyContent ?? <SentText text={body} />}
+          {editing ? (
+            <>
+              <div aria-hidden="true" className="message-edit-size">
+                {draft}
+                {(!draft || draft.endsWith("\n")) && "\u200b"}
+              </div>
+              <MessageInput
+                ref={field}
+                variant="inline"
+                dir="auto"
+                form={editForm}
+                aria-label="Edited message"
+                aria-describedby={`${editForm}-note`}
+                value={draft}
+                disabled={busy}
+                onChange={event => setDraft(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === "Escape" && !busy) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cancel();
+                  } else if (isSendKey(event)) {
+                    event.preventDefault();
+                    if (!event.repeat) event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+              />
+            </>
+          ) : (bodyContent ?? <SentText text={body} />)}
         </div>
         {long && (
           <Button
@@ -366,33 +366,70 @@ export function UserMessage({
               ))}
             </ul>
           ))}
-        {!body && !attachments.length && <span>Message content unavailable.</span>}
+        {!editing && !body && !attachments.length && <span>Message content unavailable.</span>}
       </div>
-      <InkRow className="message-actions">
-        {time && (
-          <time
-            className="message-time"
-            dateTime={new Date(time).toISOString()}
-            title={new Date(time).toLocaleString()}
-          >
-            {new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
-          </time>
-        )}
-        {version && <MessageVersions version={version} />}
-        <MessageButtons actions={actions} />
-        {!onEdit && editBlockedReason && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Why editing is unavailable"
-            title={editBlockedReason}
-            onClick={() => setError(previous => (previous ? "" : editBlockedReason))}
-          >
-            <Pencil size={14} />
-          </Button>
-        )}
-      </InkRow>
-      {error && (
+      {editing ? (
+        <form
+          id={editForm}
+          className="message-edit-actions"
+          aria-label="Edit message"
+          onSubmit={event => {
+            event.preventDefault();
+            void save();
+          }}
+          onClickCapture={event => {
+            // A second click on a moving target must not submit or discard an edit.
+            if (event.detail > 1) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+        >
+          <span id={`${editForm}-note`} className="text-xs text-muted-foreground">
+            {editNote ?? "Replaces this and later messages."}
+            {!editNote && <span className="sr-only"> Attachments stay with the message. You can reopen the earlier version.</span>}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={cancel}>
+              Cancel
+            </Button>
+            <Button type="submit" size="xs" disabled={busy || !onEdit || !draft.trim()}>
+              {busy ? "Sending…" : "Send"}
+            </Button>
+          </div>
+          {(editError || error) && (
+            <p role="alert" className="w-full text-right text-sm text-destructive">
+              {editError || error}
+            </p>
+          )}
+        </form>
+      ) : (
+        <InkRow className="message-actions">
+          {time && (
+            <time
+              className="message-time"
+              dateTime={new Date(time).toISOString()}
+              title={new Date(time).toLocaleString()}
+            >
+              {new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+            </time>
+          )}
+          {version && <MessageVersions version={version} />}
+          <MessageButtons actions={actions} />
+          {!onEdit && editBlockedReason && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Why editing is unavailable"
+              title={editBlockedReason}
+              onClick={() => setError(previous => (previous ? "" : editBlockedReason))}
+            >
+              <Pencil size={14} />
+            </Button>
+          )}
+        </InkRow>
+      )}
+      {!editing && error && (
         <p role="status" className="mb-3 text-xs text-muted-foreground">
           {error}
         </p>

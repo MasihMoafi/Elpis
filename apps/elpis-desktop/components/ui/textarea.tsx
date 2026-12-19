@@ -1,7 +1,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-type TextareaProps = React.ComponentProps<"textarea"> & { variant?: "default" | "code" };
+type TextareaProps = React.ComponentProps<"textarea"> & { variant?: "default" | "code" | "inline" };
 
 function Textarea({ className, rows = 1, variant = "default", ...props }: TextareaProps) {
   return (
@@ -10,6 +10,7 @@ function Textarea({ className, rows = 1, variant = "default", ...props }: Textar
       rows={rows}
       data-variant={variant}
       className={cn(
+        variant === "inline" ? "inline-field" :
         // Code is laid over a matching highlight layer. Only the editor viewport can size it.
         variant === "code"
           ? "field-sizing-fixed resize-none font-mono disabled:cursor-not-allowed disabled:opacity-50"
