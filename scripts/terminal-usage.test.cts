@@ -43,15 +43,17 @@ const usage=http.createServer((req,res)=>{res.setHeader('content-type','applicat
  const sessionTab=await until(text=>/Session:\s+[0-9a-f-]{36}/.test(text),'session-tab');
  const session=sessionTab.match(/Session:\s+([0-9a-f-]{36})/)?.[1];assert(session,'session id on the usage card');key('Escape');await pause(300);
  type('Say hello.');await pause(200);key('Enter');await until(s=>/Fixture write/.test(s),'approval');key('Enter');await until(()=>fs.existsSync(path.join(root,'marker')),'allowed');await until(s=>!/esc to interrupt/.test(s),'turn');await pause(2000);
- key('C-c');await pause(400);key('C-c');await until(s=>/\$ $/m.test(s.trimEnd()+' ')||/resume/.test(s),'exit');await pause(500);tm('send-keys','-t','test','clear','Enter');await pause(300);
+ type('/quit');await pause(300);key('Enter');
+ await until(()=>tm('display-message','-p','-t','test','#{pane_current_command}').trim()==='bash','exit');
+ tm('send-keys','-t','test','clear','Enter');await pause(300);
  const resumeCmd=['env','-u','NO_COLOR',...Object.entries(env).map(([k,v])=>k+'='+v),launcher,'--no-alt-screen','-C',cwd,'resume',session].map(quote).join(' ');type(resumeCmd);key('Enter');
  await until(s=>{if(s.includes('Hooks need review')){key('Escape');return false;}return /Say hello/.test(s);},'resumed');
  const resumedFooter=await waitForClaudeFooter('resumed');
  type('/usage');await pause(300);key('Enter');await pause(4000);const resumedCard=shot('resumed-usage');
  const checks={root,binary,launcher,session,footerClaude:/Claude subscription/.test(card),showsClaudeLimits:/Claude/.test(card)&&/41%|59%/.test(card)&&/86%|14%/.test(card),
-  resumedFooterClaude:/Claude subscription/.test(resumedFooter),resumedModelLine:(resumedCard.match(/Model:.*$/m)||[''])[0].trim(),resumedClaudeLimits:/Claude/i.test(resumedCard)&&/59%/.test(resumedCard)&&/14%/.test(resumedCard)};fs.writeFileSync(path.join(root,'checks.json'),JSON.stringify(checks,null,2));console.log(JSON.stringify(checks));
+  resumedFooterClaude:/Claude subscription/.test(resumedFooter),resumedModelLine:(resumedCard.match(/Model:.*$/m)||[''])[0].trim(),resumedClaudeLimits:/Claude limit/.test(resumedCard)&&/59%/.test(resumedCard)&&/14%/.test(resumedCard)};fs.writeFileSync(path.join(root,'checks.json'),JSON.stringify(checks,null,2));console.log(JSON.stringify(checks));
  assert(checks.showsClaudeLimits,'/usage on a Claude chat shows Claude\'s 5-hour and weekly limits');
  console.log('PASS /usage on a Claude chat shows Claude subscription limits');
- assert(checks.resumedFooterClaude&&/claude|haiku/i.test(checks.resumedModelLine)&&checks.resumedClaudeLimits,'a resumed Claude chat still shows Claude, not a GPT model');
+ assert(checks.resumedFooterClaude&&/Claude subscription/.test(checks.resumedModelLine)&&checks.resumedClaudeLimits,'a resumed Claude chat still shows Claude, not a GPT model');
  console.log('PASS resumed Claude chat shows Claude model and limits');
  }finally{try{tm('kill-server');}catch{}provider.close();usage.close();try{const dir=path.join(runtime,'elpis-bridge');for(const d of fs.readdirSync(dir)){const st=JSON.parse(fs.readFileSync(path.join(dir,d,'state.json'),'utf8'));process.kill(st.pid,'SIGTERM');}}catch{}}})().catch(e=>{console.error(e);process.exitCode=1;});
