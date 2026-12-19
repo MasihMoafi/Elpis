@@ -29,7 +29,7 @@ function bufferedSpeech(stream: MediaStream, initial: number, fail: (message: st
   const done = Promise.withResolvers<void>();
   const queue: Blob[] = [];
   let buffer: SourceBuffer | undefined;
-  let closed = false, reading = false, finished = false, filling = true;
+  let closed = false, reading = false, finished = false;
   function close() {
     if (closed) return;
     closed = true;
@@ -45,18 +45,6 @@ function bufferedSpeech(stream: MediaStream, initial: number, fail: (message: st
     if (closed) return;
     close();
     fail("Could not play at the selected speed. Choose 1× and try again.");
-  }
-  function resume() {
-    if (!buffer || !filling || closed || !buffer.buffered.length) return;
-    const ahead = buffer.buffered.end(buffer.buffered.length - 1) - output.currentTime;
-    // At high rates the player can catch the sender. Wait for a useful stretch
-    // of speech instead of starting and stopping at every arriving packet.
-    const lead = Math.min(3, Math.max(0.12, (output.playbackRate - 1) * 4));
-    if (media.readyState !== "ended" && ahead < lead) return;
-    filling = false;
-    void output.play().catch(error => {
-      if (error?.name !== "AbortError" || (!closed && !filling)) failed();
-    });
   }
   function pump() {
     if (closed || reading || !buffer || buffer.updating || media.readyState !== "open") return;
@@ -77,12 +65,10 @@ function bufferedSpeech(stream: MediaStream, initial: number, fail: (message: st
         if (!buffer.buffered.length) return failed();
         media.endOfStream();
       }
-      resume();
     } catch { failed(); }
   }
   function setRate(rate: number) {
     output.defaultPlaybackRate = output.playbackRate = rate;
-    resume();
   }
   media.addEventListener("sourceopen", () => {
     if (closed || buffer) return;
@@ -102,17 +88,14 @@ function bufferedSpeech(stream: MediaStream, initial: number, fail: (message: st
   output.onerror = failed;
   recorder.onstop = () => { finished = true; pump(); };
   output.onended = close;
-  output.onwaiting = () => {
-    if (closed || media.readyState !== "open") return;
-    output.pause();
-    filling = true;
-    resume();
-  };
   try {
     output.src = url;
     output.preservesPitch = true;
     setRate(initial);
-    recorder.start(120);
+    // Let the decoder play the first decodable packet. Keep appending in
+    // parallel, including after an underrun. Never pause to fill a quota.
+    recorder.start(60);
+    void output.play().catch(failed);
   } catch (error) {
     close();
     throw error;
@@ -138,7 +121,7 @@ export function speechTempo(
   audio: HTMLAudioElement, events: RTCDataChannel, signal: AbortSignal, fail: (message: string) => void,
 ) {
   let target = 1, source = 1, adjustable = false, active = false;
-  let pending: { id: string; resolve: () => void } | undefined;
+  let pending: string | undefined;
   let player: ReturnType<typeof bufferedSpeech> | undefined;
   function apply() {
     if (signal.aborted || !(audio.srcObject instanceof MediaStream)) return;
@@ -155,7 +138,6 @@ export function speechTempo(
     } catch { fail("This window cannot play at the selected speed. Choose 1× and try again."); }
   }
   signal.addEventListener("abort", () => {
-    pending?.resolve();
     player?.close();
   }, { once: true });
   return {
@@ -163,9 +145,9 @@ export function speechTempo(
     set(value: number) { target = value; apply(); },
     receive(event: SessionEvent) {
       const rate = event.session?.audio?.output?.speed;
-      if (event.type === "error" && pending && event.error?.event_id === pending.id) {
+      if (event.type === "error" && pending && event.error?.event_id === pending) {
         adjustable = false;
-        pending.resolve();
+        pending = undefined;
         return true;
       }
       if (event.type !== "session.started" && event.type !== "session.updated") return false;
@@ -174,25 +156,21 @@ export function speechTempo(
         source = rate;
         apply();
       }
-      if (event.type === "session.updated") pending?.resolve();
+      if (event.type === "session.updated" && rate !== undefined) pending = undefined;
       return false;
     },
-    async begin(value: number) {
+    begin(value: number) {
+      if (signal.aborted) return;
       target = value;
-      // Providers that expose a speed field accept updates between turns.
+      // Request the service rate before the next utterance. Local playback
+      // covers the difference until the sender confirms its effective rate.
       const speed = Math.min(value, 1.5);
       if (adjustable && source !== speed && events.readyState === "open") {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        const id = crypto.randomUUID();
-        pending = { id, resolve };
-        const timeout = setTimeout(resolve, 750);
+        pending = crypto.randomUUID();
         try {
-          events.send(JSON.stringify({ type: "session.update", event_id: id, session: { audio: { output: { speed } } } }));
-          await promise;
-        } catch { adjustable = false; }
-        finally { clearTimeout(timeout); pending = undefined; }
+          events.send(JSON.stringify({ type: "session.update", event_id: pending, session: { audio: { output: { speed } } } }));
+        } catch { adjustable = false; pending = undefined; }
       }
-      if (signal.aborted) return;
       active = true;
       apply();
     },

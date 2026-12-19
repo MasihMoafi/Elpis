@@ -375,7 +375,7 @@ export function ReadAloud({
       setError(null);
       setActive(id);
       try {
-        await open.tempo?.begin(speedRef.current);
+        open.tempo?.begin(speedRef.current);
         if (call.current !== open) return;
         await api("/voice/read-aloud/more", { id: open.session, text }, open.controller.signal);
         if (call.current === open) onSession?.(open);
@@ -495,10 +495,10 @@ export function ReadAloud({
       current.ready = true;
       if (current.timer) clearTimeout(current.timer);
       current.timer = null;
-      void current.tempo?.begin(speedRef.current).then(async () => {
-        if (call.current === current)
-          await api("/voice/read-aloud/ready", { id: current.session }, current.controller.signal);
-      }).catch(cause => fail(errorText(cause, "Read aloud could not start.")));
+      current.tempo?.begin(speedRef.current);
+      if (call.current !== current) return;
+      void api("/voice/read-aloud/ready", { id: current.session }, current.controller.signal)
+        .catch(cause => fail(errorText(cause, "Read aloud could not start.")));
     };
     current.timer = setTimeout(() => fail("Read aloud connection timed out. Try again."), 35000);
     try {
