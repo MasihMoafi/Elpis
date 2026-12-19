@@ -108,6 +108,48 @@ for (const saved of [false, true]) test(
   assert.deepEqual(f.errors, []);
 });
 
+test('only a matching read clears a warning after a successful file change', async t => {
+  const routes = contextRoutes();
+  const endpoint = '/api/threads/chat-a/session-context';
+  const old = structuredClone(routes[endpoint]());
+  let reply: 'current' | 'interrupted' | 'stale' = 'current';
+  const file = '/api/threads/chat-a/context-files';
+  const f = await fixture({ routes: {
+    ...routes,
+    [file]: (change: { path: string; included: boolean }) => {
+      reply = 'interrupted';
+      return routes[file](change);
+    },
+    [endpoint]: () => {
+      if (reply === 'interrupted') return { __http: 503, error: 'Read interrupted' };
+      return reply === 'stale' ? old : routes[endpoint]();
+    },
+  } });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await page.clock.install();
+  const popup = await openContext(page);
+  const alert = popup.getByRole('alert');
+  const memory = popup.getByRole('switch', { name: 'Include MEMORY.md' });
+  await memory.click();
+  await alert.waitFor();
+  assert.match(await alert.innerText(), /Read interrupted/);
+  reply = 'stale';
+  const stale = page.waitForResponse(response => new URL(response.url()).pathname === endpoint);
+  await page.clock.fastForward(3500);
+  await (await stale).finished();
+  await page.clock.runFor(100);
+  assert.equal(await memory.getAttribute('aria-checked'), 'false');
+  assert.equal(await alert.count(), 1);
+  reply = 'current';
+  await page.clock.fastForward(3500);
+  await popup.getByRole('switch', { name: 'Include MEMORY.md', checked: true }).waitFor();
+  assert.equal(await alert.count(), 0);
+  assert.equal(f.posts.filter((post: { path: string }) => post.path === file).length, 1);
+  assert.deepEqual(f.errors, []);
+});
+
 async function checkThumb(toggle: Locator, checked: boolean) {
   await toggle.and(toggle.page().locator(`[aria-checked="${checked}"]`)).waitFor();
   const { inset, round } = await toggle.evaluate(async track => {

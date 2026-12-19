@@ -163,7 +163,7 @@ export function ContextFiles({
       reading.current = false;
     };
   }, [refresh, threadId]);
-  const write = async (marker: string, send: () => Promise<unknown>, onError: (cause: unknown) => void) => {
+  const write = async (marker: string, send: () => Promise<Sources>, onError: (cause: unknown) => void) => {
     if (writing.current) return false;
     writing.current = true;
     setSaving(marker);
@@ -171,7 +171,7 @@ export function ContextFiles({
     setSaveIssue(null);
     const sequence = ++request.current;
     try {
-      const value = sourcesOf(await send());
+      const value = await send();
       if (sequence === request.current) {
         setSources(value);
         return true;
@@ -184,14 +184,24 @@ export function ContextFiles({
     }
     return false;
   };
-  const checkAfterFailure = (confirmedBy: (current: Sources) => boolean) => (cause: unknown) =>
-    setSaveIssue(contextSaveIssue(cause, confirmedBy));
-  const save = async (file: ContextFile, included: boolean) => {
+  const writeAndRefresh = (
+    marker: string, path: string, change: object, confirmedBy: (current: Sources) => boolean,
+  ) => {
+    let accepted = false;
+    return write(marker, async () => {
+      await contextRequest(path, { change });
+      accepted = true;
+      const current = sourcesOf(await contextRequest(endpoint));
+      if (!confirmedBy(current)) throw new Error("Waiting for the updated setting.");
+      return current;
+    }, cause => setSaveIssue(accepted
+      ? { message: errorText(cause), confirmedBy }
+      : contextSaveIssue(cause, confirmedBy)));
+  };
+  const save = (file: ContextFile, included: boolean) => {
     if (!file.selectable) return;
-    await write(file.path, async () => {
-      await contextRequest(`${base}/context-files`, { change: { path: file.path, included } });
-      return contextRequest(endpoint);
-    }, checkAfterFailure(current => current.files.some(row => row.path === file.path && row.included === included)));
+    return writeAndRefresh(file.path, `${base}/context-files`, { path: file.path, included },
+      current => current.files.some(row => row.path === file.path && row.included === included));
   };
   const open = (file: ContextFile) => {
     if (openRef({ path: file.path }, { onError: setError })) {
@@ -199,11 +209,8 @@ export function ContextFiles({
     } else setError("Open a project folder to view this file.");
   };
   const changeGoal = (action: { clear: true } | { status: "active" | "paused" }) =>
-    write("goal", async () => {
-      await contextRequest(`${base}/goal`, { change: action });
-      return contextRequest(endpoint);
-    }, checkAfterFailure(current =>
-      "clear" in action ? current.goal === null : current.goal?.status === action.status));
+    writeAndRefresh("goal", `${base}/goal`, action,
+      current => "clear" in action ? current.goal === null : current.goal?.status === action.status);
   const objective = edit && hasGoalText(edit.draft) ? edit.draft.trim() : "";
   const latest = sources?.goal?.objective;
   const changed = edit && latest !== edit.original;
@@ -211,7 +218,7 @@ export function ContextFiles({
   const canSave = edit && objective && objective !== edit.original && !changed &&
     saving === null && sources?.writable !== false;
   const saveEdit = async () => {
-    if (!edit || !canSave) return;
+    if (!sources || !edit || !canSave) return;
     setEdit({ ...edit, error: "" });
     const saved = await write(
       "goal",
