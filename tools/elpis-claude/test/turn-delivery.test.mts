@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,7 +26,7 @@ const firstText = (item: { content?: (string | { text?: string })[] }) => {
   return typeof part === 'string' ? undefined : part?.text;
 };
 type StoredTurn = { id: string; status: string; items: StoredItem[]; claudeMessageId?: string };
-type Session = { session?: string; turns: StoredTurn[]; active?: { turnId: string; userItems?: StoredItem[] }; effort?: string };
+type Session = { session?: string; model?: string; turns: StoredTurn[]; active?: { turnId: string; userItems?: StoredItem[] }; effort?: string };
 type Entry = { method?: string; text?: string; ended?: boolean; toolStarted?: string; toolCompleted?: string; interruptedTool?: boolean; betweenTools?: boolean; params?: { sessionId?: string; configId?: string; prompt?: { text: string }[]; mcpServers?: { name: string; env: { name: string; value: string }[] }[]; _meta?: { claudeCode?: { options: { disallowedTools?: string[]; allowedTools?: string[] } }; systemPrompt?: { append: string }; jetbrains?: { air: { fork: { messageId: string } } } } } };
 type Event = { method: string; params: { threadId?: string; turnId?: string; turn?: { id: string; status: string; error?: { message: string; codexErrorInfo?: string | null } }; item?: { id: string; type: string; text?: string; exitCode?: number; aggregatedOutput?: string }; thread?: { id: string; name?: string; parentThreadId?: string }; status?: { type: string } } };
 type FixtureEnv = NodeJS.ProcessEnv & { ELPIS_HOME: string; ELPIS_BRIDGE_SOCKET: string; ACP_BRIDGE_STORE: string; FAKE_ENGINE_LOG: string; FAKE_ACP_NEXT_TOOL_RELEASE: string; FAKE_ACP_BETWEEN_TOOL_RELEASE: string };
@@ -768,14 +769,42 @@ test("provider history uses small pages and sends only the recent excerpt", { ti
   assert.equal(prompts.length, 1);
   const text = prompts[0]?.params?.prompt?.map(item => item.text).join(" ");
   assert.match(text ?? "", /earlier saved answer[\s\S]*latest saved answer[\s\S]*new question/);
+  assert.doesNotMatch(text ?? "", /omit this old text/);
+  assert.ok(text && text.length < 12_300, "only the bounded excerpt plus the short prompt reaches the model");
 });
 
-test("provider history timeout ends the turn without sending or retrying", { timeout: 20000, skip: !standInEngine }, async t => {
-  const f = await fixture(t, { FAKE_ENGINE_LARGE_HISTORY: "1", FAKE_ENGINE_STALL_HISTORY: "1" });
-  const { turn } = await sendTurn(f.client, f.id, { text: "hold this message" });
+test("provider history timeout preserves a switch to Credits without sending or retrying", { timeout: 30000, skip: !standInEngine }, async t => {
+  const model = "openai-credits/gpt-6.2-astra";
+  let requests = 0;
+  const api = createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        object: "list", data: [{ id: "gpt-6.2-astra", object: "model" }],
+      }));
+      return;
+    }
+    requests++;
+    res.writeHead(400).end();
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== "string");
+  const f = await fixture(t, {
+    FAKE_ENGINE_LARGE_HISTORY: "1", FAKE_ENGINE_STALL_HISTORY: "1", FAKE_ENGINE_LAZY_PERSIST: "",
+    OPENAI_CREDITS_API_KEY: "test-only", OPENAI_CREDITS_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
+  }, { model: "luna-test" });
+  const { turn } = await sendTurn(f.client, f.id, { text: "hold this message", model, effort: "high" });
   const end = await until(() => f.ended(turn.id), "failed preflight ends Working", 9000);
   assert.equal(end.params.turn?.status, "failed");
   assert.equal(end.params.turn?.error?.message, "Elpis took too long to open this chat’s history. Your message wasn’t sent to the model.");
+  assert.equal(f.store()[f.id]?.model, model);
+  assert.equal(f.store()[f.id]?.effort, "high");
+  const reopened = await f.restart();
+  const live = await reopened.client.resume(f.id, {});
+  assert.equal(live.thread?.model, model);
+  assert.equal(requests, 0);
   assert.equal(f.agent().filter(e => e.method === "session/prompt").length, 0);
 });
 

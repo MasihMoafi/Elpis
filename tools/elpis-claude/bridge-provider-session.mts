@@ -13,6 +13,13 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
 }) {
     await pendingMirrors.get(threadId);
     const carrier = threadSeen.get(threadId);
+    // Keep an explicit switch across a failed history read and reconnect. The
+    // session ID still belongs to the old provider until the new session opens.
+    const model = claudeModel.get(threadId);
+    if (model && !followup && !carrier?.ephemeral) {
+        const effort = claudeEffort.get(threadId) ?? null;
+        await updateStore(st => { st[threadId] = { ...st[threadId], model, effort }; });
+    }
     if (!carrier?.ephemeral && carrier?.historyMode === "paginated" && !materializedProviders.has(threadId)) {
         await ensureProviderHistory(engineCall, threadId);
         materializedProviders.add(threadId);
@@ -110,7 +117,6 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
         updateStore((st) => { st[threadId] = { ...st[threadId], session: sid, mode, agent: agent.key, ...(agent.key === "claude" && { claudeAccountId: accountId }) }; });
     }
     if (!followup) {
-        updateStore((st) => { st[threadId] = { ...st[threadId], model: claudeModel.get(threadId), effort: claudeEffort.get(threadId) ?? null }; });
         if (want && sessionModel.get(sessionId) !== want) {
             await acp.call("session/set_config_option", { sessionId, configId: "model", value: want });
             sessionModel.set(sessionId, want);

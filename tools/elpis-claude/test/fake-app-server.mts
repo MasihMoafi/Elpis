@@ -287,7 +287,8 @@ function handle(msg: Wire, socket?: WebSocket) {
         if (p.itemsView === "notLoaded" && process.env.FAKE_ENGINE_STALL_HISTORY) return;
         if (p.itemsView === "full" || !p.limit || p.limit > 4) return error("history page too large");
         const id = p.cursor ? "earlier" : "latest";
-        const items = p.itemsView === "notLoaded" ? [] : [{ id, type: "agentMessage", text: id + " saved answer" }];
+        const prefix = p.cursor ? "omit this old text" + "a".repeat(12_000) : "";
+        const items = p.itemsView === "notLoaded" ? [] : [{ id, type: "agentMessage", text: prefix + id + " saved answer" }];
         return reply({ data: [{ id, items, status: "completed", startedAt: p.cursor ? 1 : 2 }], nextCursor: p.cursor ? null : "previous" });
       }
       return reply({ data: currentThread().turns, nextCursor: null });

@@ -30,6 +30,7 @@ type TurnError = { message: string; codexErrorInfo: string };
 type Options = { colorScheme?: string; routes?: Record<string, () => object> };
 type TestWindow = typeof window & { __streams: EventSource[] };
 const { fixture }: { fixture(options: object): Promise<Fixture> } = require('./parity-fixture.cts');
+const { captureReview }: { captureReview(page: Page, name: string): Promise<void> } = require('./controls.cts');
 
 async function using(run: (fixture: Fixture & { fail(error: TurnError, turnId?: string): Promise<void> }) => Promise<void>, options: Options = {}) {
   const f = await fixture({ width: 1280, height: 800, ...options, routes: {
@@ -80,6 +81,7 @@ test('a disconnected retry stays readable and Dismiss sends nothing', () => usin
   await notice.getByRole('button', { name: 'Try again', exact: true }).click();
   await notice.getByText('Elpis is disconnected', { exact: true }).waitFor();
   assert.doesNotMatch(await notice.innerText(), /ELPIS_|request |\/resume|ACP/);
+  await captureReview(page, 'chat-retry-disconnected');
   await notice.getByRole('button', { name: 'Dismiss' }).click();
   await eventually(async () => assert.equal(await card(page).count(), 0));
   await fail(failure);
@@ -102,6 +104,7 @@ test('rejoining a working chat clears its previous failure without a start event
     await open('chat-a');
     await page.locator('[data-working]').waitFor();
     await eventually(async () => assert.equal(await card(page).count(), 0));
+    await captureReview(page, 'chat-rejoined');
     await page.evaluate(() => {
       for (const stream of (window as TestWindow).__streams) stream.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify({ method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 'later', status: 'completed' } } }),
