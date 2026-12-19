@@ -2,6 +2,15 @@ use crate::session::{Command, Event, Message};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HistoryState {
+    #[default]
+    Unopened,
+    Loading,
+    Loaded,
+    Failed,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Chat {
     pub id: String,
@@ -18,6 +27,8 @@ pub struct Chat {
     pub busy: bool,
     #[serde(skip)]
     pub progress: Option<String>,
+    #[serde(skip)]
+    pub history: HistoryState,
 }
 
 impl Chat {
@@ -38,7 +49,6 @@ pub struct ChatState {
     pub dirty: bool,
     commands: Vec<Command>,
     stopping: HashSet<String>,
-    restoring: HashSet<String>,
 }
 
 impl ChatState {
@@ -64,7 +74,6 @@ impl ChatState {
             dirty,
             commands: Vec::new(),
             stopping: HashSet::new(),
-            restoring: HashSet::new(),
         };
         if state.chats.is_empty() {
             state.new_chat();
@@ -114,9 +123,27 @@ impl ChatState {
     }
 
     pub fn select(&mut self, index: usize) {
-        if index < self.chats.len() && index != self.selected {
+        if index < self.chats.len() {
+            self.dirty |= self.selected != index;
             self.selected = index;
-            self.dirty = true;
+            self.restore_selected();
+        }
+    }
+
+    // Opening a workspace must not enqueue every old transcript. A chat becomes
+    // writable only when the server confirms the saved thread and permissions.
+    fn restore_selected(&mut self) {
+        let chat = &mut self.chats[self.selected];
+        if self.connected
+            && let Some(thread) = &chat.thread
+            && matches!(chat.history, HistoryState::Unopened | HistoryState::Failed)
+        {
+            chat.history = HistoryState::Loading;
+            chat.progress = Some("Restoring chat…".into());
+            self.commands.push(Command::Resume {
+                id: chat.id.clone(),
+                thread: thread.clone(),
+            });
         }
     }
 
@@ -124,7 +151,7 @@ impl ChatState {
         let chat = &self.chats[self.selected];
         self.connected
             && !chat.busy
-            && !self.restoring.contains(&chat.id)
+            && (chat.thread.is_none() || chat.history == HistoryState::Loaded)
             && !chat.draft.trim().is_empty()
     }
 
@@ -201,7 +228,9 @@ impl ChatState {
         if !saving {
             return self.take_commands();
         }
-        let (waiting, ready) = self.take_commands().into_iter()
+        let (waiting, ready) = self
+            .take_commands()
+            .into_iter()
             .partition(|cmd| matches!(cmd, Command::Send { .. }));
         self.commands = waiting;
         ready
@@ -228,16 +257,7 @@ impl ChatState {
                 if !self.connected {
                     self.connected = true;
                     self.status = "Connected".into();
-                    for chat in &mut self.chats {
-                        if let Some(thread) = &chat.thread {
-                            self.restoring.insert(chat.id.clone());
-                            chat.progress = Some("Restoring chat…".into());
-                            self.commands.push(Command::Resume {
-                                id: chat.id.clone(),
-                                thread: thread.clone(),
-                            });
-                        }
-                    }
+                    self.restore_selected();
                 }
                 return;
             }
@@ -246,8 +266,8 @@ impl ChatState {
                 self.status = text.clone();
                 self.commands.clear();
                 self.stopping.clear();
-                self.restoring.clear();
                 for chat in &mut self.chats {
+                    chat.history = HistoryState::Unopened;
                     chat.progress = None;
                     if chat.busy {
                         chat.busy = false;
@@ -272,15 +292,18 @@ impl ChatState {
         };
         let chat = &mut self.chats[index];
         match event {
-            Event::History { messages, .. } if self.restoring.remove(&chat.id) => {
+            Event::History { messages, .. } if chat.history == HistoryState::Loading => {
+                chat.history = HistoryState::Loaded;
                 chat.messages = messages;
                 chat.progress = None;
             }
-            Event::Error { text, .. } if self.restoring.contains(&chat.id) => {
+            Event::Error { text, .. } if chat.history == HistoryState::Loading => {
+                chat.history = HistoryState::Failed;
                 chat.progress = Some(format!("Could not restore chat. {text}"));
             }
             Event::Bound { id, thread } if chat.busy && chat.thread.is_none() => {
                 chat.thread = Some(thread);
+                chat.history = HistoryState::Loaded;
                 self.dirty = true;
                 if self.stopping.contains(&id) {
                     self.unsent(&id);
@@ -568,7 +591,10 @@ mod tests {
         assert_eq!(state.chats[0].draft, "  سلام\nworld ");
         state.send();
         let id = state.chats[0].id.clone();
-        assert!(matches!(state.deliverable(false).as_slice(), [Command::Send { .. }]));
+        assert!(matches!(
+            state.deliverable(false).as_slice(),
+            [Command::Send { .. }]
+        ));
         state.stop();
         assert_eq!(state.deliverable(true), [Command::Stop { id }]);
     }
@@ -591,6 +617,38 @@ mod tests {
     }
 
     #[test]
+    fn large_workspace_opens_only_the_selected_chat_and_reuses_loaded_history() {
+        let chats = (0..1000)
+            .map(|index| Chat {
+                id: format!("local-{index}"),
+                thread: Some(format!("thread-{index}")),
+                ..Chat::default()
+            })
+            .collect();
+        let mut state = ChatState::new("test".into(), chats, 999);
+        state.event(Event::Ready);
+        assert_eq!(
+            state.take_commands(),
+            [Command::Resume {
+                id: "local-999".into(),
+                thread: "thread-999".into(),
+            }]
+        );
+        state.select(0);
+        state.select(999);
+        assert_eq!(state.take_commands().len(), 1);
+        for id in ["local-999", "local-0"] {
+            state.event(Event::History {
+                id: id.into(),
+                messages: vec![],
+            });
+        }
+        state.select(0);
+        state.select(999);
+        assert!(state.take_commands().is_empty());
+    }
+
+    #[test]
     fn each_saved_thread_requires_its_own_history_before_sending() {
         let chats = ["chat-1", "chat-3"].map(|id| Chat {
             id: id.into(),
@@ -609,7 +667,7 @@ mod tests {
         state.stop();
         assert_eq!(
             state.take_commands(),
-            ["chat-1", "chat-3"].map(|id| Command::Resume {
+            ["chat-3"].map(|id| Command::Resume {
                 id: id.into(),
                 thread: format!("thread-{id}"),
             })
@@ -618,14 +676,23 @@ mod tests {
             id: "chat-3".into(),
             text: "gone".into(),
         });
-        state.event(Event::History {
-            id: "chat-1".into(),
-            messages: vec![],
-        });
         assert!(!state.can_send());
         assert_eq!(state.chats[1].draft, "typed while connecting");
         assert!(state.chats[1].progress.as_ref().unwrap().contains("gone"));
         state.select(0);
+        state.select(0);
+        assert!(!state.can_send());
+        assert_eq!(
+            state.take_commands(),
+            [Command::Resume {
+                id: "chat-1".into(),
+                thread: "thread-chat-1".into(),
+            }]
+        );
+        state.event(Event::History {
+            id: "chat-1".into(),
+            messages: vec![],
+        });
         assert!(state.can_send());
         assert_eq!(state.chats[0].draft, "typed while restoring");
         assert!(state.take_commands().is_empty());

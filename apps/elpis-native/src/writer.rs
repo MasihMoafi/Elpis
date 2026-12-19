@@ -22,11 +22,15 @@ impl Snapshot {
                     id: chat.id.clone(),
                     title: chat.title.clone(),
                     draft: chat.draft.clone(),
-                    messages: if demo { chat.messages.clone() } else { Vec::new() },
+                    messages: if demo {
+                        chat.messages.clone()
+                    } else {
+                        Vec::new()
+                    },
                     thread: chat.thread.clone(),
                     pending: chat.pending.clone(),
                     busy: chat.busy,
-                    progress: None,
+                    ..Chat::default()
                 })
                 .collect(),
             selected: state.selected,
@@ -55,15 +59,22 @@ impl Writer {
     ) -> io::Result<Self> {
         let (send, input) = mpsc::sync_channel(1);
         let (reply, results) = mpsc::sync_channel(1);
-        thread::Builder::new().name("profile-writer".into()).spawn(move || {
-            while let Ok(snapshot) = input.recv() {
-                if reply.send(save(snapshot)).is_err() {
-                    break;
+        thread::Builder::new()
+            .name("profile-writer".into())
+            .spawn(move || {
+                while let Ok(snapshot) = input.recv() {
+                    if reply.send(save(snapshot)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
                 }
-                ctx.request_repaint();
-            }
-        })?;
-        Ok(Self { send, results, busy: false, demo })
+            })?;
+        Ok(Self {
+            send,
+            results,
+            busy: false,
+            demo,
+        })
     }
 
     // Some(Ok) means all changes known at this point are on disk.
@@ -107,14 +118,18 @@ mod tests {
     fn held_write_preserves_the_latest_edit_without_copying_engine_history() {
         let mut state = ChatState::new("test".into(), vec![], 0);
         state.event(Event::Ready);
-        state.chats[0].messages.push(Message { role: "user".into(), text: "private".into() });
+        state.chats[0].messages.push(Message {
+            role: "user".into(),
+            text: "private".into(),
+        });
         let (started, saved) = mpsc::sync_channel(1);
         let (release, wait) = mpsc::sync_channel(1);
         let mut writer = Writer::spawn(false, egui::Context::default(), move |snapshot| {
             started.send(snapshot).unwrap();
             wait.recv_timeout(Duration::from_secs(3)).unwrap();
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         state.chats[0].draft = "old".into();
         assert!(writer.poll(&mut state).is_none());
         let first = saved.recv_timeout(Duration::from_secs(3)).unwrap();

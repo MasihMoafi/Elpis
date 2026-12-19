@@ -37,20 +37,17 @@ jobs:
             apps/elpis-native/target
           key: linux-native-release-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
           restore-keys: linux-native-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
-      - name: Return formatting suggestions for the changed Rust files
-        run: |
-          cargo fmt
-          git diff -- '*.rs' > rustfmt.patch
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: native-rustfmt
-          path: apps/elpis-native/rustfmt.patch
-          retention-days: 1
       - name: Build the standalone desktop
         id: build
         run: |
           cargo build --locked --release
-          stat -c 'Native executable size %s bytes' "$ELPIS_NATIVE_BIN"
+          bytes=$(stat -c %s "$ELPIS_NATIVE_BIN")
+          echo "Native executable size $bytes bytes"
+          # The stripped desktop measured 10.8 MB at 8dea85489. Review additions above 12 MiB.
+          if (( bytes > 12 * 1024 * 1024 )); then
+            echo "::error::The desktop exceeds its 12 MiB budget. Review the size increase."
+            exit 1
+          fi
       - name: Cache the compiled dependencies
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

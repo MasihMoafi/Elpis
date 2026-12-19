@@ -155,7 +155,8 @@ impl eframe::App for Desktop {
                 }
                 ui.ctx().request_repaint();
             } else if self.writer.busy {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
             } else if self.save_failed {
                 self.quitting = false;
                 ui.ctx()
@@ -178,8 +179,15 @@ impl eframe::App for Desktop {
                         if ui.button("Keep editing").clicked() {
                             self.confirm_close = false;
                         }
-                        if ui.add_enabled(!self.writer.busy && !self.browser.is_running()
-                            && self.surface == Surface::Chat, egui::Button::new("Quit without saving")).clicked() {
+                        if ui
+                            .add_enabled(
+                                !self.writer.busy
+                                    && !self.browser.is_running()
+                                    && self.surface == Surface::Chat,
+                                egui::Button::new("Quit without saving"),
+                            )
+                            .clicked()
+                        {
                             self.discard = true;
                             self.confirm_close = false;
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
