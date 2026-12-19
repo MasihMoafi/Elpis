@@ -5,7 +5,7 @@ import { SearchIcon } from "@/components/elpis-icons";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-type Props = ComponentProps<typeof Input> & {
+type Props = Omit<ComponentProps<typeof Input>, "variant"> & {
   /** A shortcut shown at the right edge, such as "Ctrl K". */
   hint?: string | undefined;
   /** `bare` is the top row of a popup (the model picker): no fill, a divider below. */
