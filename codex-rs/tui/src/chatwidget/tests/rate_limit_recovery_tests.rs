@@ -64,11 +64,10 @@ async fn rate_limit_recovery_preserves_settings_hold_and_clears_on_account_chang
     assert_no_submit_op(&mut ops);
 }
 
-/// A provider that reports windows under the default `codex` limit id.
-fn claude_limits(primary_used: i32) -> RateLimitSnapshot {
+fn provider_limits(id: &str, primary_used: i32, weekly_used: i32) -> RateLimitSnapshot {
     RateLimitSnapshot {
-        limit_id: Some("codex".to_string()),
-        limit_name: Some("Claude".to_string()),
+        limit_id: Some(id.to_string()),
+        limit_name: Some(id.to_string()),
         normal_model_slug: None,
         primary: Some(RateLimitWindow {
             used_percent: primary_used,
@@ -76,7 +75,7 @@ fn claude_limits(primary_used: i32) -> RateLimitSnapshot {
             resets_at: None,
         }),
         secondary: Some(RateLimitWindow {
-            used_percent: 7,
+            used_percent: weekly_used,
             window_duration_mins: Some(10_080),
             resets_at: None,
         }),
@@ -95,12 +94,14 @@ async fn pushed_limits_are_kept_when_the_tui_does_not_fetch_limits() {
     chat.requires_openai_auth = false;
     assert_eq!(chat.rate_limit_source(), None);
 
-    chat.on_rolling_rate_limit_snapshot(claude_limits(/*primary_used*/ 42));
+    let mut limits = provider_limits("codex", 42, 7);
+    limits.limit_name = Some("Claude".to_string());
+    chat.on_rolling_rate_limit_snapshot(limits);
 
     let display = chat
         .rate_limit_snapshots_by_limit_id
         .get("codex")
-        .expect("the pushed Claude limits are stored");
+        .expect("the custom provider limits are stored");
     assert_eq!(display.limit_name, "Claude");
     assert_eq!(
         display.primary.as_ref().map(|window| window.used_percent),
@@ -122,11 +123,11 @@ async fn pushed_limits_do_not_overwrite_the_limits_a_chatgpt_account_fetches() {
     set_chatgpt_auth(&mut chat);
     assert_eq!(chat.rate_limit_source(), Some(RateLimitSource::Account));
 
-    chat.on_rolling_rate_limit_snapshot(claude_limits(/*primary_used*/ 42));
+    chat.on_rolling_rate_limit_snapshot(provider_limits("codex", 42, 7));
     assert!(chat.rate_limit_snapshots_by_limit_id.get("codex").is_none());
 
-    chat.on_rate_limit_snapshot(Some(claude_limits(/*primary_used*/ 10)));
-    chat.on_rolling_rate_limit_snapshot(claude_limits(/*primary_used*/ 42));
+    chat.on_rate_limit_snapshot(Some(provider_limits("codex", 10, 7)));
+    chat.on_rolling_rate_limit_snapshot(provider_limits("codex", 42, 7));
     assert_eq!(
         chat.rate_limit_snapshots_by_limit_id
             .get("codex")
@@ -134,4 +135,40 @@ async fn pushed_limits_do_not_overwrite_the_limits_a_chatgpt_account_fetches() {
             .map(|window| window.used_percent),
         Some(10.0)
     );
+}
+
+#[tokio::test]
+async fn pushed_limits_follow_the_model_without_borrowing_another_subscription() {
+    use crate::bottom_pane::StatusLineItem::FiveHourLimit;
+    use crate::bottom_pane::StatusLineItem::WeeklyLimit;
+
+    let (mut chat, _rx, _ops) = make_chatwidget_manual(Some("test-model")).await;
+    set_chatgpt_auth(&mut chat);
+    chat.on_rate_limit_snapshot(Some(provider_limits("codex", 10, 20)));
+    chat.set_model("claude/sonnet");
+    assert_eq!(chat.status_line_value_for_item(FiveHourLimit), None);
+    chat.on_rolling_rate_limit_snapshot(provider_limits("claude", 42, 7));
+    assert_eq!(
+        chat.status_line_value_for_item(FiveHourLimit),
+        Some("5h 58% left".to_string())
+    );
+    assert_eq!(
+        chat.status_line_value_for_item(WeeklyLimit),
+        Some("weekly 93% left".to_string())
+    );
+    chat.set_model("test-model");
+    assert_eq!(
+        chat.status_line_value_for_item(WeeklyLimit),
+        Some("weekly 80% left".to_string())
+    );
+    chat.set_model("agy/gemini");
+    chat.on_rolling_rate_limit_snapshot(provider_limits("antigravity-one", 22, 30));
+    assert_eq!(
+        chat.status_line_value_for_item(FiveHourLimit),
+        Some("5h 78% left".to_string())
+    );
+    chat.on_rolling_rate_limit_snapshot(provider_limits("antigravity-two", 72, 79));
+    assert_eq!(chat.status_line_value_for_item(FiveHourLimit), None);
+    chat.set_model("openai-credits/test-model");
+    assert_eq!(chat.status_line_value_for_item(WeeklyLimit), None);
 }

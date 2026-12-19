@@ -814,6 +814,19 @@ impl ChatWidget {
         true
     }
 
+    /// One unlabeled percentage must refer to the current model. If the bridge reports
+    /// several groups for a subscription, leave the breakdown to /usage.
+    fn status_line_limits(&self) -> Option<&RateLimitSnapshotDisplay> {
+        let limits = &self.rate_limit_snapshots_by_limit_id;
+        let Some(provider) = super::elpis_providers::bridged_provider_of_model(self.current_model())
+        else {
+            return limits.get("codex");
+        };
+        let mut matching = limits.iter().filter(|(id, _)| provider.owns_limit(id));
+        let (_, snapshot) = matching.next()?;
+        matching.next().is_none().then_some(snapshot)
+    }
+
     /// Resolves a display string for one configured status-line item.
     ///
     /// Returning `None` means "omit this item for now", not "configuration error". Callers rely on
@@ -882,18 +895,12 @@ impl ChatWidget {
                 .status_line_context_used_percent()
                 .map(|used| format!("Context {used}% used")),
             StatusLineItem::FiveHourLimit => {
-                let (window, is_secondary) = self
-                    .rate_limit_snapshots_by_limit_id
-                    .get("codex")
-                    .and_then(five_hour_status_window)?;
+                let (window, is_secondary) = five_hour_status_window(self.status_line_limits()?)?;
                 let label = limit_label_for_window(window.window_minutes, is_secondary);
                 self.status_line_limit_display(Some(window), &label)
             }
             StatusLineItem::WeeklyLimit => {
-                let (window, is_secondary) = self
-                    .rate_limit_snapshots_by_limit_id
-                    .get("codex")
-                    .and_then(weekly_status_window)?;
+                let (window, is_secondary) = weekly_status_window(self.status_line_limits()?)?;
                 let label = limit_label_for_window(window.window_minutes, is_secondary);
                 self.status_line_limit_display(Some(window), &label)
             }

@@ -55,9 +55,8 @@ impl SessionAccount {
     pub(super) fn email(&self) -> Option<&str> {
         match &self.display {
             Some(StatusAccountDisplay::ChatGpt { email, .. }) => email.as_deref(),
-            Some(StatusAccountDisplay::ApiKey | StatusAccountDisplay::Subscription { .. }) | None => {
-                None
-            }
+            Some(StatusAccountDisplay::ApiKey | StatusAccountDisplay::Subscription { .. })
+            | None => None,
         }
     }
 

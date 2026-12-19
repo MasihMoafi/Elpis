@@ -226,7 +226,8 @@ jobs:
         run: |
           cargo test --profile dev-small --locked -p codex-tui --lib -- \
             startup_draft_ owned_startup_preserves_loading_until_resume_replay_is_applied queue_shortcuts_ \
-            ledger_ctrl_x_yields_only_to_configured_shortcuts_on_the_active_surface tooltips::keybinding_tests
+            ledger_ctrl_x_yields_only_to_configured_shortcuts_on_the_active_surface tooltips::keybinding_tests \
+            rate_limit_recovery_tests:: chat_composer::reconnect::tests::
           cargo test --profile dev-small --locked -p codex-core --lib -- compact::tests::
       - name: Check ownership, accounting and recovery for goals
         if: inputs.verification == 'goals'
