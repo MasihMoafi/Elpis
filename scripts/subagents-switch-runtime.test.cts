@@ -22,11 +22,40 @@ async function main() {
   const teamSize = 6, waiting = new Set();
   const gate = Promise.withResolvers();
   let peak = 0;
-  const offeredTools = request => [
-    ...(request.tools || []),
-    ...(request.input || []).filter(item => item.type === 'additional_tools').flatMap(item => item.tools || []),
-  ].flatMap(tool => tool.type === 'namespace'
-    ? (tool.tools || []).map(child => ({ ...child, namespace: tool.name })) : [tool]);
+  // Codex replays the declarations and withdrawals in order. Flattening the
+  // whole history resurrects tools that an open chat no longer offers.
+  const offeredTools = request => {
+    const active = new Map();
+    function declare(tools) {
+      for (const tool of tools || []) {
+        if (tool.type === 'namespace') {
+          for (const child of tool.tools || []) {
+            active.set(tool.name + '.' + child.name, { ...child, namespace: tool.name });
+          }
+        } else if (tool.name) active.set(tool.name, tool);
+      }
+    }
+    declare(request.tools);
+    for (const item of request.input || []) {
+      if (item.type === 'additional_tools') declare(item.tools);
+      if (item.role !== 'developer') continue;
+      for (const part of item.content || []) {
+        for (const section of (part.text || '').split('\n\n')) {
+          const [header, ...rows] = section.split('\n');
+          const removal = /^The following (tools|namespaces) are no longer available\./.exec(header);
+          if (!removal) continue;
+          for (const row of rows) {
+            if (!row.startsWith('- ')) continue;
+            const key = row.slice(2);
+            if (removal[1] === 'tools') active.delete(key);
+            else for (const [name, tool] of active) if (tool.namespace === key) active.delete(name);
+          }
+        }
+      }
+    }
+    return [...active.values()];
+  };
+  let previousSpawn;
   const server = http.createServer(async (request, response) => {
     if (!request.url.includes('/responses')) { response.writeHead(404); response.end(); return; }
     let body = '';
@@ -38,7 +67,7 @@ async function main() {
       content: [{ type: 'output_text', text: 'Done.', annotations: [] }] };
     const latestUser = (modelRequest.input || []).filter(entry => entry.role === 'user').at(-1);
     const user = JSON.stringify(latestUser || {});
-    const fixture = user.match(/SPAWN_SUBAGENT_FIXTURE_(control|existing|capacity)/)?.[1];
+    const fixture = user.match(/SPAWN_SUBAGENT_FIXTURE_(control|existing|capacity|disabled)/)?.[1];
     const childInput = (modelRequest.input || []).filter(entry => entry.role === 'user' || entry.type === 'agent_message');
     const child = JSON.stringify(childInput).match(/CHILD_FIXTURE_capacity_([0-9]+)/)?.[1];
     if (child) {
@@ -51,7 +80,10 @@ async function main() {
       waiting.delete(child);
     }
     let items = [answer];
-    const spawn = offeredTools(modelRequest).find(tool => tool.name === 'spawn_agent');
+    const offeredSpawn = offeredTools(modelRequest).find(tool => tool.name === 'spawn_agent');
+    if (offeredSpawn) previousSpawn = offeredSpawn;
+    // Simulate a model trying its last known tool after the user revoked delegation.
+    const spawn = fixture === 'disabled' ? previousSpawn : offeredSpawn;
     if (fixture && spawn && !spawned.has(fixture)) {
       spawned.add(fixture);
       items = Array.from({ length: fixture === 'capacity' ? teamSize : 1 }, (_, index) => {
@@ -141,7 +173,19 @@ async function main() {
         checkedNewChat = true;
         console.log('PASS: a newly opened chat sees the enabled delegation tool.');
       }
-      await turn(threadId, enabled);
+      if (enabled) {
+        await turn(threadId, true);
+      } else {
+        const before = requests.length;
+        await turn(threadId, false, 'SPAWN_SUBAGENT_FIXTURE_disabled');
+        assert(spawned.has('disabled'), 'the model attempted its stale delegation call');
+        const inputs = requests.slice(before).flatMap(request => request.input || []);
+        const refusal = inputs.find(item => item.type === 'function_call_output' && item.call_id === 'spawn_disabled');
+        assert.match(JSON.stringify(refusal?.output ?? ''), /unknown|unsupported|unavailable|disabled|not (?:found|available|allowed|enabled)/i);
+        assert(!inputs.some(item => (item.role === 'user' || item.type === 'agent_message')
+          && JSON.stringify(item).includes('CHILD_FIXTURE_disabled')), 'a disabled call must never start a child');
+        console.log('PASS: an open chat withdraws delegation and refuses a stale call.');
+      }
     }
     await spawnFixture(threadId, 'existing');
     console.log('PASS: the same chat follows the subagent switch on every turn.');
