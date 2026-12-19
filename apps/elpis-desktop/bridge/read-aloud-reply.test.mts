@@ -124,3 +124,35 @@ test("a finished Read aloud call kept open yields to a new voice call instead of
   assert.doesNotMatch(rest, /"error"/, "the idle call ends quietly");
   await until(() => f.methods("thread/unsubscribe").length >= 1);
 });
+
+test("a second streamed reply on the same connection waits for its own last words", async t => {
+  const f = await fixture(t);
+  const { controller, reader, next } = await f.open("One.", { streaming: true });
+  const { id } = await next();
+  assert.equal((await next()).type, "sdp");
+  const post = (body: { text: string } | { done: true }) => f.post("voice/read-aloud/more", { id, ...body });
+  const spoke = (text: string) => f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text });
+  const cues = (count: number) => until(() => f.controls.filter(event => event.type === "cue").length === count);
+  try {
+    await f.post("voice/read-aloud/ready", { id });
+    await cues(1);
+    await post({ done: true });
+    spoke("One.");
+    assert.equal((await next()).type, "complete");
+    await post({ text: "Two." });
+    await cues(2);
+    spoke("Two.");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.controls.filter(event => event.type === "complete").length, 1, "there is more text coming");
+    await post({ text: "Three." });
+    await cues(3);
+    await post({ done: true });
+    spoke("Three.");
+    assert.equal((await next()).type, "complete");
+    assert.equal(f.methods("thread/realtime/start").length, 1);
+    assert.deepEqual(f.methods("thread/realtime/appendSpeech").map(row => row.params.text), ["One.", "Two.", "Three."]);
+  } finally {
+    controller.abort();
+    await reader.cancel().catch(() => {});
+  }
+});

@@ -37,9 +37,11 @@ export type MiniVoice = {
   stopped: Set<string>;
   live: LiveSpeech | null;
   suppress: boolean;
+  prepared: boolean;
+  firstText?: number | undefined;
 };
 
-export const miniVoice = (): MiniVoice => ({ said: new Map(), stopped: new Set(), live: null, suppress: false });
+export const miniVoice = (): MiniVoice => ({ said: new Map(), stopped: new Set(), live: null, suppress: false, prepared: false });
 
 const wordCount = (text: string) => text.match(/\S+/g)?.length ?? 0;
 /** Where the text goes on after its first `count` words, or -1 when it has fewer. */
@@ -57,8 +59,13 @@ function afterWords(text: string, count: number) {
 export function speakReplies(
   state: MiniVoice,
   replies: SpokenReply[],
-  { busy, enabled, open }: { busy: boolean; enabled: boolean; open: (id: string) => LiveSpeech | null },
+  { busy, enabled, open, warm }: { busy: boolean; enabled: boolean; open: (id: string) => LiveSpeech | null; warm?: () => void },
 ) {
+  if (!busy || !enabled) state.prepared = false;
+  else if (!state.prepared && !state.suppress && !state.live && warm) {
+    state.prepared = true;
+    warm();
+  }
   let unavailable = false;
   for (const [index, { id, text }] of replies.entries()) {
     const shown = shownReply(text);
@@ -68,6 +75,7 @@ export function speakReplies(
       if (!enabled) state.live = null;
       continue;
     }
+    if (!state.live && !state.said.has(id) && shown.trim()) state.firstText ??= performance.now();
     // Once the next item starts, the previous item’s unpunctuated tail belongs before it.
     const ready = speakablePrefix(shown, busy && index === replies.length - 1),
       said = state.said.get(id) ?? 0,
@@ -83,12 +91,19 @@ export function speakReplies(
         continue;
       }
       state.live = opened;
+      if (state.firstText !== undefined) {
+        const name = "Matilda speech text wait";
+        performance.clearMeasures(name);
+        performance.measure(name, { start: state.firstText });
+        state.firstText = undefined;
+      }
     }
     state.said.set(id, said + wordCount(next));
     state.live.feed(next);
   }
   if (!busy) {
     state.suppress = false;
+    state.firstText = undefined;
     state.live?.end();
     state.live = null;
   }

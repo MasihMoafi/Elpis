@@ -6,7 +6,7 @@ export { spokenPieces, selectedPieces } from "./read-aloud-text.ts";
 export type { LiveSpeech } from "./read-aloud-text.ts";
 import { playRemoteAudio } from "@/lib/remote-audio";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, sessionReady } from "@/lib/api";
+import { api, expiredReading, sessionReady } from "@/lib/api";
 import { READ_ALOUD_AUDIO } from "@/lib/love-spot-audio";
 import { errorText } from "@/lib/error-text.mts";
 import { playStreamingAudio } from "@/lib/streaming-audio";
@@ -202,14 +202,16 @@ export function ReadAloud({
     reading.end();
     return reading.done;
   }
-  const warming = useRef<string | undefined>(undefined);
-  function warm() {
-    if (!enabled || !threadId || threadId === "love-spot" || !source.available || source.source !== "chatgpt") return;
-    if (call.current || unavailableReason || warming.current === threadId) return;
-    // Hover and keyboard focus can arrive together. Only Play can send text or start audio.
-    warming.current = threadId;
-    void api("/voice/read-aloud/warm", { threadId }).catch(() => {}).finally(() => {
-      if (warming.current === threadId) warming.current = undefined;
+  const warming = useRef<{ chatId: string; at: number } | null>(null);
+  function warm(chatId = threadId) {
+    if (!enabled || !chatId || chatId === "love-spot" || !source.available || source.source !== "chatgpt") return;
+    if (call.current || unavailableReason) return;
+    if (warming.current?.chatId === chatId && performance.now() - warming.current.at < KEEP_OPEN_MS) return;
+    // Prepare the private thread only. No text, microphone or live call until playback.
+    const pending = { chatId, at: performance.now() };
+    warming.current = pending;
+    void api("/voice/read-aloud/warm", { threadId: chatId }).catch(() => {
+      if (warming.current === pending) warming.current = null;
     });
   }
   function stop() {
@@ -237,6 +239,7 @@ export function ReadAloud({
       }
       void current.silence?.close().catch(() => {});
       current.controller.abort();
+      current.settled?.();
       if (current.timer) clearTimeout(current.timer);
       if (current.monitor) clearInterval(current.monitor);
       if (current.soundTimeout) clearTimeout(current.soundTimeout);
@@ -280,6 +283,7 @@ export function ReadAloud({
 
   const chatReader = source.source === "chatgpt" ? source.voice : null;
   useEffect(() => {
+    warming.current = null;
     if ((call.current && call.current.chatReader !== chatReader) || (local.current && local.current.revision !== source.revision)) stop();
   }, [source.revision, chatReader]);
 
@@ -311,7 +315,13 @@ export function ReadAloud({
         if (ended || !text.trim()) return;
         if (started) return append(text);
         started = true;
-        void play(id, text, true, chatId, session.resolve).finally(() => {
+        let attached = false;
+        void play(id, text, true, chatId, current => {
+          attached = true;
+          current.settled = finished.resolve;
+          session.resolve(current);
+        }).finally(() => {
+          if (attached) return;
           session.resolve(null);
           finished.resolve();
         });
@@ -331,18 +341,27 @@ export function ReadAloud({
       return;
     }
     if (!chatReader) return speakFile(id, text, literal);
+    const requestedAt = performance.now();
     const open = call.current;
-    // A call kept open after a read takes this reply's text; it reads it as soon as it arrives.
-    if (!onSession && open?.idle && !open.automatic && open.threadId === chatId && open.chatReader === chatReader && open.session && enabled && chatId) {
+    // A growing reply and a fixed passage use different end markers. Never cross chats, modes or voices.
+    if (open?.idle && open.automatic === !!onSession && open.threadId === chatId &&
+        open.chatReader === chatReader && open.session && enabled && chatId) {
       if (open.timer) clearTimeout(open.timer);
-      Object.assign(open, { idle: false, complete: false, audible: false, draining: false, timer: null, reply: id });
+      Object.assign(open, { idle: false, complete: false, audible: false, draining: false, timer: null, reply: id, requestedAt });
       setError(null);
       setActive(id);
       try {
         await api("/voice/read-aloud/more", { id: open.session, text }, open.controller.signal);
+        if (call.current === open) onSession?.(open);
         return;
-      } catch {
-        if (call.current !== open) return; /* The call had ended: start a new one below. */
+      } catch (cause) {
+        if (call.current !== open) return;
+        // Only a confirmed expired session is safe to repeat. A lost acknowledgement can follow delivery.
+        if (!expiredReading(cause)) {
+          stop();
+          setError({ id, message: errorText(cause, "Read aloud stopped.") });
+          return;
+        }
       }
     }
     stop();
@@ -351,10 +370,14 @@ export function ReadAloud({
       setError({ id, message: "Reconnect to Elpis before using Read aloud." });
       return;
     }
+    // A keyboard shortcut or touch can skip hover. Prepare the thread while the browser gathers its offer.
+    warm(chatId);
+    warming.current = null;
     const current: Playback = {
       chatReader,
       threadId: chatId,
       automatic: !!onSession,
+      requestedAt,
       controller: new AbortController(),
       peer: null,
       audio: null,
@@ -382,13 +405,24 @@ export function ReadAloud({
       current.draining = true;
       current.timer = setTimeout(() => {
         if (call.current !== current) return;
-        if (current.automatic) return stop();
+        current.settled?.();
+        current.settled = undefined;
         current.idle = true;
         setActive(null);
         current.timer = setTimeout(() => {
           if (call.current === current) stop();
         }, KEEP_OPEN_MS);
       }, 1500);
+    };
+    let requests = 0, accepted = 0, speaking = 0;
+    let prompt: ReturnType<typeof setTimeout> | undefined;
+    const cancelPrompt = () => {
+      if (prompt) clearTimeout(prompt);
+      prompt = undefined;
+    };
+    const heard = () => {
+      speaking = Math.max(speaking, accepted, requests);
+      cancelPrompt();
     };
     // Chromium can report zero RTP energy throughout real speech. Sample the decoded
     // remote track without routing it to another speaker or back into the playback cue.
@@ -403,6 +437,10 @@ export function ReadAloud({
         meter.getFloatTimeDomainData(samples);
         if (!samples.some(sample => Math.abs(sample) > 0.003)) return;
         current.audible = true;
+        heard();
+        const name = current.automatic ? "Matilda first audio" : "Read aloud first audio";
+        performance.clearMeasures(name);
+        performance.measure(name, { start: current.requestedAt });
         if (current.monitor) clearInterval(current.monitor);
         current.monitor = null;
         if (current.soundTimeout) clearTimeout(current.soundTimeout);
@@ -450,12 +488,6 @@ export function ReadAloud({
       void silence.resume().catch(() => {});
       // The service can begin reading without any cue. Sending one over its first
       // words starts a second turn and can cut off the reply.
-      let requests = 0, accepted = 0, speaking = 0;
-      let prompt: ReturnType<typeof setTimeout> | undefined;
-      const cancelPrompt = () => {
-        if (prompt) clearTimeout(prompt);
-        prompt = undefined;
-      };
       current.controller.signal.addEventListener("abort", cancelPrompt, { once: true });
       const cue = (sequence: number) =>
         void cueBuffer
@@ -473,7 +505,7 @@ export function ReadAloud({
         prompt = setTimeout(() => {
           prompt = undefined;
           cue(sequence);
-        }, 1100);
+        }, current.audible ? 1100 : 400);
       };
       const track = sink.stream.getAudioTracks()[0];
       if (!track) throw new Error("Read aloud could not create its audio track.");
@@ -491,10 +523,7 @@ export function ReadAloud({
             accepted++;
             promptIfQuiet();
           }
-          if (event.type === "output_transcript.added") {
-            speaking = accepted;
-            cancelPrompt();
-          }
+          if (event.type === "output_transcript.added") heard();
           if (event.type === "error" || event.type === "delegation.created")
             fail("Read aloud could not deliver this reply. Stop and try again explicitly.");
         } catch {

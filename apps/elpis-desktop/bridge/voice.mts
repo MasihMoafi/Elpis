@@ -299,7 +299,11 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
     if (readAloud && !source)
       current.more = value => {
         if (value === null) current.finished = true;
-        else chunks.push(...speechChunks(value));
+        else {
+          // A reused live call has a new end marker. A gap between sentences is not the end of the reply.
+          if (current.complete && input.streaming) current.finished = false;
+          chunks.push(...speechChunks(value));
+        }
         current.complete = false;
         append();
       };

@@ -419,6 +419,9 @@ export function MatildaMiniChat({ chat, onNavigate }: {
     const unavailable = speakReplies(voice.current, replies, {
       busy: chat.conversation.busy,
       enabled: !sharedVoice.muted,
+      warm: () => {
+        if (chat.conversation.thread?.id) speech?.warm(chat.conversation.thread.id);
+      },
       open: id => speech?.live(id, chat.conversation.thread?.id) ?? null,
     });
     // Said once per opening, not after every reply while the voice stays unavailable.

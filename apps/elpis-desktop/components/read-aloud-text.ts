@@ -7,6 +7,8 @@ export type Playback = {
   chatReader: string;
   threadId: string;
   automatic: boolean;
+  requestedAt: number;
+  settled?: (() => void) | undefined;
   controller: AbortController;
   peer: RTCPeerConnection | null;
   audio: HTMLAudioElement | null;
@@ -37,7 +39,7 @@ export type Speech = {
   stop: () => void;
   pause: () => void;
   resume: () => void;
-  warm: () => void;
+  warm: (chatId?: string) => void;
   speed: number;
   setSpeed: (speed: number) => void;
 };

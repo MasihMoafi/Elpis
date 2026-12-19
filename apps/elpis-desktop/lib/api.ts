@@ -133,6 +133,8 @@ class SessionError extends Error {
     this.retryable = retryable;
   }
 }
+export const expiredReading = (error: unknown) =>
+  error instanceof RequestError && error.status === 409 && error.message === "This Read aloud session has ended.";
 export const goneChat = (error: unknown) => error instanceof RequestError && error.status === 410;
 export const unconfirmedDelivery = (error: unknown) => error instanceof RequestError && error.status === 0;
 export const retryableSessionError = (error: unknown) => error instanceof SessionError && error.retryable;

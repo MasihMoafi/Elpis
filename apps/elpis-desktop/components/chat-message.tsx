@@ -399,8 +399,8 @@ export function ChatMessage({
             aria-keyshortcuts={zenReader ? "Shift+F10" : undefined}
             {...(speechAction.length
               ? {
-                  onPointerEnter: speech?.warm,
-                  onFocus: speech?.warm,
+                  onPointerEnter: () => speech?.warm(),
+                  onFocus: () => speech?.warm(),
                   onPointerDownCapture: (event: React.PointerEvent<HTMLElement>) => {
                     if (event.currentTarget.contains(event.target as Node)) captureSelection(event.currentTarget);
                   },
