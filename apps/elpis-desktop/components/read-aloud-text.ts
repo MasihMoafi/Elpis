@@ -12,6 +12,7 @@ export type Playback = {
   controller: AbortController;
   peer: RTCPeerConnection | null;
   audio: HTMLAudioElement | null;
+  tempo?: ReturnType<typeof import("@/lib/remote-audio").speechTempo>;
   silence: AudioContext | null;
   timer: ReturnType<typeof setTimeout> | null;
   monitor: ReturnType<typeof setInterval> | null;

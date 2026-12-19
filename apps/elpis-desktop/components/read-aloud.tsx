@@ -4,7 +4,7 @@ import { KEEP_OPEN_MS, VOICED_AHEAD, replayBuffer, spokenPieces, selectedPieces,
 import type { Playback, LiveSpeech, Speech } from "./read-aloud-text.ts";
 export { spokenPieces, selectedPieces } from "./read-aloud-text.ts";
 export type { LiveSpeech } from "./read-aloud-text.ts";
-import { playRemoteAudio } from "@/lib/remote-audio";
+import { playRemoteAudio, speechTempo } from "@/lib/remote-audio";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, expiredReading, sessionReady } from "@/lib/api";
 import { READ_ALOUD_AUDIO } from "@/lib/love-spot-audio";
@@ -47,13 +47,37 @@ export function ReadAloud({
   const speed = chosenSpeed ?? source.preferredSpeed ?? 1;
   const speedRef = useRef(speed);
   speedRef.current = speed;
-  function setSpeed(value: number) {
+  function applySpeed(value: number) {
     if (!Number.isFinite(value) || value < 0.5 || value > 2) return;
     speedRef.current = value;
     updateSpeed(value);
-    if (local.current) local.current.audio.playbackRate = value / local.current.generatedSpeed;
-    if (call.current?.audio) call.current.audio.playbackRate = value;
+    if (local.current) {
+      const { audio, generatedSpeed } = local.current;
+      audio.defaultPlaybackRate = audio.playbackRate = value / generatedSpeed;
+    }
+    call.current?.tempo?.set(value);
+  }
+  useEffect(() => {
+    const changed = () => {
+      try {
+        const value = Number(appStorage().getItem(speedKey));
+        if (value !== speedRef.current) applySpeed(value);
+      } catch { /* Keep this window's selection. */ }
+    };
+    const off = window.elpisDesktop?.storage?.onChange?.(key => { if (key === speedKey) changed(); });
+    window.addEventListener(speedKey, changed);
+    window.addEventListener("storage", changed);
+    return () => {
+      off?.();
+      window.removeEventListener(speedKey, changed);
+      window.removeEventListener("storage", changed);
+    };
+  }, []);
+  function setSpeed(value: number) {
+    if (!Number.isFinite(value) || value < 0.5 || value > 2) return;
+    applySpeed(value);
     try { appStorage().setItem(speedKey, String(value)); } catch { /* Applies for this session. */ }
+    window.dispatchEvent?.(new Event(speedKey));
   }
   const call = useRef<Playback | null>(null);
   const voice = useMatildaSpeech(!!call.current?.automatic);
@@ -137,7 +161,7 @@ export function ReadAloud({
           if (controller.signal.aborted || local.current !== mine) break;
           const { key, url, stream, file } = clip;
           mine.generatedSpeed = clip.speed;
-          audio.playbackRate = speedRef.current / mine.generatedSpeed;
+          audio.defaultPlaybackRate = audio.playbackRate = speedRef.current / mine.generatedSpeed;
           if (stream) {
             const complete = await playStreamingAudio(audio, url, controller.signal, stream, () => !pausedRef.current);
             if (complete && !controller.signal.aborted) replay.remember(key, complete);
@@ -351,6 +375,8 @@ export function ReadAloud({
       setError(null);
       setActive(id);
       try {
+        await open.tempo?.begin(speedRef.current);
+        if (call.current !== open) return;
         await api("/voice/read-aloud/more", { id: open.session, text }, open.controller.signal);
         if (call.current === open) onSession?.(open);
         return;
@@ -403,7 +429,9 @@ export function ReadAloud({
     const finish = () => {
       if (!current.complete || !current.audible || current.draining) return;
       current.draining = true;
-      current.timer = setTimeout(() => {
+      current.timer = setTimeout(async () => {
+        if (call.current !== current) return;
+        await current.tempo?.finish();
         if (call.current !== current) return;
         current.settled?.();
         current.settled = undefined;
@@ -464,9 +492,10 @@ export function ReadAloud({
       current.ready = true;
       if (current.timer) clearTimeout(current.timer);
       current.timer = null;
-      void api("/voice/read-aloud/ready", { id: current.session }, current.controller.signal).catch(cause =>
-        fail(errorText(cause, "Read aloud could not start.")),
-      );
+      void current.tempo?.begin(speedRef.current).then(async () => {
+        if (call.current === current)
+          await api("/voice/read-aloud/ready", { id: current.session }, current.controller.signal);
+      }).catch(cause => fail(errorText(cause, "Read aloud could not start.")));
     };
     current.timer = setTimeout(() => fail("Read aloud connection timed out. Try again."), 35000);
     try {
@@ -519,6 +548,7 @@ export function ReadAloud({
         if (call.current !== current) return;
         try {
           const event = JSON.parse(String(message.data)) as { type?: string };
+          if (current.tempo?.receive(event)) return;
           if (event.type === "session.started") {
             sessionStarted = true;
             ready();
@@ -538,6 +568,7 @@ export function ReadAloud({
         peer,
         () => call.current === current,
         track => {
+          current.tempo?.attach();
           meter = silence.createAnalyser();
           meter.fftSize = samples.length;
           silence.createMediaStreamSource(new MediaStream([track])).connect(meter);
@@ -551,7 +582,7 @@ export function ReadAloud({
         },
       );
       current.audio = audio;
-      audio.playbackRate = speedRef.current;
+      current.tempo = speechTempo(audio, events, current.controller.signal, fail);
       peer.onconnectionstatechange = () => {
         if (call.current !== current) return;
         if (peer.connectionState === "connected") ready();
