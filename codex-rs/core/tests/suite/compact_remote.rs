@@ -2055,7 +2055,11 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows(
     let harness = TestCodexHarness::with_builder(test_codex().with_auth(auth)).await?;
     let message = |role: &str, text: &str| {
         let part = if role == "assistant" {
-            ContentItem::OutputText { text: text.into() }
+            ContentItem::OutputText {
+                text: text.into(),
+                annotations: None,
+                logprobs: None,
+            }
         } else {
             ContentItem::InputText { text: text.into() }
         };
@@ -2064,7 +2068,9 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows(
                 id: None,
                 role: role.into(),
                 content: vec![part],
+                status: None,
                 phase: None,
+                encrypted_content: None,
                 internal_chat_message_metadata_passthrough: None,
             }
             .into(),

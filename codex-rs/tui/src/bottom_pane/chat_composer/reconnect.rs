@@ -265,8 +265,17 @@ impl ChatComposer {
                 }
                 if submit
                     && let CommandItem::Builtin(command) = selected
-                    && self.reject_slash_command_if_unavailable(&SlashCommandItem::Builtin(command))
+                    && self.is_task_running
+                    && !command.available_during_task()
+                    && !command.requires_dispatch_validation()
                 {
+                    let message = format!(
+                        "'/{}' is disabled while a task is in progress.",
+                        command.command()
+                    );
+                    self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
+                        history_cell::new_error_event(message),
+                    )));
                     return InputResult::None;
                 }
                 let popup_key = if submit { KeyCode::Enter.into() } else { key };

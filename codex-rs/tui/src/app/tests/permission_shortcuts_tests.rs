@@ -63,7 +63,8 @@ async fn full_access_shortcut_requires_confirmation_and_cancel_does_not_apply() 
             before
         );
         assert!(
-            !app.agents_overview
+            !app.threads
+                .overview
                 .requested_permission_profiles
                 .contains_key(&thread_id)
         );

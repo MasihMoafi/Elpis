@@ -137,8 +137,7 @@ impl App {
                         &record,
                         diffs,
                         &self.keymap.pager,
-                        self.local_settings
-                            .copy_on_select(&codex_terminal_detection::terminal_info()),
+                        self.local_settings.copy_on_select(),
                         self.local_settings
                             .tui
                             .mouse_scroll_speed
@@ -243,8 +242,7 @@ impl App {
                             &record,
                             diffs,
                             &self.keymap.pager,
-                            self.local_settings
-                                .copy_on_select(&codex_terminal_detection::terminal_info()),
+                            self.local_settings.copy_on_select(),
                             self.local_settings
                                 .tui
                                 .mouse_scroll_speed
@@ -334,10 +332,10 @@ impl App {
             Ok(()) => {
                 choice.apply_to(&mut self.config);
                 self.chat_widget.apply_background_model(&choice);
+                let model = crate::elpis_background_model::describe(self.chat_widget.config_ref());
                 self.chat_widget.add_info_message(
                     format!(
-                        "Background model saved: {}. Smart Prune uses it when no pruning model is selected; memory uses the responding agent.",
-                        crate::elpis_background_model::describe(self.chat_widget.config_ref())
+                        "Background model saved: {model}. Smart Prune uses it when no pruning model is selected. Memory uses the responding agent."
                     ),
                     /*hint*/ None,
                 );

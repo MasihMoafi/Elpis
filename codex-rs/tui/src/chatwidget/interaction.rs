@@ -43,7 +43,10 @@ impl ChatWidget {
     pub(crate) fn handle_active_view_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if let Some(activate) = self.bottom_pane.suggestion_popup_mouse(event) {
             if activate {
-                self.handle_key_event(KeyEvent::from(KeyCode::Enter));
+                self.handle_key_event_with_activation_key(
+                    KeyEvent::from(KeyCode::Enter),
+                    /*activation_key*/ None,
+                );
             }
             return true;
         }

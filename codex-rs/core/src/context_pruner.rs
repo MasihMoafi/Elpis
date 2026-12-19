@@ -109,7 +109,9 @@ mod tests {
             content: vec![ContentItem::InputText {
                 text: text.to_string(),
             }],
+            status: None,
             phase: None,
+            encrypted_content: None,
             internal_chat_message_metadata_passthrough: None,
         }
     }

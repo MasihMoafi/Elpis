@@ -548,7 +548,7 @@ async fn context_recorded_without_a_turn_saves_accepted_permissions(revoke: bool
         (
             item.approval_policy,
             item.active_permission_profile.map(|profile| profile.id),
-            matches!(item.permission_profile, Some(PermissionProfile::Disabled)),
+            matches!(item.permission_profile, PermissionProfile::Disabled),
         ),
         expected
     );

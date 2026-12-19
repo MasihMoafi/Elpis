@@ -578,6 +578,12 @@ impl BottomPaneView for HooksBrowserView {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
+    fn move_selection(&mut self, action: ListAction) {
+        let len = self.page_len();
+        self.state
+            .apply_vertical_action(action, len, MAX_POPUP_ROWS.min(len.max(1)));
+    }
+
     fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
         use crate::picker_pointer::PointerAction;
         match self.pointer.event(event) {
@@ -590,8 +596,8 @@ impl BottomPaneView for HooksBrowserView {
                     HooksBrowserPage::Handlers(event) => self.toggle_selected_hook(event),
                 }
             }
-            Some(PointerAction::Up) => self.move_up(),
-            Some(PointerAction::Down) => self.move_down(),
+            Some(PointerAction::Up) => self.move_selection(ListAction::MoveUp),
+            Some(PointerAction::Down) => self.move_selection(ListAction::MoveDown),
             Some(_) => {}
             None => return false,
         }
@@ -600,9 +606,7 @@ impl BottomPaneView for HooksBrowserView {
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
         if let Some(action) = self.keymap.vertical_action_for(key_event) {
-            let len = self.page_len();
-            self.state
-                .apply_vertical_action(action, len, MAX_POPUP_ROWS.min(len.max(1)));
+            self.move_selection(action);
             return;
         }
 

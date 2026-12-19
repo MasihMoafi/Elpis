@@ -1,6 +1,8 @@
 //! Display file completions while preserving the full path used for insertion.
 //! Narrow rows retain the filename; fuzzy highlights refer to the displayed text.
 
+use std::path::PathBuf;
+
 use codex_file_search::FileMatch;
 use codex_utils_fuzzy_match::fuzzy_match;
 use ratatui::buffer::Buffer;

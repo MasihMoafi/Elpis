@@ -196,7 +196,14 @@ fn fuzzy_matches_preserve_graphemes_when_truncated() {
         let mut buffer = Buffer::empty(Rect::new(
             /*x*/ 0, /*y*/ 0, width, /*height*/ 1,
         ));
-        render_rows(buffer.area, &mut buffer, &[row], &ScrollState::new(), "");
+        render_rows(
+            buffer.area,
+            &mut buffer,
+            &[row],
+            &ScrollState::new(),
+            "",
+            |_, _| {},
+        );
         for &x in bold_cells {
             assert!(
                 buffer[(x, 0)]
@@ -230,7 +237,14 @@ fn parent_path_highlight_after_joined_emoji() {
     let mut buffer = Buffer::empty(Rect::new(
         /*x*/ 0, /*y*/ 0, /*width*/ 60, /*height*/ 1,
     ));
-    render_rows(buffer.area, &mut buffer, &[row], &ScrollState::new(), "");
+    render_rows(
+        buffer.area,
+        &mut buffer,
+        &[row],
+        &ScrollState::new(),
+        "",
+        |_, _| {},
+    );
     let bold: String = buffer
         .content
         .iter()

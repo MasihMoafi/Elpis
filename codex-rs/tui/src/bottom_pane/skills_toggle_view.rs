@@ -201,6 +201,12 @@ impl BottomPaneView for SkillsToggleView {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
+    fn move_selection(&mut self, action: ListAction) {
+        let len = self.visible_len();
+        self.state
+            .apply_vertical_action(action, len, Self::max_visible_rows(len));
+    }
+
     fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
         use crate::picker_pointer::PointerAction;
         match self.pointer.event(event) {
@@ -214,8 +220,8 @@ impl BottomPaneView for SkillsToggleView {
                     self.toggle_selected();
                 }
             }
-            Some(PointerAction::Up) => self.move_up(),
-            Some(PointerAction::Down) => self.move_down(),
+            Some(PointerAction::Up) => self.move_selection(ListAction::MoveUp),
+            Some(PointerAction::Down) => self.move_selection(ListAction::MoveDown),
             Some(PointerAction::Handled) => {}
             None => return false,
         }
@@ -231,9 +237,7 @@ impl BottomPaneView for SkillsToggleView {
         if allow_plain_char_navigation
             && let Some(action) = self.keymap.vertical_action_for(key_event)
         {
-            let len = self.visible_len();
-            self.state
-                .apply_vertical_action(action, len, Self::max_visible_rows(len));
+            self.move_selection(action);
             return;
         }
 

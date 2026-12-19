@@ -54,7 +54,7 @@ fn read_attempt_evidence_names_the_tool_and_outcome() {
             "failed (detail unavailable)",
         ),
     ] {
-        let call = ThreadItem::DynamicToolCall {
+        let call = ThreadItemPayload::DynamicToolCall {
             id: "read-agents".to_string(),
             namespace: None,
             tool: "read_file".to_string(),

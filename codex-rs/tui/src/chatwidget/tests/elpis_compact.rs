@@ -432,9 +432,11 @@ async fn forced_compact_survives_switching_chats_only_with_the_in_flight_turn() 
 async fn empty_enter_does_not_force_compact_during_mcp_startup_without_a_reply() {
     let (mut chat, mut rx, mut ops, _home) = chat_with_home().await;
     chat.on_mcp_server_status_updated(McpServerStatusUpdatedNotification {
+        environment_id: None,
         thread_id: None,
         name: "test-mcp".to_string(),
         status: McpServerStartupState::Starting,
+        duration_ms: None,
         error: None,
         failure_reason: None,
     });

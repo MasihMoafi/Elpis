@@ -380,6 +380,7 @@ impl EventProcessorWithJsonOutput {
             | ThreadItemPayload::Plan { .. }
             | ThreadItemPayload::EnteredReviewMode { .. }
             | ThreadItemPayload::ExitedReviewMode { .. }
+            | ThreadItemPayload::SmartPrune { .. }
             | ThreadItemPayload::ContextCompaction { .. } => None,
         }
     }

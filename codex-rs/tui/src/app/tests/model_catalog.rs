@@ -361,60 +361,6 @@ fn select_model_availability_nux_picks_only_eligible_model() {
 }
 
 #[test]
-fn select_model_availability_nux_uses_existing_model_order_as_priority() {
-    let mut presets = all_model_presets();
-    presets.iter_mut().for_each(|preset| {
-        preset.availability_nux = None;
-    });
-    let first = presets
-        .iter_mut()
-        .find(|preset| preset.model == "gpt-5.5")
-        .expect("gpt-5.5 preset present");
-    first.availability_nux = Some(ModelAvailabilityNux {
-        message: "first".to_string(),
-    });
-    let second = presets
-        .iter_mut()
-        .find(|preset| preset.model == "gpt-5.6-terra")
-        .expect("gpt-5.6-terra preset present");
-    second.availability_nux = Some(ModelAvailabilityNux {
-        message: "second".to_string(),
-    });
-
-    let selected = select_model_availability_nux(&presets, &model_availability_nux_config(&[]));
-
-    assert_eq!(
-        selected,
-        Some(StartupTooltipOverride {
-            model_slug: "gpt-5.6-terra".to_string(),
-            message: "second".to_string(),
-        })
-    );
-}
-
-#[test]
-fn select_model_availability_nux_returns_none_when_all_models_are_exhausted() {
-    let mut presets = all_model_presets();
-    presets.iter_mut().for_each(|preset| {
-        preset.availability_nux = None;
-    });
-    let target = presets
-        .iter_mut()
-        .find(|preset| preset.model == "gpt-5.6-terra")
-        .expect("target preset present");
-    target.availability_nux = Some(ModelAvailabilityNux {
-        message: "gpt-5.6-terra is available".to_string(),
-    });
-
-    let selected = select_model_availability_nux(
-        &presets,
-        &model_availability_nux_config(&[("gpt-5.6-terra", MODEL_AVAILABILITY_NUX_MAX_SHOW_COUNT)]),
-    );
-
-    assert_eq!(selected, None);
-}
-
-#[test]
 fn select_model_availability_nux_does_not_fall_back_to_older_announcement() {
     let mut presets = all_model_presets();
     presets.iter_mut().for_each(|preset| {

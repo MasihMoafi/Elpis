@@ -157,6 +157,7 @@ pub(super) async fn account(server: &AppServerRequestHandle) -> Option<LocalHist
                 request_id: request_id(),
                 params: GetAccountParams {
                     refresh_token: false,
+                    skip_workspace_routing: false,
                 },
             })
             .await

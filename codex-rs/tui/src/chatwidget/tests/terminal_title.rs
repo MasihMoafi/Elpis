@@ -359,7 +359,7 @@ async fn terminal_title_stops_spinning_when_only_mcp_startup_is_pending() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.local_settings.tui.animations = true;
     chat.mcp_startup_status = Some(HashMap::from([(
-        "slow-server".to_string(),
+        ("slow-server".to_string(), None),
         crate::chatwidget::mcp_startup::McpStartupStatus::Starting,
     )]));
     chat.update_task_running_state();

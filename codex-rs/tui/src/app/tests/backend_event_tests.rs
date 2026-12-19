@@ -11,6 +11,7 @@ use codex_app_server_protocol::AccountUpdatedNotification;
 use codex_app_server_protocol::ThreadStatus;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 #[tokio::test]
 async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
@@ -74,6 +75,7 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
             Ok(AgentsOverviewThreadRefresh {
                 cleared_unread: Vec::new(),
                 threads: HashMap::from([(id, Some((row, false, None)))]),
+                unmaterialized_threads: HashSet::new(),
                 last_messages: HashMap::new(),
                 recent_seed_complete: true,
                 discovery: None,

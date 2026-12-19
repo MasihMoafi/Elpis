@@ -1462,6 +1462,7 @@ async fn granular_dangerous_command_approval_does_not_authorize_escalation(
                     sandbox_permissions,
                     prefix_rule: None,
                     allow_prefix_rules: AllowPrefixRules::Honor,
+                    bypass_permissions_active: false,
                 },
                 platform,
             )
@@ -2736,6 +2737,7 @@ async fn windows_powershell_policy_classifies_only_independent_literal_commands(
                             sandbox_permissions: SandboxPermissions::UseDefault,
                             prefix_rule: None,
                             allow_prefix_rules: AllowPrefixRules::Honor,
+                            bypass_permissions_active: false,
                         },
                         &shell,
                         DangerousCommandPlatform::Windows,

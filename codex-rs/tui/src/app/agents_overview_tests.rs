@@ -4099,7 +4099,9 @@ async fn check_resume_round_trip(round_trip: ResumeRoundTrip) -> Result<()> {
             );
             let follow_up = format!("Follow-up for {}", target.thread_id);
             app.keymap.composer.queue = vec![crate::key_hint::plain(KeyCode::Tab)];
-            app.chat_widget
+            app.thread_views
+                .current_mut()
+                .chat_widget
                 .apply_keymap_update(Default::default(), &app.keymap);
             app.chat_widget.apply_external_edit(follow_up.clone());
             app.chat_widget

@@ -767,7 +767,7 @@ fn mock_config(codex_home: &Path, server_uri: &str) -> Result<MockResponsesConfi
                 .model_messages
                 .as_mut()
                 .expect("model messages")
-                .persistent_instructions = Some("Persistent test instruction".to_string());
+                .persistent_instructions = Some("Persistent test instruction".into());
             model
         })
         .collect();

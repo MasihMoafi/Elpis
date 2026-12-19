@@ -575,14 +575,12 @@ impl App {
     fn overlay_confirm_backtrack(&mut self, tui: &mut tui::Tui) {
         let nth_user_message = self.backtrack.nth_user_message;
         let Some(selection) = self.backtrack_selection(nth_user_message) else {
-            self.chat_widget.add_error_message(
-                if self.scrollback_has_older_history {
-                    "Wait for history to load, then select a message to rewind."
-                } else {
-                    MISSING_SELECTION_REWIND_MESSAGE
-                }
-                .into(),
-            );
+            let message = if self.scrollback_has_older_history {
+                "Wait for history to load, then select a message to rewind."
+            } else {
+                MISSING_SELECTION_REWIND_MESSAGE
+            };
+            self.chat_widget.add_error_message(message.into());
             tui.frame_requester().schedule_frame();
             return;
         };
@@ -1938,7 +1936,7 @@ mod tests {
         let mut tui = crate::tui::test_support::make_test_tui()?;
         let mut overlay = Overlay::new_transcript(
             Vec::new(),
-            crate::keymap::RuntimeKeymap::defaults().pager,
+            crate::keymap::RuntimeKeymap::defaults().pager.clone(),
             false,
             crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED,
             /*bidi_layout*/ false,

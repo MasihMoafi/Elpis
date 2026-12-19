@@ -3553,7 +3553,11 @@ mod tests {
         ] {
             let config = toml::from_str(settings).expect("keymap");
             let runtime = RuntimeKeymap::from_config(&config).expect("resolve shortcuts");
-            assert_eq!(runtime.configured_ledger_ctrl_x_is_used(chat), claimed, "{settings}");
+            assert_eq!(
+                runtime.configured_ledger_ctrl_x_is_used(chat),
+                claimed,
+                "{settings}"
+            );
         }
     }
 

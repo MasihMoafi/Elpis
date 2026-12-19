@@ -64,7 +64,7 @@ async fn rate_limit_recovery_preserves_settings_hold_and_clears_on_account_chang
     assert_no_submit_op(&mut ops);
 }
 
-/// What the Claude bridge pushes as `account/rateLimits/updated`.
+/// A provider that reports windows under the default `codex` limit id.
 fn claude_limits(primary_used: i32) -> RateLimitSnapshot {
     RateLimitSnapshot {
         limit_id: Some("codex".to_string()),
@@ -91,7 +91,9 @@ fn claude_limits(primary_used: i32) -> RateLimitSnapshot {
 #[tokio::test]
 async fn pushed_limits_are_kept_when_the_tui_does_not_fetch_limits() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    assert!(!chat.should_prefetch_rate_limits());
+    chat.config.model_provider_id = "custom".into();
+    chat.requires_openai_auth = false;
+    assert_eq!(chat.rate_limit_source(), None);
 
     chat.on_rolling_rate_limit_snapshot(claude_limits(/*primary_used*/ 42));
 
@@ -118,7 +120,7 @@ async fn pushed_limits_are_kept_when_the_tui_does_not_fetch_limits() {
 async fn pushed_limits_do_not_overwrite_the_limits_a_chatgpt_account_fetches() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     set_chatgpt_auth(&mut chat);
-    assert!(chat.should_prefetch_rate_limits());
+    assert_eq!(chat.rate_limit_source(), Some(RateLimitSource::Account));
 
     chat.on_rolling_rate_limit_snapshot(claude_limits(/*primary_used*/ 42));
     assert!(chat.rate_limit_snapshots_by_limit_id.get("codex").is_none());

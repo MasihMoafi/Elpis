@@ -501,6 +501,7 @@ async fn check_background_side_chat(departure: SideDeparture) -> Result<()> {
             data: vec![entry],
             next_cursor: None,
             backwards_cursor: None,
+            earliest_history_missing: false,
         }),
     };
     if !matches!(departure, SideDeparture::Child) {
