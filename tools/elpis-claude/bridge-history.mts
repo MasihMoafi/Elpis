@@ -19,11 +19,39 @@ type Dependencies = {
   storeChain: () => Promise<void>;
   loadStore: () => Promise<Store>;
   textOf: (input: import("./bridge-types.mts").PromptInput[] | undefined) => string;
-  log: (message: string) => void;
 };
 
+function unrecorded(error: unknown, method: string) {
+  return wireObject(error) && typeof error.message === "string" &&
+    error.message.includes(`is not materialized yet; ${method} is unavailable before first user message`);
+}
+
+export class ProviderHistoryError extends Error {
+  constructor(cause: unknown) {
+    const timedOut = wireObject(cause) && cause.code === "ETIMEDOUT";
+    const reason = timedOut ? "Elpis took too long to open this chat’s history." : "Elpis couldn’t open this chat’s history.";
+    super(`${reason} Your message wasn’t sent to the model.`, { cause });
+  }
+}
+
+// A first provider turn must persist its empty carrier before inference. For a saved
+// chat a single turn ID proves persistence without returning the full transcript.
+export async function ensureProviderHistory(engineCall: EngineCall, threadId: string) {
+  try {
+    const page = await engineCall("thread/turns/list", { threadId, limit: 1, sortDirection: "desc", itemsView: "notLoaded" }, 5000)
+      .catch(error => {
+        if (unrecorded(error, "thread/turns/list")) return { data: [] };
+        throw error;
+      });
+    if (!Array.isArray(page.data)) throw new Error("Missing turn list");
+    if (page.data.length === 0) await engineCall("thread/read", { threadId, includeTurns: true }, 5000);
+  } catch (error) {
+    throw new ProviderHistoryError(error);
+  }
+}
+
 /** Merge native and provider history without losing pagination or fork ancestry. */
-export function createProviderHistory({ forkParent, engineCall, resumeResults, activeTurns, childIds, storedChildren, threadSeen, providerOwners, forwarded, ws, toTui, storeChain, loadStore, textOf, log }: Dependencies) {
+export function createProviderHistory({ forkParent, engineCall, resumeResults, activeTurns, childIds, storedChildren, threadSeen, providerOwners, forwarded, ws, toTui, storeChain, loadStore, textOf }: Dependencies) {
   function claudeTurnsOf(store: Store, threadId: string, depth = 0): TranscriptTurn[] {
     const saved = store[threadId];
     const own = [...(saved?.turns ?? [])];
@@ -38,7 +66,6 @@ export function createProviderHistory({ forkParent, engineCall, resumeResults, a
     const have = new Set(own.map((t) => t.id));
     return [...kept.filter((t) => !have.has(t.id)), ...own];
   }
-  const unrecorded = (error: unknown, method: string) => typeof (error as BridgeError | null | undefined)?.message === "string" && (error as BridgeError & { message: string }).message.includes("is not materialized yet;") && (error as BridgeError & { message: string }).message.includes(`${method} is unavailable before first user message`);
   function nativeProviderHistory(method: "thread/turns/list", params: HistoryRequest): Promise<TurnPage>;
   function nativeProviderHistory(method: "thread/items/list", params: HistoryRequest): Promise<ItemPage>;
   function nativeProviderHistory(method: string, params: HistoryRequest): Promise<TurnPage | ItemPage>;
@@ -210,21 +237,45 @@ export function createProviderHistory({ forkParent, engineCall, resumeResults, a
   }
   async function priorTranscript(threadId: string) {
     try {
-      const r = await engineCall("thread/turns/list", { threadId, limit: 30, sortDirection: "desc", itemsView: "full" }).catch(() => ({ data: [] }));
       await storeChain();
       const stored = claudeTurnsOf(await loadStore(), threadId);
-      const have = new Set((r.data ?? []).map((t) => t.id));
-      const all = [...(r.data ?? []), ...stored.filter((t) => !have.has(t.id))].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
-      const lines = [];
-      for (const turn of all) for (const it of turn.items ?? []) {
-        if (it.type === "userMessage") lines.push(`User: ${textOf(it.content?.filter(isPromptInput))}`);
-        else if (it.type === "agentMessage" && it.text?.trim()) lines.push(`Assistant: ${it.text.trim()}`);
-        else if (it.type === "commandExecution") lines.push(`(Assistant ran: ${plainCommand(it.command as string)})`);
-        else if (it.type === "fileChange") lines.push(`(Assistant edited: ${(it.changes ?? []).map((c) => c.path).join(", ")})`);
+      const native: TranscriptTurn[] = [];
+      // Only a short text excerpt goes to the new model. Page through user/answer
+      // summaries so a large command result cannot take down the shared socket.
+      if (!threadSeen.get(threadId)?.ephemeral) {
+        let cursor: string | null | undefined;
+        let chars = 0;
+        do {
+          const page = await engineCall("thread/turns/list", {
+            threadId, limit: Math.min(4, 30 - native.length), sortDirection: "desc", itemsView: "summary",
+            ...(cursor ? { cursor } : {}),
+          }, 5000).catch(error => {
+            if (unrecorded(error, "thread/turns/list")) return { data: [], nextCursor: null };
+            throw error;
+          });
+          if (!page.data?.length) break;
+          native.push(...page.data);
+          for (const turn of page.data) chars += transcriptLines(turn).join("\n\n").length;
+          cursor = page.nextCursor;
+        } while (cursor && native.length < 30 && chars < 12000);
       }
-      const t = lines.join("\n\n");
-      return t.length > 12000 ? t.slice(-12000) : t;
-    } catch (e) { log(`history read for ${threadId}: ${(e as BridgeError).message ?? JSON.stringify(e)}`); return ""; }
+      const have = new Set(native.map(t => t.id));
+      const all = [...native, ...stored.filter(t => !have.has(t.id))].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+      return all.flatMap(transcriptLines).join("\n\n").slice(-12000);
+    } catch (error) {
+      throw new ProviderHistoryError(error);
+    }
+  }
+
+  function transcriptLines(turn: TranscriptTurn) {
+    const lines: string[] = [];
+    for (const it of turn.items ?? []) {
+      if (it.type === "userMessage") lines.push(`User: ${textOf(it.content?.filter(isPromptInput))}`);
+      else if (it.type === "agentMessage" && it.text?.trim()) lines.push(`Assistant: ${it.text.trim()}`);
+      else if (it.type === "commandExecution") lines.push(`(Assistant ran: ${plainCommand(it.command as string)})`);
+      else if (it.type === "fileChange") lines.push(`(Assistant edited: ${(it.changes ?? []).map(c => c.path).join(", ")})`);
+    }
+    return lines;
   }
   return { claudeTurnsOf, providerHistory, resumeHistory, listProviderHistory, priorTranscript };
 }

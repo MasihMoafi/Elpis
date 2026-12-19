@@ -19,6 +19,7 @@ async function fixture() {
     assert.ok(thread);
     if (method === "thread/turns/list") return { data: thread.turns.slice(-1).map(id => ({ id })), nextCursor: null };
     if (method === "thread/fork") {
+      assert.equal(body.excludeTurns, true);
       const fork = {
         ...thread,
         id: "prefix",

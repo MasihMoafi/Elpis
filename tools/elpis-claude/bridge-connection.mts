@@ -380,7 +380,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       engineReqs.delete(id);
       // Shared EngineProxy tracks unanswered frames separately from this bridge's callbacks.
       (engine as { inflight?: Map<string, unknown> }).inflight?.delete(JSON.stringify(id));
-      reject(Object.assign(new Error("Reading saved sessions timed out. Retry /resume."), { code: "ETIMEDOUT" }));
+      reject(Object.assign(new Error("Elpis didn’t respond in time."), { code: "ETIMEDOUT" }));
       checkIdle();
     }, timeoutMs) : null;
     engineReqs.set(id, {
@@ -464,7 +464,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   const engineTurns = new BusyMap<string, string>(); // thread id -> its running engine turn
   const structured = new BusyMap<string, { key: string; sessionId?: string; cancelled?: boolean }>();
   const { unlistedClaudeThreads, missingThreadUntil } = createThreadList({ engineCall, activeTurns, ownModel, storeChain, loadStore, now, log });
-  const { claudeTurnsOf, providerHistory, resumeHistory, listProviderHistory, priorTranscript } = createProviderHistory({ forkParent, engineCall, resumeResults, activeTurns, childIds, storedChildren, threadSeen, providerOwners, forwarded, ws, toTui, storeChain, loadStore, textOf, log });
+  const { claudeTurnsOf, providerHistory, resumeHistory, listProviderHistory, priorTranscript } = createProviderHistory({ forkParent, engineCall, resumeResults, activeTurns, childIds, storedChildren, threadSeen, providerOwners, forwarded, ws, toTui, storeChain, loadStore, textOf });
   const { authorityOf, stopIfReduced, confirmations, ownHelpers, releaseHelpers, failHelper, enforceHelper, restrictHelper, openHelper, boundAccess, adoptHelper } = createHelperPermissions({ threadAccess, threadPolicy, UNSANDBOXED, AUTHORITY, accessModeOf, activeTurns, notify, engineCall, log, helperScope, engineTurns, helperConns, ws, context, engine, threadSandbox, claudeModel, lowest, isBridged, claimEngineHelper, explicitChatChoices, updateStore });
   const withPermissions = createClientPermissions({ automaticThreads, blockedAutomaticThreads, boundAccess, ceilingOf, claudeModel, engineCall, explicitChatChoices, handleMessage: data => handleMessage(data), helperConns, helperScope, loadStoreSnapshot, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, toTui, updateStore, ws }); // thread/resume id -> the helper it reopens
   async function resumeThread(msg: ThreadRequest) {

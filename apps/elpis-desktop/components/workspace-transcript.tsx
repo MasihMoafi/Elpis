@@ -333,10 +333,11 @@ export function WorkspaceTranscript({
               Stopped. The reply above is where it was when the turn was stopped.
             </p>
           )}
-          {failedTurn && (
+          {selected && failedTurn && !activeTurn && (
             <FailedTurnCard
-              key={`${selected?.id}:${failedTurn.turnId}`}
+              key={`${selected.id}:${failedTurn.turnId}`}
               failure={failedTurn}
+              onDismiss={() => runtime.dismissFailure(selected.id, failedTurn.turnId)}
               models={selectedChoice?.models ?? models}
               {...(selected?.model !== undefined ? { currentModel: selected.model } : {})}
               disabled={!replaceable}

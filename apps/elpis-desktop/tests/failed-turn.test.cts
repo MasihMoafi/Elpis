@@ -60,14 +60,63 @@ test('failed turns show inline and Try again resends once, preserving the draft'
   const notice = card(page); await notice.waitFor();
   assert.equal(await page.locator('.chat-content').getByRole('heading', { name: 'Turn failed', exact: true }).count(), 1);
   assert.match(await notice.innerText(), /The connection ended/);
-  assert.equal(await notice.getByRole('button', { name: /Dismiss|Close/ }).count(), 0);
+  assert.equal(await notice.getByRole('button', { name: 'Dismiss' }).count(), 1);
   assert.equal(await notice.getByRole('button', { name: /Switch model/ }).count(), 0);
   await notice.getByRole('button', { name: 'Try again', exact: true }).dblclick();
   await eventually(() => assert.equal(posts.filter(p => p.path.endsWith('/revert')).length, 1));
   const posted = posts.find(p => p.path.endsWith('/revert')); assert.ok(posted);
   assert.deepEqual(posted.body, { beforeTurnId: 't4', text: 'Run them.' });
+  // The start acknowledgement may be the only event before the next reply.
+  await eventually(async () => assert.equal(await card(page).count(), 0));
   assert.equal(await composer.inputValue(), 'Keep this draft');
 }));
+
+test('a disconnected retry stays readable and Dismiss sends nothing', () => using(async ({ page, composer, posts, fail }) => {
+  const failure = { message: 'OpenAI (ACP) error: Reading saved sessions timed out. Retry /resume.', codexErrorInfo: 'other' };
+  await composer.fill('Draft for later');
+  await fail(failure);
+  const notice = card(page);
+  await notice.getByText('Elpis took too long to open this chat’s history.', { exact: true }).waitFor();
+  await notice.getByRole('button', { name: 'Try again', exact: true }).click();
+  await notice.getByText('Elpis is disconnected', { exact: true }).waitFor();
+  assert.doesNotMatch(await notice.innerText(), /ELPIS_|request |\/resume|ACP/);
+  await notice.getByRole('button', { name: 'Dismiss' }).click();
+  await eventually(async () => assert.equal(await card(page).count(), 0));
+  await fail(failure);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(await card(page).count(), 0);
+  assert.equal(posts.filter(p => p.path.endsWith('/revert')).length, 1);
+  assert.equal(await composer.inputValue(), 'Draft for later');
+}, { routes: { '/api/threads/chat-a/revert': () => ({ __http: 503, error: {
+  message: 'Elpis is disconnected (ELPIS_RUNTIME_UNAVAILABLE; request 00000000-0000-0000-0000-000000000000)',
+} }) } }));
+
+test('rejoining a working chat clears its previous failure without a start event', async () => {
+  let running = false;
+  await using(async ({ page, open, composer, posts, fail }) => {
+    await composer.fill('Keep through reconnect');
+    await fail({ message: 'Previous failure', codexErrorInfo: 'other' });
+    await card(page).waitFor();
+    await open('chat-b');
+    running = true;
+    await open('chat-a');
+    await page.locator('[data-working]').waitFor();
+    await eventually(async () => assert.equal(await card(page).count(), 0));
+    await page.evaluate(() => {
+      for (const stream of (window as TestWindow).__streams) stream.dispatchEvent(new MessageEvent('message', {
+        data: JSON.stringify({ method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 'later', status: 'completed' } } }),
+      }));
+    });
+    await eventually(async () => assert.equal(await page.locator('[data-working]').count(), 0));
+    assert.equal(await card(page).count(), 0);
+    assert.equal(await composer.inputValue(), 'Keep through reconnect');
+    assert.equal(posts.filter(p => p.path.endsWith('/revert')).length, 0);
+  }, { routes: { '/api/threads/chat-a/resume': () => ({
+    thread: { id: 'chat-a', name: 'Fix the parser', cwd: '/tmp', model: 'sol', modelProvider: 'openai',
+      status: { type: running ? 'active' : 'idle' }, desktopAccess: { writable: true, mode: 'direct' } },
+    activeTurnId: running ? 'later' : null,
+  }) } });
+});
 
 for (const colorScheme of ['light']) test(`${colorScheme} quota reset time is readable and changing the composer model clears the stale card`, () => using(async ({ page, fail }) => {
   await fail({ message: 'Gemini (ACP) error: Individual quota reached. Resets in 17h3m6s.', codexErrorInfo: 'usageLimitExceeded' });

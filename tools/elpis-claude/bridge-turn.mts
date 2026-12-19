@@ -1,3 +1,4 @@
+import { ProviderHistoryError } from "./bridge-history.mts";
 import { completeProviderTurn } from './bridge-turn-completion.mts';
 import { prepareProviderSession } from './bridge-provider-session.mts';
 import type { Dependencies, Mode } from './bridge-turn-types.mts';
@@ -112,7 +113,7 @@ export function createProviderTurn({
     try {
       // A follow-up only records events from an already-running provider session.
       if (!followup) await assertSubscriptionAllowed();
-      const { acp, sessionId, freshSession, ask, subagents, policy } = await prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors, threadId, req, followup, agent, accountId, turnState, cwd });
+      const { acp, sessionId, history, ask, subagents, policy } = await prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors, priorTranscript, threadId, req, followup, agent, accountId, turnState, cwd });
       sessionReady(sessionId);
       // The chat's updates draw into this turn; a subagent's come under its own ACP session and
       // draw into its child thread (see spawnSubagent). The turn hears only its own sessions.
@@ -299,12 +300,9 @@ export function createProviderTurn({
       acp.bySession.set(sessionId, own);
       const userText = req.kind === "review" ? `[Code review requested: ${req.reviewHint}]` : inputSummary(input);
       const prompt = await toAcpPrompt(input);
-      if (freshSession) {
-        const history = await priorTranscript(threadId);
-        if (history) {
-          prompt.unshift({ type: "text", text: `This conversation started earlier in Elpis, possibly with another model. Here is the conversation so far, for context:\n\n${history}\n\n--- The user's new message follows. ---` });
-          log(`seeded Claude with ${history.length} chars of earlier history`);
-        }
+      if (history) {
+        prompt.unshift({ type: "text", text: `This conversation started earlier in Elpis, possibly with another model. Here is the conversation so far, for context:\n\n${history}\n\n--- The user's new message follows. ---` });
+        log(`seeded ${agent.speaker} with ${history.length} chars of earlier history`);
       }
       if (compacting) ctxChars.delete(threadId);
       else addChars(threadId, "user", prompt.filter((c) => c.type === "text").reduce((n, c) => n + (c.text as string).length, 0));
@@ -392,7 +390,7 @@ export function createProviderTurn({
     } catch (e) {
       status = "failed";
       const dropped = connectionDropped(e as BridgeError) && !compacting;
-      error = { message: dropped ? RECONNECT_NOTE : acpErrorMessage(e as BridgeError, agent), codexErrorInfo: dropped ? null : acpErrorInfo(e as BridgeError), additionalDetails: null };
+      error = { message: dropped ? RECONNECT_NOTE : e instanceof ProviderHistoryError ? e.message : acpErrorMessage(e as BridgeError, agent), codexErrorInfo: dropped ? null : acpErrorInfo(e as BridgeError), additionalDetails: null };
       log(`turn error ${JSON.stringify(e)}`);
       if (dropped) reconnects.set(threadId, setTimeout(() => {
         reconnects.delete(threadId);

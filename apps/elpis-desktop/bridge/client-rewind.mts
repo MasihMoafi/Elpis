@@ -192,6 +192,8 @@ export type ForkableThread = {
 async function internal_keepVersion(this: DesktopClient, clientState: ClientState, thread: ForkableThread) {
   const fork = await internal_rpc(this, clientState, "thread/fork", {
     threadId: thread.id,
+    // Keep the entire version on disk. A retry only needs its ID to archive it.
+    excludeTurns: true,
     ...(thread.model ? { model: thread.model } : {}),
     ...(thread.modelProvider ? { modelProvider: thread.modelProvider } : {}),
   });

@@ -759,12 +759,33 @@ test("the existing desktop reconnects after a bridge restart and can read and co
   await until(() => f.ended(next.turn.id), "the reconnect does not strand the next message");
 });
 
+test("provider history uses small pages and sends only the recent excerpt", { timeout: 20000, skip: !standInEngine }, async t => {
+  const f = await fixture(t, { FAKE_ENGINE_LARGE_HISTORY: "1" });
+  const { turn } = await sendTurn(f.client, f.id, { text: "new question" });
+  const end = await until(() => f.ended(turn.id), "bounded history reaches the provider");
+  assert.equal(end.params.turn?.status, "completed");
+  const prompts = f.agent().filter(event => event.method === "session/prompt");
+  assert.equal(prompts.length, 1);
+  const text = prompts[0]?.params?.prompt?.map(item => item.text).join(" ");
+  assert.match(text ?? "", /earlier saved answer[\s\S]*latest saved answer[\s\S]*new question/);
+});
+
+test("provider history timeout ends the turn without sending or retrying", { timeout: 20000, skip: !standInEngine }, async t => {
+  const f = await fixture(t, { FAKE_ENGINE_LARGE_HISTORY: "1", FAKE_ENGINE_STALL_HISTORY: "1" });
+  const { turn } = await sendTurn(f.client, f.id, { text: "hold this message" });
+  const end = await until(() => f.ended(turn.id), "failed preflight ends Working", 9000);
+  assert.equal(end.params.turn?.status, "failed");
+  assert.equal(end.params.turn?.error?.message, "Elpis took too long to open this chat’s history. Your message wasn’t sent to the model.");
+  assert.equal(f.agent().filter(e => e.method === "session/prompt").length, 0);
+});
+
 test("a failed carrier persistence barrier rejects the turn before Claude starts", { timeout: 20000, skip: !standInEngine && "scripted engine failure" }, async t => {
   const f = await fixture(t, { FAKE_ENGINE_FAIL_MATERIALIZE: "1" });
   const { turn } = await sendTurn(f.client, f.id, { text: "do not infer without a durable chat" });
   await until(() => f.ended(turn.id), "persistence failure ends Working");
   assert.equal(required(required(f.ended(turn.id)).params.turn).status, "failed");
-  assert.match(required(required(required(f.ended(turn.id)).params.turn).error).message, /persistence refused/);
+  assert.equal(required(required(required(f.ended(turn.id)).params.turn).error).message,
+    "Elpis couldn’t open this chat’s history. Your message wasn’t sent to the model.");
   assert.equal(f.agent().filter(e => e.method === "session/prompt").length, 0);
 });
 
