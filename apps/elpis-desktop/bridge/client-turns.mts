@@ -354,7 +354,9 @@ export async function impl_steer(
   raw: unknown,
   { fallback = true }: { fallback?: unknown } = {},
 ) {
-  const body = object(raw, ["text", "expectedTurnId", "attachments", "mentions"]) as Record<string, unknown>;
+  const body = object(raw, ["text", "expectedTurnId", "attachments", "mentions", "effort"]) as Record<string, unknown>;
+  // Only a new turn needs a choice. An in-progress reply keeps its own settings.
+  const effort = internal_effort.call(this, clientState, body.effort);
   const input = attachmentInput(
     typeof body.text === "string" && body.text.trim() ? ragMessage(text(body.text, "message")) : body.text,
     body.attachments as Parameters<typeof attachmentInput>[1],
@@ -386,7 +388,7 @@ export async function impl_steer(
       if (running && running !== params.expectedTurnId)
         return internal_rpc(this, clientState, "turn/steer", { ...params, additionalContext, expectedTurnId: running });
       if (running) throw error;
-      return internal_startTurn.call(this, clientState, thread, { threadId: id, input });
+      return internal_startTurn.call(this, clientState, thread, { threadId: id, input, ...(effort ? { effort } : {}) });
     }
   });
 }

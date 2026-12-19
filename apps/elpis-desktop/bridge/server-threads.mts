@@ -355,9 +355,10 @@ export async function handleThreadRoutes(
       if (query.cursor) query.cursor = historyCursors.resolve(id, query.cursor);
       const page = await client.readThread(id, query);
       await checkChat(page.thread);
+      const effort = await loveSpot.linkedEffort(id);
       json(response, 200, {
         ...page,
-        thread: state.mother.decorate(page.thread),
+        thread: state.mother.decorate(effort ? { ...page.thread, reasoningEffort: effort } : page.thread),
         nextCursor: historyCursors.expose(id, page.nextCursor),
       });
       return true;
@@ -414,7 +415,18 @@ export async function handleThreadRoutes(
       }
       await prepareLoveSpotTurn(loveSpot, id, operation, input);
       const result = await state.mother.mutate(id, operation, () => client[operation](id, input));
-      if (operation === "resume") await checkChat((result as { thread?: { id: string } }).thread);
+      if (operation === "setEffort") {
+        // Only a successful engine write can update the preference shared with the pin.
+        await loveSpot.linkedEffort(id, { saved: input.effort });
+      }
+      if (operation === "resume") {
+        const resumed = result as { thread?: { id: string; reasoningEffort?: string } };
+        await checkChat(resumed.thread);
+        if (resumed.thread?.id === id) {
+          const effort = await loveSpot.linkedEffort(id, { resumed: resumed.thread.reasoningEffort });
+          if (effort) resumed.thread = { ...resumed.thread, reasoningEffort: effort };
+        }
+      }
       json(
         response,
         200,
