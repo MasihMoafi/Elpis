@@ -69,7 +69,7 @@ export function buildSessionsMap(input: SessionsMapInputs): SessionsGraph {
     const taskTitle = agent && (title?.trim() || thread.workflowTaskTitle?.trim() || named ||
       taskFromPath(spawn?.agent_path ?? spawn?.agentPath));
     nodes.push({
-      id, kind, title: agent ? taskTitle || nickname || "Untitled agent" : title || name || "Untitled",
+      id, kind, title: agent ? taskTitle || nickname || "Untitled agent" : title || name || thread.preview || "Untitled",
       ...(taskTitle ? { taskTitle } : {}),
       state: state(status || thread.status?.type, thread.status?.activeFlags), threadId: thread.id,
       ...(chosenModel ? { model: chosenModel } : {}),
@@ -147,6 +147,7 @@ export function buildSessionsMap(input: SessionsMapInputs): SessionsGraph {
     const workflowRoots = new Set((input.workflows ?? []).map(run => run.rootThreadId));
     threads.filter(thread => !included.has(`thread:${thread.id}`) && !agentParentId(thread) && !workflowRoots.has(thread.id))
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .slice(0, 30)
       .forEach(thread => addThread(thread, "chat"));
   }
   return { nodes, edges };

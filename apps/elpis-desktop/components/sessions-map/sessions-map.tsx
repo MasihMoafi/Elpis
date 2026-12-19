@@ -149,7 +149,7 @@ export function SessionsMap({
         if (!lookup.has(id)) {
           const chat = people.get(id);
           const key = "thread:" + id;
-          value.nodes.push({ id: key, threadId: id, title: chat?.name || "Chat " + id.slice(-8),
+          value.nodes.push({ id: key, threadId: id, title: chat?.name || chat?.preview?.slice(0, 60) || "Chat " + id.slice(-8),
             state: mapThreadState(chat ?? { id }, waitingIds), kind: "chat" });
           lookup.set(id, key);
         }
@@ -307,7 +307,7 @@ export function SessionsMap({
                 if (viewId) teamViews.current.set(viewId, next);
                 else viewport.current = next;
               }}
-              minZoom={Math.min(MIN_ZOOM, 320 / (nodes.length * SESSION_ROW))} maxZoom={2} nodesDraggable={false} nodesConnectable={false}
+              minZoom={focused ? Math.min(MIN_ZOOM, 320 / (nodes.length * SESSION_ROW)) : MIN_ZOOM} maxZoom={2} nodesDraggable={false} nodesConnectable={false}
               onPaneClick={() => select(undefined)}
               onEdgeClick={(event, link) => {
                 const line = (event.target as Element).closest<SVGElement>(".react-flow__edge");
