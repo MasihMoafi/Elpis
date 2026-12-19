@@ -1,0 +1,65 @@
+name: Elpis native chat
+on:
+  push:
+    paths: ['apps/elpis-native/**', '.github/workflows/elpis-native.yml']
+  pull_request:
+    paths: ['apps/elpis-native/**', '.github/workflows/elpis-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-chat-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  chat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: apps/elpis-native
+    env:
+      CARGO_TERM_COLOR: never
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install native window drivers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth xdotool xclip imagemagick jq tesseract-ocr fonts-noto-core libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dri
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/elpis-native/target
+          key: linux-native-${{ hashFiles('apps/elpis-native/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: linux-native-${{ hashFiles('apps/elpis-native/Cargo.lock') }}-
+      - name: Build the standalone desktop
+        run: cargo build --locked
+      - name: Check chat, profile and protocol behavior
+        run: cargo test --locked
+      - name: Drive the window offline
+        if: success() || failure()
+        run: timeout 90s xvfb-run -a -s '-screen 0 1440x1000x24' bash tests/window.sh
+      - name: Connect the window to Elpis with a loopback provider
+        env:
+          ELPIS_TEST_ENGINE: ${{ runner.temp }}/elpis
+        if: success() || failure()
+        run: |
+          curl -fsSL --retry 3 https://github.com/MasihMoafi/Elpis/releases/download/v0.5.4/elpis-linux-x86_64 -o "$ELPIS_TEST_ENGINE"
+          echo "8add6421de31a9f54820775186e9a2ba2da85d10c745828f0f48cd7778e6e2f2  $ELPIS_TEST_ENGINE" | sha256sum -c -
+          chmod +x "$ELPIS_TEST_ENGINE"
+          timeout 150s xvfb-run -a -s '-screen 0 1440x1000x24' bash tests/engine-window.sh
+      - name: Keep the synthetic window captures for review
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-chat-frames
+          path: apps/elpis-native/frames/*.png
+          retention-days: 2
+      - name: Check formatting and lint
+        if: success() || failure()
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings

@@ -1,0 +1,27 @@
+//! Commands and events belong to a local chat. Engine identifiers stay separate.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub role: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Resume { id: String, thread: String },
+    Send { id: String, text: String },
+    Stop { id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Ready,
+    Bound { id: String, thread: String },
+    History { id: String, messages: Vec<Message> },
+    Delta { id: String, text: String },
+    Progress { id: String, text: String },
+    Done { id: String, stopped: bool },
+    Error { id: String, text: String },
+    Disconnect { text: String },
+}
