@@ -743,6 +743,10 @@ async fn a_claude_subscription_model_shows_claude_as_its_provider() {
 
     chat.set_model("claude/opus");
     assert_eq!(chat.displayed_chat_provider(), "Claude subscription");
+    assert_eq!(
+        chat.status_line_value_for_item(crate::bottom_pane::StatusLineItem::Provider),
+        Some("provider: Claude subscription".to_string())
+    );
     assert!(
         status_text(&mut chat).contains("Claude subscription"),
         "{}",
@@ -753,6 +757,10 @@ async fn a_claude_subscription_model_shows_claude_as_its_provider() {
 
     chat.set_model("apodex/x");
     assert_eq!(chat.displayed_chat_provider(), "openrouter");
+    assert_eq!(
+        chat.status_line_value_for_item(crate::bottom_pane::StatusLineItem::Provider),
+        Some("provider: openrouter".to_string())
+    );
     let text = status_text(&mut chat);
     assert!(!text.contains("Claude subscription"), "{text}");
     assert!(text.contains("openrouter"), "{text}");
