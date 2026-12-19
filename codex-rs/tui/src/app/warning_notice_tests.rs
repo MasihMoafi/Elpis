@@ -28,7 +28,7 @@ async fn warning_notice_keeps_details_in_transcript_and_preserves_draft() -> Res
     app.chat_widget
         .apply_external_edit("draft stays here".into());
     let before = app.render_owned_transcript(&mut tui, size)?;
-    let cursor = tui.terminal.last_known_cursor_pos;
+    let original_cursor = tui.terminal.last_known_cursor_pos;
     for message in [
         "MCP example handshake failed",
         "MCP startup incomplete (example)",
@@ -50,8 +50,17 @@ async fn warning_notice_keeps_details_in_transcript_and_preserves_draft() -> Res
             )),
         );
     }
-    assert_eq!(app.render_owned_transcript(&mut tui, size)?, before);
-    assert_eq!(tui.terminal.last_known_cursor_pos, cursor);
+    let after = app.render_owned_transcript(&mut tui, size)?;
+    let cursor = tui.terminal.last_known_cursor_pos;
+    assert_eq!(
+        (after.bottom(), after.height, cursor.x, cursor.y),
+        (
+            before.bottom(),
+            before.height,
+            original_cursor.x,
+            original_cursor.y
+        )
+    );
     let live = screen(&tui);
     assert!(live.contains("⚠ 2 warnings"));
     let shortcut = app
@@ -67,14 +76,15 @@ async fn warning_notice_keeps_details_in_transcript_and_preserves_draft() -> Res
         .positions()
         .find(|position| buffer[*position].symbol() == "⚠")
         .expect("warning badge");
-    assert!(app.chat_widget.handle_warning_event(
+    let thread_view = app.thread_views.current_mut();
+    assert!(thread_view.chat_widget.handle_warning_event(
         &TuiEvent::Mouse(crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
             column: position.x,
             row: position.y,
             modifiers: KeyModifiers::NONE,
         }),
-        &app.transcript_cells
+        &thread_view.transcript_cells
     ));
     app.chat_widget.handle_key_event(KeyCode::Esc.into());
     app.open_transcript_overlay(&mut tui);
@@ -109,7 +119,7 @@ async fn elevated_launch_warning_appears_in_warning_center() -> Result<()> {
             crate::daemon_startup::ELEVATED_LAUNCH_WARNING.into(),
         ])),
     );
-    app.chat_widget.open_warnings(&app.transcript_cells);
+    app.open_warnings();
     app.render_owned_transcript(&mut tui, size)?;
     insta::assert_snapshot!("elevated_launch_warning_center", screen(&tui));
     tui.set_owned_screen(/*owned*/ false)?;

@@ -6,9 +6,11 @@ use crate::catalog::SkillResourceId;
 use crate::provider::HostSkillProvider;
 use crate::provider::SkillListQuery;
 use crate::provider::SkillProvider;
+use codex_exec_server::FileSystemEnvironmentAccessor;
 use codex_exec_server::LOCAL_FS;
 use codex_extension_api::ContextualUserFragment;
 use codex_protocol::protocol::SkillScope;
+use codex_protocol_test_support::ContentItemTestExt;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use std::sync::Arc;
@@ -30,13 +32,49 @@ fn render_combined_available_skills(
     render_prepared_skill_catalogs(
         &PreparedSkillCatalog::new(
             executor_catalog,
-            SkillCatalogRenderPolicy::ExtensionCompatible,
+            SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         ),
-        &PreparedSkillCatalog::new(cloud_catalog, SkillCatalogRenderPolicy::ExtensionCompatible),
-        &PreparedSkillCatalog::new(host_catalog, SkillCatalogRenderPolicy::CoreCompatible),
+        &PreparedSkillCatalog::new(
+            cloud_catalog,
+            SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
+        ),
+        &PreparedSkillCatalog::new(host_catalog, SkillCatalogRenderPolicy::CORE_COMPATIBLE),
         budget,
         include_skills_usage_instructions,
     )
+}
+
+#[test]
+fn edits_beyond_the_catalog_description_cap_keep_the_same_fingerprint() {
+    let prefix = "a".repeat(MAX_CATALOG_SKILL_DESCRIPTION_CHARS);
+    let fingerprint = |suffix| {
+        let catalog = SkillCatalog {
+            entries: vec![entry(
+                "release-notes",
+                &format!("{prefix}{suffix}"),
+                /*short_description*/ None,
+            )],
+            ..SkillCatalog::default()
+        };
+        let prepared =
+            PreparedSkillCatalog::new(&catalog, SkillCatalogRenderPolicy::CORE_COMPATIBLE);
+        let rendered = prepared
+            .render(
+                SkillMetadataBudget::Characters(8_000),
+                /*include_skills_usage_instructions*/ false,
+            )
+            .unwrap();
+        prepared
+            .entries_for_render(
+                &rendered, /*grants*/ None, /*repository_environment*/ None,
+            )
+            .into_values()
+            .next()
+            .unwrap()
+            .snapshot
+            .fingerprint
+    };
+    assert_eq!(fingerprint("draft"), fingerprint("published"));
 }
 
 #[test]
@@ -69,16 +107,18 @@ fn prebudget_dedup_can_choose_full_locators_over_preserved_aliases() {
     visible.authority.kind = SkillSourceKind::Executor;
     visible.id = SkillPackageId("skill://short/visible".to_string());
     let executor = SkillCatalog {
+        is_partial: false,
         entries: vec![hidden.clone(), visible],
         warnings: Vec::new(),
     };
     hidden.authority.kind = SkillSourceKind::Cloud;
     let cloud = SkillCatalog {
+        is_partial: false,
         entries: vec![hidden],
         warnings: Vec::new(),
     };
     let mut prepared =
-        PreparedSkillCatalog::new(&executor, SkillCatalogRenderPolicy::ExtensionCompatible);
+        PreparedSkillCatalog::new(&executor, SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE);
     prepared.prefer_cloud_skills(&cloud);
     let rendered = prepared
         .render(
@@ -132,6 +172,7 @@ fn entry_with_path(
 #[test]
 fn ordering_follows_render_policy() {
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: [
             ("repo-zeta", SkillScope::Repo, "/skills/repo-zeta/SKILL.md"),
             (
@@ -178,12 +219,13 @@ fn ordering_follows_render_policy() {
         )
         .expect("catalog should render")
         .body()
+        .expect_text()
     };
 
     assert_eq!(
-        render(SkillCatalogRenderPolicy::CoreCompatible),
+        render(SkillCatalogRenderPolicy::CORE_COMPATIBLE),
         render_available_skills_body(
-            SkillPromptKind::Unaliased,
+            SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE.prompt(SkillPromptKind::Unaliased),
             &[],
             &[
                 "- system-zeta: Description. (file: /skills/system-zeta/SKILL.md)".to_string(),
@@ -196,9 +238,9 @@ fn ordering_follows_render_policy() {
         )
     );
     assert_eq!(
-        render(SkillCatalogRenderPolicy::ExtensionCompatible),
+        render(SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE),
         render_available_skills_body(
-            SkillPromptKind::Unaliased,
+            SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE.prompt(SkillPromptKind::Unaliased),
             &[],
             &[
                 "- repo-zeta: Description. (file: /skills/repo-zeta/SKILL.md)".to_string(),
@@ -215,6 +257,7 @@ fn ordering_follows_render_policy() {
 #[test]
 fn description_selection_follows_render_policy() {
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![
             entry("shortened", "full description", Some("short description")),
             entry(
@@ -229,22 +272,22 @@ fn description_selection_follows_render_policy() {
     let core = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ false,
-        SkillCatalogRenderPolicy::CoreCompatible,
+        SkillCatalogRenderPolicy::CORE_COMPATIBLE,
         SkillMetadataBudget::Characters(8_000),
     )
     .expect("catalog should render");
     let extension = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ false,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         SkillMetadataBudget::Characters(8_000),
     )
     .expect("catalog should render");
 
     assert_eq!(
-        core.body(),
+        core.body().expect_text(),
         render_available_skills_body(
-            SkillPromptKind::Unaliased,
+            SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE.prompt(SkillPromptKind::Unaliased),
             &[],
             &[
                 "- fallback: fallback description (file: /skills/fallback/SKILL.md)".to_string(),
@@ -253,9 +296,9 @@ fn description_selection_follows_render_policy() {
         )
     );
     assert_eq!(
-        extension.body(),
+        extension.body().expect_text(),
         render_available_skills_body(
-            SkillPromptKind::Unaliased,
+            SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE.prompt(SkillPromptKind::Unaliased),
             &[],
             &[
                 "- shortened: short description (file: /skills/shortened/SKILL.md)".to_string(),
@@ -295,6 +338,7 @@ fn catalog_budget_uses_context_percentage_or_character_fallback() {
 fn host_only_prompts_preserve_existing_behavior_with_and_without_aliases() {
     let root = "/Users/test/.codex/plugins/cache/openai-curated/host-plugin/1.0.0/skills-with-a-long-shared-root";
     let unaliased_catalog = SkillCatalog {
+        is_partial: false,
         entries: [
             ("alpha", "Alpha skill."),
             ("beta", "Beta skill."),
@@ -309,6 +353,7 @@ fn host_only_prompts_preserve_existing_behavior_with_and_without_aliases() {
         warnings: Vec::new(),
     };
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: [
             ("alpha", "Alpha skill."),
             ("beta", "Beta skill."),
@@ -327,11 +372,11 @@ fn host_only_prompts_preserve_existing_behavior_with_and_without_aliases() {
     let unaliased = available_skills_fragment(
         &unaliased_catalog,
         /*include_skills_usage_instructions*/ true,
-        SkillCatalogRenderPolicy::CoreCompatible,
+        SkillCatalogRenderPolicy::CORE_COMPATIBLE,
         SkillMetadataBudget::Characters(usize::MAX),
     )
     .expect("unaliased host catalog should render");
-    insta::assert_snapshot!(unaliased.body(), @r###"
+    insta::assert_snapshot!(unaliased.body().expect_text(), @r###"
 
     ## Skills
     A skill is a set of instructions provided through a `SKILL.md` source. Below is the list of skills that can be used. Each entry includes a name, description, and source locator. `file` locators are on the host filesystem, `executor package` locators are owned by their execution environment, `cloud package` locators are opaque package identifiers, and `custom resource` locators use their provider's access mechanism.
@@ -362,11 +407,11 @@ fn host_only_prompts_preserve_existing_behavior_with_and_without_aliases() {
     let aliased = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ true,
-        SkillCatalogRenderPolicy::CoreCompatible,
+        SkillCatalogRenderPolicy::CORE_COMPATIBLE,
         SkillMetadataBudget::Characters(200),
     )
     .expect("aliased host catalog should render");
-    insta::assert_snapshot!(aliased.body(), @r###"
+    insta::assert_snapshot!(aliased.body().expect_text(), @r###"
 
     ## Skills
     A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list of skills that can be used. Each entry includes a name, description, and a short path that can be expanded into an absolute path using the skill roots table.
@@ -395,12 +440,208 @@ fn host_only_prompts_preserve_existing_behavior_with_and_without_aliases() {
       - When variants exist (frameworks, providers, domains), pick only the relevant reference file(s) and note that choice.
     - Safety and fallback: If a skill can't be applied cleanly (missing files, unclear instructions), state the issue, pick the next-best approach, and continue.
     "###);
+
+    for (catalog, compress) in [
+        (&unaliased_catalog, false),
+        (&catalog, false),
+        (&catalog, true),
+    ] {
+        for omit in [false, true] {
+            let policy = SkillCatalogRenderPolicy::CORE_COMPATIBLE
+                .with_host_path_compression(compress)
+                .with_omitted_descriptions(omit);
+            let render = |policy| {
+                PreparedSkillCatalog::new(catalog, policy)
+                    .render(
+                        SkillMetadataBudget::Characters(8_000),
+                        /*include_skills_usage_instructions*/ true,
+                    )
+                    .unwrap()
+            };
+            let paths = render(policy);
+            let names = render(policy.with_pathless_host_skills(/*pathless_host_skills*/ true));
+            assert_eq!(names.prompt.kind, paths.prompt.kind);
+            assert!(names.skill_root_lines.is_empty());
+            let body = names
+                .into_fragment(/*include_skills_usage_instructions*/ true)
+                .unwrap()
+                .body()
+                .expect_text();
+            assert!(body.contains("skills.read"));
+            assert!(body.contains("until EOF"));
+            assert!(!body.contains("### Skill roots"));
+            assert!(!body.contains("(file:"));
+            assert!(!body.contains("the listed path"));
+            assert_eq!(body.contains("Alpha skill."), !omit);
+        }
+    }
+}
+
+#[test]
+fn a_single_standalone_skill_saves_space_including_its_root_table() {
+    let catalog = SkillCatalog {
+        entries: vec![
+            entry(
+                "outline",
+                "Draft an outline.",
+                /*short_description*/ None,
+            )
+            .with_alias_root("/skills"),
+        ],
+        ..SkillCatalog::default()
+    };
+    let render = |policy| {
+        available_skills_fragment(
+            &catalog,
+            /*include_skills_usage_instructions*/ false,
+            policy,
+            SkillMetadataBudget::Characters(8_000),
+        )
+        .expect("standalone catalog")
+        .body()
+        .expect_text()
+    };
+    let policy = SkillCatalogRenderPolicy::CORE_COMPATIBLE;
+    let original = render(policy);
+    let compact = render(policy.with_host_path_compression(/*compress_host_paths*/ true));
+    assert!(compact.contains("- `r0` = `/skills`"));
+    assert!(compact.contains("- outline [r0]: Draft an outline."));
+    assert!(compact.len() < original.len());
+}
+
+#[test]
+fn compact_paths_use_the_exact_host_folder_and_preserve_distinct_roots() {
+    let user = "/Users/test/.codex/skills";
+    let repo = "/work/project/.agents/skills";
+    let catalog = SkillCatalog {
+        entries: [
+            (user, "review", "review"),
+            (repo, "review", "review"),
+            (user, "drive:sheets", "sheets"),
+            (user, "docs:db:migrate", "migrate"),
+            (user, ":orphan", "orphan"),
+            (user, "check", "nested/check"),
+            (user, "docs:guide", "Guide"),
+            (user, "summary", "summarize"),
+        ]
+        .into_iter()
+        .map(|(root, name, folder)| {
+            entry_with_path(
+                name,
+                "Instructions",
+                /*short_description*/ None,
+                &format!("{root}/{folder}/SKILL.md"),
+            )
+            .with_alias_root(root)
+        })
+        .collect(),
+        ..SkillCatalog::default()
+    };
+    let policy = SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
+        .with_host_path_compression(/*compress_host_paths*/ true);
+    let rendered = render_available_skills(
+        &catalog,
+        policy,
+        SkillMetadataBudget::Characters(8_000),
+        /*include_skills_usage_instructions*/ false,
+        /*alias_plan*/ None,
+    )
+    .unwrap();
+    assert_eq!(
+        rendered.skill_root_lines,
+        [format!("- `r0` = `{user}`"), format!("- `r1` = `{repo}`"),]
+    );
+    assert_eq!(
+        rendered.skill_lines,
+        [
+            "- review [r0]: Instructions",
+            "- review [r1]: Instructions",
+            "- drive:sheets [r0]: Instructions",
+            "- docs:db:migrate: Instructions (file: r0/migrate/SKILL.md)",
+            "- :orphan: Instructions (file: r0/orphan/SKILL.md)",
+            "- check: Instructions (file: r0/nested/check/SKILL.md)",
+            "- docs:guide: Instructions (file: r0/Guide/SKILL.md)",
+            "- summary: Instructions (file: r0/summarize/SKILL.md)",
+        ]
+    );
+}
+
+#[test]
+fn compact_intro_keeps_mixed_host_skills_within_the_catalog_budget() {
+    let root = format!("/{}", "long-skills-root/".repeat(8).trim_end_matches('/'));
+    let catalog = SkillCatalog {
+        entries: [
+            ("notes:release-notes", "release-notes/SKILL.md"),
+            ("review", "review/SKILL.md"),
+            ("test", "test/SKILL.md"),
+            ("renamed", "original/SKILL.md"),
+            ("nested", "extras/nested/SKILL.md"),
+            ("readme", "readme/INSTRUCTIONS.md"),
+        ]
+        .into_iter()
+        .map(|(name, relative_path)| {
+            entry_with_path(
+                name,
+                "Description.",
+                /*short_description*/ None,
+                &format!("{root}/{relative_path}"),
+            )
+            .with_alias_root(root.clone())
+        })
+        .collect(),
+        ..SkillCatalog::default()
+    };
+    let budget = SkillMetadataBudget::Tokens(90);
+    let rendered = render_available_skills(
+        &catalog,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
+            .with_host_path_compression(/*compress_host_paths*/ true)
+            .with_omitted_descriptions(/*omit_descriptions*/ true),
+        budget,
+        /*include_skills_usage_instructions*/ false,
+        /*alias_plan*/ None,
+    )
+    .expect("bounded host catalog");
+    assert_eq!(
+        rendered.skill_lines,
+        [
+            "- notes:release-notes [r0]",
+            "- review [r0]",
+            "- test [r0]",
+            "- renamed: (file: r0/original/SKILL.md)",
+            "- nested: (file: r0/extras/nested/SKILL.md)",
+            "- readme: (file: r0/readme/INSTRUCTIONS.md)",
+        ]
+    );
+    assert!(
+        rendered.metadata_cost(budget, /*include_skills_usage_instructions*/ false)
+            <= budget.limit()
+    );
+}
+
+#[test]
+fn compact_description_budget_includes_the_separator() {
+    // The first character fills the last estimated token exactly. Counting only
+    // one byte for ": " would let the following ASCII character spill over.
+    let skill = entry("test", "éab", /*short_description*/ None);
+    let policy = SkillCatalogRenderPolicy::CORE_COMPATIBLE
+        .with_host_path_compression(/*compress_host_paths*/ true);
+    for budget in [
+        SkillMetadataBudget::Characters(0),
+        SkillMetadataBudget::Tokens(0),
+    ] {
+        let line = SkillLine::with_locator(&skill, policy, "r0/test/SKILL.md".to_string());
+        let limit = metadata_line_cost(budget, "- test [r0]: é");
+        let rendered = render_skill_lines(vec![line], budget.with_limit(limit));
+        assert_eq!(rendered.lines, ["- test [r0]: é"]);
+    }
 }
 
 #[test]
 fn path_aliases_are_used_without_budget_pressure_when_they_reduce_prompt_size() {
     let root = "/Users/test/.codex/plugins/cache/openai-curated/example/hash/skills";
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![
             entry("alpha", "Alpha skill.", /*short_description*/ None)
                 .with_display_path(format!("{root}/alpha/SKILL.md"))
@@ -415,13 +656,18 @@ fn path_aliases_are_used_without_budget_pressure_when_they_reduce_prompt_size() 
     let fragment = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ false,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         SkillMetadataBudget::Characters(usize::MAX),
     )
     .expect("catalog should render");
 
-    assert!(fragment.body().contains("### Skill roots"));
-    assert!(fragment.body().contains("(file: r0/alpha/SKILL.md)"));
+    assert!(fragment.body().expect_text().contains("### Skill roots"));
+    assert!(
+        fragment
+            .body()
+            .expect_text()
+            .contains("(file: r0/alpha/SKILL.md)")
+    );
 }
 
 #[test]
@@ -436,6 +682,7 @@ fn path_aliases_retain_every_skill_under_budget_pressure() {
         })
         .collect::<Vec<_>>();
     let catalog = SkillCatalog {
+        is_partial: false,
         entries,
         warnings: Vec::new(),
     };
@@ -443,7 +690,7 @@ fn path_aliases_retain_every_skill_under_budget_pressure() {
     let plan = build_alias_plan(&visible_entries).expect("alias plan should build");
     let table_cost = aliased_metadata_overhead_cost(
         SkillMetadataBudget::Characters(usize::MAX),
-        SkillPromptKind::HostAliases,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE.prompt(SkillPromptKind::HostAliases),
         &plan.root_lines(),
         /*include_skills_usage_instructions*/ true,
     );
@@ -451,15 +698,15 @@ fn path_aliases_retain_every_skill_under_budget_pressure() {
         cost.saturating_add(
             SkillLine::with_locator(
                 entry,
-                SkillCatalogRenderPolicy::ExtensionCompatible,
-                render_skill_locator_with_aliases(entry, &plan),
+                SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
+                render_skill_locator_with_aliases(entry, &plan, &mut HashSet::new()),
             )
             .minimum_cost(SkillMetadataBudget::Characters(usize::MAX)),
         )
     });
     let absolute_minimum = visible_entries.iter().fold(0usize, |cost, entry| {
         cost.saturating_add(
-            SkillLine::new(entry, SkillCatalogRenderPolicy::ExtensionCompatible)
+            SkillLine::new(entry, SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE)
                 .minimum_cost(SkillMetadataBudget::Characters(usize::MAX)),
         )
     });
@@ -468,17 +715,65 @@ fn path_aliases_retain_every_skill_under_budget_pressure() {
     let fragment = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ true,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         SkillMetadataBudget::Characters(alias_minimum),
     )
     .expect("catalog should render");
-    let body = fragment.body();
+    let body = fragment.body().expect_text();
 
     assert!(body.contains(&format!("- `r0` = `{root}`")));
     assert!(body.contains("(file: r0/skill-0/SKILL.md)"));
     assert!(body.contains("(file: r0/skill-11/SKILL.md)"));
     assert!(body.contains("Skill bodies live on disk at the listed paths after expanding"));
     assert!(!body.contains("additional skills omitted"));
+
+    // With descriptions omitted, alias overhead is 30 tokens and each row is 8.
+    // Charging the description-bearing intro rounds overhead up to 31 and drops both rows.
+    let root = format!("/{}", "a".repeat(250));
+    let catalog = SkillCatalog {
+        entries: ["one", "two"]
+            .into_iter()
+            .map(|name| {
+                entry_with_path(
+                    name,
+                    "Full description.",
+                    Some("Short description."),
+                    &format!("{root}/{name}/SKILL.md"),
+                )
+                .with_alias_root(root.clone())
+            })
+            .collect(),
+        ..SkillCatalog::default()
+    };
+    let budget = SkillMetadataBudget::Tokens(46);
+    let rendered = render_available_skills(
+        &catalog,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
+            .with_omitted_descriptions(/*omit_descriptions*/ true),
+        budget,
+        /*include_skills_usage_instructions*/ true,
+        /*alias_plan*/ None,
+    )
+    .expect("both skills should fit using aliases");
+    assert_eq!(
+        (
+            rendered.metadata_cost(budget, /*include_skills_usage_instructions*/ true),
+            rendered.skill_lines,
+            rendered.report
+        ),
+        (
+            46,
+            vec![
+                "- one: (file: r0/one/SKILL.md)".to_string(),
+                "- two: (file: r0/two/SKILL.md)".to_string(),
+            ],
+            SkillRenderReport {
+                total_count: 2,
+                included_count: 2,
+                ..SkillRenderReport::default()
+            }
+        )
+    );
 }
 
 #[test]
@@ -495,11 +790,15 @@ fn executor_aliases_preserve_literal_backslashes_in_package_ids() {
     .with_alias_root(root);
     let plan = build_alias_plan(&[&entry]).expect("alias plan should build");
 
-    assert_eq!(render_skill_locator_with_aliases(&entry, &plan), "e0/demo");
+    assert_eq!(
+        render_skill_locator_with_aliases(&entry, &plan, &mut HashSet::new()),
+        "e0/demo"
+    );
 }
 
 #[tokio::test]
 async fn host_alias_roots_follow_core_discovery_order() -> Result<(), Box<dyn std::error::Error>> {
+    let access = FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS);
     let unique = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let parent = std::env::temp_dir().join(format!(
         "codex-skills-extension-alias-order-{}-{unique}",
@@ -524,12 +823,8 @@ async fn host_alias_roots_follow_core_discovery_order() -> Result<(), Box<dyn st
     let system_root = AbsolutePathBuf::try_from(std::fs::canonicalize(&system_root_path)?)?;
     let outcome = load_and_merge_host_skill_roots(
         vec![
-            HostSkillRoot::host(user_root.clone(), SkillScope::User, Arc::clone(&LOCAL_FS)),
-            HostSkillRoot::host(
-                system_root.clone(),
-                SkillScope::System,
-                Arc::clone(&LOCAL_FS),
-            ),
+            HostSkillRoot::host(user_root.clone(), SkillScope::User, &access),
+            HostSkillRoot::host(system_root.clone(), SkillScope::System, &access),
         ],
         &Semaphore::new(/*permits*/ 2),
         /*restriction_product*/ None,
@@ -538,19 +833,20 @@ async fn host_alias_roots_follow_core_discovery_order() -> Result<(), Box<dyn st
     .await;
     let catalog = HostSkillProvider::new()
         .list(SkillListQuery {
-            turn_id: "turn-1".to_string(),
+            turn_id: Some("turn-1".to_string()),
             executor_roots: Vec::new(),
-            resolved_executor_roots: Vec::new(),
             host_snapshot: Some(Arc::new(HostSkillsSnapshot::new(Arc::new(outcome)))),
+            include_plugin_descriptions: false,
             include_host_skills: true,
             include_bundled_skills: false,
             include_cloud_skills: false,
             mcp_resources: None,
             executor_capability_discovery: None,
+            executor_capability_discovery_v2: None,
         })
         .await?;
     let mut entries = catalog.entries.iter().collect::<Vec<_>>();
-    SkillCatalogRenderPolicy::CoreCompatible.order_entries(&mut entries);
+    SkillCatalogRenderPolicy::CORE_COMPATIBLE.order_entries(&mut entries);
     let actual = build_alias_plan(&entries)
         .expect("alias plan should build")
         .root_lines();
@@ -594,13 +890,14 @@ fn mixed_catalogs_keep_absolute_authority_aware_rendering_under_budget_pressure(
         .with_display_path("skill://executor/demo/SKILL.md"),
     );
     let catalog = SkillCatalog {
+        is_partial: false,
         entries,
         warnings: Vec::new(),
     };
     let visible_entries = catalog.entries.iter().collect::<Vec<_>>();
     let absolute_minimum = visible_entries.iter().fold(0usize, |cost, entry| {
         cost.saturating_add(
-            SkillLine::new(entry, SkillCatalogRenderPolicy::ExtensionCompatible)
+            SkillLine::new(entry, SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE)
                 .minimum_cost(SkillMetadataBudget::Characters(usize::MAX)),
         )
     });
@@ -610,11 +907,11 @@ fn mixed_catalogs_keep_absolute_authority_aware_rendering_under_budget_pressure(
     let fragment = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ true,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         SkillMetadataBudget::Characters(absolute_minimum),
     )
     .expect("catalog should render");
-    let body = fragment.body();
+    let body = fragment.body().expect_text();
 
     assert!(!body.contains("### Skill roots"));
     assert!(body.contains(&format!("(file: {root}/skill-0/SKILL.md)")));
@@ -626,6 +923,7 @@ fn mixed_catalogs_keep_absolute_authority_aware_rendering_under_budget_pressure(
 #[test]
 fn mixed_catalog_reserves_executor_omission_marker_by_omitting_host_first() {
     let host_catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![entry_with_path(
             "h", "", /*short_description*/ None, "/h",
         )],
@@ -642,6 +940,7 @@ fn mixed_catalog_reserves_executor_omission_marker_by_omitting_host_first() {
         .with_display_path(resource)
     };
     let executor_catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![
             executor_entry("e1", "skill://executor/one"),
             executor_entry(
@@ -703,6 +1002,7 @@ fn mixed_catalogs_alias_all_skill_sources_under_budget_pressure() {
     let host_root = "/Users/test/.codex/plugins/cache/openai-curated/example/hash1234567890/skills";
     let catalog =
         |source: SkillSourceKind, authority: &str, root: &str, prefix: &str| SkillCatalog {
+            is_partial: false,
             entries: (0..3)
                 .map(|index| {
                     let name = format!("{prefix}-{index}");
@@ -789,6 +1089,7 @@ fn mixed_catalogs_alias_all_skill_sources_under_budget_pressure() {
 fn mixed_catalog_prefers_executor_inclusion_over_total_aliased_inclusion() {
     let root = format!("/{}", "r".repeat(219));
     let host_catalog = SkillCatalog {
+        is_partial: false,
         entries: ["h1", "h2"]
             .into_iter()
             .map(|name| {
@@ -810,6 +1111,7 @@ fn mixed_catalog_prefers_executor_inclusion_over_total_aliased_inclusion() {
         .with_display_path(resource)
     };
     let executor_catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![
             executor_entry("e1", "skill://executor/one"),
             executor_entry("e2", &format!("skill://{}", "e".repeat(132))),
@@ -818,6 +1120,7 @@ fn mixed_catalog_prefers_executor_inclusion_over_total_aliased_inclusion() {
     };
     let cloud_resource = "skill://cloud/one";
     let cloud_catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![
             SkillCatalogEntry::new(
                 SkillPackageId("c1".to_string()),
@@ -873,6 +1176,7 @@ fn mixed_catalog_prefers_executor_inclusion_over_total_aliased_inclusion() {
 #[tokio::test]
 async fn singleton_plugin_versions_share_the_marketplace_alias_root()
 -> Result<(), Box<dyn std::error::Error>> {
+    let access = FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS);
     let unique = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let parent = std::env::temp_dir().join(format!(
         "codex-skills-extension-marketplace-alias-{}-{unique}",
@@ -891,7 +1195,7 @@ async fn singleton_plugin_versions_share_the_marketplace_alias_root()
         roots.push(HostSkillRoot::host(
             AbsolutePathBuf::try_from(std::fs::canonicalize(root)?)?,
             SkillScope::User,
-            Arc::clone(&LOCAL_FS),
+            &access,
         ));
     }
     let marketplace_root = dunce::canonicalize(&marketplace_path)?
@@ -906,15 +1210,16 @@ async fn singleton_plugin_versions_share_the_marketplace_alias_root()
     .await;
     let catalog = HostSkillProvider::new()
         .list(SkillListQuery {
-            turn_id: "turn-1".to_string(),
+            turn_id: Some("turn-1".to_string()),
             executor_roots: Vec::new(),
-            resolved_executor_roots: Vec::new(),
             host_snapshot: Some(Arc::new(HostSkillsSnapshot::new(Arc::new(outcome)))),
+            include_plugin_descriptions: false,
             include_host_skills: true,
             include_bundled_skills: false,
             include_cloud_skills: false,
             mcp_resources: None,
             executor_capability_discovery: None,
+            executor_capability_discovery_v2: None,
         })
         .await?;
     let entries = catalog.entries.iter().collect::<Vec<_>>();
@@ -933,11 +1238,11 @@ async fn singleton_plugin_versions_share_the_marketplace_alias_root()
         vec![format!("- `r0` = `{marketplace_root}`")]
     );
     assert_eq!(
-        render_skill_locator_with_aliases(github, &plan),
+        render_skill_locator_with_aliases(github, &plan, &mut HashSet::new()),
         "r0/github/hash123/skills/github/SKILL.md"
     );
     assert_eq!(
-        render_skill_locator_with_aliases(slack, &plan),
+        render_skill_locator_with_aliases(slack, &plan, &mut HashSet::new()),
         "r0/slack/hash456/skills/slack/SKILL.md"
     );
 
@@ -948,6 +1253,7 @@ async fn singleton_plugin_versions_share_the_marketplace_alias_root()
 #[test]
 fn omission_notice_follows_render_policy_and_is_charged_to_catalog_budget() {
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: (0..20)
             .map(|index| {
                 entry(
@@ -962,26 +1268,37 @@ fn omission_notice_follows_render_policy_and_is_charged_to_catalog_budget() {
     let core_fragment = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ false,
-        SkillCatalogRenderPolicy::CoreCompatible,
+        SkillCatalogRenderPolicy::CORE_COMPATIBLE,
         SkillMetadataBudget::Tokens(100),
     )
     .expect("core-compatible catalog should render");
     let fragment = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ false,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         SkillMetadataBudget::Tokens(100),
     )
     .expect("catalog should render");
     let rendered_metadata_cost = fragment
         .body()
+        .expect_text()
         .lines()
         .filter(|line| line.starts_with("- "))
         .map(|line| approx_token_count(&format!("{line}\n")))
         .sum::<usize>();
 
-    assert!(!core_fragment.body().contains("additional skills omitted"));
-    assert!(fragment.body().contains("additional skills omitted"));
+    assert!(
+        !core_fragment
+            .body()
+            .expect_text()
+            .contains("additional skills omitted")
+    );
+    assert!(
+        fragment
+            .body()
+            .expect_text()
+            .contains("additional skills omitted")
+    );
     assert!(rendered_metadata_cost <= 100);
 }
 
@@ -989,6 +1306,7 @@ fn omission_notice_follows_render_policy_and_is_charged_to_catalog_budget() {
 fn character_fallback_counts_multibyte_metadata_by_characters() {
     let description = "💡".repeat(MAX_CATALOG_SKILL_DESCRIPTION_CHARS);
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![
             entry(
                 "multibyte-one",
@@ -1007,19 +1325,25 @@ fn character_fallback_counts_multibyte_metadata_by_characters() {
     let fragment = available_skills_fragment(
         &catalog,
         /*include_skills_usage_instructions*/ false,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         SkillMetadataBudget::Characters(8_000),
     )
     .expect("catalog should render");
 
-    assert!(fragment.body().contains("multibyte-one"));
-    assert!(fragment.body().contains("multibyte-two"));
-    assert!(!fragment.body().contains("additional skills omitted"));
+    assert!(fragment.body().expect_text().contains("multibyte-one"));
+    assert!(fragment.body().expect_text().contains("multibyte-two"));
+    assert!(
+        !fragment
+            .body()
+            .expect_text()
+            .contains("additional skills omitted")
+    );
 }
 
 #[test]
 fn catalog_report_counts_partial_description_truncation() {
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![entry(
             "partial",
             "abcdefghij",
@@ -1035,9 +1359,10 @@ fn catalog_report_counts_partial_description_truncation() {
 
     let render = render_available_skills(
         &catalog,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         budget,
         /*include_skills_usage_instructions*/ false,
+        /*alias_plan*/ None,
     )
     .expect("catalog should render");
     assert_eq!(
@@ -1053,7 +1378,7 @@ fn catalog_report_counts_partial_description_truncation() {
     let fragment = render
         .into_fragment(/*include_skills_usage_instructions*/ false)
         .expect("partial description should render");
-    assert!(fragment.body().contains(expected_line));
+    assert!(fragment.body().expect_text().contains(expected_line));
 }
 
 #[test]
@@ -1065,6 +1390,7 @@ fn catalog_emits_omission_marker_when_every_minimum_skill_line_exceeds_budget() 
     )
     .with_display_path(format!("skill://{}", "x".repeat(512)));
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![oversized],
         warnings: Vec::new(),
     };
@@ -1076,31 +1402,44 @@ fn catalog_emits_omission_marker_when_every_minimum_skill_line_exceeds_budget() 
         truncated_description_chars: MAX_CATALOG_SKILL_DESCRIPTION_CHARS,
         truncated_description_count: 1,
     };
-    assert_eq!(
-        expected_report.warning_message(),
-        Some(
-            "Exceeded skills context budget. All skill descriptions were removed and 1 additional skill was not included in the model-visible skills list."
-                .to_string()
-        )
-    );
     let core_render = render_available_skills(
         &catalog,
-        SkillCatalogRenderPolicy::CoreCompatible,
+        SkillCatalogRenderPolicy::CORE_COMPATIBLE,
         SkillMetadataBudget::Tokens(100),
         /*include_skills_usage_instructions*/ false,
+        /*alias_plan*/ None,
     )
     .expect("core-compatible report should render");
     assert_eq!(core_render.report, expected_report);
+    assert_eq!(
+        core_render
+            .report
+            .warning_message(/*catalog_deltas_enabled*/ false)
+            .as_deref(),
+        Some(
+            "Exceeded skills context budget. All skill descriptions were removed and 1 additional skill was not included in the model-visible skills list."
+        )
+    );
+    assert_eq!(
+        core_render
+            .report
+            .warning_message(/*catalog_deltas_enabled*/ true)
+            .as_deref(),
+        Some(
+            "Exceeded skills context budget. Some skills were not included in the model-visible skills list."
+        )
+    );
     let core_fragment = core_render
         .into_fragment(/*include_skills_usage_instructions*/ false)
         .expect("core-compatible rendering should preserve an empty skills fragment");
-    assert!(core_fragment.body().contains("## Skills"));
-    assert!(!core_fragment.body().contains("- oversized:"));
+    assert!(core_fragment.body().expect_text().contains("## Skills"));
+    assert!(!core_fragment.body().expect_text().contains("- oversized:"));
     let render = render_available_skills(
         &catalog,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         SkillMetadataBudget::Tokens(100),
         /*include_skills_usage_instructions*/ false,
+        /*alias_plan*/ None,
     )
     .expect("catalog should render");
     assert_eq!(render.report, expected_report);
@@ -1108,10 +1447,11 @@ fn catalog_emits_omission_marker_when_every_minimum_skill_line_exceeds_budget() 
         .into_fragment(/*include_skills_usage_instructions*/ false)
         .expect("omission marker should fit");
 
-    assert!(!fragment.body().contains("- oversized:"));
+    assert!(!fragment.body().expect_text().contains("- oversized:"));
     assert!(
         fragment
             .body()
+            .expect_text()
             .contains("- 1 additional skill omitted from this bounded skills list.")
     );
 }
@@ -1125,15 +1465,17 @@ fn catalog_preserves_report_when_no_fragment_fits_budget() {
     )
     .with_display_path(format!("skill://{}", "x".repeat(512)));
     let catalog = SkillCatalog {
+        is_partial: false,
         entries: vec![oversized],
         warnings: Vec::new(),
     };
 
     let render = render_available_skills(
         &catalog,
-        SkillCatalogRenderPolicy::ExtensionCompatible,
+        SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE,
         SkillMetadataBudget::Tokens(1),
         /*include_skills_usage_instructions*/ false,
+        /*alias_plan*/ None,
     )
     .expect("catalog should produce a report");
     assert_eq!(

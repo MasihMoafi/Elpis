@@ -1,6 +1,6 @@
 //! Experimental controls with popup-owned discovery and configured enablement.
 //! Failed saves retain intent for explicit retry; cancellation remains available.
-//! Server voice discovery is gated by the client package's native runtime.
+//! Retired stable features stay hidden even if an older server reports them as beta.
 
 use crate::experimental_features::FeatureWriteResult;
 use codex_app_server_protocol::ExperimentalFeature;
@@ -54,7 +54,6 @@ pub(crate) struct ExperimentalFeatureItem {
 
 pub(crate) struct ExperimentalFeaturesView {
     features: Vec<ExperimentalFeatureItem>,
-    voice_supported: bool,
     initial_enabled: Vec<bool>,
     unconfirmed: Vec<String>,
     catalog_rx: Option<oneshot::Receiver<Result<Vec<ExperimentalFeature>, String>>>,
@@ -85,7 +84,6 @@ impl ExperimentalFeaturesView {
             }
             .to_string(),
             thread_id,
-            voice_supported: codex_realtime_webrtc::RealtimeWebrtcSession::is_supported(),
             write_rx: None,
             catalog_rx,
             unconfirmed: Vec::new(),
@@ -136,6 +134,15 @@ impl ExperimentalFeaturesView {
         }
     }
 
+    fn navigate(&mut self, action: ListAction) {
+        let len = self.visible_len();
+        if len == 0 && matches!(action, ListAction::MoveUp | ListAction::MoveDown) {
+            return;
+        }
+        self.state
+            .apply_vertical_action(action, len, MAX_POPUP_ROWS.min(len));
+    }
+
     fn visible_len(&self) -> usize {
         self.features.len()
     }
@@ -163,48 +170,6 @@ impl ExperimentalFeaturesView {
         }
 
         rows
-    }
-
-    fn move_up(&mut self) {
-        let len = self.visible_len();
-        if len == 0 {
-            return;
-        }
-        self.state.move_up_wrap(len);
-        self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
-    }
-
-    fn move_down(&mut self) {
-        let len = self.visible_len();
-        if len == 0 {
-            return;
-        }
-        self.state.move_down_wrap(len);
-        self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
-    }
-
-    fn page_up(&mut self) {
-        let len = self.visible_len();
-        let visible = MAX_POPUP_ROWS.min(len);
-        self.state.page_up_clamped(len, visible);
-    }
-
-    fn page_down(&mut self) {
-        let len = self.visible_len();
-        let visible = MAX_POPUP_ROWS.min(len);
-        self.state.page_down_clamped(len, visible);
-    }
-
-    fn jump_top(&mut self) {
-        let len = self.visible_len();
-        let visible = MAX_POPUP_ROWS.min(len);
-        self.state.jump_top(len, visible);
-    }
-
-    fn jump_bottom(&mut self) {
-        let len = self.visible_len();
-        let visible = MAX_POPUP_ROWS.min(len);
-        self.state.jump_bottom(len, visible);
     }
 
     fn toggle_selected(&mut self) {
@@ -328,8 +293,10 @@ impl BottomPaneView for ExperimentalFeaturesView {
                 let mut count = 0;
                 for feature in features {
                     if feature.stage != ExperimentalFeatureStage::Beta
-                        || (feature.name == Feature::RealtimeConversation.key()
-                            && !self.voice_supported)
+                        || matches!(
+                            feature.name.as_str(),
+                            "worktrees" | "realtime_conversation" | "tui_extensions_statusline"
+                        )
                     {
                         continue;
                     }
@@ -385,8 +352,8 @@ impl BottomPaneView for ExperimentalFeaturesView {
                     self.toggle_selected();
                 }
             }
-            Some(PointerAction::Up) => self.move_up(),
-            Some(PointerAction::Down) => self.move_down(),
+            Some(PointerAction::Up) => self.navigate(ListAction::MoveUp),
+            Some(PointerAction::Down) => self.navigate(ListAction::MoveDown),
             Some(PointerAction::Handled) => {}
             None => return false,
         }
@@ -395,13 +362,12 @@ impl BottomPaneView for ExperimentalFeaturesView {
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
         self.pointer.cancel();
+        if let Some(action) = self.keymap.vertical_action_for(key_event) {
+            self.navigate(action);
+            return;
+        }
+
         match key_event {
-            _ if self.keymap.move_up.is_pressed(key_event) => self.move_up(),
-            _ if self.keymap.move_down.is_pressed(key_event) => self.move_down(),
-            _ if self.keymap.page_up.is_pressed(key_event) => self.page_up(),
-            _ if self.keymap.page_down.is_pressed(key_event) => self.page_down(),
-            _ if self.keymap.jump_top.is_pressed(key_event) => self.jump_top(),
-            _ if self.keymap.jump_bottom.is_pressed(key_event) => self.jump_bottom(),
             KeyEvent {
                 code: KeyCode::Char(' '),
                 modifiers: KeyModifiers::NONE,
@@ -422,13 +388,6 @@ impl BottomPaneView for ExperimentalFeaturesView {
     }
 
     fn on_ctrl_c(&mut self) -> CancellationEvent {
-        // After an attempted save, cancellation must remain possible even if the
-        // server rejects retries immediately. Explicit accept retries dirty keys.
-        if !self.unconfirmed.is_empty() {
-            self.save_special_controls();
-        } else {
-            self.save_changes();
-        }
         self.complete = true;
         CancellationEvent::Handled
     }
@@ -520,7 +479,7 @@ fn experimental_popup_hint_line(keymap: &ListKeymap) -> Line<'static> {
     if let Some(cancel) = keymap.primary_hint(ListAction::Cancel) {
         spans.push(" · ".into());
         spans.extend(cancel.spans());
-        spans.push(" save/close".into());
+        spans.push(" cancel".into());
     }
     Line::from(spans)
 }

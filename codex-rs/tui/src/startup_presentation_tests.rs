@@ -22,7 +22,7 @@ async fn selected_profile_controls_submit_before_the_first_frame() -> anyhow::Re
             &selected,
             // Presentation must not compile the local execution profile.
             format!(
-                "default_permissions = \"server-only\"\ndisable_paste_burst = true\n[permissions.server-only]\nextends = \"missing-local-parent\"\n[tui.keymap.composer]\nsubmit = {submit}\n"
+                "default_permissions = \"server-only\"\ndisable_paste_burst = true\n[permissions.server-only]\nextends = \"missing-local-parent\"\n[tui]\nmax_conversation_width = 80\n[tui.keymap.composer]\nsubmit = {submit}\n"
             ),
         )?;
         let presentation = load(
@@ -36,14 +36,16 @@ async fn selected_profile_controls_submit_before_the_first_frame() -> anyhow::Re
             },
             Vec::new(),
             /*config_cwd*/ None,
+            std::future::ready(Ok(crate::motion::MotionMode::Animated)),
         )
         .await?;
         assert_eq!(
             (
-                presentation.screen.keymap.composer.submit,
+                presentation.screen.keymap.composer.submit.clone(),
                 presentation.screen.disable_paste_burst,
+                presentation.screen.max_conversation_width,
             ),
-            (expected_bindings, true),
+            (expected_bindings, true, Some(80)),
         );
     }
     Ok(())
@@ -88,6 +90,7 @@ async fn first_frame_respects_screen_and_status_line_overrides() -> anyhow::Resu
             },
             Vec::new(),
             /*config_cwd*/ None,
+            std::future::ready(Ok(crate::motion::MotionMode::Animated)),
         )
         .await?;
         assert_eq!(
@@ -117,7 +120,8 @@ async fn first_frame_ledger_restores_saved_width_from_selected_config() -> anyho
             ..LoaderOverrides::without_managed_config_for_tests()
         },
         Vec::new(),
-        None,
+        /*config_cwd*/ None,
+        std::future::ready(Ok(crate::motion::MotionMode::Animated)),
     )
     .await?;
     assert_eq!(presentation.screen.context_ledger_width, Some(67));
@@ -125,5 +129,46 @@ async fn first_frame_ledger_restores_saved_width_from_selected_config() -> anyho
         presentation.local_settings.tui.context_ledger_width,
         Some(67)
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn bootstrap_precedes_motion_but_first_frame_respects_it() -> anyhow::Result<()> {
+    use crate::motion::MotionMode;
+
+    let home = tempfile::tempdir()?;
+    let cli = Cli::try_parse_from(["codex"])?;
+    let config = home.path().join("config.toml");
+    let overrides = LoaderOverrides {
+        ignore_project_config: true,
+        ..LoaderOverrides::without_managed_config_for_tests()
+    };
+    std::fs::write(&config, "[tui]\nanimations = true\n[tui.effects]\nwelcome = true\n")?;
+    let presentation = load(
+        &cli,
+        home.path(),
+        overrides.clone(),
+        Vec::new(),
+        /*config_cwd*/ None,
+        async {
+            // The bootstrap snapshot must already have been read when we wait for motion.
+            std::fs::write(&config, "[invalid")?;
+            tokio::task::yield_now().await;
+            Ok(MotionMode::Reduced)
+        },
+    )
+    .await?;
+    assert!(!presentation.local_settings.tui.animations);
+    assert_eq!(presentation.screen.welcome_motion, MotionMode::Reduced);
+    let invalid = load(
+        &cli,
+        home.path(),
+        overrides,
+        Vec::new(),
+        /*config_cwd*/ None,
+        async { panic!("invalid config must not wait for motion") },
+    )
+    .await;
+    assert!(invalid.is_err());
     Ok(())
 }

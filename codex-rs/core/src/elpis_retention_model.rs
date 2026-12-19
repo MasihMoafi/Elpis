@@ -14,6 +14,8 @@ fn prompt(input: String) -> Prompt {
             ..Default::default()
         },
         input: vec![ResponseItem::Message {
+            status: None,
+            encrypted_content: None,
             id: None,
             role: "user".into(),
             content: vec![ContentItem::InputText { text: input }],
@@ -32,10 +34,11 @@ fn prompt(input: String) -> Prompt {
 }
 
 pub(in crate::compact_remote_v2) async fn rank(
-    sess: &Session,
-    turn: &TurnContext,
+    sess: &Arc<Session>,
+    step: &Arc<StepContext>,
     input: String,
 ) -> CodexResult<Option<String>> {
+    let turn = &step.turn;
     // Don't silently start a metered API-key request.
     if !turn
         .provider
@@ -50,36 +53,68 @@ pub(in crate::compact_remote_v2) async fn rank(
         "retention".into(),
         CodexResponsesRequestKind::Retention,
     );
+    sess.check_rollout_budget()?;
     let mut client = sess.services.model_client.new_session();
-    let request = prompt(input);
+    let prompt = Arc::new(prompt(input));
+    let cancellation = &step.turn_cancellation;
+    let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
+        codex_hooks::SamplingKind::ForegroundCompaction,
+    );
     let response = tokio::time::timeout(Duration::from_secs(30), async {
-        let mut stream = client
-            .stream(
-                &request,
-                turn.model_info(),
-                &turn.session_telemetry,
-                None,
-                turn.reasoning_summary(),
-                turn.config.service_tier.clone(),
-                &metadata,
-                &InferenceTraceContext::disabled(),
+        let mut stream = request
+            .open(
+                sess,
+                step,
+                &turn.model_info().slug,
+                cancellation,
+                client.open_model_response(
+                    &prompt,
+                    turn.model_info(),
+                    &turn.session_telemetry,
+                    SamplingOptions {
+                        reasoning_effort: None,
+                        reasoning_summary: turn.reasoning_summary(),
+                        service_tier: step.settings.service_tier.clone(),
+                    },
+                    &metadata,
+                    &InferenceTraceContext::disabled(),
+                ),
             )
-            .await?;
+            .or_cancel(cancellation)
+            .await??;
         let mut answer = None;
-        while let Some(event) = stream.next().await {
-            match event? {
-                ResponseEvent::OutputItemDone(ResponseItem::Message { role, content, .. })
+        while let Some(SamplingEvent { event, hook_output }) =
+            stream.next_for_turn(cancellation).await
+        {
+            match event {
+                Ok(ResponseEvent::OutputItemDone(ResponseItem::Message { role, content, .. }))
                     if role == "assistant" =>
                 {
                     answer = crate::compact::content_items_to_text(&content);
                 }
-                ResponseEvent::Completed {
+                Ok(ResponseEvent::Completed {
                     response_id,
                     token_usage,
                     usage_metadata,
                     ..
-                } => {
-                    return Ok(Some((answer, response_id, token_usage, usage_metadata)));
+                }) => {
+                    let usage = SamplingUsage {
+                        provider: token_usage,
+                        charge: hook_output,
+                    };
+                    return Ok(Some((answer, response_id, usage, usage_metadata)));
+                }
+                Err(error) => {
+                    if let CodexErrorDetails::ResponseIncomplete(incomplete) = error.details() {
+                        sess.record_incomplete_response_usage(
+                            turn,
+                            /*sampling_settings*/ None,
+                            incomplete,
+                            hook_output,
+                        )
+                        .await;
+                    }
+                    return Err(error);
                 }
                 _ => {}
             }
@@ -89,14 +124,23 @@ pub(in crate::compact_remote_v2) async fn rank(
     .await;
     match response {
         Ok(Ok(Some((answer, id, usage, metadata)))) => {
-            sess.record_observed_response_completed(turn, &id, usage.as_ref(), metadata.as_ref())
-                .await;
-            if let Some(usage) = usage {
-                sess.record_rollout_budget_usage(&usage).await?;
-            }
+            sess.record_observed_response_completed(
+                turn,
+                /*sampling_settings*/ None,
+                &id,
+                usage.provider.as_ref(),
+                metadata.as_ref(),
+            )
+            .await;
+            sess.record_rollout_budget_usage(&turn.sub_id, &usage).await?;
             Ok(answer)
         }
-        Ok(Err(err)) if matches!(err.details(), CodexErrorDetails::TurnAborted) => Err(err),
+        Ok(Err(err))
+            if crate::tasks::ends_turn_as_interrupted(&err)
+                || crate::responses_retry::is_terminal_sampling_outcome(&err) =>
+        {
+            Err(err)
+        }
         _ => {
             tracing::warn!("Retention ranking unavailable, keeping recent exchanges");
             Ok(None)

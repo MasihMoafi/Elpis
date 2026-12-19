@@ -81,3 +81,33 @@ async fn arrows_still_move_through_prompts_while_browsing() -> Result<()> {
     server.shutdown().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn ledger_ctrl_x_yields_to_an_explicit_composer_chord() -> Result<()> {
+    let (mut app, mut tui, mut server) = chat().await?;
+    let ctrl_x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    app.chat_widget.apply_external_edit("draft".into());
+    for focused in [true, false] {
+        press(&mut app, &mut tui, &mut server, ctrl_x).await;
+        assert_eq!(app.chat_widget.context_ledger_has_focus(), focused);
+        assert!(!app.key_chord_matcher.is_pending());
+        assert_eq!(app.chat_widget.composer_text_with_pending(), "draft");
+    }
+
+    let config = toml::from_str("[global]\nopen_external_editor = 'ctrl-x e'")?;
+    app.keymap = RuntimeKeymap::from_config(&config).expect("valid editor chord");
+    app.local_settings.tui.keymap = config;
+    app.update_chat_keymap(app.local_settings.tui.keymap.clone());
+    press(&mut app, &mut tui, &mut server, ctrl_x).await;
+    assert!(app.key_chord_matcher.is_pending());
+    assert!(!app.chat_widget.context_ledger_has_focus());
+    press(&mut app, &mut tui, &mut server, KeyCode::Char('e').into()).await;
+    assert_eq!(
+        app.chat_widget.external_editor_state(),
+        ExternalEditorState::Requested
+    );
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "draft");
+    tui.set_owned_screen(/*owned*/ false)?;
+    server.shutdown().await?;
+    Ok(())
+}

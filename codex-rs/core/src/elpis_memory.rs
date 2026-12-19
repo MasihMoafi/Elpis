@@ -21,7 +21,6 @@ use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadStartInput;
-use codex_extension_api::ToolCall;
 use codex_extension_api::ToolContributor;
 use codex_extension_api::ToolExecutor;
 use codex_extension_api::TurnLifecycleContributor;
@@ -146,7 +145,7 @@ impl ToolContributor for SaveMemoryExtension {
         &self,
         _session_store: &ExtensionData,
         thread_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         let Some(paths) = thread_store.get::<SavePaths>() else {
             return Vec::new();
         };
@@ -162,8 +161,7 @@ impl ToolContributor for SaveMemoryExtension {
             thread_store.level_id(),
             &turn_id,
             baseline,
-        ))
-            as Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>]
+        )) as Arc<dyn ToolExecutor>]
     }
 }
 

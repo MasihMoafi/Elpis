@@ -6,7 +6,7 @@ use crate::LoaderOverrides;
 use crate::NoopThreadConfigLoader;
 use crate::config_toml::ConfigToml;
 use crate::loader::load_config_layers_state;
-use crate::loader::tests::TestFileSystem;
+use crate::loader::test_support::TestFileSystem;
 use crate::types::OtelExporterKind;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;

@@ -1,5 +1,7 @@
 //! Verifies that confirmed Code Mode messaging invalidates cached approvals in both root and worker.
 
+use crate::async_scorer::conversation::ConversationBackend;
+
 use super::*;
 use codex_core::TurnInputRequest;
 use codex_protocol::user_input::UserInput;
@@ -116,7 +118,7 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
     let (_, test, registry, thread_server) = sample_configured_conversation_history_with_delivery(
         Vec::new(),
         r#"{"path":"README.md"}"#,
-        Some(TEST_GUARDIAN_POLICY),
+        (Some(TEST_GUARDIAN_POLICY), /* extra_policy */ None),
         "",
         /*model_defaults*/ None,
         ToolCallSource::Direct,
@@ -126,7 +128,9 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
     wait_for_mcp_server(&test.codex, "codex_apps").await?;
     allow_messaging_guardian_review(&thread_server).await;
     let root_store = test.codex.thread_extension_data();
-    let root_progress = root_store.get::<GuardianV2ScoreProgress>().unwrap();
+    let root_progress = ConversationBackend::for_turn(root_store, root_store)
+        .map(|cache| Arc::clone(&cache.progress))
+        .unwrap();
     tokio::time::timeout(ASYNC_TEST_TIMEOUT, async {
         while cached_score(root_store).is_none() || root_progress.inspect(/*call_id*/ None).lag > 0
         {
@@ -195,16 +199,18 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
             text_elements: Vec::new(),
         }]))
         .await?;
+    // The root has to spawn the worker before it can request message delivery.
+    let worker_id = tokio::time::timeout(ASYNC_TEST_TIMEOUT, created.recv())
+        .await
+        .map_err(|_| anyhow::anyhow!("worker thread was not created"))??;
+    let worker = test.thread_manager.get_thread(worker_id).await?;
     tokio::time::timeout(ASYNC_TEST_TIMEOUT, pending_delivery.notified())
         .await
         .map_err(|_| anyhow::anyhow!("messaging delivery did not reach the MCP server"))?;
-    let worker = test
-        .thread_manager
-        .get_thread(created.recv().await?)
-        .await?;
     let mut config = test.config.clone();
     config.features.enable(Feature::GuardianV2)?;
     let session_store = ExtensionData::new("worker-cache-session");
+    worker.thread_extension_data().insert(config.clone());
     registry.thread_lifecycle_contributors()[0]
         .on_thread_start(ThreadStartInput {
             config: &config,
@@ -217,8 +223,12 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
             thread_store: worker.thread_extension_data(),
         })
         .await;
-    let root_before = ScoreAuthorization::current(&test.codex, &Default::default()).await;
-    let worker_before = ScoreAuthorization::current(&worker, &Default::default()).await;
+    let root_before = ScoreAuthorization::current(&test.codex, &Default::default())
+        .await
+        .expect("read Guardian authorization");
+    let worker_before = ScoreAuthorization::current(&worker, &Default::default())
+        .await
+        .expect("read Guardian authorization");
     assert_eq!(
         worker_before.root_review_context_revision,
         Some(root_before.review_context_revision)
@@ -229,10 +239,21 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
     // Hold tool lag at zero so only the delivery can invalidate either approval.
     for (thread, before) in [(&test.codex, &root_before), (&worker, &worker_before)] {
         let store = thread.thread_extension_data();
-        let progress = store.get::<GuardianV2ScoreProgress>().unwrap();
+        let turn_store = ExtensionData::new("approval-turn");
+        turn_store.insert_arc(store.get::<Config>().expect("captured test config"));
+        let progress = ConversationBackend::for_turn(store, store)
+            .map(|cache| Arc::clone(&cache.progress))
+            .unwrap();
         seed_cached_score(&progress, store, /*index*/ 1_000, before.clone());
         assert_eq!(
-            cached_approval(&registry, store, "review action", /*metrics*/ None).await,
+            cached_approval(
+                &registry,
+                store,
+                &turn_store,
+                "review action",
+                /*metrics*/ None
+            )
+            .await,
             Some(ReviewDecision::Approved)
         );
     }
@@ -240,8 +261,12 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
     release_delivery.send(())?;
     let (root_after, worker_after) = tokio::time::timeout(ASYNC_TEST_TIMEOUT, async {
         loop {
-            let root = ScoreAuthorization::current(&test.codex, &Default::default()).await;
-            let worker = ScoreAuthorization::current(&worker, &Default::default()).await;
+            let root = ScoreAuthorization::current(&test.codex, &Default::default())
+                .await
+                .expect("read Guardian authorization");
+            let worker = ScoreAuthorization::current(&worker, &Default::default())
+                .await
+                .expect("read Guardian authorization");
             if root.review_context_revision != root_before.review_context_revision
                 && worker.root_review_context_revision != worker_before.root_review_context_revision
             {
@@ -266,10 +291,14 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
         }
     );
     for thread in [&test.codex, &worker] {
+        let store = thread.thread_extension_data();
+        let turn_store = ExtensionData::new("approval-turn");
+        turn_store.insert_arc(store.get::<Config>().expect("captured test config"));
         assert_eq!(
             cached_approval(
                 &registry,
-                thread.thread_extension_data(),
+                store,
+                &turn_store,
                 "review action",
                 /*metrics*/ None
             )
@@ -290,6 +319,7 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
     let snapshot = worker
         .guardian_root_snapshot()
         .await
+        .expect("read root snapshot")
         .expect("root snapshot");
     assert!(!snapshot.authorization_version.retained_context_complete);
     assert!(
@@ -298,12 +328,25 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
             .contains(&codex_core::GuardianRootMessage::IncompleteRootInstructions)
     );
     let store = worker.thread_extension_data();
-    let progress = store.get::<GuardianV2ScoreProgress>().unwrap();
-    let authorization = ScoreAuthorization::current(&worker, &Default::default()).await;
+    let turn_store = ExtensionData::new("approval-turn");
+    turn_store.insert_arc(store.get::<Config>().expect("captured test config"));
+    let progress = ConversationBackend::for_turn(store, store)
+        .map(|cache| Arc::clone(&cache.progress))
+        .unwrap();
+    let authorization = ScoreAuthorization::current(&worker, &Default::default())
+        .await
+        .expect("read Guardian authorization");
     assert!(authorization.local.retained_context_complete);
     seed_cached_score(&progress, store, /*index*/ 1_000, authorization);
     assert_eq!(
-        cached_approval(&registry, store, "review action", /*metrics*/ None).await,
+        cached_approval(
+            &registry,
+            store,
+            &turn_store,
+            "review action",
+            /*metrics*/ None
+        )
+        .await,
         Some(ReviewDecision::Approved)
     );
     let shutdown = test

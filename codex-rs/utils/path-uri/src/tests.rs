@@ -35,6 +35,35 @@ fn native_byte_joins_preserve_foreign_posix_filenames() {
 }
 
 #[test]
+fn join_native_no_dotdot_checks_components_using_the_base_convention() {
+    let posix = PathUri::parse("file:///repo").unwrap();
+    let windows = PathUri::parse("file:///C:/repo").unwrap();
+    for (base, path) in [
+        (&posix, b"../clip.wav".as_slice()),
+        (&posix, b"/repo/link/../\xff"),
+        (&windows, br"link\../clip.wav"),
+        (&windows, br"C:..\clip.wav"),
+    ] {
+        assert_eq!(
+            base.join_native_no_dotdot(path),
+            Err(PathUriParseError::ParentComponent(
+                String::from_utf8_lossy(path).into_owned()
+            ))
+        );
+    }
+    for (base, path) in [
+        (&posix, br"link\..\clip.wav".as_slice()),
+        (&posix, b"./\xff..wav"),
+        (&windows, br"C:\clips\name..wav"),
+    ] {
+        assert_eq!(
+            base.join_native_no_dotdot(path).unwrap(),
+            base.join_native_bytes(path).unwrap()
+        );
+    }
+}
+
+#[test]
 fn file_uri_round_trips_an_absolute_path() {
     let path = AbsolutePathBuf::current_dir()
         .expect("current directory")
@@ -1292,6 +1321,12 @@ fn join_uses_the_base_uri_path_convention() {
 fn starts_with_uses_uri_segment_boundaries() {
     for (path, base, expected) in [
         ("file:///workspace/plugin", "file:///", true),
+        ("file:///workspace", "file:///workspace/plugin", false),
+        (
+            "file:///workspace//plugin/assets",
+            "file:///workspace/plugin/",
+            true,
+        ),
         ("file:///workspace/plugin", "file:///workspace/plugin", true),
         (
             "file:///workspace/plugin/assets/icon.svg",

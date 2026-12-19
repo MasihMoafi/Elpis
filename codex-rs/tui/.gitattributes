@@ -1,0 +1,2 @@
+# Terminal fixtures preserve the width of every rendered row, including blank cells.
+*.snap whitespace=-blank-at-eol

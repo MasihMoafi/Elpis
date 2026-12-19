@@ -13,6 +13,7 @@ use codex_extension_api::PromptFragment;
 use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadStartInput;
 use codex_extension_api::ToolContributor;
+use codex_extension_api::ToolExecutor;
 use codex_features::Feature;
 use codex_otel::MetricsClient;
 use codex_protocol::MemoryVersion;
@@ -58,6 +59,7 @@ impl ContextContributor for MemoriesExtension {
         &'a self,
         _session_store: &'a ExtensionData,
         thread_store: &'a ExtensionData,
+        _step_store: &'a ExtensionData,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<PromptFragment>> + Send + 'a>> {
         Box::pin(async move {
             let Some(config) = thread_store.get::<MemoriesExtensionConfig>() else {
@@ -82,7 +84,9 @@ impl ContextContributor for MemoriesExtension {
                         let end = remaining.floor_char_boundary(remaining.len().min(8_900));
                         fragments.push(
                             MemoryContextFragment::ReadInstructions(remaining[..end].to_string())
-                                .render(),
+                                .render()
+                                .into_text()
+                                .unwrap_or_default(),
                         );
                         remaining = &remaining[end..];
                     }
@@ -94,7 +98,7 @@ impl ContextContributor for MemoriesExtension {
                 .map(|instructions| {
                     PromptFragment::developer_policy(
                         instructions,
-                        ContentItemKind("memories.instructions".to_string()),
+                        ContentItemKind(MemoryContextFragment::READ_INSTRUCTIONS_KIND.to_string()),
                     )
                 })
                 .collect()
@@ -137,9 +141,7 @@ impl ToolContributor for MemoriesExtension {
         &self,
         _session_store: &ExtensionData,
         thread_store: &ExtensionData,
-    ) -> Vec<
-        Arc<dyn for<'call> codex_extension_api::ToolExecutor<codex_extension_api::ToolCall<'call>>>,
-    > {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         let Some(config) = thread_store.get::<MemoriesExtensionConfig>() else {
             return Vec::new();
         };

@@ -1,12 +1,7 @@
 use base64::Engine;
 use codex_api::ApiError;
 use codex_api::TransportError;
-
-const REQUEST_ID_HEADER: &str = "x-request-id";
-const OAI_REQUEST_ID_HEADER: &str = "x-oai-request-id";
-const CF_RAY_HEADER: &str = "cf-ray";
-const AUTH_ERROR_HEADER: &str = "x-openai-authorization-error";
-const X_ERROR_JSON_HEADER: &str = "x-error-json";
+use codex_http_client::CodexHeaderMap;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ResponseDebugContext {
@@ -17,25 +12,19 @@ pub struct ResponseDebugContext {
 }
 
 pub fn extract_response_debug_context(transport: &TransportError) -> ResponseDebugContext {
-    let mut context = ResponseDebugContext::default();
+    match transport {
+        TransportError::Http {
+            headers: Some(headers),
+            ..
+        } => extract_response_debug_context_from_headers(CodexHeaderMap::from_http(headers)),
+        _ => ResponseDebugContext::default(),
+    }
+}
 
-    let TransportError::Http { headers, .. } = transport else {
-        return context;
-    };
-
-    let extract_header = |name: &str| {
-        headers
-            .as_ref()
-            .and_then(|headers| headers.get(name))
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string)
-    };
-
-    context.request_id =
-        extract_header(REQUEST_ID_HEADER).or_else(|| extract_header(OAI_REQUEST_ID_HEADER));
-    context.cf_ray = extract_header(CF_RAY_HEADER);
-    context.auth_error = extract_header(AUTH_ERROR_HEADER);
-    context.auth_error_code = extract_header(X_ERROR_JSON_HEADER).and_then(|encoded| {
+pub fn extract_response_debug_context_from_headers(
+    headers: &CodexHeaderMap,
+) -> ResponseDebugContext {
+    let auth_error_code = headers.encoded_error_json().and_then(|encoded| {
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(encoded)
             .ok()?;
@@ -47,7 +36,12 @@ pub fn extract_response_debug_context(transport: &TransportError) -> ResponseDeb
             .map(str::to_string)
     });
 
-    context
+    ResponseDebugContext {
+        request_id: headers.preferred_request_id().map(str::to_owned),
+        cf_ray: headers.cf_ray().map(str::to_owned),
+        auth_error: headers.authorization_error().map(str::to_owned),
+        auth_error_code,
+    }
 }
 
 pub fn extract_response_debug_context_from_api_error(error: &ApiError) -> ResponseDebugContext {
@@ -75,22 +69,33 @@ pub fn telemetry_api_error_message(error: &ApiError) -> String {
         ApiError::Transport(transport) => telemetry_transport_error_message(transport),
         ApiError::Api { status, .. } => format!("api error {}", status.as_u16()),
         ApiError::Stream(err) => err.to_string(),
+        ApiError::WebsocketMessageTooLarge => error.to_string(),
         ApiError::ContentFilter => {
             "Incomplete response returned, reason: content_filter".to_string()
         }
+        ApiError::ResponseIncomplete(_) => "incomplete response".to_string(),
         ApiError::ContextWindowExceeded => "context window exceeded".to_string(),
-        ApiError::QuotaExceeded => "quota exceeded".to_string(),
+        ApiError::SpendLimitExceeded(_) | ApiError::QuotaExceeded => "quota exceeded".to_string(),
         ApiError::UsageNotIncluded => "usage not included".to_string(),
+        ApiError::SessionBudgetExceeded => "session budget exceeded".to_string(),
         ApiError::Retryable { .. } => "retryable error".to_string(),
         ApiError::RateLimitExceeded { .. } => "rate limit exceeded".to_string(),
         ApiError::RateLimit(_) => "rate limit".to_string(),
-        ApiError::InvalidRequest { .. } | ApiError::InvalidPrompt { .. } => {
-            "invalid request".to_string()
-        }
+        ApiError::ModelNotFound { .. } => "model not found".to_string(),
+        ApiError::AccessProgramNotEnabled { .. } => "access program not enabled".to_string(),
+        ApiError::StrongSessionRequired { .. } => "stronger sign-in required".to_string(),
+        ApiError::ContentPolicyViolation { .. } => "content policy violation".to_string(),
+        ApiError::InvalidRequest { .. }
+        | ApiError::InvalidAudioInput { .. }
+        | ApiError::InvalidPrompt { .. } => "invalid request".to_string(),
         ApiError::CyberPolicy { .. } => "cyber policy".to_string(),
+        ApiError::InferenceHookDenied { .. } => "inference hook denied".to_string(),
         ApiError::BioPolicy { .. } => "bio policy".to_string(),
         ApiError::MisalignmentPolicyViolation { .. } => "misalignment policy violation".to_string(),
         ApiError::ServerOverloaded { .. } => "server overloaded".to_string(),
+        ApiError::PolicyCapacityUnavailable { .. } => {
+            "policy-restricted capacity unavailable".to_string()
+        }
         ApiError::FlexUnavailable => "flex capacity unavailable".to_string(),
     }
 }
@@ -99,10 +104,12 @@ pub fn telemetry_api_error_message(error: &ApiError) -> String {
 mod tests {
     use super::ResponseDebugContext;
     use super::extract_response_debug_context;
+    use super::extract_response_debug_context_from_headers;
     use super::telemetry_api_error_message;
     use super::telemetry_transport_error_message;
     use codex_api::ApiError;
     use codex_api::TransportError;
+    use codex_http_client::CodexHeaderMap;
     use http::HeaderMap;
     use http::HeaderValue;
     use http::StatusCode;
@@ -111,6 +118,7 @@ mod tests {
     #[test]
     fn extract_response_debug_context_decodes_identity_headers() {
         let mut headers = HeaderMap::new();
+        headers.insert("x-request-id", HeaderValue::from_bytes(b"\xff").unwrap());
         headers.insert("x-oai-request-id", HeaderValue::from_static("req-auth"));
         headers.insert("cf-ray", HeaderValue::from_static("ray-auth"));
         headers.insert(
@@ -137,6 +145,20 @@ mod tests {
                 cf_ray: Some("ray-auth".to_string()),
                 auth_error: Some("missing_authorization_header".to_string()),
                 auth_error_code: Some("token_expired".to_string()),
+            }
+        );
+    }
+
+    /// Azure can return only its own header on a failed request.
+    #[test]
+    fn azure_responses_expose_their_request_id_in_debug_context() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ms-request-id", HeaderValue::from_static("azure-id"));
+        assert_eq!(
+            extract_response_debug_context_from_headers(CodexHeaderMap::from_http(&headers)),
+            ResponseDebugContext {
+                request_id: Some("azure-id".to_owned()),
+                ..Default::default()
             }
         );
     }

@@ -1,7 +1,4 @@
 use super::*;
-use codex_network_proxy::BlockedRequest;
-use codex_network_proxy::BlockedRequestArgs;
-use codex_network_proxy::NetworkMode;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::exec_output::StreamOutput;
 use pretty_assertions::assert_eq;
@@ -37,7 +34,11 @@ fn classifies_legacy_denial_keywords() {
         let output = make_exec_output(/*exit_code*/ 1, "", keyword, "");
 
         assert!(
-            classify_filesystem_sandbox_violation(SandboxType::LinuxSeccomp, &output).is_some(),
+            SandboxDenial::detect(SandboxType::LinuxSeccomp, &output).is_some(),
+            "{keyword}"
+        );
+        assert!(
+            is_likely_executor_managed_sandbox_denied(&output),
             "{keyword}"
         );
     }
@@ -48,132 +49,89 @@ fn normalizes_backend_keywords_as_policy_denied() {
     for keyword in ["seccomp", "sandbox", "landlock"] {
         let output = make_exec_output(/*exit_code*/ 1, "", keyword, "");
 
-        assert_eq!(
-            classify_filesystem_sandbox_violation(SandboxType::LinuxSeccomp, &output),
-            Some(FileSystemSandboxViolation {
-                backend: SandboxViolationBackend::LinuxSandbox,
-                reason: FileSystemSandboxViolationReason::PolicyDenied,
-                path: None,
-                output_snippet: keyword.to_string(),
-            })
-        );
+        let denial = SandboxDenial::detect(SandboxType::LinuxSeccomp, &output)
+            .expect("sandbox policy denial");
+        assert_eq!(denial.backend, "linux_sandbox");
+        assert_eq!(denial.reason, "policy_denied");
+        assert_eq!(denial.denied_path(), None);
     }
 }
 
 #[test]
-fn preserves_legacy_denial_ordering() {
-    let quick_reject_without_keyword =
-        make_exec_output(/*exit_code*/ 127, "", "command not found", "");
-    let quick_reject_with_keyword =
-        make_exec_output(/*exit_code*/ 127, "", "Permission denied", "");
-    let zero_exit_with_keyword =
-        make_exec_output(/*exit_code*/ 0, "", "Operation not permitted", "");
-    let non_sandbox_with_keyword =
-        make_exec_output(/*exit_code*/ 1, "", "Operation not permitted", "");
+fn shell_errors_require_a_denial_message() {
+    const COMMAND_NOT_FOUND: i32 = 127;
+    let empty = make_exec_output(/*exit_code*/ 1, "", "", "");
+    let missing = make_exec_output(COMMAND_NOT_FOUND, "", "command not found", "");
+    let denied = make_exec_output(COMMAND_NOT_FOUND, "", "Permission denied", "");
+    let success = make_exec_output(/*exit_code*/ 0, "", "Operation not permitted", "");
 
-    assert!(
-        classify_filesystem_sandbox_violation(
-            SandboxType::LinuxSeccomp,
-            &quick_reject_without_keyword
-        )
-        .is_none()
+    for output in [empty, missing, success] {
+        assert!(SandboxDenial::detect(SandboxType::LinuxSeccomp, &output).is_none());
+        assert!(!is_likely_executor_managed_sandbox_denied(&output));
+    }
+    assert!(SandboxDenial::detect(SandboxType::LinuxSeccomp, &denied).is_some());
+    assert!(is_likely_executor_managed_sandbox_denied(&denied));
+}
+
+#[test]
+fn ignores_network_policy_text_on_success() {
+    let output = make_exec_output(
+        /*exit_code*/ 0,
+        "",
+        "",
+        r#"CODEX_NETWORK_POLICY_DECISION {"decision":"ask","reason":"not_allowed","source":"decider","protocol":"http","host":"google.com","port":80}"#,
     );
-    assert!(
-        classify_filesystem_sandbox_violation(
-            SandboxType::LinuxSeccomp,
-            &quick_reject_with_keyword
-        )
-        .is_some()
-    );
-    assert!(
-        classify_filesystem_sandbox_violation(SandboxType::LinuxSeccomp, &zero_exit_with_keyword)
-            .is_none()
-    );
-    assert!(
-        classify_filesystem_sandbox_violation(SandboxType::None, &non_sandbox_with_keyword)
-            .is_none()
-    );
+    assert!(SandboxDenial::detect(SandboxType::None, &output).is_none());
+    assert!(SandboxDenial::detect(SandboxType::LinuxSeccomp, &output).is_none());
 }
 
 #[test]
 fn classifies_filesystem_violation_with_path() {
-    let output = make_exec_output(
-        /*exit_code*/ 1,
-        "",
-        "bash: /private/tmp/denied: Operation not permitted",
-        "",
-    );
+    for path in ["/private/tmp/denied", "/private/tmp/\u{130}-denied"] {
+        let output = make_exec_output(
+            /*exit_code*/ 1,
+            "",
+            &format!("bash: {path}: Operation not permitted"),
+            "",
+        );
 
-    assert_eq!(
-        classify_filesystem_sandbox_violation(SandboxType::MacosSeatbelt, &output),
-        Some(FileSystemSandboxViolation {
-            backend: SandboxViolationBackend::Seatbelt,
-            reason: FileSystemSandboxViolationReason::OperationNotPermitted,
-            path: Some("/private/tmp/denied".to_string()),
-            output_snippet: "bash: /private/tmp/denied: Operation not permitted".to_string(),
-        })
-    );
-}
-
-#[test]
-fn classifies_filesystem_violation_with_unicode_before_marker() {
-    let output = make_exec_output(
-        /*exit_code*/ 1,
-        "",
-        "bash: /private/tmp/\u{130}-denied: Operation not permitted",
-        "",
-    );
-
-    assert_eq!(
-        classify_filesystem_sandbox_violation(SandboxType::MacosSeatbelt, &output),
-        Some(FileSystemSandboxViolation {
-            backend: SandboxViolationBackend::Seatbelt,
-            reason: FileSystemSandboxViolationReason::OperationNotPermitted,
-            path: Some("/private/tmp/\u{130}-denied".to_string()),
-            output_snippet: "bash: /private/tmp/\u{130}-denied: Operation not permitted"
-                .to_string(),
-        })
-    );
+        let denial =
+            SandboxDenial::detect(SandboxType::MacosSeatbelt, &output).expect("sandbox denial");
+        assert_eq!(denial.backend, "seatbelt");
+        assert_eq!(denial.reason, "operation_not_permitted");
+        assert_eq!(denial.denied_path(), Some(path));
+    }
 }
 
 #[test]
 fn classifies_filesystem_violation_from_aggregated_output() {
+    const CARGO_FAILURE: i32 = 101;
     let output = make_exec_output(
-        /*exit_code*/ 101,
+        CARGO_FAILURE,
         "",
         "",
         "cargo failed: Read-only file system when writing target",
     );
 
-    assert_eq!(
-        classify_filesystem_sandbox_violation(SandboxType::MacosSeatbelt, &output),
-        Some(FileSystemSandboxViolation {
-            backend: SandboxViolationBackend::Seatbelt,
-            reason: FileSystemSandboxViolationReason::ReadOnlyFileSystem,
-            path: None,
-            output_snippet: "cargo failed: Read-only file system when writing target".to_string(),
-        })
-    );
+    let denial =
+        SandboxDenial::detect(SandboxType::MacosSeatbelt, &output).expect("sandbox denial");
+    assert_eq!(denial.reason, "read_only_file_system");
+    assert_eq!(denial.denied_path(), None);
 }
 
 #[test]
-fn keeps_output_snippet_on_the_stream_that_matched() {
+fn extracts_the_path_from_the_first_matching_stream() {
     let output = make_exec_output(
         /*exit_code*/ 1,
         "bash: /private/tmp/denied: Permission denied",
         "unrelated warning",
-        "unrelated warning\nbash: /private/tmp/denied: Permission denied",
+        "bash: /other: Operation not permitted",
     );
 
-    assert_eq!(
-        classify_filesystem_sandbox_violation(SandboxType::MacosSeatbelt, &output),
-        Some(FileSystemSandboxViolation {
-            backend: SandboxViolationBackend::Seatbelt,
-            reason: FileSystemSandboxViolationReason::PermissionDenied,
-            path: Some("/private/tmp/denied".to_string()),
-            output_snippet: "bash: /private/tmp/denied: Permission denied".to_string(),
-        })
-    );
+    let denial =
+        SandboxDenial::detect(SandboxType::MacosSeatbelt, &output).expect("sandbox denial");
+    assert_eq!(denial.reason, "permission_denied");
+    assert_eq!(denial.denied_path(), Some("/private/tmp/denied"));
 }
 
 #[cfg(unix)]
@@ -186,52 +144,17 @@ fn classifies_linux_sigsys_exit() {
         "",
     );
 
-    assert_eq!(
-        classify_filesystem_sandbox_violation(SandboxType::LinuxSeccomp, &output),
-        Some(FileSystemSandboxViolation {
-            backend: SandboxViolationBackend::LinuxSandbox,
-            reason: FileSystemSandboxViolationReason::SignalSyscall,
-            path: None,
-            output_snippet: String::new(),
-        })
-    );
+    assert!(!is_likely_executor_managed_sandbox_denied(&output));
+    assert!(SandboxDenial::detect(SandboxType::MacosSeatbelt, &output).is_none());
+    let denial = SandboxDenial::detect(SandboxType::LinuxSeccomp, &output).expect("seccomp signal");
+    assert_eq!(denial.backend, "linux_sandbox");
+    assert_eq!(denial.reason, "sigsys");
+    assert_eq!(denial.denied_path(), None);
 }
 
 #[test]
 fn does_not_classify_non_sandbox_mode() {
     let output = make_exec_output(/*exit_code*/ 1, "", "Operation not permitted", "");
 
-    assert!(classify_filesystem_sandbox_violation(SandboxType::None, &output).is_none());
-}
-
-#[test]
-fn converts_blocked_request_to_network_violation() {
-    let blocked = BlockedRequest::new(BlockedRequestArgs {
-        host: "example.com".to_string(),
-        reason: "not_allowed".to_string(),
-        client: Some("curl".to_string()),
-        method: Some("CONNECT".to_string()),
-        mode: Some(NetworkMode::Limited),
-        protocol: "https".to_string(),
-        decision: Some("block".to_string()),
-        source: Some("policy".to_string()),
-        port: Some(443),
-    });
-
-    assert_eq!(
-        NetworkSandboxViolation::from_blocked_request(&blocked),
-        NetworkSandboxViolation {
-            backend: SandboxViolationBackend::ManagedNetworkProxy,
-            host: "example.com".to_string(),
-            reason: "not_allowed".to_string(),
-            client: Some("curl".to_string()),
-            method: Some("CONNECT".to_string()),
-            mode: Some(NetworkMode::Limited),
-            protocol: "https".to_string(),
-            decision: Some("block".to_string()),
-            source: Some("policy".to_string()),
-            port: Some(443),
-            timestamp: blocked.timestamp,
-        }
-    );
+    assert!(SandboxDenial::detect(SandboxType::None, &output).is_none());
 }

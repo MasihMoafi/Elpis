@@ -11,10 +11,18 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ModelProviderCapabilities {
+    /// Whether the provider accepts explicit `access_programs.cyber` selections.
+    /// Defaults to enabled for the built-in OpenAI provider and disabled otherwise.
+    /// This does not grant program access or change authentication.
+    pub cyber_access_programs: Option<bool>,
     /// Whether hosted web search may access the live web.
     pub external_web_access: Option<bool>,
     /// Remote context-compaction protocol; omission preserves provider defaults.
     pub remote_compaction: Option<RemoteCompactionSupport>,
+    /// A trusted host can opt its Codex endpoint into tool search on a catalog miss.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub tool_search_fallback: bool,
 }
 
 /// Remote context-compaction protocols supported by a model provider.

@@ -493,6 +493,15 @@ impl ChatWidget {
         Some((height, ledger_lines))
     }
 
+    // In a split layout the transcript records only its own width.
+    fn context_ledger_terminal_width(&self) -> Option<u16> {
+        self.context_ledger
+            .column
+            .get()
+            .map(|column| column.right())
+            .or(self.last_rendered_width.get())
+    }
+
     pub(super) fn handle_context_ledger_key_event(&mut self, key_event: KeyEvent) -> bool {
         if key_event.kind != KeyEventKind::Press {
             return false;
@@ -545,8 +554,7 @@ impl ChatWidget {
         }
         let ledger_is_rendered = self.context_ledger.visible
             && self
-                .last_rendered_width
-                .get()
+                .context_ledger_terminal_width()
                 .is_some_and(|width| width >= LEDGER_MIN_TERMINAL_WIDTH);
         if !ledger_is_rendered {
             return false;
@@ -1766,8 +1774,7 @@ impl ChatWidget {
         if mouse.kind != MouseEventKind::Down(crossterm::event::MouseButton::Left)
             || !mouse.modifiers.is_empty()
             || !self
-                .last_rendered_width
-                .get()
+                .context_ledger_terminal_width()
                 .is_some_and(|width| self.context_ledger_width(width) > 0)
         {
             return false;

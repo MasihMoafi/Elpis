@@ -13,6 +13,7 @@ use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 
 impl Session {
+    #[tracing::instrument(level = "trace", skip_all, fields(turn_id = %turn_context.sub_id, phase = ?phase))]
     pub(super) async fn emit_turn_start_lifecycle(
         self: &Arc<Self>,
         turn_context: &TurnContext,
@@ -21,15 +22,13 @@ impl Session {
     ) {
         let metadata: Arc<dyn TurnAnalyticsMetadata> = turn_context.turn_metadata_state.clone();
         turn_context.extension_data.insert(metadata);
+        turn_context
+            .extension_data
+            .insert(turn_context.session_telemetry.clone());
         let collaboration_mode = turn_context.collaboration_mode();
         for contributor in self.services.extensions.turn_lifecycle_contributors() {
             if contributor.turn_start_phase(&self.services.thread_extension_data) != phase {
                 continue;
-            }
-            if phase == TurnStartPhase::RegularTaskStart
-                && contributor.requires_mcp_runtime(&self.services.thread_extension_data)
-            {
-                self.refresh_mcp_if_dirty().await;
             }
             contributor
                 .on_turn_start(codex_extension_api::TurnStartInput {
@@ -57,12 +56,32 @@ impl Session {
     }
 
     pub(crate) async fn emit_thread_idle_lifecycle_if_idle(&self, cause: ThreadIdleCause) {
+        self.emit_thread_idle_after_task_if_idle(cause, /*hook_stop*/ None)
+            .await;
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "check the stopped turn's identity atomically with the idle state"
+    )]
+    pub(super) async fn emit_thread_idle_after_task_if_idle(
+        &self,
+        cause: ThreadIdleCause,
+        hook_stop: Option<&str>,
+    ) {
         let cause = {
             let active_turn = self.active_turn.lock().await;
             if active_turn.is_some() {
                 return;
             }
-            if self.is_interrupted() {
+            if let Some(turn_id) = hook_stop {
+                // TurnAborted also sets the public status to Interrupted for a hook stop.
+                // Never let an old hook stop override a newer turn's user interruption.
+                if self.state.lock().await.last_started_turn_id.as_deref() != Some(turn_id) {
+                    return;
+                }
+                ThreadIdleCause::Completed
+            } else if self.is_interrupted() {
                 ThreadIdleCause::Interrupted
             } else {
                 cause

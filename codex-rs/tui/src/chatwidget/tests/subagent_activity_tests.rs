@@ -14,7 +14,7 @@ enum FinalizedEvent {
 }
 
 fn complete_subagent(chat: &mut ChatWidget, id: &str) {
-    let item = AppServerThreadItem::SubAgentActivity {
+    let item = AppServerThreadItemPayload::SubAgentActivity {
         model: None,
         reasoning_effort: None,
         id: id.to_string(),
@@ -23,18 +23,19 @@ fn complete_subagent(chat: &mut ChatWidget, id: &str) {
         agent_path: "/root/stack_tip".to_string(),
     };
     for notification in [
-        ServerNotification::ItemStarted(ItemStartedNotification {
-            thread_id: "thread-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            started_at_ms: 0,
-            item: item.clone(),
-        }),
-        ServerNotification::ItemCompleted(ItemCompletedNotification {
-            thread_id: "thread-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            completed_at_ms: 0,
+        ServerNotification::ItemStarted(ItemStartedNotification::new(
+            "thread-1".to_string(),
+            "turn-1".to_string(),
+            item.clone(),
+            /*started_at_ms*/ 0,
+        )),
+        ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+            "thread-1".to_string(),
+            "turn-1".to_string(),
             item,
-        }),
+            /*started_at_ms*/ None,
+            /*completed_at_ms*/ 0,
+        )),
     ] {
         chat.handle_server_notification(notification, /*replay_kind*/ None);
     }
@@ -166,10 +167,9 @@ async fn terminal_turn_drains_subagents_without_opening_queued_questions() {
         handle_turn_started(&mut chat, "turn-1");
         handle_agent_message_delta(&mut chat, PREFIX);
         chat.run_commit_tick();
-        chat.on_request_user_input(ToolRequestUserInputParams {
-            thread_id: "thread-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            item_id: "question-1".to_string(),
+        chat.on_request_user_input(crate::bottom_pane::UserInputRequest {
+            request_id: codex_app_server_protocol::RequestId::String("question-1".to_string()),
+            thread_id: codex_protocol::ThreadId::new(),
             questions: vec![ToolRequestUserInputQuestion {
                 id: "scope".to_string(),
                 header: "Scope".to_string(),
@@ -179,7 +179,6 @@ async fn terminal_turn_drains_subagents_without_opening_queued_questions() {
                 options: None,
             }],
             is_blocking: true,
-            auto_resolution_ms: None,
         });
         complete_subagent(&mut chat, "activity-1");
         assert!(chat.interrupts.has_pending_prompt());
@@ -223,7 +222,7 @@ async fn terminal_turn_drains_subagents_without_opening_queued_questions() {
         assert!(!chat.bottom_pane.has_active_view());
         assert!(chat.interrupts.remove_resolved_prompt(
             &crate::app::app_server_requests::ResolvedAppServerRequest::UserInput {
-                call_id: "question-1".to_string(),
+                request_id: codex_app_server_protocol::RequestId::String("question-1".to_string()),
             },
         ));
         assert!(chat.interrupts.is_empty());

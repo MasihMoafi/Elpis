@@ -20,7 +20,7 @@ use crate::style::accent_color;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::LogicalLineSource;
 use crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines;
-use crate::terminal_hyperlinks::plain_hyperlink_lines;
+use crate::terminal_hyperlinks::annotate_web_urls;
 use crate::terminal_hyperlinks::prefix_hyperlink_lines;
 use crate::terminal_hyperlinks::remap_source_wrapped_line;
 use crate::terminal_hyperlinks::visible_lines;
@@ -268,7 +268,7 @@ impl HistoryCell for ExecCell {
             // User-shell previews already retain wrapped commands and up to fifty output rows.
             // Reuse its actual truncation decision instead of comparing differently styled text.
             return self
-                .command_display_lines_with_hidden_details(width)
+                .command_display(width, "Running")
                 .hidden_details
                 .then_some(ActivityDisclosure::Generic);
         }
@@ -282,7 +282,7 @@ impl HistoryCell for ExecCell {
         if self.is_exploring_cell() {
             let mut lines = self.exploring_display_lines(width);
             lines.truncate(1 + crate::history_cell::activity_preview::DETAIL_PREVIEW_LINES);
-            let failures = self
+            let nonzero_exits = self
                 .group
                 .calls
                 .iter()
@@ -292,12 +292,17 @@ impl HistoryCell for ExecCell {
                         .is_some_and(|output| output.exit_code != 0)
                 })
                 .count();
-            if failures > 0
+            if nonzero_exits > 0
                 && let Some(header) = lines.first_mut()
             {
+                let exit_label = if nonzero_exits == 1 {
+                    "nonzero exit"
+                } else {
+                    "nonzero exits"
+                };
                 header
                     .line
-                    .push_span(format!(" · {failures} failed").red().bold());
+                    .push_span(format!(" · {nonzero_exits} {exit_label}").bold());
             }
             lines
                 .into_iter()
@@ -316,8 +321,18 @@ impl HistoryCell for ExecCell {
         if self.is_exploring_cell() {
             self.exploring_display_lines(width)
         } else {
-            self.command_display_lines(width)
+            self.command_display(width, "Running").lines
         }
+    }
+
+    fn scrollback_lines(&self, width: u16, mode: HistoryRenderMode) -> Vec<HyperlinkLine> {
+        if mode == HistoryRenderMode::Rich
+            && !self.is_exploring_cell()
+            && self.group.calls[0].source == ExecCommandSource::UnifiedExecStartup
+        {
+            return self.command_display(width, "Started").lines;
+        }
+        self.display_hyperlink_lines_for_mode(width, mode)
     }
 
     fn transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -326,6 +341,50 @@ impl HistoryCell for ExecCell {
 
     fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
         self.detailed_hyperlink_lines(width, HistoryRenderMode::Rich)
+    }
+
+    fn tool_call_labels(&self) -> Vec<String> {
+        self.iter_calls()
+            .filter(|call| !call.is_user_shell_command())
+            .map(|call| {
+                let active = call.duration.is_none();
+                let (running, finished, target) = match call.parsed.as_slice() {
+                    [ParsedCommand::Read { name, .. }] => ("Reading", "Read", name.clone()),
+                    [
+                        ParsedCommand::Search {
+                            query: Some(query),
+                            path,
+                            ..
+                        },
+                    ] => {
+                        let target = match path {
+                            Some(path) => format!("{query} in {path}"),
+                            None => query.clone(),
+                        };
+                        ("Searching for", "Searched for", target)
+                    }
+                    [
+                        ParsedCommand::Search {
+                            path: Some(path), ..
+                        },
+                    ] => ("Searching files in", "Searched files in", path.clone()),
+                    [ParsedCommand::ListFiles { path, .. }] => (
+                        "Listing files in",
+                        "Listed files in",
+                        path.as_deref().unwrap_or(".").to_owned(),
+                    ),
+                    _ => ("Running", "Ran", strip_bash_lc_and_escape(&call.command)),
+                };
+                let verb = if active { running } else { finished };
+                let mut label = format!("{verb} {target}");
+                if let Some(output) = &call.output
+                    && output.exit_code != 0
+                {
+                    label.push_str(&format!(" (exit {})", output.exit_code));
+                }
+                label
+            })
+            .collect()
     }
 
     fn activity_ids(&self) -> Vec<String> {
@@ -503,11 +562,7 @@ impl ExecCell {
         out
     }
 
-    fn command_display_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.command_display_lines_with_hidden_details(width).lines
-    }
-
-    fn command_display_lines_with_hidden_details(&self, width: u16) -> CommandDisplay {
+    fn command_display(&self, width: u16, running_title: &'static str) -> CommandDisplay {
         let [call] = &self.group.calls.as_slice() else {
             panic!("Expected exactly one call in a command display cell");
         };
@@ -524,7 +579,7 @@ impl ExecCell {
         let title = if is_interaction {
             ""
         } else if self.is_active() {
-            "Running"
+            running_title
         } else if let Some(label) = call.output.as_ref().and_then(|o| o.unfinished_label) {
             label
         } else if call.is_user_shell_command() {
@@ -658,7 +713,7 @@ impl ExecCell {
                 let output_opts =
                     RtOptions::new(output_wrap_width).word_splitter(WordSplitter::NoHyphenation);
                 let wrapped_output = adaptive_wrap_hyperlink_lines(
-                    &plain_hyperlink_lines(raw_output.lines),
+                    &annotate_web_urls(raw_output.lines),
                     output_opts,
                 );
 
@@ -898,6 +953,7 @@ mod tests {
     use super::*;
     use crate::render::line_utils::prefix_lines;
     use crate::render::line_utils::push_owned_lines;
+    use crate::terminal_hyperlinks::plain_hyperlink_lines;
     use crate::wrapping::adaptive_wrap_line;
     use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
     use pretty_assertions::assert_eq;

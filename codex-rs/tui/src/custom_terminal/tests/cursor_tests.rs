@@ -1,6 +1,46 @@
+#![cfg(test)]
+
 use super::*;
 use crate::terminal_palette::rgb_color;
 use pretty_assertions::assert_eq;
+
+#[test]
+fn emoji_redraw_keeps_sidebar_titles_and_resize_guides_in_their_columns() {
+    let size = Size::new(/*width*/ 16, /*height*/ 1);
+    let mut terminal = Terminal::with_options(VT100Backend::new(size.width, size.height)).unwrap();
+    terminal.set_viewport_area(size.into());
+
+    // Ratatui reserves two columns for both. VT100 advances one for ☁️ and two for ☕️.
+    let [cloud_first, coffee_first] = ["☁️☕️ Task…", "☕️☁️ Task…"];
+    let mut screens = Vec::new();
+    for (title, divider) in [
+        ("Research", 11),
+        (cloud_first, 11),
+        ("", 11),
+        (coffee_first, 1),
+        (coffee_first, 3),
+        (cloud_first, 3),
+        (coffee_first, 11),
+    ] {
+        terminal
+            .draw(|frame| {
+                let buf = frame.buffer_mut();
+                buf.set_string(0, 0, title, Style::default());
+                buf[(divider, 0)].set_symbol("│");
+            })
+            .unwrap();
+        screens.push(terminal.backend().to_string());
+    }
+    assert_snapshot!(screens.join("\n"), @r"
+    Research   │
+    ☁️ ☕️ Task… │
+               │
+     │☁️  Task…
+    ☕️☁️│ Task…
+    ☁️  │ Task…
+    ☕️☁️  Task… │
+    ");
+}
 
 #[test]
 fn terminal_draw_keeps_intermediate_cursor_positions_hidden() {
@@ -71,6 +111,7 @@ fn terminal_draw_repaints_the_cursor_anchor_only_when_its_style_needs_restoring(
                 let buffer = frame.buffer_mut();
                 buffer.set_string(0, 0, "transcript", Style::default());
                 buffer.set_string(10, 1, marker, Style::default());
+                frame.set_cursor_style(SetCursorStyle::SteadyBar);
                 frame.set_cursor_position((4, 1));
             })
             .expect("draw");
@@ -98,6 +139,9 @@ fn terminal_draw_repairs_styled_anchor_on_cursor_only_frames() {
         /*x*/ 0, /*y*/ 1, /*width*/ 12, /*height*/ 1,
     );
     terminal.set_viewport_area(area);
+    terminal
+        .set_cursor_style(SetCursorStyle::SteadyBar)
+        .unwrap();
     let mut frames = Vec::new();
     let mut parser =
         vt100::Parser::new(/*rows*/ 2, /*cols*/ 12, /*scrollback_len*/ 0);
@@ -143,6 +187,9 @@ fn terminal_draw_repairs_owned_wide_hyperlink_after_skipped_glyphs() {
         /*x*/ 0, /*y*/ 0, /*width*/ 8, /*height*/ 1,
     );
     terminal.set_viewport_area(area);
+    terminal
+        .set_cursor_style(SetCursorStyle::SteadyBar)
+        .unwrap();
     let mut frames = Vec::new();
     for _ in 0..2 {
         terminal.backend_mut().output.clear();
@@ -171,6 +218,9 @@ fn terminal_draw_repairs_single_column_without_scrolling() {
         /*x*/ 0, /*y*/ 0, /*width*/ 1, /*height*/ 1,
     );
     terminal.set_viewport_area(area);
+    terminal
+        .set_cursor_style(SetCursorStyle::SteadyBar)
+        .unwrap();
     let mut frames = Vec::new();
     let mut parser =
         vt100::Parser::new(/*rows*/ 1, /*cols*/ 1, /*scrollback_len*/ 1);

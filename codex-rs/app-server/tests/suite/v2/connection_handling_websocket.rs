@@ -1,7 +1,7 @@
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
-use app_test_support::DISABLE_PLUGIN_STARTUP_TASKS_ARG;
+use app_test_support::DEFAULT_APP_SERVER_TEST_ARGS;
 use app_test_support::MockResponsesConfig;
 use app_test_support::create_mock_responses_server_sequence_unchecked;
 use app_test_support::to_response;
@@ -17,14 +17,16 @@ use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::JSONRPCNotification;
 use codex_app_server_protocol::JSONRPCRequest;
 use codex_app_server_protocol::JSONRPCResponse;
+use codex_app_server_protocol::MESSAGE_BOARD_CLIENT_NAME;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SubAgentActivityKind;
-use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadLoadedListParams;
 use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
+use codex_app_server_protocol::Turn;
 use codex_core::config::set_project_trust_level;
 use codex_features::Feature;
 use codex_http_client::HttpClient;
@@ -32,17 +34,24 @@ use codex_http_client::HttpClientBuilder;
 use codex_http_client::HttpResponse;
 use codex_protocol::config_types::TrustLevel;
 use core_test_support::responses;
+use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_function_call_with_namespace;
+use core_test_support::responses::sse;
+use core_test_support::streaming_sse::StreamingSseChunk;
+use core_test_support::streaming_sse::start_streaming_sse_server;
 use futures::SinkExt;
 use futures::StreamExt;
 use hmac::Hmac;
 use hmac::Mac;
 use http::StatusCode;
+use pretty_assertions::assert_eq;
 use serde_json::json;
 use sha2::Sha256;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Stdio;
 use tempfile::TempDir;
+use test_case::test_case;
 use time::OffsetDateTime;
 use tokio::io::AsyncBufReadExt;
 use tokio::io::BufReader;
@@ -158,6 +167,8 @@ async fn websocket_read_only_follow_delivers_child_events_across_connections_and
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&server.uri())
         .enable_feature(Feature::MultiAgentV2)
+        .disable_feature(Feature::CodeMode)
+        .disable_feature(Feature::CodeModeOnly)
         .with_root_config(&format!("chatgpt_base_url = \"{}\"", server.uri()))
         .write(codex_home.path())?;
     write_models_cache(codex_home.path()).await?;
@@ -183,12 +194,12 @@ async fn websocket_read_only_follow_delivers_child_events_across_connections_and
             let notification = read_notification_for_method(&mut root, "item/completed").await?;
             let completed: ItemCompletedNotification =
                 serde_json::from_value(notification.params.context("missing params")?)?;
-            if let ThreadItem::SubAgentActivity {
+            if let ThreadItemPayload::SubAgentActivity {
                 id,
                 kind: SubAgentActivityKind::Started,
                 agent_thread_id,
                 ..
-            } = completed.item
+            } = completed.item.payload
                 && id == SPAWN
             {
                 return Ok::<String, anyhow::Error>(agent_thread_id);
@@ -270,9 +281,15 @@ async fn websocket_read_only_follow_delivers_child_events_across_connections_and
     let history: ThreadReadResponse =
         to_response(read_response_for_id(&mut reconnected, 3).await?)?;
     for text in [MARKER, AFTER_RECONNECT] {
-        let count = history.thread.turns.iter().flat_map(|turn| &turn.items).filter(|item| {
-            matches!(item, ThreadItem::AgentMessage { text: actual, .. } if actual.as_str() == text)
-        }).count();
+        let count = history
+            .thread
+            .turns
+            .iter()
+            .flat_map(Turn::item_payloads)
+            .filter(|item| {
+                matches!(item, ThreadItemPayload::AgentMessage { text: actual, .. } if actual.as_str() == text)
+            })
+            .count();
         assert_eq!(count, 1, "child history retains each message once: {text}");
     }
     send_request(&mut reconnected, "turn/start", 4, Some(json!({"threadId": child_id, "input": [{"type": "text", "text": "forbidden", "text_elements": []}]}))).await?;
@@ -293,6 +310,7 @@ async fn websocket_read_only_follow_delivers_child_events_across_connections_and
     read_response_for_id(&mut root, 4).await?;
     Ok(())
 }
+
 type HmacSha256 = Hmac<Sha256>;
 
 #[tokio::test]
@@ -680,6 +698,66 @@ async fn websocket_transport_rejects_unauthenticated_non_loopback_startup() -> R
 }
 
 #[tokio::test]
+async fn websocket_disconnect_cancels_guardian_review_and_releases_thread() -> Result<()> {
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let (guardian, _) = start_streaming_sse_server(vec![vec![StreamingSseChunk {
+        gate: Some(gate),
+        body: sse(vec![ev_completed("review")]),
+    }]])
+    .await;
+    let home = TempDir::new()?;
+    app_test_support::MockResponsesConfig::new(guardian.uri())
+        .with_approval_policy("on-request")
+        .with_root_config("approvals_reviewer = \"auto_review\"")
+        .with_extra_config("[auto_review]\ntimeout_ms = 0")
+        .write(home.path())?;
+    let (mut process, addr) = spawn_websocket_server(home.path()).await?;
+    let mut owner = connect_websocket(addr).await?;
+    let mut observer = connect_websocket(addr).await?;
+    for client in [&mut owner, &mut observer] {
+        send_request(
+            client,
+            "initialize",
+            /*id*/ 1,
+            Some(json!({
+                "clientInfo": {"name":"guardian-test","version":"1"},
+                "capabilities": {"experimentalApi":true}
+            })),
+        )
+        .await?;
+        read_response_for_id(client, /*id*/ 1).await?;
+    }
+    let thread_id = start_thread(&mut owner, /*id*/ 2).await?;
+    send_request(&mut owner, "thread/guardianReview", /*id*/ 4, Some(json!({
+        "threadId":thread_id, "toolCall":{
+            "type":"function_call","name":"exec_command","call_id":"review",
+            "arguments":r#"{"cmd":"touch marker","sandbox_permissions":"require_escalated","justification":"create the marker"}"#
+        }
+    }))).await?;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        guardian.wait_for_request_count(/*count*/ 1),
+    )
+    .await?;
+    owner.close(None).await?;
+    drop(owner);
+
+    send_request(&mut observer, "thread/inject_items", /*id*/ 5, Some(json!({
+        "threadId":thread_id, "items":[{"type":"function_call_output","call_id":"review","output":"recorded"}]
+    }))).await?;
+    // Disconnect must release the thread before the 30-second connection drain timeout.
+    let response = timeout(
+        Duration::from_secs(10),
+        read_response_for_id(&mut observer, /*id*/ 5),
+    )
+    .await??;
+    assert_eq!(response.result, json!({}));
+    drop(release);
+    process.kill().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn websocket_disconnect_keeps_last_subscribed_thread_loaded_until_idle_timeout() -> Result<()>
 {
     let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
@@ -717,6 +795,180 @@ async fn websocket_disconnect_keeps_last_subscribed_thread_loaded_until_idle_tim
     Ok(())
 }
 
+#[test_case(false, false; "release_child")]
+#[test_case(true, false; "release_parent_only")]
+#[test_case(false, true; "client_pause")]
+#[tokio::test]
+async fn idle_child_unloads_while_observer_and_message_board_stay_connected(
+    release_parent: bool,
+    pause_child: bool,
+) -> Result<()> {
+    let done = app_test_support::create_final_assistant_message_sse_response("Ready.")?;
+    let server = create_mock_responses_server_sequence_unchecked(vec![
+        sse(vec![
+            ev_function_call_with_namespace(
+                "spawn-worker",
+                "collaboration",
+                "spawn_agent",
+                r#"{"task_name":"worker","message":"Say ready.","fork_turns":"none"}"#,
+            ),
+            ev_completed("spawn"),
+        ]),
+        done.clone(),
+        done,
+    ])
+    .await;
+    let codex_home = TempDir::new()?;
+    let (url, calls, mcp_server) = super::mcp_resource::start_resource_apps_mcp_server().await?;
+    calls
+        .tools_enabled
+        .store(/*val*/ true, std::sync::atomic::Ordering::Relaxed);
+    let (started, finish) = calls.read_gate.get_or_init(Default::default);
+    MockResponsesConfig::new(&server.uri())
+        .with_extra_config(&format!(
+            "[mcp_servers.fixture]\nurl = \"{url}/api/codex/ps/mcp\""
+        ))
+        .enable_feature(Feature::MultiAgentV2)
+        .disable_feature(Feature::CodeMode)
+        .disable_feature(Feature::CodeModeOnly)
+        .with_root_config("thread_unload_delay_secs = 0")
+        .write(codex_home.path())?;
+    let (mut process, address) = spawn_websocket_server(codex_home.path()).await?;
+    let mut owner = connect_websocket(address).await?;
+    send_initialize_request(&mut owner, /*id*/ 1, "ws_thread_owner").await?;
+    read_response_for_id(&mut owner, /*id*/ 1).await?;
+    let parent = start_thread(&mut owner, /*id*/ 2).await?;
+    let mut board = connect_websocket(address).await?;
+    send_initialize_request(&mut board, /*id*/ 1, MESSAGE_BOARD_CLIENT_NAME).await?;
+    read_response_for_id(&mut board, /*id*/ 1).await?;
+    let mut observer = connect_websocket(address).await?;
+    send_request(
+        &mut observer,
+        "initialize",
+        /*id*/ 1,
+        Some(json!({
+            "clientInfo": {"name":"ws_child_observer","version":"1"},
+            "capabilities": {"experimentalApi":true}
+        })),
+    )
+    .await?;
+    read_response_for_id(&mut observer, /*id*/ 1).await?;
+
+    send_request(
+        &mut owner,
+        "turn/start",
+        /*id*/ 3,
+        Some(json!({"threadId": parent, "input": [{"type": "text", "text": "Spawn a worker."}]})),
+    )
+    .await?;
+    let mut child = None;
+    for _ in 0..2 {
+        let completed = read_notification_for_method(&mut owner, "turn/completed").await?;
+        let params = completed.params.context("turn completion")?;
+        assert_eq!(params["turn"]["status"], "completed");
+        if params["threadId"] != parent {
+            child = Some(params["threadId"].as_str().context("child ID")?.to_owned());
+        }
+    }
+    let child = child.context("child turn must complete")?;
+    let completed = read_notification_for_method(&mut observer, "turn/completed").await?;
+    let params = completed
+        .params
+        .context("observer received child completion")?;
+    assert_eq!(params["threadId"], child);
+    assert_eq!(params["turn"]["status"], "completed");
+    if pause_child {
+        send_request(
+            &mut observer,
+            "thread/increment_elicitation",
+            /*id*/ 2,
+            Some(json!({"threadId": child})),
+        )
+        .await?;
+        let reply = read_response_for_id(&mut observer, /*id*/ 2).await?;
+        assert_eq!(reply.result, json!({"count": 1, "paused": true}));
+    } else {
+        // Hold a real resource read across the idle deadline. The observer should
+        // receive its response even if the parent finishes unloading first.
+        send_request(
+        &mut observer, "mcpServer/resource/read", /*id*/ 2,
+        Some(json!({"threadId": child, "server": "fixture", "uri": super::mcp_resource::TEST_RESOURCE_URI})),
+    ).await?;
+        timeout(
+            super::mcp_resource::DEFAULT_READ_TIMEOUT,
+            started.notified(),
+        )
+        .await?;
+    }
+    let release = if release_parent { &parent } else { &child };
+    send_request(
+        &mut owner,
+        "thread/unsubscribe",
+        /*id*/ 4,
+        Some(json!({"threadId": release})),
+    )
+    .await?;
+    let reply = read_response_for_id(&mut owner, /*id*/ 4).await?;
+    assert_eq!(reply.result, json!({"status": "unsubscribed"}));
+    if release_parent {
+        let closed = read_notification_for_method(&mut observer, "thread/closed").await?;
+        assert_eq!(closed.params, Some(json!({"threadId": parent})));
+        assert_loaded_threads(&mut board, /*id*/ 2, &[child.as_str()]).await?;
+    }
+    let closed = if pause_child {
+        // Nothing else is holding the runtime. The pause must outlive an idle retry.
+        assert!(
+            timeout(
+                Duration::from_millis(/*millis*/ 1200),
+                read_notification_for_method(&mut observer, "thread/closed")
+            )
+            .await
+            .is_err()
+        );
+        send_request(
+            &mut observer,
+            "thread/decrement_elicitation",
+            /*id*/ 3,
+            Some(json!({"threadId": child})),
+        )
+        .await?;
+        let (reply, closed) = read_response_and_notification_for_method(
+            &mut observer,
+            /*id*/ 3,
+            "thread/closed",
+        )
+        .await?;
+        assert_eq!(reply.result, json!({"count": 0, "paused": false}));
+        closed
+    } else {
+        finish.notify_one();
+        let (read, closed) = read_response_and_notification_for_method(
+            &mut observer,
+            /*id*/ 2,
+            "thread/closed",
+        )
+        .await?;
+        let response: codex_app_server_protocol::McpResourceReadResponse = to_response(read)?;
+        assert_eq!(
+            response,
+            super::mcp_resource::expected_resource_read_response()
+        );
+        closed
+    };
+    assert_eq!(closed.params, Some(json!({"threadId": child})));
+    let expected = if release_parent {
+        vec![]
+    } else {
+        vec![parent.as_str()]
+    };
+    wait_for_loaded_threads(&mut observer, /*first_id*/ 4, &expected).await?;
+    // Query over the original board socket to rule out a disconnect causing the unload.
+    assert_loaded_threads(&mut board, /*id*/ 3, &expected).await?;
+    mcp_server.abort();
+    process.kill().await?;
+    Ok(())
+}
+
 pub(super) async fn spawn_websocket_server(codex_home: &Path) -> Result<(Child, SocketAddr)> {
     spawn_websocket_server_with_args(codex_home, "ws://127.0.0.1:0", &[]).await
 }
@@ -726,12 +978,21 @@ pub(super) async fn spawn_websocket_server_with_args(
     listen_url: &str,
     extra_args: &[String],
 ) -> Result<(Child, SocketAddr)> {
+    spawn_websocket_server_with_env(codex_home, listen_url, extra_args, &[]).await
+}
+
+pub(super) async fn spawn_websocket_server_with_env(
+    codex_home: &Path,
+    listen_url: &str,
+    extra_args: &[String],
+    env_overrides: &[(&str, &std::ffi::OsStr)],
+) -> Result<(Child, SocketAddr)> {
     let program = codex_utils_cargo_bin::cargo_bin("codex-app-server")
         .context("should find app-server binary")?;
     let mut cmd = Command::new(program);
     cmd.arg("--listen")
         .arg(listen_url)
-        .arg(DISABLE_PLUGIN_STARTUP_TASKS_ARG)
+        .args(DEFAULT_APP_SERVER_TEST_ARGS)
         .args(extra_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -739,6 +1000,9 @@ pub(super) async fn spawn_websocket_server_with_args(
         .env("CODEX_HOME", codex_home)
         .env("RUST_LOG", "warn")
         .env("OTEL_METRIC_EXPORT_INTERVAL", "200");
+    for (key, value) in env_overrides {
+        cmd.env(key, value);
+    }
 
     let mut process = cmd
         .kill_on_drop(true)
@@ -869,7 +1133,7 @@ async fn run_websocket_server_to_completion_with_args(
     let mut cmd = Command::new(program);
     cmd.arg("--listen")
         .arg(listen_url)
-        .arg(DISABLE_PLUGIN_STARTUP_TASKS_ARG)
+        .args(DEFAULT_APP_SERVER_TEST_ARGS)
         .args(extra_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -949,7 +1213,7 @@ pub(super) async fn send_initialize_request(
     .await
 }
 
-async fn start_thread(stream: &mut WsClient, id: i64) -> Result<String> {
+pub(super) async fn start_thread(stream: &mut WsClient, id: i64) -> Result<String> {
     send_request(
         stream,
         "thread/start",

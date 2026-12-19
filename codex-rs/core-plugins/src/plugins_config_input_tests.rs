@@ -15,9 +15,10 @@ use wiremock::matchers::method;
 use wiremock::matchers::path;
 
 #[test]
-fn repeated_service_configs_and_early_clones_share_one_lazy_pool() {
+fn config_clones_share_only_their_own_client_cache() {
     let input = PluginsConfigInput::new(
         ConfigLayerStack::default(),
+        Default::default(),
         "openai".to_string(),
         /*plugins_enabled*/ true,
         /*remote_plugin_enabled*/ true,
@@ -26,18 +27,13 @@ fn repeated_service_configs_and_early_clones_share_one_lazy_pool() {
         /*product_sku*/ None,
     );
     let clone = input.clone();
-    assert!(input.remote_http_clients.get().is_none());
-    let first = input.remote_plugin_service_config();
-    let reuse: Vec<_> = (0..220)
-        .map(|_| {
-            Arc::ptr_eq(
-                &first.http_clients,
-                &clone.remote_plugin_service_config().http_clients,
-            )
-        })
-        .collect();
+    assert!(Arc::ptr_eq(
+        &input.remote_http_clients,
+        &clone.remote_http_clients
+    ));
     let new_input = PluginsConfigInput::new(
         input.config_layer_stack.clone(),
+        input.plugins.clone(),
         input.model_provider_id.clone(),
         input.plugins_enabled,
         input.remote_plugin_enabled,
@@ -45,16 +41,10 @@ fn repeated_service_configs_and_early_clones_share_one_lazy_pool() {
         input.http_client_factory.clone(),
         input.product_sku,
     );
-    assert_eq!(
-        (
-            reuse,
-            Arc::ptr_eq(
-                &first.http_clients,
-                &new_input.remote_plugin_service_config().http_clients,
-            ),
-        ),
-        (vec![true; 220], false)
-    );
+    assert!(!Arc::ptr_eq(
+        &input.remote_http_clients,
+        &new_input.remote_http_clients
+    ));
 }
 
 #[tokio::test]
@@ -85,6 +75,7 @@ async fn reused_pool_uses_current_endpoint_product_and_authentication() {
     }
     let mut input = PluginsConfigInput::new(
         ConfigLayerStack::default(),
+        Default::default(),
         "openai".to_string(),
         /*plugins_enabled*/ true,
         /*remote_plugin_enabled*/ true,
@@ -92,7 +83,7 @@ async fn reused_pool_uses_current_endpoint_product_and_authentication() {
         test_http_client_factory(),
         /*product_sku*/ None,
     );
-    let first = input.remote_plugin_service_config();
+    let first = input.remote_plugin_service_config(/*runtime_auth*/ None);
     let first_auth = CodexAuth::from_external_chatgpt_tokens(
         "header.e30.first",
         "first-account",
@@ -105,7 +96,7 @@ async fn reused_pool_uses_current_endpoint_product_and_authentication() {
 
     input.chatgpt_base_url = format!("{}/backend-api", second_server.uri());
     input.product_sku = Some("updated".to_string());
-    let second = input.remote_plugin_service_config();
+    let second = input.remote_plugin_service_config(/*runtime_auth*/ None);
     let second_auth = CodexAuth::from_external_chatgpt_tokens(
         "header.e30.second",
         "second-account",
@@ -115,11 +106,5 @@ async fn reused_pool_uses_current_endpoint_product_and_authentication() {
     let second_result = fetch_recommended_plugins(&second, Some(&second_auth))
         .await
         .unwrap();
-    assert_eq!(
-        (
-            first_result,
-            Arc::ptr_eq(&first.http_clients, &second.http_clients),
-        ),
-        (second_result, true)
-    );
+    assert_eq!(first_result, second_result);
 }

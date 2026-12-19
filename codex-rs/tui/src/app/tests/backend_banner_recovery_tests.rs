@@ -6,6 +6,7 @@ use app_test_support::write_chatgpt_auth;
 use codex_app_server_protocol::CodexErrorInfo;
 use codex_app_server_protocol::ErrorNotification;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
+use codex_app_server_protocol::SpendControlUnit;
 use codex_config::types::AuthCredentialsStoreMode;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -26,7 +27,19 @@ fn response_with_banner() -> GetAccountRateLimitsResponse {
     })).unwrap()
 }
 
-async fn next_rate_limits_loaded(
+pub(super) fn mock_account_usage(used: u32) -> Mock {
+    Mock::given(method("GET"))
+        .and(path("/api/codex/usage"))
+        .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
+            "account_id": "workspace-a", "user_id": "user-a", "plan_type": "plus",
+            "rate_limit": {"allowed": true, "limit_reached": false,
+                "primary_window": {"used_percent": used, "limit_window_seconds": 18000,
+                    "reset_after_seconds": 1800, "reset_at": 2000000000}},
+            "rate_limit_reset_credits": {"available_count": 1}
+        })))
+}
+
+pub(super) async fn next_rate_limits_loaded(
     events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
 ) -> Result<AppEvent> {
     Ok(
@@ -40,6 +53,71 @@ async fn next_rate_limits_loaded(
         })
         .await?,
     )
+}
+
+#[tokio::test]
+async fn new_chat_without_a_chatgpt_account_rejects_stale_recovery() -> Result<()> {
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    set_chatgpt_auth(&mut app.chat_widget);
+    let provider = app.chat_widget.quota_provider_id().to_owned();
+    let (request_id, hard_stop_generation) = app
+        .rate_limit_refresh_state
+        .start(
+            RateLimitRefreshOrigin::Recovery,
+            &mut app.rate_limit_hard_stop_generation,
+        )
+        .expect("start quota recovery");
+
+    // A saved /provider selection makes /new read the account again.
+    *app.model_catalog.provider_write.lock().await = true;
+    Box::pin(app.start_fresh_session(
+        &mut tui,
+        &mut server,
+        crate::app::session_lifecycle::FreshSessionStart::PreserveCurrentView(None),
+        /*initial_user_message*/ None,
+        /*new_thread_name*/ None,
+    ))
+    .await;
+    app.drain_active_thread_events(&mut tui).await?;
+    assert_eq!(app.chat_widget.quota_provider_id(), provider);
+    assert!(!app.chat_widget.has_chatgpt_account());
+
+    // The outgoing chat's limit error can also have queued a refresh just before /new.
+    Box::pin(app.handle_event(
+        &mut tui,
+        &mut server,
+        AppEvent::RefreshRateLimits {
+            origin: RateLimitRefreshOrigin::Recovery,
+        },
+    ))
+    .await?;
+    app.chat_widget.apply_external_edit("continue".into());
+    app.chat_widget
+        .handle_key_event(crossterm::event::KeyCode::Enter.into());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
+            AppEvent::CodexOp(Op::UserTurn { items, .. })
+                if matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == "continue")
+        ))
+    );
+    Box::pin(app.handle_event(
+        &mut tui,
+        &mut server,
+        AppEvent::RateLimitsLoaded {
+            request_id,
+            hard_stop_generation,
+            source: RateLimitSource::Account,
+            origin: RateLimitRefreshOrigin::Recovery,
+            result: Ok(super::luna_reserve_recovery_tests::reserve_response()),
+        },
+    ))
+    .await?;
+    let state = serde_json::to_value(app.chat_widget.statusline_state())?;
+    assert_eq!(state["account"]["rate_limits"], json!([]));
+    server.shutdown().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -71,15 +149,7 @@ async fn luna_reserve_periodic_refresh_adapts_without_an_experiment_banner() -> 
     let mut tui = crate::tui::test_support::make_test_tui()?;
     for (used, seconds) in [(10, 60), (75, 30), (90, 15), (99, 5), (20, 60)] {
         backend.reset().await;
-        Mock::given(method("GET"))
-            .and(path("/api/codex/usage"))
-            .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
-                "account_id": "workspace-a", "user_id": "user-a", "plan_type": "plus",
-                "rate_limit": {"allowed": true, "limit_reached": false,
-                    "primary_window": {"used_percent": used, "limit_window_seconds": 18000,
-                        "reset_after_seconds": 1800, "reset_at": 2000000000}},
-                "rate_limit_reset_credits": {"available_count": 1}
-            })))
+        mock_account_usage(used)
             .expect(/*r*/ 1)
             .mount(&backend)
             .await;
@@ -102,7 +172,9 @@ async fn luna_reserve_periodic_refresh_adapts_without_an_experiment_banner() -> 
         let before = std::time::Instant::now();
         app.handle_event(&mut tui, &mut session, loaded).await?;
         let after = std::time::Instant::now();
-        let interval = app.chat_widget.rate_limit_refresh_interval().unwrap();
+        let interval = app
+            .chat_widget
+            .rate_limit_refresh_interval(&app.rate_limit_source().unwrap());
         assert_eq!(interval, Duration::from_secs(seconds));
         let deadline = app
             .rate_limit_refresh_state
@@ -163,6 +235,14 @@ async fn backend_banner_limit_error_refreshes_again_after_intervening_rolling_ha
                 .set_body_json(json!({
                     "account_id":"workspace-a","user_id":"user-a","plan_type":"team",
                     "rate_limit":{"allowed":true,"limit_reached":false},
+                    "spend_control": {
+                        "reached": false,
+                        "individual_limit": {
+                            "unit": "usd", "limit": "100", "used": "32", "remaining": "68",
+                            "used_percent": 32, "remaining_percent": 68,
+                            "reset_after_seconds": 3600, "reset_at": 2000000000
+                        }
+                    },
                     "rate_limit_upsell":response_with_banner().rate_limit_upsell,
                     "rate_limit_reset_credits":{"available_count":0}
                 })),
@@ -232,9 +312,15 @@ async fn backend_banner_limit_error_refreshes_again_after_intervening_rolling_ha
     )
     .await;
     let loaded = next_rate_limits_loaded(&mut events).await?;
-    assert!(
-        matches!(&loaded, AppEvent::RateLimitsLoaded { result: Ok(_), .. }),
-        "{loaded:?}"
+    // ChatGPT accounts can also have USD spend limits.
+    assert_matches!(
+        &loaded,
+        AppEvent::RateLimitsLoaded {
+            source: RateLimitSource::Account,
+            result: Ok(response),
+            ..
+        } if response.rate_limits.individual_limit.as_ref()
+            .is_some_and(|limit| limit.unit == SpendControlUnit::Usd)
     );
     app.handle_event(&mut tui, &mut session, loaded).await?;
     assert!(
@@ -299,10 +385,7 @@ async fn backend_banner_rolling_only_recovery_holds_new_input() -> Result<()> {
     let (mut app, _events, mut ops) = make_test_app_with_channels().await;
     let mut session = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    app.chat_widget.handle_thread_session(test_thread_session(
-        ThreadId::new(),
-        app.config.cwd.to_path_buf(),
-    ));
+    app.configure_test_thread(ThreadId::new());
     set_chatgpt_auth(&mut app.chat_widget);
     app.chat_widget.set_model("test-model-a");
     let mut rolling = response_with_banner().rate_limits;
@@ -335,6 +418,7 @@ async fn backend_banner_rolling_only_recovery_holds_new_input() -> Result<()> {
             request_id: 1,
             origin: RateLimitRefreshOrigin::Recovery,
             hard_stop_generation: app.rate_limit_hard_stop_generation,
+            source: RateLimitSource::Account,
             result: Ok(response_with_banner()),
         },
     )
@@ -371,6 +455,7 @@ async fn backend_banner_account_changes_invalidate_pending_recovery() -> Result<
         codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
             ServerNotification::AccountUpdated(
                 codex_app_server_protocol::AccountUpdatedNotification {
+                    reason: None,
                     auth_mode: None,
                     plan_type: None,
                 },
@@ -385,6 +470,7 @@ async fn backend_banner_account_changes_invalidate_pending_recovery() -> Result<
             request_id: pending.0,
             origin: RateLimitRefreshOrigin::Recovery,
             hard_stop_generation: pending.1,
+            source: RateLimitSource::Account,
             result: Ok(current),
         },
     )
@@ -408,12 +494,10 @@ async fn backend_banner_account_changes_invalidate_pending_recovery() -> Result<
 #[tokio::test]
 async fn backend_banner_reset_redemption_rejects_pre_reset_content() -> Result<()> {
     let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+    set_chatgpt_auth(&mut app.chat_widget);
     let mut session = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    app.chat_widget.handle_thread_session(test_thread_session(
-        ThreadId::new(),
-        app.config.cwd.to_path_buf(),
-    ));
+    app.configure_test_thread(ThreadId::new());
     app.chat_widget.set_model("test-model-a");
     let banner = response_with_banner();
     app.chat_widget.update_backend_banner(&banner);
@@ -467,6 +551,7 @@ async fn backend_banner_reset_redemption_rejects_pre_reset_content() -> Result<(
             request_id: 2,
             origin: RateLimitRefreshOrigin::ResetConsume { request_id },
             hard_stop_generation: app.rate_limit_hard_stop_generation,
+            source: RateLimitSource::Account,
             result: Ok(recovered),
         },
     )
@@ -484,6 +569,7 @@ async fn backend_banner_reset_redemption_rejects_pre_reset_content() -> Result<(
             request_id: pending.0,
             origin: RateLimitRefreshOrigin::Recovery,
             hard_stop_generation: pending.1,
+            source: RateLimitSource::Account,
             result: Ok(banner),
         },
     )

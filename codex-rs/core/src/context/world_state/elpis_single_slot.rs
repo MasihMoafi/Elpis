@@ -4,12 +4,15 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use codex_context_fragments::set_annotated_content;
+use codex_context_fragments::to_annotated_content;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 
 use super::AgentsMdState;
 use super::ErasedWorldStateSection;
+use super::PreviousSectionState;
 use super::WorldState;
 use super::WorldStateSection;
 use super::WorldStateSnapshot;
@@ -25,8 +28,19 @@ impl WorldState {
         snapshot: &WorldStateSnapshot,
     ) -> bool {
         let sections = &snapshot.sections;
-        let instructions = sections
-            .get(AgentsMdState::ID)
+        // The step defers changed instructions to the input message. Its persisted
+        // snapshot still describes the old copy until delivery, so consult the
+        // currently admitted section before deciding which old copies to remove.
+        let deferred = if self.with_input && self.ledger_filtered_instructions {
+            self.sections
+                .get(AgentsMdState::ID)
+                .and_then(|section| section.render_diff(PreviousSectionState::Absent, None).0)
+        } else {
+            None
+        };
+        let instructions = deferred
+            .as_ref()
+            .or_else(|| sections.get(AgentsMdState::ID))
             .and_then(|value| value["text"].as_str());
         let files = sections
             .get(ELPIS_CONTINUITY_WORLD_STATE_ID)
@@ -120,29 +134,17 @@ impl WorldState {
         // Newest first, and content indices descending, so each removal keeps the remaining
         // indices valid.
         for (item_index, content_indices) in removals {
-            let ResponseItem::Message {
-                content,
-                internal_chat_message_metadata_passthrough,
-                ..
-            } = &mut items[item_index].item
-            else {
+            let item = &mut items[item_index].item;
+            let Some(mut parts) = to_annotated_content(item) else {
                 continue;
             };
-            // Content kinds are aligned with content entries; keep them aligned.
-            let mut kinds = internal_chat_message_metadata_passthrough
-                .as_mut()
-                .and_then(|metadata| metadata.content_item_kinds.as_mut());
-            let kinds_aligned = kinds
-                .as_ref()
-                .is_some_and(|kinds| kinds.len() == content.len());
             for content_index in content_indices {
-                content.remove(content_index);
-                if kinds_aligned && let Some(kinds) = kinds.as_mut() {
-                    kinds.remove(content_index);
-                }
+                parts.remove(content_index);
             }
-            if content.is_empty() {
+            if parts.is_empty() {
                 items.remove(item_index);
+            } else {
+                let _ = set_annotated_content(item, parts);
             }
         }
         true

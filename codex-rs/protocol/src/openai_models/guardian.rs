@@ -73,6 +73,7 @@ impl GuardianModelPolicy {
             GuardianScope::Mcp => self.mcp,
             GuardianScope::Network => self.network,
             GuardianScope::Permissions => self.permissions,
+            GuardianScope::NativeTool => Some(GuardianReviewMode::Synchronous),
         }
         .unwrap_or(GuardianReviewMode::Disabled)
     }
@@ -120,6 +121,7 @@ pub enum GuardianScope {
     Mcp,
     Network,
     Permissions,
+    NativeTool,
 }
 
 impl GuardianScope {
@@ -136,6 +138,25 @@ impl GuardianScope {
         }
     }
 
+    /// Classifies state-changing multi-agent calls in the configured namespace.
+    /// An absent namespace accepts the default namespace spellings; callers gate this lookup.
+    pub fn for_multi_agent_tool(tool: &ToolName, namespace: Option<&str>) -> Option<Self> {
+        let matches_namespace = match namespace {
+            Some(namespace) => tool.namespace.as_deref() == Some(namespace),
+            None => tool.is_default_namespace(),
+        };
+        if matches_namespace
+            && matches!(
+                tool.name.as_str(),
+                "spawn_agent" | "send_message" | "followup_task" | "interrupt_agent" | "stop_agent"
+            )
+        {
+            Some(Self::NativeTool)
+        } else {
+            None
+        }
+    }
+
     pub fn for_tool(tool: &ToolName) -> Option<Self> {
         if is_node_repl_backed_tool(&tool.name, tool.namespace.as_deref()) {
             return Some(Self::ComputerUse);
@@ -148,6 +169,11 @@ impl GuardianScope {
         {
             return Some(Self::Mcp);
         }
+        if tool.name == "request_permissions"
+            && (tool.is_default_namespace() || tool.namespace.as_deref() == Some("permissions"))
+        {
+            return Some(Self::Permissions);
+        }
         if !tool.is_default_namespace() {
             return None;
         }
@@ -156,7 +182,6 @@ impl GuardianScope {
                 Some(Self::Shell)
             }
             "apply_patch" => Some(Self::FileChanges),
-            "request_permissions" => Some(Self::Permissions),
             _ => None,
         }
     }

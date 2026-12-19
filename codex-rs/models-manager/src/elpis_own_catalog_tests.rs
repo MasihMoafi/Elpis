@@ -5,6 +5,7 @@ use codex_http_client::OutboundProxyPolicy;
 use codex_login::CodexAuth;
 use pretty_assertions::assert_eq;
 use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 const FACTORY: HttpClientFactory = HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault);
 
@@ -101,6 +102,21 @@ async fn an_own_catalog_is_fetched_without_login_and_is_the_whole_list() {
         assert_eq!(catalog.models, endpoint.models);
         assert_eq!(endpoint.fetch_count.load(Ordering::SeqCst), 1);
     }
+}
+
+#[tokio::test]
+async fn an_empty_vendor_response_is_authoritative_even_after_initialization() {
+    let mut endpoint = VendorEndpoint::new(/*serves_own_catalog*/ true);
+    Arc::get_mut(&mut endpoint).unwrap().models.clear();
+    let manager =
+        OpenAiModelsManager::new_without_cache(endpoint.clone(), /*auth_manager*/ None);
+
+    manager.refresh_now(FACTORY).await.expect("vendor catalog");
+    manager.ensure_initialized(FACTORY).await;
+
+    assert_eq!(manager.get_remote_models().await, Vec::new());
+    assert_eq!(endpoint.fetch_count.load(Ordering::SeqCst), 1);
+    assert!(manager.refreshed_model_catalog().unwrap().is_empty());
 }
 
 #[tokio::test]

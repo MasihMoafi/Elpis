@@ -1,6 +1,7 @@
 //! Viewport behavior and cache lifetime across scrolling, selection, and redraws.
 
 use super::*;
+use crate::history_cell::new_user_prompt;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -38,6 +39,15 @@ pub(super) fn cell(text: impl Into<String>) -> Arc<dyn HistoryCell> {
     })
 }
 
+fn prompt(text: impl Into<String>) -> Arc<dyn HistoryCell> {
+    Arc::new(new_user_prompt(
+        text.into(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    ))
+}
+
 pub(super) fn render(
     view: &mut TranscriptView,
     cells: &[Arc<dyn HistoryCell>],
@@ -61,6 +71,163 @@ pub(super) fn text(buffer: &Buffer) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn document_scroll_indicators_use_visible_rows_without_laying_out_the_tail() {
+    let tail_renders = Arc::<AtomicUsize>::default();
+    let cells = vec![
+        cell("first\nsecond\nthird\nfourth\nfifth"),
+        Arc::new(TestCell {
+            text: "last line wraps across several rows".into(),
+            renders: Arc::clone(&tail_renders),
+        }) as Arc<dyn HistoryCell>,
+    ];
+    let mut view = TranscriptView::default();
+    view.jump_to_offset(&cells, /*offset*/ 0);
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 12, /*height*/ 3,
+    );
+    let viewport = Rect { width: 11, ..area };
+    let mut buffer = Buffer::empty(area);
+    for _ in 0..3 {
+        view.render_document(viewport, &mut buffer, &cells, &[], /*target*/ None);
+        view.paint_document_scroll_indicators(area, &mut buffer, &cells);
+        assert_eq!(
+            [buffer[(11, 0)].symbol(), buffer[(11, 2)].symbol()],
+            [" ", "↓"]
+        );
+    }
+    assert_eq!(tail_renders.load(Ordering::Relaxed), 0);
+
+    // The first chunk ends exactly at the viewport edge, but another chunk follows.
+    view.jump_to_offset(&cells, "first\nsecond\n".len());
+    buffer.reset();
+    view.render_document(viewport, &mut buffer, &cells, &[], /*target*/ None);
+    view.paint_document_scroll_indicators(area, &mut buffer, &cells);
+    assert_eq!(
+        [buffer[(11, 0)].symbol(), buffer[(11, 2)].symbol()],
+        ["↑", "↓"]
+    );
+    assert_eq!(tail_renders.load(Ordering::Relaxed), 0);
+
+    view.jump_to_latest();
+    buffer.reset();
+    view.render_document(viewport, &mut buffer, &cells, &[], /*target*/ None);
+    view.paint_document_scroll_indicators(area, &mut buffer, &cells);
+    assert_eq!(
+        [buffer[(11, 0)].symbol(), buffer[(11, 2)].symbol()],
+        ["↑", " "]
+    );
+}
+
+#[test]
+fn consecutive_user_prompts_share_one_background_block() {
+    use crate::history_cell::AgentMessageCell;
+    use crate::history_cell::new_spoken_user_prompt;
+    use codex_protocol::user_input::TextElement;
+
+    let cells: Vec<Arc<dyn HistoryCell>> = vec![
+        prompt("First steering message"),
+        prompt("Second steering message"),
+        Arc::new(AgentMessageCell::new(
+            vec!["Assistant response".into()],
+            /*is_first_line*/ true,
+        )),
+        Arc::new(new_spoken_user_prompt(String::new())),
+        Arc::new(new_user_prompt(
+            "   ".into(),
+            vec![TextElement::new((0..3).into(), Some("   ".into()))],
+            Vec::new(),
+            Vec::new(),
+        )),
+        prompt("Later user message"),
+    ];
+    crate::terminal_palette::with_test_default_colors(
+        crate::terminal_probe::DefaultColors {
+            fg: (235, 235, 235),
+            bg: (18, 20, 30),
+        },
+        || {
+            let mut view = TranscriptView::default();
+            let buffer = render(&mut view, &cells, /*width*/ 32, /*height*/ 12);
+            insta::assert_snapshot!(
+                "consecutive_user_prompts_share_one_background_block",
+                format!("{buffer:?}")
+            );
+        },
+    );
+}
+
+#[test]
+fn prompt_adjacency_uses_cached_retained_presentations() {
+    let renders = Arc::new(AtomicUsize::new(0));
+    let cells: Vec<Arc<dyn HistoryCell>> = vec![
+        Arc::new(TestCell {
+            text: "response".into(),
+            renders: Arc::clone(&renders),
+        }),
+        prompt("steering"),
+    ];
+    let mut view = TranscriptView::default();
+
+    view.current_layout(&cells, /*index*/ 1);
+    view.current_layout(&cells, /*index*/ 1);
+
+    assert_eq!(renders.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn joined_prompt_preserves_source_offsets_across_rewrap() {
+    let cells = vec![prompt("older"), prompt("one\n\ntwo")];
+    let mut view = TranscriptView::default();
+    let unjoined = [Arc::clone(&cells[1])];
+    let source = view
+        .current_layout(&unjoined, /*index*/ 0)
+        .unwrap()
+        .text()
+        .to_owned();
+    let joined = view.current_layout(&cells, /*index*/ 1).unwrap();
+
+    assert_eq!(
+        (joined.text(), joined.rewrap(/*width*/ 8).text()),
+        (source.as_str(), source.as_str())
+    );
+}
+
+#[test]
+fn detailed_only_reasoning_separates_user_prompts() {
+    use crate::history_cell::ReasoningSummaryCell;
+    use std::path::Path;
+
+    let cells: Vec<Arc<dyn HistoryCell>> = vec![
+        prompt("first"),
+        Arc::new(ReasoningSummaryCell::new(
+            "Reasoning".into(),
+            "visible detail".into(),
+            Path::new("."),
+            /*transcript_only*/ true,
+        )),
+        prompt("second"),
+    ];
+    let mut detailed = TranscriptView {
+        detailed: true,
+        ..TranscriptView::default()
+    };
+    assert!(
+        detailed
+            .current_layout(&cells, /*index*/ 2)
+            .unwrap()
+            .separated
+    );
+
+    let mut compact = TranscriptView::default();
+    assert!(
+        !compact
+            .entry_layout(&cells, /*index*/ 2, /*full_content*/ true)
+            .unwrap()
+            .separated
+    );
 }
 
 #[test]
@@ -759,7 +926,7 @@ fn wheel_scrolling_pauses_selection_autoscroll_until_the_next_drag() {
 #[test]
 fn only_visible_history_is_laid_out_and_repeated_frames_reuse_it() {
     let renders = Arc::new(AtomicUsize::new(/*v*/ 0));
-    let cells = (0..10_000)
+    let mut cells = (0..10_000)
         .map(|index| {
             Arc::new(TestCell {
                 text: format!("message {index}"),
@@ -781,6 +948,23 @@ fn only_visible_history_is_laid_out_and_repeated_frames_reuse_it() {
         render(&mut view, &cells, /*width*/ 40, /*height*/ 20);
         assert_eq!(renders.load(Ordering::Relaxed), initial);
     }
+
+    // With older pages available, the app measures the preceding screenful after painting.
+    view.history = TranscriptHistoryState::Partial;
+    cells.extend((0..100).map(|_| {
+        Arc::new(crate::history_cell::ReasoningSummaryCell::new(
+            String::new(),
+            "hidden detail".into(),
+            std::path::Path::new("."),
+            /*transcript_only*/ true,
+        )) as Arc<dyn HistoryCell>
+    }));
+    render(&mut view, &cells, /*width*/ 40, /*height*/ 88);
+    assert!(!view.needs_history(&cells));
+    let warmed = renders.load(Ordering::Relaxed);
+    render(&mut view, &cells, /*width*/ 40, /*height*/ 88);
+    assert!(!view.needs_history(&cells));
+    assert_eq!(renders.load(Ordering::Relaxed), warmed);
 }
 
 #[test]
@@ -827,6 +1011,7 @@ fn resize_keeps_the_logical_reading_anchor() {
     assert!(!view.is_following());
     assert!(!view.unseen_activity);
     cells.push(cell("new output"));
+    assert!(parked_screen(&mut view, &cells, /*active*/ None).contains("new output"));
     render(&mut view, &cells, /*width*/ 20, /*height*/ 2);
     assert!(view.unseen_activity);
 }
@@ -862,6 +1047,23 @@ impl HistoryCell for MutableHistoryCell {
     fn has_stable_transcript_height(&self) -> bool {
         false
     }
+}
+
+#[test]
+fn cached_mutable_history_prevents_reusing_painted_geometry() {
+    let mutable: Arc<dyn HistoryCell> = Arc::new(MutableHistoryCell {
+        version: Arc::new(AtomicUsize::new(/*v*/ 1)),
+        renders: Arc::default(),
+    });
+    let cells = vec![mutable, cell("static tail")];
+    let mut view = TranscriptView::default();
+    render(&mut view, &cells, /*width*/ 24, /*height*/ 16);
+    assert!(!view.can_scroll_without_refresh(&cells, /*live_key*/ None));
+    drop(cells);
+
+    let cells = vec![cell("static tail")];
+    render(&mut view, &cells, /*width*/ 24, /*height*/ 16);
+    assert!(view.can_scroll_without_refresh(&cells, /*live_key*/ None));
 }
 
 #[test]
@@ -1164,4 +1366,773 @@ fn history_prefetch_counts_rows_in_preceding_entries() {
         view.jump_to_entry(&cells, /*index*/ 0);
         assert!(view.near_start(&cells));
     }
+}
+
+#[test]
+fn user_prompt_has_a_background_without_a_terminal_palette() {
+    use crate::history_cell::new_user_prompt;
+    use codex_protocol::user_input::TextElement;
+    use std::path::PathBuf;
+
+    let message = "First steering message";
+    let cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(new_user_prompt(
+        message.into(),
+        vec![TextElement::new((0..5).into(), Some("First".into()))],
+        vec![PathBuf::from("screenshot.png")],
+        Vec::new(),
+    ))];
+    crate::terminal_palette::with_test_default_colors(
+        /*colors*/ None::<crate::terminal_probe::DefaultColors>,
+        || {
+            let mut view = TranscriptView::default();
+            let buffer = render(&mut view, &cells, /*width*/ 32, /*height*/ 8);
+            insta::assert_snapshot!(
+                "user_prompt_has_a_background_without_a_terminal_palette",
+                format!("{buffer:?}")
+            );
+        },
+    );
+}
+
+#[test]
+fn spoken_prompt_selection_keeps_its_surface_contrast() {
+    use crate::history_cell::new_spoken_user_prompt;
+    use crate::terminal_palette::rgb_color;
+    use ratatui::style::Color;
+    use ratatui::style::Modifier;
+
+    for (colors, foreground, background) in [
+        (None, (238, 238, 238), (68, 68, 68)),
+        (
+            Some(crate::terminal_probe::DefaultColors {
+                fg: (30, 30, 30),
+                bg: (255, 255, 255),
+            }),
+            (30, 30, 30),
+            (249, 249, 249),
+        ),
+        (
+            Some(crate::terminal_probe::DefaultColors {
+                fg: (238, 238, 238),
+                bg: (16, 16, 16),
+            }),
+            (238, 238, 238),
+            (54, 54, 54),
+        ),
+    ] {
+        crate::terminal_palette::with_test_default_colors(colors, || {
+            let cells: Vec<Arc<dyn HistoryCell>> =
+                vec![Arc::new(new_spoken_user_prompt("one\nnext".into()))];
+            for detailed in [false, true] {
+                let mut view = TranscriptView {
+                    detailed,
+                    ..TranscriptView::default()
+                };
+                let before = render(&mut view, &cells, /*width*/ 20, /*height*/ 5);
+                let rendered = text(&before);
+                let first = rendered
+                    .lines()
+                    .position(|row| row.contains("› one"))
+                    .unwrap() as u16;
+                let second = rendered
+                    .lines()
+                    .position(|row| row.contains("next"))
+                    .unwrap() as u16;
+                view.begin_selection(&cells, /*column*/ 2, first, /*clicks*/ 1);
+                view.extend_selection(/*column*/ 2, second);
+                let selected = render(&mut view, &cells, /*width*/ 20, /*height*/ 5);
+                let newline = &selected[(5, first)];
+                assert_eq!(
+                    (
+                        view.selected_text(&cells).as_deref(),
+                        selected[(0, first)].fg,
+                        newline.fg,
+                        newline.bg,
+                        newline.modifier.contains(Modifier::REVERSED),
+                    ),
+                    (
+                        Some("one\n"),
+                        Color::Red,
+                        rgb_color(foreground),
+                        rgb_color(background),
+                        true
+                    )
+                );
+            }
+        });
+    }
+}
+
+fn parked_screen(
+    view: &mut TranscriptView,
+    cells: &[Arc<dyn HistoryCell>],
+    active: Option<&dyn HistoryCell>,
+) -> String {
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 40, /*height*/ 8,
+    );
+    let mut buf = Buffer::empty(area);
+    let summary = view.sync_live_tool_summary(cells, /*enabled*/ true, active);
+    view.sync_tool_tail(
+        area.width,
+        /*key*/ None,
+        summary,
+        active,
+        |_| Vec::new(),
+    );
+    view.render_passive(area, &mut buf, cells);
+    text(&buf).trim_end().to_owned()
+}
+
+fn turn_screen(view: &mut TranscriptView, cells: &[Arc<dyn HistoryCell>]) -> String {
+    text(&render(view, cells, /*width*/ 52, /*height*/ 22))
+}
+
+#[test]
+fn tool_disclosure_hides_output() {
+    let image = crate::history_cell::new_image_generation_call(
+        "image".into(),
+        "failed",
+        Some("private prompt".into()),
+        /*saved_path*/ None,
+    );
+    let cells: &[Arc<dyn HistoryCell>] = &[Arc::new(image)];
+    let mut view = TranscriptView::default();
+    let collapsed = parked_screen(&mut view, cells, /*active*/ None);
+    view.handle_key(KeyCode::F(4).into(), cells);
+    view.handle_key(KeyCode::Enter.into(), cells);
+    let expanded = parked_screen(&mut view, cells, /*active*/ None);
+    insta::assert_snapshot!(format!("{collapsed}\n{expanded}"), @r"
+        ▸ Image generation failed
+        ▾ Image generation failed
+          Image generation failed
+    ");
+}
+
+fn assistant_message(
+    text: &str,
+    phase: Option<codex_protocol::models::MessagePhase>,
+) -> Arc<dyn HistoryCell> {
+    Arc::new(
+        crate::history_cell::AgentMarkdownCell::new(
+            text.into(),
+            &crate::test_support::test_path_buf("/repo"),
+        )
+        .with_phase(phase),
+    )
+}
+
+#[test]
+fn collapsing_tool_group_refills_viewport() {
+    let mut cells = vec![
+        prompt("Check the field notes"),
+        cell("Opened the field notes\nChecking dates and locations\nChecking names and totals"),
+    ];
+    for id in 1..=6 {
+        cells.push(Arc::new(crate::history_cell::new_web_search_call(
+            format!("lookup-{id}"),
+            format!("field note {id}"),
+            codex_app_server_protocol::WebSearchAction::Other,
+        )));
+    }
+    cells.push(cell("Checking the last source"));
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    let screen = |view: &mut TranscriptView| {
+        text(&render(view, &cells, /*width*/ 52, /*height*/ 8))
+    };
+    let initial = screen(&mut view);
+    view.handle_key(KeyCode::F(4).into(), &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    screen(&mut view);
+    // Read down to the expanded group's details, then close it in place.
+    view.scroll(&cells, /*rows*/ 2);
+    let expanded = screen(&mut view);
+    assert!(expanded.contains("▾ 6 tool calls"), "{expanded}");
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    let collapsed = screen(&mut view);
+    assert_eq!(collapsed, initial);
+    assert!(view.is_activity_focused());
+    assert!(!view.is_following());
+    assert_eq!(screen(&mut view), collapsed);
+    insta::assert_snapshot!(collapsed);
+}
+
+#[test]
+fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
+    let [mut first, mut next] = ["lint", "test"].map(|id| {
+        crate::exec_cell::new_active_exec_command(
+            id.into(),
+            vec!["just".into(), id.into()],
+            Vec::new(),
+            codex_app_server_protocol::CommandExecutionSource::Agent,
+            /*interaction_input*/ None,
+            /*animations_enabled*/ false,
+        )
+    });
+    first.complete_call(
+        "lint",
+        crate::exec_cell::CommandOutput::new(/*exit_code*/ 0, "lint passed".into()),
+        std::time::Duration::ZERO,
+    );
+    let reasoning = crate::history_cell::new_reasoning_summary_block(
+        vec!["**Checking tests**".into()],
+        std::path::Path::new("."),
+    );
+    let cells: &[Arc<dyn HistoryCell>] = &[Arc::new(first), Arc::new(*reasoning)];
+    next.append_output("test", "running tests\n");
+    let mut view = TranscriptView::default();
+    let screen = parked_screen(&mut view, cells, Some(&next));
+    insta::assert_snapshot!(screen, @"    ▸ 2 tool calls · Running just test");
+    assert!(view.toggle_disclosure_at(cells, /*column*/ 4, /*row*/ 0));
+    let list = parked_screen(&mut view, cells, Some(&next));
+    view.handle_key(KeyCode::Down.into(), cells);
+    view.handle_key(KeyCode::Enter.into(), cells);
+    let first = parked_screen(&mut view, cells, Some(&next));
+    insta::assert_snapshot!(format!("{list}\n{first}"), @r"
+        ▾ 2 tool calls · Running just test
+          ▸ Ran just lint
+          ▸ Running just test
+        ▾ 2 tool calls · Running just test
+          ▾ Ran just lint
+    $ just lint
+    lint passed
+    ✓ • 0ms
+          ▸ Running just test
+    ");
+    assert!(view.toggle_disclosure_at(cells, /*column*/ 6, /*row*/ 5));
+    let both = parked_screen(&mut view, cells, Some(&next));
+    assert!(
+        both.contains("lint passed") && both.contains("running tests"),
+        "{both}"
+    );
+    view.unseen_activity = false;
+    next.append_output("test", "more output\n");
+    parked_screen(&mut view, cells, Some(&next));
+    assert!(view.unseen_activity);
+    view.handle_key(KeyCode::Down.into(), cells);
+    view.handle_key(KeyCode::Left.into(), cells);
+    assert_eq!(parked_screen(&mut view, cells, Some(&next)), first);
+    view.handle_key(KeyCode::Up.into(), cells);
+    view.handle_key(KeyCode::Left.into(), cells);
+    assert_eq!(parked_screen(&mut view, cells, Some(&next)), list);
+    let mut reader = view;
+    assert!(reader.toggle_disclosure_at(cells, /*column*/ 6, /*row*/ 2));
+    parked_screen(&mut reader, cells, Some(&next));
+    reader.unseen_activity = false;
+
+    let mut view = TranscriptView::default();
+    let live = Some(cells[0].as_ref());
+    parked_screen(&mut view, &[], live);
+    assert!(view.toggle_disclosure_at(&[], /*column*/ 4, /*row*/ 0));
+    assert!(parked_screen(&mut view, &[], live).contains("lint passed"));
+    assert_eq!(parked_screen(&mut view, cells, Some(&next)), first);
+    view.handle_key(KeyCode::Enter.into(), cells);
+    assert_eq!(parked_screen(&mut view, cells, Some(&next)), list);
+    let narrow = |view: &mut TranscriptView| {
+        text(&render(view, cells, /*width*/ 40, /*height*/ 1))
+    };
+    narrow(&mut view);
+    view.scroll(cells, /*rows*/ 1);
+    assert_eq!(narrow(&mut view).trim(), "▸ Ran just lint");
+    view.handle_key(KeyCode::Enter.into(), cells);
+    assert_eq!(narrow(&mut view).trim(), "▾ Ran just lint");
+    view.jump_to_latest();
+    parked_screen(&mut view, cells, Some(&next));
+
+    view.begin_selection(cells, /*column*/ 1, /*row*/ 3, /*clicks*/ 2);
+    next.complete_call(
+        "test",
+        crate::exec_cell::CommandOutput::new(/*exit_code*/ 0, "tests passed".into()),
+        std::time::Duration::ZERO,
+    );
+    let mut committed = cells.to_vec();
+    committed.push(Arc::new(next));
+    reader.sync_live_tool_summary(&committed, /*enabled*/ true, /*active*/ None);
+    reader.sync_history_tail(&committed);
+    assert!(reader.unseen_activity);
+    reader.handle_key(KeyCode::Enter.into(), &committed);
+    assert!(!parked_screen(&mut reader, &committed, /*active*/ None).contains("tests passed"));
+    parked_screen(&mut view, &committed, /*active*/ None);
+    assert!(view.toggle_disclosure_at(&committed, /*column*/ 6, /*row*/ 5));
+    let completed = parked_screen(&mut view, &committed, /*active*/ None);
+    assert!(completed.contains("tests passed"), "{completed}");
+    // An older page can prepend another command to the focused one.
+    let mut paged = TranscriptView::default();
+    let newer = &committed[2..];
+    parked_screen(&mut paged, newer, /*active*/ None);
+    assert!(paged.toggle_disclosure_at(newer, /*column*/ 4, /*row*/ 0));
+    parked_screen(&mut paged, &committed, /*active*/ None);
+    paged.scroll(&committed, /*rows*/ -8);
+    let before = turn_screen(&mut paged, &committed);
+    assert!(
+        before.contains("tests passed") && before.contains("▾ Ran 2 commands"),
+        "{before}"
+    );
+    paged.handle_key(KeyCode::Enter.into(), &committed);
+    assert!(turn_screen(&mut paged, &committed).contains("▸ Ran just test"));
+
+    // Copy across both open commands, including the header shared with the first one.
+    let mut copy = committed.clone();
+    copy.insert(/*index*/ 0, cell("Checking"));
+    view.sync_turn_details(&copy, /*enabled*/ true, /*active*/ None);
+    view.jump_to_latest();
+    let screen = turn_screen(&mut view, &copy);
+    let end = screen
+        .lines()
+        .position(|line| line.contains("tests passed"))
+        .unwrap() as u16;
+    view.begin_selection(&copy, /*column*/ 0, /*row*/ 0, /*clicks*/ 1);
+    view.extend_selection(/*column*/ 12, end);
+    render(&mut view, &copy, /*width*/ 32, /*height*/ 20);
+    assert_eq!(
+        view.selected_text(&copy).as_deref(),
+        Some("Checking\njust lint\nlint passed\n✓ • 0ms\njust test\ntests passed")
+    );
+    view.end_selection(&copy);
+    parked_screen(&mut view, &committed, /*active*/ None);
+    for output in ["tests passed", "lint passed", "just lint"] {
+        view.cancel_search();
+        if output == "just lint" {
+            view = TranscriptView::default();
+            parked_screen(&mut view, &committed, /*active*/ None);
+        }
+        view.begin_search();
+        view.paste_search(output);
+        while view.advance_search(&committed) {}
+        view.handle_key(KeyCode::Enter.into(), &committed);
+        let found = turn_screen(&mut view, &committed);
+        assert_eq!(found.matches(output).count(), 1, "{found}");
+        let row = found
+            .lines()
+            .position(|line| line.contains("Hide details"))
+            .unwrap_or_else(|| panic!("{output}: {found}")) as u16;
+        assert!(view.toggle_disclosure_at(&committed, /*column*/ 4, row));
+        assert!(!turn_screen(&mut view, &committed).contains(output));
+    }
+    view.handle_key(KeyCode::Right.into(), &committed);
+    assert!(turn_screen(&mut view, &committed).contains("▾ Ran 2 commands"));
+}
+
+#[test]
+fn hiding_a_read_match_preserves_an_open_command() {
+    let cells = [("cat notes", "needle"), ("just test", "tests passed")].map(|(id, output)| {
+        let args = id.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let mut command = crate::exec_cell::new_active_exec_command(
+            id.into(),
+            args.clone(),
+            codex_shell_command::parse_command::parse_command(&args),
+            codex_app_server_protocol::CommandExecutionSource::Agent,
+            /*interaction_input*/ None,
+            /*animations_enabled*/ false,
+        );
+        command.complete_call(
+            id,
+            crate::exec_cell::CommandOutput::new(/*exit_code*/ 0, output.into()),
+            std::time::Duration::ZERO,
+        );
+        Arc::new(command) as Arc<dyn HistoryCell>
+    });
+    let mut view = TranscriptView::default();
+    parked_screen(&mut view, &cells, /*active*/ None);
+    for key in [KeyCode::F(4), KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+        view.handle_key(key.into(), &cells);
+        turn_screen(&mut view, &cells);
+    }
+    let opened = turn_screen(&mut view, &cells);
+    assert!(opened.contains("tests passed"), "{opened}");
+    view.begin_search();
+    view.paste_search("needle");
+    while view.advance_search(&cells) {}
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    let found = turn_screen(&mut view, &cells);
+    let row = found
+        .lines()
+        .position(|line| line.contains("Hide details"))
+        .unwrap() as u16;
+    assert!(view.toggle_disclosure_at(&cells, /*column*/ 4, row));
+    assert_eq!(turn_screen(&mut view, &cells), opened);
+}
+
+#[test]
+fn late_command_completion_keeps_tool_groups_independent() {
+    use codex_app_server_protocol::CommandExecutionSource;
+    use codex_protocol::models::MessagePhase::Commentary;
+
+    let command = || {
+        crate::exec_cell::new_active_exec_command(
+            "background".into(),
+            vec!["check".into()],
+            Vec::new(),
+            CommandExecutionSource::Agent,
+            /*interaction_input*/ None,
+            /*animations_enabled*/ false,
+        )
+    };
+    let mut view = TranscriptView::default();
+    let running = command();
+    let mut cells: Vec<Arc<dyn HistoryCell>> = Vec::new();
+    parked_screen(&mut view, &cells, Some(&running));
+    assert!(view.toggle_disclosure_at(&cells, /*column*/ 4, /*row*/ 0));
+
+    // The running cell is already in history when the result arrives after commentary.
+    cells.push(Arc::new(running));
+    cells.push(assistant_message("Checking the result.", Some(Commentary)));
+    let mut completed = command();
+    completed.complete_call(
+        "background",
+        crate::exec_cell::CommandOutput::new(/*exit_code*/ 0, "all checks passed".into()),
+        std::time::Duration::ZERO,
+    );
+    view.jump_to_latest();
+    let live_result = parked_screen(&mut view, &cells, Some(&completed));
+    cells.push(Arc::new(completed));
+    let independent = parked_screen(&mut view, &cells, /*active*/ None);
+    assert!(
+        live_result.contains("▾ Running check") && live_result.contains("▸ Ran check"),
+        "{live_result}"
+    );
+    insta::assert_snapshot!(independent, @r"
+        ▾ Running check
+    $ check
+
+    • Checking the result.
+        ▸ Ran check
+    ");
+
+    let row = independent
+        .lines()
+        .position(|line| line.contains("Ran check"))
+        .unwrap() as u16;
+    assert!(view.toggle_disclosure_at(&cells, /*column*/ 4, row));
+    let both = parked_screen(&mut view, &cells, /*active*/ None);
+    assert!(
+        both.contains("▾ Running check")
+            && both.contains("▾ Ran check\n$ check\nall checks passed"),
+        "{both}"
+    );
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    assert_eq!(
+        parked_screen(&mut view, &cells, /*active*/ None),
+        independent
+    );
+    assert!(view.toggle_disclosure_at(&cells, /*column*/ 4, /*row*/ 0));
+    let closed = parked_screen(&mut view, &cells, /*active*/ None);
+    assert!(
+        closed.contains("▸ Running check") && closed.contains("▸ Ran check"),
+        "{closed}"
+    );
+}
+
+#[test]
+fn late_tool_result_stays_independent_across_turns() {
+    let tool = || {
+        crate::history_cell::new_active_mcp_tool_call(
+            "lookup".into(),
+            crate::history_cell::McpInvocation {
+                environment_id: None,
+                server: "docs".into(),
+                tool: "search".into(),
+                arguments: None,
+            },
+            /*animations_enabled*/ false,
+        )
+    };
+    let mut cells = vec![prompt("Start a lookup"), Arc::new(tool())];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    turn_screen(&mut view, &cells);
+    view.handle_key(KeyCode::F(4).into(), &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+
+    cells.push(prompt("Continue"));
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    let mut result = tool();
+    result.complete(std::time::Duration::ZERO, Err("Offline".into()));
+    cells.push(Arc::new(result));
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    view.jump_to_latest();
+    let screen = turn_screen(&mut view, &cells);
+    assert!(
+        screen.contains("▾ Calling") && screen.contains("▸ Failed"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn tool_groups_expand_independently_inside_a_completed_turn() {
+    use crate::exec_cell::CommandOutput;
+    use crate::exec_cell::new_active_exec_command;
+    use codex_app_server_protocol::CommandExecutionSource;
+    use codex_protocol::models::MessagePhase::Commentary;
+    use codex_protocol::models::MessagePhase::FinalAnswer;
+    let mut cells = vec![
+        prompt("Check why the service writes a diagnostic to stderr each time it starts."),
+        assistant_message("Checking stderr.", Some(Commentary)),
+    ];
+    for id in ["hello", "world"] {
+        let mut command = new_active_exec_command(
+            id.into(),
+            vec!["echo".into(), id.into()],
+            Vec::new(),
+            CommandExecutionSource::Agent,
+            /*interaction_input*/ None,
+            /*animations_enabled*/ false,
+        );
+        command.complete_call(
+            id,
+            CommandOutput::new(/*exit_code*/ 0, "output sentinel".into()),
+            std::time::Duration::ZERO,
+        );
+        cells.push(Arc::new(command));
+    }
+    cells.push(assistant_message(
+        "The path is valid.",
+        Some(codex_protocol::models::MessagePhase::PartialAnswer),
+    ));
+    cells.push(assistant_message(
+        "The fixture is missing.",
+        Some(FinalAnswer),
+    ));
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    assert!(turn_screen(&mut view, &cells).contains("Checking stderr."));
+    cells.push(Arc::new(crate::history_cell::FinalMessageSeparator::new(
+        /*elapsed_seconds*/ None, /*runtime_metrics*/ None,
+    )));
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    insta::assert_snapshot!(turn_screen(&mut view, &cells).trim(), @r"
+    › Check why the service writes a diagnostic to
+      stderr each time it starts.
+
+
+    ▸ 3 previous messages
+
+    • The path is valid.
+
+    • The fixture is missing.
+    ");
+
+    // The wrapped prompt is taller than this viewport. Keyboard expansion keeps its control visible.
+    let narrow = |view: &mut TranscriptView| {
+        text(&render(view, &cells, /*width*/ 25, /*height*/ 3))
+    };
+    narrow(&mut view);
+    view.handle_key(KeyCode::F(4).into(), &cells);
+    narrow(&mut view);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    assert!(narrow(&mut view).contains("▾ 3 previous messages"));
+    let expanded = turn_screen(&mut view, &cells);
+    assert!(expanded.contains("Checking stderr.") && expanded.contains("▸ Ran 2 commands"));
+    assert!(!expanded.contains("Ran echo hello"));
+    view.handle_key(KeyCode::Down.into(), &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    let expanded = turn_screen(&mut view, &cells);
+    assert!(expanded.contains("▾ Ran 2 commands"));
+    assert!(expanded.contains("Ran echo hello") && expanded.contains("Ran echo world"));
+    assert!(!expanded.contains("output sentinel"));
+    view.begin_search();
+    view.paste_search("fixture is missing");
+    while view.advance_search(&cells) {}
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    let matched = view.search.match_anchor().expect("final answer match");
+    view.scroll(&cells, /*rows*/ -20);
+    let frame = turn_screen(&mut view, &cells);
+    let row = |needle: &str| {
+        frame
+            .lines()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing {needle} in {frame}")) as u16
+    };
+    view.begin_selection(
+        &cells,
+        /*column*/ 5,
+        row("Checking stderr."),
+        /*clicks*/ 2,
+    );
+    assert!(view.toggle_disclosure_at(&cells, /*column*/ 0, row("previous messages")));
+    let collapsed = turn_screen(&mut view, &cells);
+    assert!(!collapsed.contains("Checking stderr.") && !collapsed.contains("Ran 2 commands"));
+    assert!(collapsed.contains("The fixture is missing."));
+    assert_eq!(view.search.match_anchor(), Some(matched));
+    view.handle_key(KeyCode::Esc.into(), &cells);
+    view.set_presentation(/*detailed*/ true, HistoryRenderMode::Rich);
+    assert!(turn_screen(&mut view, &cells).contains("output sentinel"));
+    view.set_presentation(/*detailed*/ false, HistoryRenderMode::Rich);
+
+    view.sync_turn_details(&cells, /*enabled*/ false, /*active*/ None);
+    view.jump_to_latest();
+    let disabled = turn_screen(&mut view, &cells);
+    assert!(disabled.contains("Checking stderr."));
+    assert!(disabled.contains("output sentinel"));
+}
+
+#[test]
+fn legacy_progress_stays_visible_until_a_final_answer() {
+    use codex_protocol::models::MessagePhase::FinalAnswer;
+    let completed = |id: &str, query: &str| {
+        Arc::new(crate::history_cell::new_web_search_call(
+            id.into(),
+            query.into(),
+            codex_app_server_protocol::WebSearchAction::Other,
+        ))
+    };
+    let mut cells = vec![
+        prompt("Check the fixture"),
+        assistant_message("Intermediate progress", /*phase*/ None),
+    ];
+    let search = crate::history_cell::new_active_web_search_call(
+        "search".into(),
+        String::new(),
+        /*animations_enabled*/ false,
+    );
+    let mut view = TranscriptView::default();
+    parked_screen(&mut view, &cells, Some(&search));
+    view.handle_key(KeyCode::F(4).into(), &cells);
+    assert!(view.is_activity_focused());
+    view.jump_to_entry(&cells, cells.len());
+    cells.push(Arc::new(search));
+    cells.push(completed("search", "fixture"));
+    parked_screen(&mut view, &cells, /*active*/ None);
+    assert!(!view.is_activity_focused());
+    assert!(
+        matches!(view.position, Position::Reading(anchor) if anchor.key == EntryKey::cell(cells.last().unwrap()))
+    );
+    view.jump_to_latest();
+    let active = turn_screen(&mut view, &cells);
+    insta::assert_snapshot!(active.trim(), @r"
+    › Check the fixture
+
+
+    • Intermediate progress
+
+    • Searched the web for fixture
+    ");
+    cells.push(completed("search-2", "docs"));
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    assert!(turn_screen(&mut view, &cells).contains("⌕ 2 tool calls · Searched the web for docs"));
+    view.handle_key(KeyCode::F(4).into(), &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    assert!(
+        turn_screen(&mut view, &cells)
+            .contains("      Searched the web for fixture\n      Searched the web for docs")
+    );
+    let last_row = view.area.y + view.visible.len() as u16 - 1;
+    view.begin_selection(&cells, /*column*/ 15, last_row, /*clicks*/ 2);
+    let older = crate::history_cell::new_image_generation_call(
+        "older".into(),
+        "failed",
+        /*revised_prompt*/ None,
+        /*saved_path*/ None,
+    );
+    cells.insert(/*index*/ 2, Arc::new(older));
+    view.history_loaded(&cells, 2..3);
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    view.scroll(&cells, /*rows*/ -20);
+    let held = turn_screen(&mut view, &cells);
+    assert!(held.contains("▸ Image generation failed"), "{held}");
+    assert_eq!(
+        held.matches("      Searched the web for fixture").count(),
+        1,
+        "{held}"
+    );
+    view.end_selection(&cells);
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    let joined = turn_screen(&mut view, &cells);
+    assert!(joined.contains("▾ 3 tool calls"));
+    assert!(joined.contains("      Image generation failed\n      Searched the web for fixture\n      Searched the web for docs"));
+    cells.extend([
+        assistant_message("Fixture verified", /*phase*/ None),
+        Arc::new(crate::history_cell::FinalMessageSeparator::new(
+            /*elapsed_seconds*/ None, /*runtime_metrics*/ None,
+        )),
+        Arc::new(crate::history_cell::FinalMessageSeparator::new(
+            Some(2),
+            /*runtime_metrics*/ None,
+        )),
+        cell("Code review started"),
+        assistant_message("Review complete", Some(FinalAnswer)),
+    ]);
+    view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+    let screen = turn_screen(&mut view, &cells);
+    assert!(screen.contains("▸ Worked for 2s"), "{screen}");
+    assert!(screen.contains("Fixture verified") && screen.contains("Review complete"));
+    assert!(!screen.contains("Intermediate progress"));
+}
+
+#[test]
+fn live_search_group_keeps_its_summary_in_the_parked_pane() {
+    use codex_app_server_protocol::CommandExecutionSource;
+    use codex_shell_command::parse_command::parse_command;
+    let search = |query: &str| ["rg", "-l", query, "src"].map(str::to_owned).to_vec();
+    let first_call = search("TODO");
+    let second_call = search("FIXME");
+    let mut command = crate::exec_cell::new_active_exec_command(
+        "first".into(),
+        first_call.clone(),
+        parse_command(&first_call),
+        CommandExecutionSource::Agent,
+        /*interaction_input*/ None,
+        /*animations_enabled*/ false,
+    );
+    command.append_output("first", "private output");
+    let mut view = TranscriptView::default();
+    let first = parked_screen(&mut view, &[], Some(&command));
+    let mut focused = TranscriptView::default();
+    parked_screen(&mut focused, &[], Some(&command));
+    focused.handle_key(KeyCode::F(4).into(), &[]);
+    focused.handle_key(KeyCode::Enter.into(), &[]);
+    view.scroll(&[], /*rows*/ 0); // Pin the visible live row.
+    assert!(command.add_call(
+        "second".into(),
+        second_call.clone(),
+        parse_command(&second_call),
+        CommandExecutionSource::Agent,
+        /*interaction_input*/ None
+    ));
+    let summary = view.sync_live_tool_summary(&[], /*enabled*/ true, Some(&command));
+    view.sync_tool_tail(
+        /*width*/ 40,
+        /*key*/ None,
+        summary,
+        Some(&command),
+        |_| Vec::new(),
+    );
+    assert!(view.unseen_activity);
+    assert!(!view.current_tail_is_visible(&[]));
+    view.jump_to_latest();
+    let grouped = parked_screen(&mut view, &[], Some(&command));
+    assert!(
+        parked_screen(&mut focused, &[], Some(&command)).contains("Searching for FIXME in src")
+    );
+    focused.handle_key(KeyCode::Left.into(), &[]);
+    assert_eq!(parked_screen(&mut focused, &[], Some(&command)), grouped);
+    assert!(view.toggle_disclosure_at(&[], /*column*/ 4, /*row*/ 0));
+    let opened = parked_screen(&mut view, &[], Some(&command));
+    view.begin_selection(&[], /*column*/ 12, /*row*/ 1, /*clicks*/ 2);
+    for id in ["first", "second"] {
+        command.complete_call(
+            id,
+            crate::exec_cell::CommandOutput::new(/*exit_code*/ 0, String::new()),
+            std::time::Duration::ZERO,
+        );
+    }
+    let cells: &[Arc<dyn HistoryCell>] = &[Arc::new(command)];
+    assert_eq!(parked_screen(&mut view, cells, /*active*/ None), opened);
+    assert!(view.toggle_disclosure_at(cells, /*column*/ 4, /*row*/ 0));
+    assert_eq!(
+        parked_screen(&mut view, cells, /*active*/ None).trim(),
+        "⌕ Explored files"
+    );
+    view.jump_to_latest();
+    view.handle_key(KeyCode::F(4).into(), cells);
+    view.handle_key(KeyCode::Enter.into(), cells);
+    assert!(parked_screen(&mut view, cells, /*active*/ None).contains("Searched for FIXME in src"));
+    insta::assert_snapshot!(format!("{first}\n{grouped}\n{opened}"), @r"
+        ⌕ Searching for TODO in src
+        ⌕ 2 tool calls · Searching for FIXME
+        ▾ 2 tool calls · Searching for FIXME
+          Searching for TODO in src
+          Searching for FIXME in src
+    ");
 }

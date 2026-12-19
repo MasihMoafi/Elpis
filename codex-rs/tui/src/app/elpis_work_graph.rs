@@ -15,7 +15,7 @@ impl App {
     /// Asks for the root thread's latest work graph in the background, so `/agent` opens at once
     /// even when the app server is slow; the graph joins the transcript when it arrives.
     pub(super) fn show_latest_work_graph(&mut self, app_server: &AppServerSession) {
-        let Some(root_thread_id) = self.primary_thread_id else {
+        let Some(root_thread_id) = self.root_thread_id() else {
             return;
         };
         let request_handle = app_server.request_handle();

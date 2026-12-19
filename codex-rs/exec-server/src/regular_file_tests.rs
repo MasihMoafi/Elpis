@@ -1,4 +1,5 @@
 use super::read_sensitive_file_to_string;
+use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 #[tokio::test]

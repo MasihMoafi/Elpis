@@ -71,7 +71,7 @@ async fn compaction_preserves_updated_summary(mode: CompactionMode) -> Result<()
         .await?,
         TurnSettingsUpdateOutcome::Applied
     );
-    answer_paused_turn(&test.codex, &pause.turn_id).await?;
+    answer_paused_turn(&test.codex, &pause).await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
@@ -98,7 +98,7 @@ async fn compaction_preserves_updated_summary(mode: CompactionMode) -> Result<()
         .iter()
         .skip_while(|line| !matches!(line.item, RolloutItem::Compacted(_)))
         .skip(/*n*/ 1)
-        .take_while(|line| !matches!(line.item, RolloutItem::EventMsg(_)))
+        .take_while(|line| !matches!(line.item, RolloutItem::EventMsg { .. }))
         .find_map(|line| match &line.item {
             RolloutItem::TurnContext(context) => Some(context.summary),
             _ => None,

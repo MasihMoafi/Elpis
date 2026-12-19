@@ -17,12 +17,75 @@ use core_test_support::test_codex::test_codex;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use tokio::net::TcpListener;
+use tokio::net::TcpStream;
+use tokio::task::JoinSet;
 
 const TURN_STATE_HEADER: &str = "x-codex-turn-state";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn responses_turn_state_persists_within_turn_and_resets_after() -> Result<()> {
     skip_if_no_network!(Ok(()));
+
+    // Isolate trust and proxy settings from the host without changing the test process.
+    const CHILD: &str = "CODEX_TEST_HTTP_POOL_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = tokio::process::Command::new(std::env::current_exe()?);
+        child
+            .arg("--exact")
+            .arg("suite::turn_state::responses_turn_state_persists_within_turn_and_resets_after")
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("HTTPS_PROXY", "http://127.0.0.1:1")
+            .env("NO_PROXY", codex_network_proxy::DEFAULT_NO_PROXY_VALUE)
+            .env_remove("CODEX_CA_CERTIFICATE")
+            .env_remove("SSL_CERT_FILE")
+            .env_remove("SSL_CERT_DIR");
+        let dir = tempfile::tempdir()?;
+        let ca = dir.path().join("ca.pem");
+        let certificate = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+        std::fs::write(&ca, certificate.cert.pem())?;
+        for (trust, path, connections) in [
+            ("platform", None, 1),
+            ("CODEX_CA_CERTIFICATE", Some(std::path::Path::new("")), 1),
+            ("CODEX_CA_CERTIFICATE", Some(ca.as_path()), 2),
+            ("SSL_CERT_FILE", Some(ca.as_path()), 2),
+            ("SSL_CERT_DIR", Some(dir.path()), 2),
+        ] {
+            if let Some(path) = path {
+                child.env(trust, path);
+            }
+            let output = child.env(CHILD, connections.to_string()).output().await?;
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{trust}: {output:?}"
+            );
+            if path.is_some() {
+                child.env_remove(trust);
+            }
+        }
+        // Exercise the default route without explicit HTTP or HTTPS proxy settings.
+        // Keep NO_PROXY so the mock stays local on managed machines.
+        for name in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            child.env_remove(name);
+        }
+        let output = child.env(CHILD, "default").output().await?;
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "default route: {output:?}"
+        );
+        return Ok(());
+    }
 
     let server = start_mock_server().await;
     let call_id = "shell-turn-state";
@@ -48,16 +111,72 @@ async fn responses_turn_state_persists_within_turn_and_resets_after() -> Result<
     let responses = vec![
         sse_response(first_response).insert_header(TURN_STATE_HEADER, "ts-1"),
         sse_response(second_response),
+        // HTTP 200 with a complete body but no response.completed. Wiremock keeps
+        // this connection alive, so a retry can get stuck on the same failing peer.
+        sse_response(sse(vec![ev_response_created("interrupted")]))
+            .insert_header(TURN_STATE_HEADER, "ts-2"),
         sse_response(third_response),
     ];
     let request_log = mount_response_sequence(&server, responses).await;
 
-    let test = test_codex().build(&server).await?;
+    // Wiremock omits peer addresses. Count the incoming connections as well as checking
+    // each request's headers so we exercise pool reuse and turn isolation together.
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}/v1", listener.local_addr()?);
+    let upstream = *server.address();
+    let connections = Arc::new(AtomicUsize::default());
+    let accepted = Arc::clone(&connections);
+    let mut proxy = JoinSet::new();
+    proxy.spawn(async move {
+        let mut streams = JoinSet::new();
+        while let Ok((mut incoming, _)) = listener.accept().await {
+            accepted.fetch_add(1, Ordering::Relaxed);
+            streams.spawn(async move {
+                let mut outgoing = TcpStream::connect(upstream).await?;
+                tokio::io::copy_bidirectional(&mut incoming, &mut outgoing).await
+            });
+        }
+    });
+
+    let test = test_codex()
+        .with_config(move |config| {
+            config.respect_system_proxy = false;
+            config.model_provider.base_url = Some(base_url);
+            config.model_provider.stream_max_retries = Some(1);
+        })
+        .build_with_auto_env(&server)
+        .await?;
     test.submit_turn("run a shell command").await?;
+    let expected = std::env::var(CHILD)?;
+    let first_turn_connections = match expected.as_str() {
+        #[cfg(windows)]
+        "default" => 2,
+        #[cfg(target_os = "macos")]
+        "default" => {
+            // A system proxy or unavailable trust settings require a fresh client.
+            let factory = codex_http_client::HttpClientFactory::new(
+                codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+            );
+            if factory.reuse_key().await.is_some() {
+                1
+            } else {
+                2
+            }
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        "default" => 1,
+        value => value.parse::<usize>()?,
+    };
+    assert_eq!(connections.load(Ordering::Relaxed), first_turn_connections);
     test.submit_turn("second turn").await?;
+    // The new turn and its retry must each open a fresh connection.
+    assert_eq!(
+        connections.load(Ordering::Relaxed),
+        first_turn_connections + 2
+    );
 
     let requests = request_log.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     // Initial turn request has no header; follow-up has it; next turn clears it.
     assert_eq!(requests[0].header(TURN_STATE_HEADER), None);
     assert_eq!(
@@ -65,6 +184,10 @@ async fn responses_turn_state_persists_within_turn_and_resets_after() -> Result<
         Some("ts-1".to_string())
     );
     assert_eq!(requests[2].header(TURN_STATE_HEADER), None);
+    assert_eq!(
+        requests[3].header(TURN_STATE_HEADER).as_deref(),
+        Some("ts-2")
+    );
 
     let parse_turn_id = |header: Option<String>| {
         let value = header?;

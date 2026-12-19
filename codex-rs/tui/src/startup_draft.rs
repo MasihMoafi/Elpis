@@ -20,6 +20,7 @@ use tokio_stream::Stream;
 use tokio_stream::StreamExt;
 
 use crate::TerminalRestoreGuard;
+use crate::app::DraftCommandCenter;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::BottomPane;
@@ -49,6 +50,9 @@ const STARTUP_PASTE_NEWLINE_TIMEOUT: Duration = Duration::from_millis(120);
 #[path = "startup_draft_layout.rs"]
 mod layout;
 
+#[path = "startup_draft_handoff.rs"]
+mod handoff;
+
 #[path = "startup_draft_input.rs"]
 mod input;
 #[cfg(test)]
@@ -59,9 +63,11 @@ pub(crate) struct StartupScreen {
     pub(crate) use_alt_screen: bool,
     pub(crate) transcript_mode: crate::transcript_mode::TranscriptMode,
     pub(crate) status_line_enabled: bool,
+    pub(crate) welcome_motion: crate::motion::MotionMode,
     pub(crate) keymap: RuntimeKeymap,
     pub(crate) disable_paste_burst: bool,
     pub(crate) context_ledger_width: Option<u16>,
+    pub(crate) max_conversation_width: Option<u16>,
 }
 
 /// Identifies the first interactive surface expected for the current invocation.
@@ -76,7 +82,8 @@ pub(crate) enum StartupDraftInitialScreen {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StartupDraftSessionAction {
     New,
-    NewFromCommandCenter,
+    /// Opened from a live TUI. Submission stays with the eventual conversation.
+    NewWhileRunning,
     Resume,
     Fork,
 }
@@ -103,7 +110,11 @@ pub(crate) struct StartupDraft {
 
 /// Keeps terminal input responsive and carries one submission intent into the live session.
 pub(crate) struct StartupDraftPump {
+    pub(crate) command_center: Option<DraftCommandCenter>,
     header: Box<dyn HistoryCell>,
+    pub(crate) blossom: std::cell::RefCell<crate::empty_state_animation::EmptyStateAnimation>,
+    motion: crate::motion::MotionMode,
+    max_conversation_width: Option<u16>,
     bottom_pane: BottomPane,
     events: Pin<Box<dyn Stream<Item = TuiEvent> + Send>>,
     app_event_rx: UnboundedReceiver<AppEvent>,
@@ -122,7 +133,7 @@ impl StartupDraft {
     /// Adopt the initialized terminal and apply editing policy before the first composer paint.
     pub(crate) fn new(
         mut initialized_terminal: tui::InitializedTerminal,
-        terminal_restore_guard: TerminalRestoreGuard,
+        mut terminal_restore_guard: TerminalRestoreGuard,
         initial_screen: StartupDraftInitialScreen,
         session_action: StartupDraftSessionAction,
         screen: StartupScreen,
@@ -134,16 +145,20 @@ impl StartupDraft {
             initialized_terminal.enhanced_keys_supported,
             initialized_terminal.stderr_guard,
         );
-        tui.terminal_app_over_ssh = initialized_terminal.terminal_app_over_ssh;
+        terminal_restore_guard.events = Some(tui.event_broker.clone());
+        tui.prefer_inline_screen = initialized_terminal.prefer_inline_screen;
+        tui.probed_kitty_graphics = initialized_terminal.probed_kitty_graphics;
         tui.set_alt_screen_enabled(screen.use_alt_screen);
         let mut pump = StartupDraftPump::new(&tui, initial_screen, session_action);
         pump.context_ledger_width = screen.context_ledger_width;
+        pump.motion = screen.welcome_motion;
+        pump.max_conversation_width = screen.max_conversation_width;
         pump.bottom_pane
             .set_status_line_enabled(screen.status_line_enabled);
         pump.bottom_pane.set_keymap_bindings(&screen.keymap);
         pump.bottom_pane
             .set_disable_paste_burst(screen.disable_paste_burst);
-        pump.key_chords = screen.keymap.chords;
+        pump.key_chords = screen.keymap.chords.clone();
         let mut draft = Self {
             tui,
             terminal_restore_guard,
@@ -196,9 +211,20 @@ impl StartupDraftPump {
         session_action: StartupDraftSessionAction,
     ) -> Self {
         let (app_event_tx, app_event_rx) = unbounded_channel();
+        let mut blossom = crate::empty_state_animation::EmptyStateAnimation::default();
+        if matches!(
+            session_action,
+            StartupDraftSessionAction::New | StartupDraftSessionAction::NewWhileRunning
+        ) {
+            blossom.start_fresh();
+        }
         let header = startup_session_header(/*cwd*/ None);
         Self {
+            command_center: None,
             header,
+            blossom: std::cell::RefCell::new(blossom),
+            motion: crate::motion::MotionMode::Reduced,
+            max_conversation_width: None,
             bottom_pane: startup_draft_bottom_pane(
                 AppEventSender::new(app_event_tx),
                 tui.frame_requester(),
@@ -214,8 +240,79 @@ impl StartupDraftPump {
             context_ledger_width: None,
             submission_pending: false,
             key_chord_matcher: Default::default(),
-            key_chords: RuntimeKeymap::defaults().chords,
+            key_chords: RuntimeKeymap::defaults().chords.clone(),
         }
+    }
+
+    pub(crate) fn for_new_session(
+        tui: &Tui,
+        settings: &LocalSettings,
+        cwd: &Path,
+        command_center: Option<DraftCommandCenter>,
+    ) -> Self {
+        let mut draft = Self::new(
+            tui,
+            StartupDraftInitialScreen::Composer,
+            StartupDraftSessionAction::NewWhileRunning,
+        );
+        draft.command_center = command_center;
+        draft.apply_settings(settings, cwd);
+        draft
+    }
+
+    /// A thread start can commit before its response arrives. Keep waiting for the result
+    /// if the terminal stops accepting input or drawing the provisional composer.
+    pub(crate) async fn run_during_navigation<F>(
+        draft: Option<&mut Self>,
+        tui: &mut Tui,
+        operation: F,
+    ) -> F::Output
+    where
+        F: Future,
+    {
+        if let Some(draft) = draft {
+            tokio::pin!(operation);
+            match draft.run_until(tui, operation.as_mut()).await {
+                Ok(result) => result,
+                Err(error) => {
+                    tracing::warn!(%error, "failed to update the new conversation composer");
+                    operation.await
+                }
+            }
+        } else {
+            operation.await
+        }
+    }
+
+    pub(crate) async fn handoff_after_navigation(
+        mut self,
+        tui: &mut Tui,
+        chat_widget: &mut crate::chatwidget::ChatWidget,
+        opened_new_session: bool,
+    ) {
+        if !opened_new_session {
+            if let Some(center) = &mut self.command_center {
+                center.cancel_start();
+            }
+            self.bottom_pane.set_footer_hint_override(Some(vec![(
+                "New conversation did not open".into(),
+                "draft kept".into(),
+            )]));
+            if let Err(error) = self.show(tui) {
+                tracing::warn!(%error, "failed to render the new conversation failure");
+            }
+        }
+        if let Err(error) = self.settle_navigation_input(tui).await {
+            tracing::warn!(%error, "failed to finish input for the new conversation composer");
+        }
+        if opened_new_session {
+            chat_widget
+                .empty_state_animation
+                .borrow_mut()
+                .continue_from(&mut self.blossom.borrow_mut());
+        }
+        chat_widget.restore_startup_draft(self.take_draft());
+        tui.frame_requester().schedule_frame();
     }
 
     pub(crate) fn take_draft(&mut self) -> ComposerDraftSnapshot {
@@ -250,6 +347,14 @@ impl StartupDraftPump {
             self.cancel_submission();
         }
         self.configured_cwd = Some(cwd.to_path_buf());
+        if let Some(center) = &mut self.command_center {
+            center.set_starting_directory(cwd);
+        }
+        self.max_conversation_width = local_settings.tui.max_conversation_width;
+        self.bottom_pane.set_motion_preferences(&local_settings.tui);
+        self.motion = crate::motion::MotionMode::from_animations_enabled(
+            local_settings.tui.animations && local_settings.tui.effects.welcome,
+        );
         self.header = startup_session_header(Some(cwd));
         self.bottom_pane.set_status_line_enabled(
             local_settings
@@ -269,7 +374,7 @@ impl StartupDraftPump {
             }
             self.bottom_pane.set_keymap_bindings(&keymap);
             self.key_chord_matcher.cancel();
-            self.key_chords = keymap.chords;
+            self.key_chords = keymap.chords.clone();
         }
     }
 
@@ -286,21 +391,16 @@ impl StartupDraftPump {
             SessionSelection::Resume(_) => StartupDraftSessionAction::Resume,
             SessionSelection::Fork(_) => StartupDraftSessionAction::Fork,
         };
-        let destination_changed = match self.resolved_selection.as_ref() {
-            Some(SessionSelection::StartFresh) => {
-                !matches!(session_selection, SessionSelection::StartFresh)
+        let destination_changed = match (&self.resolved_selection, session_selection) {
+            (None, _) => self.session_action != session_action,
+            (Some(SessionSelection::StartFresh), SessionSelection::StartFresh) => false,
+            (Some(SessionSelection::Resume(previous)), SessionSelection::Resume(next))
+            | (Some(SessionSelection::Fork(previous)), SessionSelection::Fork(next)) => {
+                previous.backend_id != next.backend_id
+                    || previous.thread_id != next.thread_id
+                    || previous.cwd != next.cwd
             }
-            Some(SessionSelection::AgentsOverview) => {
-                !matches!(session_selection, SessionSelection::AgentsOverview)
-            }
-            Some(SessionSelection::Exit) => !matches!(session_selection, SessionSelection::Exit),
-            Some(SessionSelection::Resume(previous)) => {
-                !matches!(session_selection, SessionSelection::Resume(next) if previous.thread_id == next.thread_id && previous.cwd == next.cwd)
-            }
-            Some(SessionSelection::Fork(previous)) => {
-                !matches!(session_selection, SessionSelection::Fork(next) if previous.thread_id == next.thread_id && previous.cwd == next.cwd)
-            }
-            None => self.session_action != session_action,
+            _ => true,
         };
         if destination_changed
             || matches!(
@@ -312,6 +412,11 @@ impl StartupDraftPump {
         }
         self.resolved_selection = Some(session_selection.clone());
         self.session_action = session_action;
+        if matches!(session_selection, SessionSelection::StartFresh)
+            && !self.blossom.borrow().is_eligible()
+        {
+            self.blossom.borrow_mut().start_fresh();
+        }
         // The picker has released input. Own queued edits before the directory prompt drain.
         if self.initial_screen == StartupDraftInitialScreen::SessionPicker
             && matches!(
@@ -359,6 +464,31 @@ impl StartupDraftPump {
                 .await
                 else {
                     self.bottom_pane.flush_composer_paste_burst();
+                    return Ok(());
+                };
+                self.handle_event(tui, event)?;
+            }
+
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// Keep raw paste keys in the temporary composer until its paste window closes.
+    async fn settle_navigation_input(&mut self, tui: &mut Tui) -> io::Result<()> {
+        loop {
+            for _ in 0..STARTUP_EVENT_BATCH_SIZE {
+                let deadline = self
+                    .bottom_pane
+                    .composer_paste_deadline()
+                    .map(Instant::from_std)
+                    .max(
+                        self.pending_paste_newline
+                            .as_ref()
+                            .map(|(started_at, _)| *started_at + STARTUP_PASTE_NEWLINE_TIMEOUT),
+                    )
+                    .unwrap_or_else(Instant::now);
+                let Ok(Some(event)) = tokio::time::timeout_at(deadline, self.events.next()).await
+                else {
                     return Ok(());
                 };
                 self.handle_event(tui, event)?;
@@ -419,7 +549,12 @@ impl StartupDraftPump {
     }
 
     fn draw(&mut self, tui: &mut Tui, screen_size: Size) -> io::Result<()> {
-        if self.bottom_pane.flush_paste_burst_if_due() {
+        let flushed = if self.session_action == StartupDraftSessionAction::NewWhileRunning {
+            self.bottom_pane.flush_handoff_paste_if_due()
+        } else {
+            self.bottom_pane.flush_paste_burst_if_due()
+        };
+        if flushed {
             crate::startup_recovery::remember(self.bottom_pane.composer_recovery_snapshot());
         }
         if self.bottom_pane.is_in_paste_burst() {
@@ -434,19 +569,51 @@ impl StartupDraftPump {
         } else {
             startup_draft_renderable(&self.header, &self.bottom_pane, self.session_action)
         };
+        // Paint the startup conversation at the same width as the live one,
+        // without shrinking the terminal viewport.
+        let width = screen_size
+            .width
+            .min(self.max_conversation_width.unwrap_or(screen_size.width));
         let desired_height = if owned {
             screen_size.height
         } else {
-            renderable.desired_height(screen_size.width)
+            renderable.desired_height(width)
         };
-        tui.draw_with_resize_reflow(desired_height, screen_size, |frame| {
-            let area = frame.area();
+        let mut hud = self
+            .key_chord_matcher
+            .visible_pending(&tui.frame_requester())
+            .and_then(|pending| {
+                pending.guide(&self.key_chords, |action| {
+                    let Some(key) = crate::keymap::dispatch_event(action) else {
+                        return false;
+                    };
+                    self.session_action != StartupDraftSessionAction::NewWhileRunning
+                        && self.bottom_pane.is_startup_submit_key(key)
+                        || !self.bottom_pane.is_startup_composer_action(key)
+                            && self.bottom_pane.is_safe_startup_editor_key(key)
+                })
+            });
+        let dock = self.command_center.as_ref().filter(|_| owned);
+        if let (Some(center), Some(hud)) = (dock, &mut hud) {
+            hud.viewport = center.areas(screen_size.into()).map(|(_, chat)| chat);
+        }
+        tui.draw_with_resize_reflow(desired_height, screen_size, hud, |frame| {
+            let mut area = frame.area();
+            if let Some(center) = dock {
+                area = center.paint(frame);
+            }
+            if !owned {
+                area.width = area.width.min(width);
+            }
             renderable.render(area, frame.buffer);
             if let Some((x, y)) = renderable.cursor_pos(area) {
                 frame.set_cursor_style(renderable.cursor_style(area));
                 frame.set_cursor_position((x, y));
             }
         })?;
+        if let Some(delay) = owned_layout.next_frame.get() {
+            tui.frame_requester().schedule_frame_in(delay);
+        }
         Ok(())
     }
 }
@@ -469,7 +636,7 @@ fn startup_draft_renderable<'a>(
     let mut renderable = FlexRenderable::new();
     renderable.push(/*flex*/ 1, RenderableItem::Borrowed(header));
     let loading_message = match session_action {
-        StartupDraftSessionAction::New | StartupDraftSessionAction::NewFromCommandCenter => None,
+        StartupDraftSessionAction::New | StartupDraftSessionAction::NewWhileRunning => None,
         StartupDraftSessionAction::Resume => Some("  Resuming session…"),
         StartupDraftSessionAction::Fork => Some("  Forking session…"),
     };
@@ -517,7 +684,7 @@ fn startup_draft_bottom_pane(
             ..ChatComposerConfig::plain_text()
         },
     );
-    bottom_pane.set_context_window_pending(/*pending*/ true);
+    bottom_pane.set_context_window_hidden(/*hidden*/ true);
     bottom_pane
 }
 

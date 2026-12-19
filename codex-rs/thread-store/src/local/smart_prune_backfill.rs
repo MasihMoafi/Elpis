@@ -10,50 +10,47 @@ use std::io::Seek;
 use std::io::SeekFrom;
 use std::path::Path;
 
-use codex_app_server_protocol::ThreadHistoryChangeSet;
+use chrono::DateTime;
 use codex_app_server_protocol::project_rollout_line;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::EventMsg;
-use codex_rollout::RolloutItem;
 
 use super::LocalThreadStore;
-use super::rollout_lineage::RolloutLineage;
+use super::rollout_lineage::RolloutLineageSegment;
 use super::thread_history;
+use super::thread_history::ProjectedRolloutLine;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
 const BATCH_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
-pub(super) async fn recover_lineage(
+pub(super) async fn recover_segment(
     store: &LocalThreadStore,
-    lineage: &RolloutLineage,
-) -> ThreadStoreResult<()> {
-    for segment in lineage.segments() {
-        // A missing source is already handled by the history reader; do not make an otherwise
-        // readable indexed conversation unavailable just because it cannot be backfilled.
-        let Some(path) = codex_rollout::existing_rollout_path(&segment.rollout_path).await else {
-            continue;
-        };
-        // Serialize overlapping recovery reads without blocking the active thread writer.
-        let _guard = store
-            .smart_prune_recovery_locks
-            .lock(segment.rollout_id())
-            .await;
-        if let Err(error) = recover_rollout(
-            store,
-            segment.rollout_id(),
-            &path,
-            segment.end.map(|end| end.end_byte_offset),
-        )
-        .await
-        {
-            // Recovery is supplementary: never make an otherwise readable conversation fail
-            // to open because its source disappeared or an optional backfill could not run.
-            tracing::warn!(thread_id = %segment.rollout_id(), %error, "Smart Prune history backfill did not complete");
-        }
+    segment: &RolloutLineageSegment,
+) {
+    // A missing source is already handled by the history reader; do not make an otherwise
+    // readable indexed conversation unavailable just because it cannot be backfilled.
+    let Some(path) = codex_rollout::existing_rollout_path(&segment.rollout_path).await else {
+        return;
+    };
+    // Serialize overlapping recovery reads without blocking the active thread writer.
+    let _guard = store
+        .smart_prune_recovery_locks
+        .lock(segment.rollout_id())
+        .await;
+    if let Err(error) = recover_rollout(
+        store,
+        segment.rollout_id(),
+        &path,
+        segment.end.map(|end| end.end_byte_offset),
+    )
+    .await
+    {
+        // Recovery is supplementary: never make an otherwise readable conversation fail
+        // to open because its source disappeared or an optional backfill could not run.
+        tracing::warn!(thread_id = %segment.rollout_id(), %error, "Smart Prune history backfill did not complete");
     }
-    Ok(())
 }
 
 async fn recover_rollout(
@@ -114,7 +111,7 @@ fn scan_batches(
     start: u64,
     end: u64,
     inherited_until: Option<u64>,
-    sender: tokio::sync::mpsc::Sender<(u64, Vec<(u64, ThreadHistoryChangeSet)>)>,
+    sender: tokio::sync::mpsc::Sender<(u64, Vec<ProjectedRolloutLine>)>,
 ) -> ThreadStoreResult<()> {
     let mut file = std::fs::File::open(path).map_err(backfill_error)?;
     let reader: Box<dyn BufRead> = if path.extension().is_some_and(|extension| extension == "zst") {
@@ -192,8 +189,26 @@ fn scan_batches(
             if inherited_until.is_some_and(|start| ordinal < start) {
                 continue;
             }
-            if matches!(&line.item, RolloutItem::EventMsg(EventMsg::SmartPrune(_))) {
-                changes.push((ordinal, project_rollout_line(&line)));
+            if matches!(line.item.event_msg(), Some(EventMsg::SmartPrune(_))) {
+                let projected = project_rollout_line(&line);
+                let fallback_created_at_ms = DateTime::parse_from_rfc3339(&line.timestamp)
+                    .ok()
+                    .map(|timestamp| timestamp.timestamp_millis());
+                if fallback_created_at_ms.is_none()
+                    && projected.changed_items.iter().any(|change| change.item.started_at_ms.is_none())
+                {
+                    // Match normal projection when both the event and line timestamps are absent.
+                    continue;
+                }
+                changes.push(ProjectedRolloutLine {
+                    ordinal,
+                    start_byte_offset: offset - consumed,
+                    end_byte_offset: offset,
+                    verifiable: false,
+                    fallback_created_at_ms,
+                    changes: projected,
+                    realtime_item: None,
+                });
             }
         }
         if offset == batch_start || sender.blocking_send((offset, changes)).is_err() {
@@ -213,6 +228,7 @@ fn backfill_error(error: impl std::fmt::Display) -> ThreadStoreError {
 mod tests {
     use super::*;
     use codex_protocol::elpis_smart_prune::SmartPruneEvent;
+    use codex_rollout::RolloutItem;
     use codex_rollout::RolloutLine;
 
     #[tokio::test]
@@ -254,10 +270,13 @@ mod tests {
         scan.await.expect("join scan").expect("scan compressed");
         assert_eq!(next, end);
         assert_eq!(changes.len(), 1);
-        assert_eq!(changes[0].0, 2);
+        assert_eq!(changes[0].ordinal, 2);
+        assert_eq!(changes[0].start_byte_offset, start);
+        assert_eq!(changes[0].end_byte_offset, end);
+        assert!(changes[0].fallback_created_at_ms.is_some());
         assert!(matches!(
-            &changes[0].1.changed_items[0].item,
-            codex_app_server_protocol::ThreadItem::SmartPrune { prune, .. }
+            &changes[0].changes.changed_items[0].item.payload,
+            codex_app_server_protocol::ThreadItemPayload::SmartPrune { prune, .. }
                 if prune.call_id == "new-call"
         ));
     }

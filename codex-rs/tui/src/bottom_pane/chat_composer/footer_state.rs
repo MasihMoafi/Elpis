@@ -16,8 +16,11 @@ use std::time::Instant;
 
 use super::super::footer::footer_height;
 use super::super::footer::reset_mode_after_activity;
-use super::super::footer::shows_passive_footer_line;
+use super::super::shortcut_overlay;
+use super::super::shortcut_overlay::ShortcutView;
 use super::ActivePopup;
+use super::warning_notice;
+use crate::bottom_pane::StatusLine;
 use crate::bottom_pane::footer::FooterKeyHints;
 use crate::bottom_pane::footer::FooterProps;
 use crate::key_hint;
@@ -34,6 +37,7 @@ use crate::bottom_pane::footer::CollaborationModeIndicator;
 use crate::bottom_pane::footer::FooterMode;
 use crate::bottom_pane::footer::GoalStatusIndicator;
 use crate::key_hint::KeyBinding;
+use crate::key_hint::KeyBindingListExt;
 use crate::key_hint::ShortcutHint;
 use crate::style::secondary_text_style;
 use std::time::Duration;
@@ -43,6 +47,7 @@ pub(super) struct ComposerLayout {
     pub(super) status: Rect,
     pub(super) composer: Rect,
     pub(super) remote_images: Rect,
+    pub(super) thumbnails: Rect,
     pub(super) textarea: Rect,
     pub(super) popup: Rect,
     pub(super) footer: Rect,
@@ -70,13 +75,27 @@ pub(crate) enum CommandPopupPlacement {
 pub(crate) struct ComposerRenderOptions<'a> {
     /// Fullscreen limits the composer independently of activity and modal views.
     pub(crate) max_height: Option<u16>,
+    pub(crate) image_previews: Option<&'a crate::transcript_image::composer::ComposerImages>,
+    pub(crate) rendered_selection:
+        Option<&'a std::cell::RefCell<crate::rendered_selection::RenderedSelection>>,
     /// Reserve a shared hint row independently of whether it currently contains a notice.
     pub(crate) composer_gap: Option<&'a crate::bottom_pane::ComposerGap>,
+    pub(crate) stream_interrupt_key: Option<ShortcutHint>,
     pub(crate) working_tip: Option<&'a crate::turn_tip::TurnTip>,
     pub(crate) warning_count: usize,
     pub(crate) textarea_right_reserve: u16,
-    /// Keep configured status below the composer while hints occupy the final row.
+    /// Part of the text reserve that must also stay outside the painted surface.
+    pub(crate) surface_right_reserve: u16,
+    /// Fullscreen scales the footer cap with the composer budget. Inline scrollback allows two rows.
     pub(crate) separate_status_line: bool,
+    /// A centered dialog owns input while the composer is painted behind it.
+    pub(crate) is_dialog_backdrop: bool,
+    /// Topmost frame row available for suggestions overlaying the transcript.
+    pub(crate) overlay_top: u16,
+    /// The workspace paints the open Presets menu over the completed frame.
+    pub(crate) floating_shortcuts: bool,
+    pub(crate) unfocused: bool,
+    pub(crate) dot_reply_panel: bool,
     pub(crate) command_popup_placement: CommandPopupPlacement,
     pub(crate) footer: Option<&'a TranscriptFooter>,
     /// Full screen draws the Context Ledger as its own full-height column, so the bottom
@@ -86,34 +105,24 @@ pub(crate) struct ComposerRenderOptions<'a> {
 
 impl super::ChatComposer {
     pub(super) fn footer_props(&self) -> FooterProps {
-        let mode = self.footer_mode();
-        let is_wsl = {
-            #[cfg(target_os = "linux")]
-            {
-                mode == FooterMode::ShortcutOverlay && crate::clipboard_paste::is_probably_wsl()
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                false
-            }
-        };
-
         FooterProps {
-            mode,
+            mode: self.footer_mode(),
+            supports_modifier_key_reporting:
+                crate::terminal_capabilities::keyboard_modes::supports_modifier_key_reporting(
+                    self.enhanced_keys_supported,
+                ),
             esc_backtrack_hint: self.footer.esc_backtrack_hint,
             is_task_running: self.is_task_running,
             queue_submissions: self.queue_submissions,
             quit_shortcut_key: self.footer.quit_shortcut_key,
             collaboration_modes_enabled: self.collaboration_modes_enabled,
-            is_wsl,
             status_line_value: self.footer.status_line_value.clone(),
             status_line_enabled: self.footer.status_line_enabled,
             key_hints: FooterKeyHints {
-                agents: self
-                    .agents_navigation_available()
-                    .then_some(key_hint::plain(KeyCode::Left).into()),
+                agents: self.agents_navigation_hint().map(Into::into),
                 toggle_shortcuts: self.footer.toggle_shortcuts_key,
-                queue: self.footer.queue_key,
+                shortcut_guide: self.footer.shortcut_guide_keys,
+                queue: self.footer.queue_key.filter(|_| !self.persistent_turn),
                 insert_newline: self.footer.insert_newline_key,
                 external_editor: self.footer.external_editor_key,
                 edit_previous: Some(key_hint::plain(KeyCode::Esc).into()),
@@ -152,7 +161,7 @@ impl super::ChatComposer {
         match self.footer.mode {
             FooterMode::HistorySearch => FooterMode::HistorySearch,
             FooterMode::EscHint => FooterMode::EscHint,
-            FooterMode::ShortcutOverlay => FooterMode::ShortcutOverlay,
+            mode @ FooterMode::ShortcutOverlay(_) => mode,
             FooterMode::QuitShortcutReminder if self.quit_shortcut_hint_visible() => {
                 FooterMode::QuitShortcutReminder
             }
@@ -219,6 +228,30 @@ impl super::ChatComposer {
             .map(|items| if items.is_empty() { 0 } else { 1 })
     }
 
+    pub(crate) fn empty_state_composer(
+        &self,
+    ) -> Option<crate::empty_state_animation::ComposerState> {
+        use crate::empty_state_animation::ComposerState;
+
+        let composer = match self.footer_mode() {
+            FooterMode::ComposerEmpty if self.is_in_paste_burst() => Some(ComposerState::Draft),
+            FooterMode::ComposerEmpty => Some(ComposerState::Empty),
+            FooterMode::ComposerHasDraft => Some(ComposerState::Draft),
+            FooterMode::HistorySearch
+            | FooterMode::QuitShortcutReminder
+            | FooterMode::ShortcutOverlay(_)
+            | FooterMode::EscHint => None,
+        };
+        match &self.popups.active {
+            ActivePopup::None => composer,
+            ActivePopup::Command(_)
+            | ActivePopup::Argument(_)
+            | ActivePopup::File(_)
+            | ActivePopup::Skill(_)
+            | ActivePopup::MentionV2(_) => None,
+        }
+    }
+
     pub(crate) fn resolve_render_options<'a>(
         &self,
         mut options: ComposerRenderOptions<'a>,
@@ -238,57 +271,120 @@ impl super::ChatComposer {
             {
                 return false;
             }
-            footer.is_interactive || shows_passive_footer_line(&self.footer_props())
+            footer.is_interactive || self.footer_mode().shows_passive_line(self.is_task_running)
         });
         options
     }
 
     pub(crate) fn shortcut_overlay_visible(&self) -> bool {
-        self.footer_mode() == FooterMode::ShortcutOverlay
+        matches!(self.footer_mode(), FooterMode::ShortcutOverlay(_))
             && matches!(self.popups.active, ActivePopup::None)
             && self.custom_footer_height().is_none()
     }
 
+    pub(in crate::bottom_pane) fn shortcut_guide_is_keyboard(&self) -> bool {
+        matches!(
+            self.footer.mode,
+            FooterMode::ShortcutOverlay(ShortcutView::Keyboard(_))
+        )
+    }
+
+    pub(in crate::bottom_pane) fn handle_shortcut_guide_event(
+        &mut self,
+        event: &crate::tui::TuiEvent,
+        guide_owns_input: bool,
+    ) -> (bool, bool) {
+        let FooterMode::ShortcutOverlay(mut view) = self.footer.mode else {
+            return (false, false);
+        };
+        if !guide_owns_input
+            || !self.is_empty()
+            || matches!(
+                event,
+                crate::tui::TuiEvent::FocusLost | crate::tui::TuiEvent::Resume
+            )
+        {
+            let changed = match &mut view {
+                ShortcutView::Keyboard(layers) => layers.release_held(),
+                ShortcutView::List => false,
+            };
+            self.footer.mode = FooterMode::ShortcutOverlay(view);
+            return (false, changed);
+        }
+        if let crate::tui::TuiEvent::Key(key) = event
+            && !self.keymap.composer.toggle_shortcuts.is_pressed(*key)
+            && view.handle_key(*key, &self.footer_props())
+        {
+            self.footer.mode = FooterMode::ShortcutOverlay(view);
+            return (true, true);
+        }
+        (false, false)
+    }
+
     pub(super) fn shortcuts_above_composer(&self, options: ComposerRenderOptions<'_>) -> bool {
-        self.shortcut_overlay_visible() && options.footer.is_none()
+        !options.unfocused && self.shortcut_overlay_visible() && options.footer.is_none()
+    }
+
+    pub(in crate::bottom_pane) fn height_budget(
+        &self,
+        width: u16,
+        options: ComposerRenderOptions<'_>,
+    ) -> u16 {
+        let guide_width = width.saturating_sub(crate::ui_consts::FOOTER_INDENT_COLS as u16);
+        if self.shortcuts_above_composer(options)
+            && matches!(
+                self.footer_mode(),
+                FooterMode::ShortcutOverlay(ShortcutView::Keyboard(_))
+            )
+            && shortcut_overlay::keyboard_fits_width(guide_width)
+        {
+            // A keyboard diagram needs all its rows. The conversation viewport still bounds it.
+            u16::MAX
+        } else {
+            options.max_height.unwrap_or(u16::MAX)
+        }
     }
 
     pub(super) fn footer_hint_height(&self, width: u16, options: ComposerRenderOptions<'_>) -> u16 {
-        if self.show_warning_notice(options) || self.shortcuts_above_composer(options) {
+        if options.is_dialog_backdrop {
+            return 0;
+        }
+        // The inactive pane keeps its bottom hints row blank.
+        if options.unfocused || self.shortcuts_above_composer(options) {
             return 1;
         }
-        options
-            .footer
-            .map_or_else(
-                || {
-                    self.custom_footer_height()
-                        .unwrap_or_else(|| footer_height(&self.hint_footer_props(options), width))
-                },
-                |footer| footer.text.height().try_into().unwrap_or(u16::MAX),
-            )
-            .max(u16::from(options.separate_status_line))
+        if let Some(hints) = self.passive_hints(options) {
+            return hints
+                .desired_rows(super::passive_hints::hint_area(Rect::new(0, 0, width, 1)).width);
+        }
+        options.footer.map_or_else(
+            || {
+                self.custom_footer_height()
+                    .unwrap_or_else(|| footer_height(&self.hint_footer_props(), width))
+            },
+            |footer| footer.text.height().try_into().unwrap_or(u16::MAX),
+        )
     }
 
     pub(super) fn render_transcript_footer(
         &self,
-        mut hint_area: Rect,
+        hint_area: Rect,
         buf: &mut Buffer,
         footer: &TranscriptFooter,
         warning_area: Option<Rect>,
     ) {
+        let hint_area = warning_notice::before_warning(hint_area, warning_area);
+        if hint_area.is_empty() {
+            return;
+        }
         let mut text = footer.text.clone();
+        text.lines.truncate(usize::from(hint_area.height));
         if footer.cursor_column.is_none()
             && self.footer.flash_visible()
             && let Some(flash) = &self.footer.flash
             && let Some(line) = text.lines.last_mut()
         {
             *line = flash.line.clone();
-        }
-        if let Some(warning_area) = warning_area {
-            hint_area.width = warning_area
-                .x
-                .saturating_sub(hint_area.x)
-                .saturating_sub(/*rhs*/ 2);
         }
         if !footer.is_interactive
             && !self.footer.flash_visible()
@@ -306,6 +402,17 @@ impl super::ChatComposer {
             if line.width() + shortcuts.width() <= usize::from(hint_area.width) {
                 line.extend(shortcuts.spans);
             }
+        }
+        if self.footer.status_line_enabled
+            && let Some(mode) = self.mode_indicator_line(/*show_cycle_hint*/ false)
+            && let Some(row) = text
+                .lines
+                .get(usize::from(hint_area.height.saturating_sub(1)))
+            && crate::line_truncation::line_width(row) + 1 + mode.width()
+                <= usize::from(hint_area.width)
+            && let Some(bottom_row) = hint_area.rows().next_back()
+        {
+            mode.right_aligned().render(bottom_row, buf);
         }
         Paragraph::new(text).render(hint_area, buf);
     }
@@ -330,14 +437,16 @@ pub(super) struct FooterState {
     pub(super) mode: FooterMode,
     pub(super) hint_override: Option<Vec<(String, String)>>,
     pub(super) flash: Option<FooterFlash>,
+    pub(super) image_submit_blocked: bool,
     pub(super) context_window_percent: Option<i64>,
     pub(super) context_window_used_tokens: Option<i64>,
-    pub(super) context_window_pending: bool,
+    pub(super) context_window_hidden: bool,
     pub(super) collaboration_mode_indicator: Option<CollaborationModeIndicator>,
     pub(super) goal_status_indicator: Option<GoalStatusIndicator>,
     pub(super) ide_context_active: bool,
-    pub(super) status_line_value: Option<Line<'static>>,
-    pub(super) status_line_hyperlink_url: Option<String>,
+    pub(super) status_line_value: Option<StatusLine>,
+    pub(super) labeled_status_line: std::cell::RefCell<Option<StatusLine>>,
+    pub(super) status_line_area: std::cell::Cell<Rect>,
     pub(super) status_line_enabled: bool,
     pub(super) side_conversation_context_label: Option<String>,
     pub(super) active_agent_label: Option<String>,
@@ -345,11 +454,13 @@ pub(super) struct FooterState {
     pub(super) show_transcript_key: Option<ShortcutHint>,
     pub(super) show_warnings_key: Option<ShortcutHint>,
     pub(super) warning_notice_area: std::cell::Cell<Option<Rect>>,
+    pub(super) selection_revision: std::cell::Cell<(usize, bool)>,
     pub(super) find_transcript_key: Option<ShortcutHint>,
     pub(super) focus_activity_key: Option<ShortcutHint>,
     pub(super) insert_newline_key: Option<ShortcutHint>,
     pub(super) queue_key: Option<ShortcutHint>,
     pub(super) toggle_shortcuts_key: Option<ShortcutHint>,
+    pub(super) shortcut_guide_keys: super::super::shortcut_overlay::ShortcutGuideKeys,
     pub(super) history_search_key: Option<ShortcutHint>,
     pub(super) reasoning_down_key: Option<ShortcutHint>,
     pub(super) reasoning_up_key: Option<ShortcutHint>,
@@ -374,16 +485,6 @@ impl FooterState {
             .checked_add(duration)
             .unwrap_or_else(Instant::now);
         self.flash = Some(FooterFlash { line, expires_at });
-    }
-
-    #[cfg(test)]
-    pub(super) fn status_line_text(&self) -> Option<String> {
-        self.status_line_value.as_ref().map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
     }
 }
 

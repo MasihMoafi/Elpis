@@ -49,6 +49,7 @@ impl Fixture {
             },
         );
         let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+        app.bind_test_backend(server.backend_id());
         let started = server.start_thread(&app.config).await?;
         let thread_id = started.session.thread_id;
         app.enqueue_primary_thread_session(started.session, started.turns)
@@ -131,6 +132,7 @@ impl Fixture {
                     self.turns.push((format!("{items:?}"), model));
                 }
                 AppEvent::Elpis(ElpisAppEvent::Provider(ElpisProviderEvent::Switch { .. }))
+                | AppEvent::ScopedModelPicker { .. }
                     if self.follow_switch =>
                 {
                     self.app
@@ -218,6 +220,7 @@ impl Fixture {
 fn turn(status: codex_app_server_protocol::TurnStatus) -> codex_app_server_protocol::Turn {
     codex_app_server_protocol::Turn {
         id: "turn-1".to_string(),
+        client_turn_id: None,
         root_turn_id: None,
         items_view: codex_app_server_protocol::TurnItemsView::Full,
         items: Vec::new(),
@@ -390,17 +393,34 @@ async fn switching_provider_sends_the_queued_follow_up_once_on_the_selected_mode
         "the chat was not replaced: {}",
         fixture.popup()
     );
+    assert_eq!(
+        fixture.app.chat_widget.config_ref().model_provider_id,
+        GATEWAY
+    );
     let turns = fixture.sent_turns().to_vec();
     assert_eq!(turns.len(), 1, "{turns:?}");
     assert!(turns[0].0.contains("hello after catalog"), "{turns:?}");
     assert_eq!(turns[0].1, model);
     assert!(!fixture.app.chat_widget.has_queued_follow_up_messages());
     // Restoring the source thread must not restore a second copy of the sent message.
+    let key = fixture.server.backend_id().thread(source);
+    if let Some(view) = fixture.app.thread_views.get(key) {
+        assert!(!view.chat_widget.has_queued_follow_up_messages());
+    }
     let previous = fixture
         .app
+        .threads
         .thread_event_channels
         .get(&source)
-        .map(|channel| channel.store.clone());
+        .map(|channel| Arc::clone(&channel.store))
+        .or_else(|| {
+            fixture
+                .app
+                .threads
+                .parked_stores
+                .get(&key)
+                .map(|parked| Arc::clone(&parked.store))
+        });
     if let Some(store) = previous {
         let previous_input = store.lock().await.input_state.clone();
         fixture.app.chat_widget.restore_thread_input_state(

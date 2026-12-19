@@ -2,6 +2,9 @@ mod common;
 #[cfg(target_os = "linux")]
 #[path = "common/fake_bwrap.rs"]
 mod fake_bwrap;
+#[cfg(target_os = "linux")]
+#[path = "capability_discovery/mount_watch.rs"]
+mod mount_watch;
 
 #[cfg(target_os = "linux")]
 use anyhow::Context as _;
@@ -1072,7 +1075,18 @@ async fn sandboxed_discovery_batches_roots_without_combining_different_permissio
         AbsolutePathBuf::from_absolute_path(workspace.path())?.into(),
         FileSystemAccessMode::Read,
     );
-    let policy = FileSystemSandboxPolicy::restricted(vec![read_workspace]);
+    // The fake Bubblewrap counts launches without installing mounts. Use a
+    // one-shot policy so this test counts discovery batches, not verification retries.
+    let policy = FileSystemSandboxPolicy::restricted(vec![
+        read_workspace,
+        #[cfg(target_os = "linux")]
+        FileSystemSandboxEntry::new(
+            FileSystemPath::GlobPattern {
+                pattern: format!("{}/*.private", workspace.path().display()),
+            },
+            FileSystemAccessMode::Deny,
+        ),
+    ]);
     let shared_sandbox = FileSystemSandboxContext::from_permission_profile(
         PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted),
         workspace_uri,

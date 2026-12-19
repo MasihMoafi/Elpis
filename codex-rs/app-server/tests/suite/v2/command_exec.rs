@@ -20,6 +20,7 @@ use codex_core::exec_env::CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR;
 use codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use codex_protocol::shell_environment::OPENAI_FEDERATION_RULE_ID_ENV_VAR;
+use codex_utils_path_uri::LegacyAppPathString;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
 use std::path::Path;
@@ -380,7 +381,7 @@ async fn command_exec_enforces_managed_deny_read_requirements() -> Result<()> {
     for sandbox_policy in [
         SandboxPolicy::DangerFullAccess,
         SandboxPolicy::WorkspaceWrite {
-            writable_roots: vec![nested_root.try_into()?],
+            writable_roots: vec![LegacyAppPathString::from_path(&nested_root)],
             network_access: false,
             exclude_tmpdir_env_var: false,
             exclude_slash_tmp: false,
@@ -512,34 +513,91 @@ async fn command_exec_permission_profile_does_not_reuse_default_network_proxy() 
 }
 
 #[cfg(unix)]
+enum ProjectWorkspace {
+    ExplicitRoots,
+    SymlinkedCodexHome,
+    SymlinkedHome,
+    ConfiguredRoot,
+}
+
+#[cfg(unix)]
+#[test_case::test_case(ProjectWorkspace::ExplicitRoots; "explicit roots")]
+#[test_case::test_case(ProjectWorkspace::SymlinkedCodexHome; "symlinked codex home")]
+#[test_case::test_case(ProjectWorkspace::SymlinkedHome; "symlinked home")]
+#[test_case::test_case(ProjectWorkspace::ConfiguredRoot; "configured root")]
 #[tokio::test]
-async fn command_exec_permission_profile_project_roots_use_command_cwd() -> Result<()> {
+async fn command_exec_workspace_write_limits_home_to_selected_project(
+    workspace: ProjectWorkspace,
+) -> Result<()> {
     let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let codex_home = TempDir::new()?;
-    let command_dir = codex_home.path().join("command-cwd");
-    std::fs::create_dir(&command_dir)?;
-    create_config_toml(codex_home.path(), &server.uri(), "never")?;
-    insert_command_exec_config(
-        codex_home.path(),
-        r#"
-[permissions.command-cwd.filesystem]
-":root" = "read"
-":workspace_roots" = "write"
-"#,
-    )?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
+    let home = TempDir::new()?;
+    let home = home.path().canonicalize()?;
+    let project = home.join("project");
+    let extra = home.join("extra");
+    let storage = TempDir::new()?;
+    std::fs::create_dir_all(project.join("src"))?;
+    std::fs::create_dir(&extra)?;
+    std::fs::write(project.join("file"), "before")?;
+    std::fs::write(home.join("private"), "original")?;
+    create_config_toml(&home, &server.uri(), "never")?;
+    let mut home_env = home.clone();
+    let mut writable_roots = vec![
+        LegacyAppPathString::from_path(&project),
+        LegacyAppPathString::from_path(&extra),
+    ];
+    match workspace {
+        ProjectWorkspace::ExplicitRoots => {}
+        ProjectWorkspace::SymlinkedCodexHome => {
+            std::os::unix::fs::symlink(storage.path(), home.join(".codex"))?;
+        }
+        ProjectWorkspace::SymlinkedHome => {
+            home_env = storage.path().join("home");
+            std::os::unix::fs::symlink(&home, &home_env)?;
+        }
+        ProjectWorkspace::ConfiguredRoot => {
+            insert_command_exec_config(
+                &home,
+                &format!(
+                    "[sandbox_workspace_write]\nwritable_roots = [{}]",
+                    serde_json::to_string(project.to_str().context("project path")?)?
+                ),
+            )?;
+            writable_roots.clear();
+        }
+    }
+    let check_extra = if writable_roots.is_empty() {
+        "if (printf bad > ../extra/file) 2>/dev/null; then exit 3; fi"
+    } else {
+        "printf allowed > ../extra/file"
+    };
+    let mut app_server = TestAppServer::builder()
+        .with_codex_home(&home)
+        .with_env_overrides(&[("HOME", Some(home_env.to_str().context("home path")?))])
         .without_auto_env()
         .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
         .await?;
-
-    let command_request_id = mcp
+    let request = app_server
         .send_command_exec_request(CommandExecParams {
             command: vec![
-                "sh".to_string(),
-                "-lc".to_string(),
-                "printf child > child.txt && ! printf parent > ../parent.txt".to_string(),
+                "/bin/sh".into(),
+                "-ec".into(),
+                format!(
+                    r#"cd ..
+                   printf edited > tmp
+                   mv tmp file
+                   {check_extra}
+                   if (printf bad > ../private) 2>/dev/null; then exit 1; fi
+                   if (printf bad > ../.codex/config.toml) 2>/dev/null; then exit 2; fi"#
+                ),
             ],
+            cwd: Some("project/src".into()),
+            sandbox_policy: Some(SandboxPolicy::WorkspaceWrite {
+                writable_roots,
+                network_access: false,
+                exclude_tmpdir_env_var: true,
+                exclude_slash_tmp: true,
+            }),
+            permission_profile: None,
             process_id: None,
             tty: false,
             stream_stdin: false,
@@ -548,27 +606,165 @@ async fn command_exec_permission_profile_project_roots_use_command_cwd() -> Resu
             disable_output_cap: false,
             disable_timeout: false,
             timeout_ms: None,
-            cwd: Some("command-cwd".into()),
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: Some("command-cwd".to_string()),
         })
         .await?;
+    let response: CommandExecResponse = app_server.read_response(request).await?;
+    assert_eq!(response.exit_code, 0, "{response:?}");
+    assert_eq!(std::fs::read(project.join("file"))?, b"edited");
+    if matches!(workspace, ProjectWorkspace::ConfiguredRoot) {
+        assert!(!extra.join("file").exists());
+    } else {
+        assert_eq!(std::fs::read(extra.join("file"))?, b"allowed");
+    }
+    assert_eq!(std::fs::read(home.join("private"))?, b"original");
+    assert!(!storage.path().join("config.toml").exists());
+    Ok(())
+}
 
-    let response: CommandExecResponse = mcp.read_response(command_request_id).await?;
-    assert_eq!(
-        response.exit_code, 0,
-        "parent cwd write should fail under command project-root profile: {response:?}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(command_dir.join("child.txt"))?,
-        "child"
-    );
-    assert!(
-        !codex_home.path().join("parent.txt").exists(),
-        "permissionProfile :workspace_roots write should not grant the server cwd when command cwd differs"
-    );
+#[cfg(unix)]
+#[test_case::test_case(false; "local core")]
+#[test_case::test_case(true; "exec server")]
+#[tokio::test]
+async fn command_exec_permission_profile_project_roots_use_command_cwd(
+    exec_server: bool,
+) -> Result<()> {
+    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
+    let codex_home = TempDir::new()?;
+    let command_dir = codex_home.path().join("command-cwd");
+    let granted = command_dir.join("granted/child.txt");
+    let sibling = command_dir.join("sibling.txt");
+    let parent = codex_home.path().join("granted/parent.txt");
+    std::fs::create_dir_all(command_dir.join("granted"))?;
+    std::fs::create_dir(codex_home.path().join("granted"))?;
+    std::fs::write(&sibling, b"original")?;
+    std::fs::write(&parent, b"original")?;
+    create_config_toml(codex_home.path(), &server.uri(), "never")?;
+    insert_command_exec_config(
+        codex_home.path(),
+        r#"
+[permissions.command-cwd.filesystem]
+":root" = "read"
+[permissions.command-cwd.filesystem.":workspace_roots"]
+"granted" = "write"
+"#,
+    )?;
+    let command = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        "printf child > granted/child.txt &&
+         ! (printf sibling > sibling.txt) 2>/dev/null &&
+         ! (printf parent > ../granted/parent.txt) 2>/dev/null"
+            .to_string(),
+    ];
+    let (exit_code, output) = if exec_server {
+        use app_test_support::LocalWebsocketExecServer;
+        use codex_core::config::ConfigBuilder;
+        use codex_core::config::ConfigOverrides;
+        use codex_core::config::LoaderOverrides;
+        use codex_core::exec_env::create_env;
+        use codex_exec_server::Environment;
+        use codex_exec_server::ExecParams;
+        use codex_exec_server::ExecProcessEvent;
+        use codex_exec_server::FileSystemSandboxContext;
+        use codex_utils_path_uri::PathUri;
+
+        let config = ConfigBuilder::default()
+            .codex_home(codex_home.path().to_path_buf())
+            .harness_overrides(ConfigOverrides {
+                cwd: Some(command_dir.clone()),
+                default_permissions: Some("command-cwd".to_string()),
+                ..Default::default()
+            })
+            .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
+            .build()
+            .await?;
+        let server = LocalWebsocketExecServer::start(
+            codex_home.path(),
+            &codex_utils_cargo_bin::cargo_bin("exec-server")?,
+        )
+        .await?;
+        let environment = Environment::create_for_tests(Some(server.websocket_url().to_owned()))?;
+        let cwd = PathUri::from_host_native_path(&command_dir)?;
+        let sandbox = FileSystemSandboxContext::from_permission_profile(
+            config.permissions.permission_profile().clone(),
+            cwd.clone(),
+        );
+        let started = environment
+            .get_exec_backend()
+            .start(ExecParams {
+                process_id: "restricted-write".into(),
+                metadata: None,
+                argv: command,
+                cwd,
+                env_policy: None,
+                shell_snapshot: None,
+                env: create_env(
+                    &config.permissions.shell_environment_policy,
+                    /*thread_id*/ None,
+                ),
+                tty: false,
+                pipe_stdin: false,
+                arg0: None,
+                sandbox: Some(sandbox),
+                enforce_managed_network: false,
+                managed_network: None,
+                network_proxy: None,
+            })
+            .await?;
+        let mut events = started.process.subscribe_events();
+        let deadline = Instant::now() + DEFAULT_READ_TIMEOUT;
+        let mut status = None;
+        let mut output = String::new();
+        loop {
+            match tokio::time::timeout_at(deadline, events.recv()).await?? {
+                ExecProcessEvent::Output(chunk) => {
+                    output.push_str(&String::from_utf8_lossy(&chunk.chunk.into_inner()));
+                }
+                ExecProcessEvent::Exited { exit_code, .. } => status = Some(exit_code),
+                ExecProcessEvent::Closed { .. } => {
+                    break (
+                        status.context("exec-server closed without an exit code")?,
+                        output,
+                    );
+                }
+                ExecProcessEvent::Failed(message) => {
+                    anyhow::bail!("exec-server failed: {message}\n{output}");
+                }
+            }
+        }
+    } else {
+        let mut mcp = TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .without_auto_env()
+            .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+            .await?;
+        let command_request_id = mcp
+            .send_command_exec_request(CommandExecParams {
+                command,
+                process_id: None,
+                tty: false,
+                stream_stdin: false,
+                stream_stdout_stderr: false,
+                output_bytes_cap: None,
+                disable_output_cap: false,
+                disable_timeout: false,
+                timeout_ms: None,
+                cwd: Some("command-cwd".into()),
+                env: None,
+                size: None,
+                sandbox_policy: None,
+                permission_profile: Some("command-cwd".to_string()),
+            })
+            .await?;
+        let response: CommandExecResponse = mcp.read_response(command_request_id).await?;
+        (response.exit_code, response.stderr)
+    };
+    assert_eq!(exit_code, 0, "{output}");
+    assert_eq!(std::fs::read(granted)?, b"child");
+    assert_eq!(std::fs::read(sibling)?, b"original");
+    assert_eq!(std::fs::read(parent)?, b"original");
 
     Ok(())
 }

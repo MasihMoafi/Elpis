@@ -1,10 +1,10 @@
 use super::*;
 use crate::MetricsConfig;
+use arc_swap::ArcSwapOption;
 use opentelemetry_sdk::metrics::data::AggregatedMetrics;
 use opentelemetry_sdk::metrics::data::MetricData;
 use pretty_assertions::assert_eq;
 use std::sync::Barrier;
-use std::sync::RwLock;
 
 fn client() -> MetricsClient {
     MetricsClient::new(
@@ -16,7 +16,7 @@ fn client() -> MetricsClient {
 fn observe(buffer: &BufferedMetrics) {
     buffer
         .record(
-            "test.operations",
+            Some("test.operations"),
             "test.duration",
             Duration::from_millis(/*millis*/ 7),
             &[("component", "test")],
@@ -55,12 +55,17 @@ fn startup_limits_and_validation_preserve_whole_pairs() {
     let buffer = BufferedMetrics::new();
     let oversized = "x".repeat(MAX_METADATA_BYTES + 1);
     assert!(matches!(
-        buffer.record("count", "duration", Duration::ZERO, &[("tag", &oversized)]),
+        buffer.record(
+            Some("count"),
+            "duration",
+            Duration::ZERO,
+            &[("tag", &oversized)]
+        ),
         Err(MetricsError::OperationMetadataTooLarge)
     ));
     assert!(matches!(
         buffer.record(
-            "count",
+            Some("count"),
             "duration",
             Duration::ZERO,
             &[("tag", "value"); MAX_TAGS + 1]
@@ -68,17 +73,26 @@ fn startup_limits_and_validation_preserve_whole_pairs() {
         Err(MetricsError::OperationMetadataTooLarge)
     ));
     for name in ["invalid duration", "1duration", &"d".repeat(256)] {
-        assert!(buffer.record("count", name, Duration::ZERO, &[]).is_err());
         assert!(
             buffer
-                .record(name, "duration", Duration::ZERO, &[])
+                .record(/*count_name*/ None, name, Duration::ZERO, &[])
+                .is_err()
+        );
+        assert!(
+            buffer
+                .record(Some("count"), name, Duration::ZERO, &[])
+                .is_err()
+        );
+        assert!(
+            buffer
+                .record(Some(name), "duration", Duration::ZERO, &[])
                 .is_err()
         );
     }
     assert!(
         buffer
             .record(
-                "count",
+                Some("count"),
                 "duration",
                 Duration::ZERO,
                 &[("tag", "invalid value")]
@@ -94,10 +108,19 @@ fn startup_limits_and_validation_preserve_whole_pairs() {
     buffer.enable(&metrics);
     assert_eq!(totals(&metrics), (0, 0, 0.0));
     for name in ["invalid duration", "1duration", &"d".repeat(256)] {
-        assert!(buffer.record("count", name, Duration::ZERO, &[]).is_err());
         assert!(
             buffer
-                .record(name, "duration", Duration::ZERO, &[])
+                .record(/*count_name*/ None, name, Duration::ZERO, &[])
+                .is_err()
+        );
+        assert!(
+            buffer
+                .record(Some("count"), name, Duration::ZERO, &[])
+                .is_err()
+        );
+        assert!(
+            buffer
+                .record(Some(name), "duration", Duration::ZERO, &[])
                 .is_err()
         );
     }
@@ -105,17 +128,55 @@ fn startup_limits_and_validation_preserve_whole_pairs() {
 }
 
 #[test]
+fn standalone_durations_share_startup_limits_and_opt_out() {
+    let buffer = BufferedMetrics::new();
+    for _ in 0..MAX_PENDING_OPERATIONS + 1 {
+        buffer
+            .record(
+                /*count_name*/ None,
+                "test.duration",
+                Duration::from_millis(/*millis*/ 7),
+                &[],
+            )
+            .unwrap();
+    }
+    let metrics = client();
+    buffer.enable(&metrics);
+    assert_eq!(totals(&metrics), (0, 256, 1792.0));
+    buffer.disable(Some(&metrics));
+    buffer
+        .record(
+            /*count_name*/ None,
+            "test.duration",
+            Duration::from_millis(/*millis*/ 7),
+            &[],
+        )
+        .unwrap();
+    buffer.enable(&metrics);
+    assert_eq!(totals(&metrics), (0, 0, 0.0));
+    buffer
+        .record(
+            /*count_name*/ None,
+            "test.duration",
+            Duration::from_millis(/*millis*/ 7),
+            &[],
+        )
+        .unwrap();
+    assert_eq!(totals(&metrics), (0, 1, 7.0));
+}
+
+#[test]
 fn opt_out_discards_pending_and_live_observations_until_reenabled() {
     let buffer = BufferedMetrics::new();
     observe(&buffer);
-    buffer.disable();
+    buffer.disable(/*owner*/ None);
     observe(&buffer);
     let first = client();
     buffer.enable(&first);
     assert_eq!(totals(&first), (0, 0, 0.0));
     observe(&buffer);
     assert_eq!(totals(&first), (1, 1, 7.0));
-    buffer.disable();
+    buffer.disable(Some(&first));
     observe(&buffer);
     assert_eq!(totals(&first), (0, 0, 0.0));
     let second = client();
@@ -158,13 +219,13 @@ fn redirecting_a_global_handle_does_not_change_the_buffers_installation() {
     let buffer = BufferedMetrics::new();
     let first = client();
     let second = client();
-    let active = Arc::new(RwLock::new(Arc::clone(&first.inner)));
+    let active = Arc::new(ArcSwapOption::from(Some(Arc::clone(&first.inner))));
     let redirected = MetricsClient {
         inner: Arc::clone(&first.inner),
         active: Some(Arc::clone(&active)),
     };
     buffer.enable(&redirected);
-    *active.write().unwrap() = Arc::clone(&second.inner);
+    active.store(Some(Arc::clone(&second.inner)));
     observe(&buffer);
     assert_eq!(totals(&first), (1, 1, 7.0));
     assert_eq!(totals(&second), (0, 0, 0.0));

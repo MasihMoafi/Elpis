@@ -1,86 +1,181 @@
-//! Grouped live tasks with shared identity colors and stable title, model, status and age
-//! columns. Full titles use the flexible column; the model, then the other metadata, drops at
-//! narrow widths.
+//! Grouped tasks share title, model, status and age columns. Narrow lists move status
+//! and branch to a second row and share title space with the model.
 //! The final cell stays blank inside the full-width selection highlight.
 
-use super::navigation::CenterRow;
+use super::navigation::STATUS_COLUMNS_MIN_WIDTH;
+use super::navigation::TaskListRow;
+use super::navigation::visible_page;
 use super::render::line;
 use super::render::row;
 use super::*;
 use crate::bottom_pane::selection_style;
 use crate::resume_picker::format_relative_time;
 use crate::status::format_directory_display;
+use std::ops::Range;
 
-/// Fits the demo's model and effort; longer labels end in an ellipsis.
-const MODEL_WIDTH: u16 = 26;
-
-struct Columns {
-    title: Rect,
-    model: Rect,
-    status: Rect,
-    updated: Rect,
-}
-
-/// Keep model names visible on narrow terminals by sharing the flexible title space.
-fn columns(area: Rect) -> Columns {
-    let metadata = if area.width >= 56 { 24 } else { 0 };
+fn columns(area: Rect, widths: Option<(u16, u16)>) -> (Rect, Rect, Rect) {
     let gutter = area.width.min(/*other*/ 4);
-    let flexible = area.width - gutter - metadata;
-    let model_width = if area.width >= 32 {
-        MODEL_WIDTH.min(flexible.saturating_sub(2) / 2)
-    } else {
-        0
+    let (status_width, updated_width, gap) = match widths {
+        Some((status, updated)) => (status, updated, 2),
+        None => (0, 0, 0),
     };
-    let model = if model_width > 0 { model_width + 2 } else { 0 };
-    let title = Rect::new(
-        area.x + gutter,
-        area.y,
-        area.width - gutter - metadata - model,
-        area.height,
-    );
     let updated = Rect::new(
-        area.right() - metadata.min(/*other*/ 9),
+        area.right() - updated_width,
         area.y,
-        metadata.min(/*other*/ 9),
+        updated_width,
         area.height,
     );
     let status = Rect::new(
-        title.right() + metadata.min(/*other*/ 2) + model,
+        updated.x - gap - status_width,
         area.y,
-        if metadata == 24 { 11 } else { 0 },
+        status_width,
         area.height,
     );
-    Columns {
-        title,
-        model: Rect::new(
-            title.right() + if model_width > 0 { 2 } else { 0 },
-            area.y,
-            model_width,
-            area.height,
-        ),
-        status,
-        updated,
+    let title_x = area.x + gutter;
+    let title = Rect::new(title_x, area.y, status.x - gap - title_x, area.height);
+    (title, status, updated)
+}
+
+/// Reverse video uses the foreground as the selection fill.
+fn detail_style(mut detail: Style, row_style: Style) -> Style {
+    if row_style.add_modifier.contains(ratatui::style::Modifier::REVERSED) {
+        detail.bg = detail.fg.take();
     }
+    detail
+}
+
+/// Keep a readable title and a gap before the provider-colored model and effort.
+fn split_model(title: &mut Rect, show_model: bool) -> Rect {
+    if !show_model || title.width < 27 {
+        return Rect::default();
+    }
+    let width = 26.min((title.width - 2) / 2);
+    let model = Rect::new(title.right() - width, title.y, width, title.height);
+    title.width -= width + 2;
+    model
+}
+
+pub(super) struct TaskListLayout {
+    area: Rect,
+    padding: u16,
+    heading: &'static str,
+    indices: Vec<usize>,
+    entries: Vec<TaskListRow>,
+    selected: usize,
+    page: Range<usize>,
 }
 
 impl AgentsOverviewView {
-    pub(super) fn render_center_rows(&self, area: Rect, buf: &mut Buffer) {
-        let row_width = area.width;
+    pub(super) fn layout_task_viewport(&self, area: Rect) -> TaskListLayout {
         let area = Rect {
-            width: row_width.saturating_sub(/*rhs*/ 1),
+            width: area.width.saturating_sub(/*rhs*/ 1),
             ..area
         };
-        if area.is_empty() {
-            return;
+        // Start an empty query on first paint. Typing before paint replaces it
+        // without scheduling a redundant search of the entire history.
+        if self.state().search.is_empty() {
+            self.load_search_matches(/*additional*/ 0);
         }
         let indices = self.selectable_indices();
         let mut state = self.state();
-        if indices.is_empty() {
+        let padding = u16::from(area.height >= 3);
+        state.list_width = area.width;
+        let top_padding = padding;
+        let heading = "Tasks";
+        let has_dots = (state.status_filter == 0
+            && state.connection_notice.is_none()
+            && self.dot_notice.is_some())
+            || indices
+                .first()
+                .is_some_and(|&index| self.dot_row(index).is_some());
+        let top_padding =
+            top_padding + u16::from(area.height >= 4 && self.dock_focused.is_none() && has_dots);
+        let heading = if has_dots { "Name" } else { heading };
+        let viewport = row(area, top_padding, area.height - top_padding - padding);
+        state.scroll_area = viewport;
+        let entries = self.center_rows(&indices, &state);
+        let limit = entries.len().saturating_sub(usize::from(viewport.height));
+        state.scroll_limit = limit;
+        // At two or three lines high, the wheel pages by whole items. Each
+        // heading, task or notice can start a page, with its details below.
+        state.short_page_starts.clear();
+        if (2..=3).contains(&viewport.height) && state.list_width < STATUS_COLUMNS_MIN_WIDTH {
+            state
+                .short_page_starts
+                .extend((0..limit).filter(|&i| {
+                    !matches!(entries[i], TaskListRow::Context(_) | TaskListRow::Gap)
+                }));
+            state.short_page_starts.push(limit);
+        }
+        let (selected, page) = visible_page(&entries, self.selected, &mut state);
+        TaskListLayout {
+            area,
+            padding,
+            heading,
+            indices,
+            entries,
+            selected,
+            page,
+        }
+    }
+
+    fn render_task_spinner(
+        &self,
+        started_at: Instant,
+        x: u16,
+        y: u16,
+        style: Style,
+        buf: &mut Buffer,
+    ) {
+        let glyph = self.dock_loading_glyph(started_at);
+        // In reverse video the foreground supplies the selection fill.
+        let style = if style
+            .add_modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+        {
+            style
+        } else {
+            style.fg(crate::style::accent_color_on(style.bg))
+        };
+        buf.set_string(x, y, glyph, style);
+    }
+
+    /// Returns whether the task in progress has a status slot, even before the spinner appears.
+    pub(super) fn render_center_rows(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        starting_row: Option<&StartingTask>,
+        progress_in_footer: bool,
+    ) -> bool {
+        let row_width = area.width;
+        let TaskListLayout {
+            area,
+            padding,
+            heading,
+            indices,
+            mut entries,
+            selected,
+            mut page,
+        } = self.layout_task_viewport(area);
+        let mut state = self.state();
+        let viewport = state.scroll_area;
+        if area.is_empty() {
+            return false;
+        }
+        state.selection_offscreen = !entries.is_empty() && !page.contains(&selected);
+        if entries.is_empty() && starting_row.is_none() {
             line(
                 if state.connection_notice.is_some() {
                     "Reconnecting…"
+                } else if state.history.is_some() {
+                    "No matching tasks"
                 } else if state.loading && self.rows.is_empty() {
-                    "Loading tasks…"
+                    if progress_in_footer {
+                        ""
+                    } else {
+                        "Loading tasks…"
+                    }
                 } else if state.refresh_failed {
                     "Could not load tasks"
                 } else if self.rows.is_empty() {
@@ -92,73 +187,239 @@ impl AgentsOverviewView {
                 area,
                 buf,
             );
-            return;
+            return false;
         }
-        let entries = self.center_rows(&indices, state.grouping);
-        let selected = entries
-            .iter()
-            .position(|row| match row {
-                CenterRow::Task(index) => *index == self.selected,
-                CenterRow::ShowMore => self.selected == usize::MAX,
-                _ => false,
-            })
-            .unwrap_or_default();
-        let padding = u16::from(area.height >= 3);
-        let viewport = row(area, padding, area.height - padding * 2);
-        if padding > 0 {
-            let columns = columns(row(area, /*offset*/ 0, /*height*/ 1));
-            line("Tasks".dim(), columns.title, buf);
-            line("Model".dim(), columns.model, buf);
-            line("Status".dim(), columns.status, buf);
-            Line::from("Updated".dim())
-                .right_aligned()
-                .render(columns.updated, buf);
-        }
-        let reference = chrono::Utc::now();
-        let height = usize::from(viewport.height);
-        state.page_height = height;
-        let mut start = state.scroll.min(entries.len().saturating_sub(height));
-        if selected < start {
-            start = if height > 1
-                && selected > 0
-                && matches!(entries[selected - 1], CenterRow::Group(_))
-            {
-                selected - 1
+        let selected_style = if self.dock_focused == Some(false) {
+            crate::style::quiet_workspace_style()
+        } else {
+            selection_style()
+        };
+        let opening = state.opening_task;
+        let mut status_visible = false;
+        let status_for = |task: &AgentsOverviewRow| {
+            let (status, dot) = Self::status(task);
+            let opening = opening.filter(|opening| opening.thread_id == task.thread_id);
+            let label = if opening.is_some() {
+                "Opening…"
             } else {
-                selected
+                status
             };
+            (label, dot, opening)
+        };
+        let reference = chrono::Utc::now();
+        let sort = if state.searching && state.search_sort == HistorySort::Created {
+            HistorySort::Created
+        } else {
+            HistorySort::Updated
+        };
+        let age = |timestamp| {
+            format_relative_time(
+                reference,
+                chrono::DateTime::from_timestamp(timestamp, /*nsecs*/ 0),
+            )
+        };
+        let task_age = |task: &AgentsOverviewRow| age(sort.timestamp(&task.thread));
+        const STARTING_STATUS: &str = "Starting…";
+        let wide = state.list_width >= STATUS_COLUMNS_MIN_WIDTH;
+        let show_model = indices
+            .iter()
+            .filter_map(|&index| self.rows.get(index))
+            .any(|task| task.thread.model.is_some() || task.model_name.is_some());
+        let widths = wide.then(|| {
+            let mut status_width = if starting_row.is_some() {
+                STARTING_STATUS.width()
+            } else {
+                "Status".width()
+            };
+            let mut updated_width = sort.label().width();
+            for task in indices.iter().filter_map(|&index| self.rows.get(index)) {
+                let label = status_for(task).0;
+                status_width = status_width.max(label.width() + if show_model { 2 } else { 0 });
+                updated_width = updated_width.max(task_age(task).width());
+            }
+            for dot in indices.iter().filter_map(|&index| self.dot_row(index)) {
+                status_width = status_width.max(dot.status.width());
+                if let Some(timestamp) = dot.timestamp(sort) {
+                    updated_width = updated_width.max(age(timestamp).width());
+                }
+            }
+            (status_width.min(11) as u16, updated_width.min(9) as u16)
+        });
+        let is_selected = |index| starting_row.is_none() && self.selected == index;
+        if let Some(task) = starting_row {
+            self.insert_starting_task(task, &state, &mut entries, &mut page);
         }
-        if selected >= start + height {
-            start = selected.saturating_add(/*rhs*/ 1).saturating_sub(height);
+        if padding > 0 && self.dock_focused.is_none() {
+            let (mut title, status, updated) = columns(row(area, /*offset*/ 0, /*height*/ 1), widths);
+            let model = split_model(&mut title, show_model);
+            line("Model".dim(), model, buf);
+            line(heading.dim(), title, buf);
+            line("Status".dim(), status, buf);
+            Line::from(sort.label().dim())
+                .right_aligned()
+                .render(updated, buf);
         }
-        state.scroll = start;
-        for (offset, entry) in entries.iter().skip(start).take(height).enumerate() {
+        let has_previous = page.start > 0;
+        let has_next = page.end < entries.len();
+        for (offset, entry) in entries[page.clone()].iter().enumerate() {
+            let rect = row(viewport, offset as u16, /*height*/ 1);
+            let background = Rect {
+                width: row_width,
+                ..rect
+            };
             let index = match entry {
-                CenterRow::Group(index) | CenterRow::Task(index) => *index,
-                CenterRow::Gap => continue,
-                CenterRow::ShowMore => {
-                    let rect = row(viewport, offset as u16, /*height*/ 1);
-                    state.mouse_targets.push((
-                        Rect {
-                            width: row_width,
-                            ..rect
-                        },
-                        AgentsOverviewMouseTarget::ShowMore,
-                    ));
-                    let selected = self.selected == usize::MAX;
+                TaskListRow::StartingGroup => {
+                    let Some(task) = starting_row else {
+                        continue;
+                    };
+                    let group = format_directory_display(&task.cwd, /*max_width*/ None);
+                    let group = crate::text_formatting::center_truncate_path(
+                        &group,
+                        usize::from(rect.width).saturating_sub(3).min(64),
+                    );
+                    line(format!("{group}  1").dim(), rect, buf);
+                    continue;
+                }
+                TaskListRow::Starting | TaskListRow::StartingContext => {
+                    let Some(task) = starting_row else {
+                        continue;
+                    };
+                    buf.set_style(background, selected_style);
+                    let (mut title, status, _) = columns(rect, widths);
+                    let status = if matches!(entry, TaskListRow::Starting) {
+                        line(
+                            vec![
+                                "› ".into(),
+                                crate::style::task_marker(/*unread*/ false, selected_style),
+                            ],
+                            rect,
+                            buf,
+                        );
+                        if wide {
+                            title.width -= 2;
+                        }
+                        line(task_title(&task.name).to_owned(), title, buf);
+                        status
+                    } else {
+                        title
+                    };
+                    if !status.is_empty() {
+                        self.render_task_spinner(
+                            task.started_at,
+                            status.x - 2,
+                            status.y,
+                            selected_style,
+                            buf,
+                        );
+                        line(STARTING_STATUS, status, buf);
+                        status_visible = true;
+                    }
+                    continue;
+                }
+                TaskListRow::Group(index) if self.dot_row(*index).is_some() => {
+                    let count = indices
+                        .iter()
+                        .filter(|&&index| self.dot_row(index).is_some_and(|row| row.shared))
+                        .count();
+                    line(format!("Shared with me  {count}").dim(), rect, buf);
+                    continue;
+                }
+                TaskListRow::Group(index) | TaskListRow::Task(index) => *index,
+                TaskListRow::Context(index) => {
+                    let task = &self.rows[*index];
+                    state
+                        .row_hits
+                        .push((RowTarget::Thread(task.thread_id), background));
+                    let style = if is_selected(*index) {
+                        selected_style
+                    } else {
+                        Style::default().dim()
+                    };
+                    buf.set_style(background, style);
+                    let (status, _, opening) = status_for(task);
+                    let branch = task
+                        .thread
+                        .git_info
+                        .as_ref()
+                        .and_then(|git| git.branch.as_deref());
+                    let detail = match branch {
+                        Some(branch) => format!("    {status} · {branch}"),
+                        None => format!("    {status}"),
+                    };
+                    line(Line::from(detail).style(style), rect, buf);
+                    if let Some(opening) = opening
+                        && rect.width > 4
+                    {
+                        status_visible = true;
+                        self.render_task_spinner(
+                            opening.started_at,
+                            rect.x + 2,
+                            rect.y,
+                            style,
+                            buf,
+                        );
+                    }
+                    continue;
+                }
+                TaskListRow::DotNotice(notice) => {
+                    line(notice.dim(), rect, buf);
+                    continue;
+                }
+                TaskListRow::Dot(index) => {
+                    state.row_hits.push((RowTarget::Dot(*index), background));
+                    let selected = is_selected(*index);
                     let style = if selected {
-                        selection_style()
+                        selected_style
                     } else {
                         Style::default()
                     };
-                    buf.set_style(
-                        Rect {
-                            width: row_width,
-                            ..rect
-                        },
-                        style,
-                    );
-                    let label = if state.loading {
+                    buf.set_style(background, style);
+                    if let Some(dot) = self.dot_row(*index) {
+                        let marker = if selected { "›" } else { " " };
+                        let icon = Line::from(vec![marker.into(), " ◈".fg(dot.color)]).style(style);
+                        line(icon, rect, buf);
+                        let (title, status, updated) = columns(rect, widths);
+                        let mut name = Line::from(dot.name.clone()).style(style);
+                        let suffix = "  /dot";
+                        if dot.primary && name.width() + suffix.width() <= usize::from(title.width)
+                        {
+                            name.push_span(suffix.dim());
+                        }
+                        line(name, title, buf);
+                        line(Line::from(dot.status).style(style), status, buf);
+                        if !updated.is_empty() {
+                            let age = dot.timestamp(sort).map_or_else(|| "—".to_owned(), age);
+                            Line::from(age)
+                                .style(if selected { style } else { style.dim() })
+                                .right_aligned()
+                                .render(updated, buf);
+                        }
+                    }
+                    continue;
+                }
+                TaskListRow::Archived => {
+                    line("Archived".bold(), rect, buf);
+                    continue;
+                }
+                TaskListRow::Gap => continue,
+                TaskListRow::ShowMore => {
+                    state.row_hits.push((RowTarget::ShowMore, background));
+                    let selected = is_selected(usize::MAX);
+                    let style = if selected {
+                        selected_style
+                    } else {
+                        Style::default()
+                    };
+                    buf.set_style(background, style);
+                    let label = if let Some(search) = &state.history {
+                        if search.loading {
+                            "Searching history…"
+                        } else if search.failed {
+                            "Show more (retry)"
+                        } else {
+                            "Show more matches"
+                        }
+                    } else if state.loading {
                         "Loading more…"
                     } else if state.refresh_failed {
                         "Show more (retry)"
@@ -175,38 +436,46 @@ impl AgentsOverviewView {
                 }
             };
             let task = &self.rows[index];
-            let rect = row(viewport, offset as u16, /*height*/ 1);
-            if matches!(entry, CenterRow::Group(_)) {
-                let group = if self.is_pinned(index) {
-                    "Pinned".to_owned()
-                } else {
-                    match state.grouping {
-                        AgentsOverviewGrouping::Project => {
-                            format_directory_display(
-                                &self.project_groups[index].heading,
-                                /*max_width*/ None,
-                            )
-                        }
-                        AgentsOverviewGrouping::Status => task.group.label().to_owned(),
-                        AgentsOverviewGrouping::Model => task.model_display_name().to_owned(),
-                    }
+            if matches!(entry, TaskListRow::Group(_)) {
+                let group = match state.grouping {
+                    AgentsOverviewGrouping::Status => task.group.label().to_owned(),
+                    _ if self.is_pinned(index) => "Pinned".to_owned(),
+                    AgentsOverviewGrouping::Project => format_directory_display(
+                        &self.project_groups[index].heading,
+                        /*max_width*/ None,
+                    ),
+                    AgentsOverviewGrouping::Directory => format_directory_display(
+                        self.rows[index].thread.cwd.as_path(),
+                        /*max_width*/ None,
+                    ),
+                    AgentsOverviewGrouping::Model => task.model_display_name().to_owned(),
                 };
-                let count = indices
-                    .iter()
-                    .filter(|&&candidate| {
-                        candidate != usize::MAX && self.same_group(state.grouping, candidate, index)
-                    })
-                    .count();
-                let total = (0..self.rows.len())
-                    .filter(|&candidate| self.same_group(state.grouping, candidate, index))
-                    .count();
+                let pending = usize::from(matches!(
+                    entries.get(page.start + offset + 1),
+                    Some(TaskListRow::Starting)
+                ));
+                let count = pending
+                    + indices
+                        .iter()
+                        .filter(|&&candidate| {
+                            candidate < self.rows.len()
+                                && self.same_group(state.grouping, candidate, index)
+                        })
+                        .count();
+                let total = pending
+                    + (0..self.rows.len())
+                        .filter(|&i| state.includes_row(&self.rows[i]))
+                        .filter(|&candidate| self.same_group(state.grouping, candidate, index))
+                        .count();
                 let count = if count == total {
                     count.to_string()
                 } else {
                     format!("{count} of {total}")
                 };
-                let group = if state.grouping == AgentsOverviewGrouping::Project
-                    && !self.is_pinned(index)
+                let group = if matches!(
+                    state.grouping,
+                    AgentsOverviewGrouping::Project | AgentsOverviewGrouping::Directory
+                ) && !self.is_pinned(index)
                 {
                     crate::text_formatting::center_truncate_path(
                         &group,
@@ -220,37 +489,76 @@ impl AgentsOverviewView {
                 line(format!("{group}  {count}").dim(), rect, buf);
                 continue;
             }
-            state.mouse_targets.push((
-                Rect {
-                    width: row_width,
-                    ..rect
-                },
-                AgentsOverviewMouseTarget::Task(task.thread_id),
-            ));
-            let style = if index == self.selected {
-                selection_style()
+            // A task's title row needs room for at least its status icon. A heading
+            // or continuation line alone does not expose the task.
+            if state.connection_notice.is_none()
+                && !task.archived
+                && rect.width > 2
+                && !rect.is_empty()
+                && let Some(backend_id) = task.backend_id
+            {
+                let key = backend_id.thread(task.thread_id);
+                if index == self.selected {
+                    state.rendered_threads.retain(|&earlier| earlier != key);
+                    state.rendered_threads.insert(0, key);
+                } else if !state.rendered_threads.contains(&key) {
+                    state.rendered_threads.push(key);
+                }
+            }
+            state
+                .row_hits
+                .push((RowTarget::Thread(task.thread_id), background));
+            let selected = is_selected(index);
+            let style = if selected {
+                selected_style
             } else {
                 Style::default()
             };
-            buf.set_style(
-                Rect {
-                    width: row_width,
-                    ..rect
-                },
-                style,
+            buf.set_style(background, style);
+            let (status, glyph, opening) = status_for(task);
+            let idle = matches!(
+                task.group,
+                AgentsOverviewGroup::Ready | AgentsOverviewGroup::Finished
             );
-            let (status, glyph) = Self::status(task);
+            let provider_style = detail_style(self.provider_style(task, style), style);
+            let tree = self.tree_prefix(index);
+            let dot = if task.unread {
+                if self.use_theme_colors {
+                    crate::style::task_marker(/*unread*/ true, style)
+                } else {
+                    Span::styled("●", style)
+                }
+            } else if idle && !show_model && tree.is_empty() {
+                crate::style::task_marker(/*unread*/ false, style)
+            } else {
+                Span::styled("●", provider_style)
+            };
             line(
-                Line::from(if index == self.selected { "›" } else { " " }).style(style),
+                Line::from(if selected { "›" } else { " " }).style(style),
                 rect,
                 buf,
             );
-            let Columns {
-                mut title,
-                model,
-                status: status_area,
-                updated,
-            } = columns(rect);
+            let (mut title, status_area, updated) = columns(rect, widths);
+            let mut model = split_model(&mut title, show_model);
+            if let Some(opening) = opening
+                && !status_area.is_empty()
+            {
+                // Make room for the spinner without moving either column.
+                status_visible = true;
+                self.render_task_spinner(opening.started_at, status_area.x - 2, rect.y, style, buf);
+                if model.is_empty() {
+                    title.width -= 2;
+                } else {
+                    model.width -= 2;
+                }
+            }
+            if !model.is_empty() {
+                line(
+                    Line::from(Span::styled(task.model_label(), provider_style)).style(style),
+                    model,
+                    buf,
+                );
+            }
             if task.has_voice && title.width >= 8 {
                 let badge = Rect::new(
                     title.right() - 8,
@@ -261,63 +569,64 @@ impl AgentsOverviewView {
                 title.width -= 8;
                 line(Line::from("  voice").style(style), badge, buf);
             }
-            let title_style = if index == self.selected {
+            let title_style = if selected {
                 style
             } else {
                 self.title_style(task.thread_id)
             };
-            let prefix = self.tree_prefix(index);
-            let provider_style = self.provider_style(task, style);
-            let task_area = Rect::new(
+            // The marker follows the tree. Leave the model and status columns fixed.
+            let prefix_area = Rect::new(
                 rect.x + rect.width.min(2),
-                title.y,
-                title.right().saturating_sub(rect.x + 2),
-                title.height,
+                rect.y,
+                title.right().saturating_sub(rect.x.saturating_add(2)),
+                rect.height,
             );
-            line(
-                Line::from(vec![
-                    prefix.dim(),
-                    Span::styled("●", provider_style),
-                    " ".into(),
-                    Span::styled(display_title(&task.thread).to_owned(), title_style),
-                ])
-                .style(style),
-                task_area,
-                buf,
+            let marker = Line::from(vec![tree.dim(), dot]).style(style);
+            let indent = marker.width().saturating_sub(1).min(usize::from(title.width)) as u16;
+            line(marker, prefix_area, buf);
+            title.x += indent;
+            title.width -= indent;
+            let mut prefix = String::new();
+            if state.grouping == AgentsOverviewGrouping::Status && self.is_pinned(index) {
+                prefix.push_str("📌 ");
+            }
+            // On narrow rows the result dot shares the only slot for the working or alert icon.
+            if task.unread && !idle && status_area.is_empty() {
+                prefix.push_str(Self::status(task).0);
+                prefix.push_str(": ");
+            }
+            let prefix = Span::from(prefix);
+            let task_title = Line::from(display_title(&task.thread).to_owned()).style(title_style);
+            let mut task_title = task.label_style.render(
+                task_title,
+                usize::from(title.width).saturating_sub(prefix.width()),
             );
+            if !prefix.content.is_empty() {
+                task_title.spans.insert(0, prefix);
+            }
+            line(task_title, title, buf);
+            let label = if show_model && opening.is_none() {
+                format!("{} {status}", glyph.content)
+            } else {
+                status.to_owned()
+            };
             line(
-                Line::from(Span::styled(task.model_label(), provider_style)).style(style),
-                model,
-                buf,
-            );
-            line(
-                Line::from(Span::styled(
-                    format!("{} {status}", glyph.content),
-                    Self::status_style(task, style),
-                ))
-                .style(style),
+                Line::from(Span::styled(label, detail_style(Self::status_style(task, style), style)))
+                    .style(style),
                 status_area,
                 buf,
             );
             if !updated.is_empty() {
-                let age = format_relative_time(
-                    reference,
-                    chrono::DateTime::from_timestamp(task.thread.updated_at, /*nsecs*/ 0),
-                );
-                Line::from(age)
-                    .style(if index == self.selected {
-                        style
-                    } else {
-                        style.dim()
-                    })
+                Line::from(task_age(task))
+                    .style(if selected { style } else { style.dim() })
                     .right_aligned()
                     .render(updated, buf);
             }
         }
-        if padding > 0 && start > 0 {
+        if padding > 0 && has_previous {
             line("↑".dim(), row(area, /*offset*/ 0, /*height*/ 1), buf);
         }
-        if padding > 0 && start + height < entries.len() {
+        if padding > 0 && has_next {
             line(
                 "↓".dim(),
                 row(
@@ -328,5 +637,6 @@ impl AgentsOverviewView {
                 buf,
             );
         }
+        status_visible
     }
 }

@@ -99,6 +99,11 @@ impl AbsolutePathBuf {
         Self::resolve_path_against_base(path, &self.0)
     }
 
+    /// Reattach a filesystem suffix without interpreting a literal `~` as a home directory.
+    pub fn join_literal(&self, suffix: &Path) -> Self {
+        Self(absolutize::absolutize_from(suffix, &self.0))
+    }
+
     pub fn canonicalize(&self) -> std::io::Result<Self> {
         dunce::canonicalize(&self.0).map(Self)
     }
@@ -477,10 +482,17 @@ mod tests {
 
     #[test]
     fn from_absolute_path_checked_rejects_relative_path() {
-        let err = AbsolutePathBuf::from_absolute_path_checked("relative/path")
-            .expect_err("relative path should fail");
+        for path in [
+            "",
+            "relative/path",
+            r"C:requirements.toml",
+            r"\requirements.toml",
+        ] {
+            let err = AbsolutePathBuf::from_absolute_path_checked(path)
+                .expect_err("relative path should fail");
 
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        }
     }
 
     #[test]

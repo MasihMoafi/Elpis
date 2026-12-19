@@ -13,10 +13,21 @@ use codex_extension_api::RenderedWorldStateFragment;
 use codex_extension_api::WorldStateSectionContribution;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::models::input_text;
 use codex_utils_output_truncation::TruncationPolicy;
 use pretty_assertions::assert_eq;
 use serde_json::json;
+
+fn update_world_state(
+    history: &mut ContextManager,
+    state: &WorldState,
+) -> (Vec<WorldStateUpdate>, Option<WorldStateItem>) {
+    let (snapshot, updates, item) = history.render_step_world_state(state);
+    history.set_world_state_baseline(snapshot);
+    (updates, item)
+}
 
 fn agents_md_world_state(instructions: Option<&str>) -> WorldState {
     let mut state = WorldState::default();
@@ -33,7 +44,7 @@ fn agents_md_world_state(instructions: Option<&str>) -> WorldState {
 /// Applies one update the way the session does: render, then record what it produced.
 /// Returns the number of fragments rendered.
 fn apply_world_state(history: &mut ContextManager, world_state: &WorldState) -> usize {
-    let (updates, _) = history.update_world_state(world_state);
+    let (updates, _) = update_world_state(history, world_state);
     let emitted = updates.len();
     let items = crate::context_manager::updates::merge_world_state_updates(updates);
     history.record_items(items.iter(), TruncationPolicy::Tokens(10_000));
@@ -49,7 +60,7 @@ fn history_texts(history: &ContextManager) -> Vec<String> {
         })
         .flatten()
         .filter_map(|content| match content {
-            ContentItem::InputText { text } | ContentItem::OutputText { text } => {
+            ContentItem::InputText { text } | ContentItem::OutputText { text, .. } => {
                 Some(text.clone())
             }
             _ => None,
@@ -86,7 +97,7 @@ fn filtered_instructions(remaining: Option<&str>) -> WorldState {
 
 #[test]
 fn replay_after_readmission_keeps_one_copy_and_the_intervening_chat() {
-    let mut history = ContextManager::new();
+    let mut history = ContextManager::default();
     let mut state = agents_md_world_state(Some("project rule"));
     let prefix = crate::elpis_context::ELPIS_CONTINUITY_PROMPT_PREFIX;
     state.add_extension_section(crate::elpis_admission::continuity_section(Some(format!(
@@ -109,7 +120,7 @@ fn replay_after_readmission_keeps_one_copy_and_the_intervening_chat() {
 
 #[test]
 fn ordinary_instruction_refresh_preserves_the_prefix() {
-    let mut history = ContextManager::new();
+    let mut history = ContextManager::default();
     apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));
     let before = raw_history(&history);
     apply_world_state(&mut history, &agents_md_world_state(Some("new rule")));
@@ -119,7 +130,7 @@ fn ordinary_instruction_refresh_preserves_the_prefix() {
 
 #[test]
 fn withdrawing_instructions_removes_the_old_rule() {
-    let mut history = ContextManager::new();
+    let mut history = ContextManager::default();
     apply_world_state(&mut history, &agents_md_world_state(Some("project rule")));
     let version = history.history_version();
     apply_world_state(&mut history, &filtered_instructions(/*remaining*/ None));
@@ -140,7 +151,7 @@ fn withdrawing_instructions_removes_the_old_rule() {
 
 #[test]
 fn filtering_instructions_removes_the_old_rule() {
-    let mut history = ContextManager::new();
+    let mut history = ContextManager::default();
     apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));
     apply_world_state(&mut history, &filtered_instructions(Some("new rule")));
     assert_eq!(instruction_copies(&history), 1);
@@ -149,14 +160,14 @@ fn filtering_instructions_removes_the_old_rule() {
 
 #[test]
 fn step_withdrawal_removes_instructions_and_persists_once() {
-    let mut history = ContextManager::new();
+    let mut history = ContextManager::default();
     apply_world_state(&mut history, &agents_md_world_state(Some("project rule")));
     let empty = filtered_instructions(/*remaining*/ None);
     let (snapshot, _, rollout_item) = history.render_step_world_state(&empty);
     assert_eq!(instruction_copies(&history), 0);
     assert!(rollout_item.is_some());
     history.set_world_state_baseline(snapshot);
-    let (updates, rollout_item) = history.update_world_state(&empty);
+    let (updates, rollout_item) = update_world_state(&mut history, &empty);
     assert!(updates.is_empty());
     assert!(rollout_item.is_none());
 }
@@ -165,7 +176,7 @@ fn step_withdrawal_removes_instructions_and_persists_once() {
 /// compacted history, and neighbouring content stays.
 #[test]
 fn compaction_removes_every_single_slot_copy() {
-    let mut history = ContextManager::new();
+    let mut history = ContextManager::default();
     apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));
     apply_world_state(&mut history, &agents_md_world_state(/*instructions*/ None));
     apply_world_state(&mut history, &agents_md_world_state(Some("new rule")));
@@ -195,7 +206,7 @@ fn compaction_removes_every_single_slot_copy() {
 /// section may resupply its text, but the request still carries exactly one copy.
 #[test]
 fn history_rewrites_keep_exactly_one_instruction_copy() {
-    let mut history = ContextManager::new();
+    let mut history = ContextManager::default();
     apply_world_state(&mut history, &agents_md_world_state(Some("project rule")));
     for pass in 0..3 {
         let retained = history.raw_items().cloned().collect::<Vec<_>>();
@@ -225,9 +236,9 @@ fn extension_single_slot(body: Option<&str>) -> WorldState {
             ) {
                 return (snapshot, None);
             }
-            let fragment = body
-                .as_ref()
-                .map(|body| RenderedWorldStateFragment::new("developer", ("", ""), body.clone()));
+            let fragment = body.as_ref().map(|body| {
+                RenderedWorldStateFragment::new("developer", ("", ""), input_text(body.clone()))
+            });
             (snapshot, fragment)
         })
         .with_retained_fragment_matcher(|role, text| {
@@ -240,6 +251,8 @@ fn extension_single_slot(body: Option<&str>) -> WorldState {
 
 fn developer_msg(texts: &[&str]) -> ResponseItem {
     ResponseItem::Message {
+        status: None,
+        encrypted_content: None,
         id: None,
         role: "developer".to_string(),
         content: texts
@@ -269,8 +282,9 @@ fn first_message_kinds(history: &ContextManager) -> Option<Vec<ContentItemKind>>
 /// text in the same message survives, with its content kind still aligned.
 #[test]
 fn extension_single_slot_replaces_then_removes_only_its_own_content() {
-    let mut history = ContextManager::new();
-    let (updates, _) = history.update_world_state(&extension_single_slot(Some("extension before")));
+    let mut history = ContextManager::default();
+    let (updates, _) =
+        update_world_state(&mut history, &extension_single_slot(Some("extension before")));
     let mut initial_items = crate::context_manager::updates::merge_world_state_updates(updates);
     let ResponseItem::Message {
         content,
@@ -291,6 +305,11 @@ fn extension_single_slot_replaces_then_removes_only_its_own_content() {
         .and_then(|metadata| metadata.content_item_kinds.as_mut())
         .expect("merged fragments carry content kinds")
         .insert(0, ContentItemKind("neighbor.instructions".to_string()));
+    internal_chat_message_metadata_passthrough
+        .as_mut()
+        .and_then(|metadata| metadata.content_item_metadata.as_mut())
+        .expect("merged fragments carry provenance")
+        .insert(0, ContentItemMetadata::skills());
     history.record_items(initial_items.iter(), TruncationPolicy::Tokens(10_000));
 
     assert_eq!(
@@ -312,8 +331,10 @@ fn extension_single_slot_replaces_then_removes_only_its_own_content() {
 
     // After a rewrite there is no baseline and no cached prefix to keep: restored copies are
     // reconciled to the newest, removing only the slot's own content and its content kind.
-    let (updates, _) =
-        ContextManager::new().update_world_state(&extension_single_slot(Some("extension before")));
+    let (updates, _) = update_world_state(
+        &mut ContextManager::default(),
+        &extension_single_slot(Some("extension before")),
+    );
     let mut restored = crate::context_manager::updates::merge_world_state_updates(updates);
     let ResponseItem::Message {
         content,
@@ -334,6 +355,11 @@ fn extension_single_slot_replaces_then_removes_only_its_own_content() {
         .and_then(|metadata| metadata.content_item_kinds.as_mut())
         .expect("merged fragments carry content kinds")
         .insert(0, ContentItemKind("neighbor.instructions".to_string()));
+    internal_chat_message_metadata_passthrough
+        .as_mut()
+        .and_then(|metadata| metadata.content_item_metadata.as_mut())
+        .expect("merged fragments carry provenance")
+        .insert(0, ContentItemMetadata::skills());
     restored.push(developer_msg(&["extension after"]));
     history.replace(restored);
     let latest = extension_single_slot(Some("extension after"));
@@ -354,8 +380,21 @@ fn extension_single_slot_replaces_then_removes_only_its_own_content() {
         "removing the slot's content must remove its content kind too"
     );
 
+    let Some(ResponseItem::Message {
+        internal_chat_message_metadata_passthrough: Some(metadata),
+        ..
+    }) = history.raw_items().next()
+    else {
+        panic!("the neighboring developer content must remain");
+    };
+    assert_eq!(
+        metadata.content_item_metadata.as_deref(),
+        Some([ContentItemMetadata::skills()].as_slice()),
+        "the neighboring content keeps its original source"
+    );
+
     let version_before_unchanged_update = history.history_version();
-    let (fragments, rollout_item) = history.update_world_state(&latest);
+    let (fragments, rollout_item) = update_world_state(&mut history, &latest);
     assert!(fragments.is_empty());
     assert_eq!(rollout_item, None);
     assert_eq!(
@@ -379,7 +418,7 @@ fn extension_single_slot_replaces_then_removes_only_its_own_content() {
 /// A section that does not own a slot keeps upstream's append-only behaviour.
 #[test]
 fn sections_without_a_slot_are_never_removed() {
-    let mut history = ContextManager::new();
+    let mut history = ContextManager::default();
     history.replace(vec![
         developer_msg(&["extension before"]),
         developer_msg(&["extension after"]),
@@ -391,9 +430,27 @@ fn sections_without_a_slot_are_never_removed() {
                 role == "developer" && matches!(text, "extension before" | "extension after")
             }),
     );
-    history.update_world_state(&state);
+    update_world_state(&mut history, &state);
     assert_eq!(
         history_texts(&history),
         vec!["extension before", "extension after"]
     );
+}
+
+#[test]
+fn withdrawal_precedes_deferred_input_instructions() {
+    let mut history = ContextManager::default();
+    apply_world_state(&mut history, &agents_md_world_state(Some("withdrawn rule")));
+    let mut step = filtered_instructions(Some("still admitted"));
+    step.with_input = true;
+    let (updates, _) = update_world_state(&mut history, &step);
+    assert!(updates.is_empty());
+    assert_eq!(instruction_copies(&history), 0);
+    let input = WorldState::for_input(Arc::new(step));
+    let (_, updates, _) = history.render_input_world_state(&input);
+    let items = crate::context_manager::updates::merge_world_state_updates(updates);
+    history.record_items(items.iter(), TruncationPolicy::Tokens(10_000));
+    let text = history_texts(&history).join("\n");
+    assert_eq!(text.matches("still admitted").count(), 1);
+    assert!(!text.contains("withdrawn rule"));
 }

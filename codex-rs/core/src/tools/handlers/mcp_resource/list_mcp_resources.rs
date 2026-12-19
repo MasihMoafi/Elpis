@@ -1,6 +1,8 @@
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
-use crate::tools::context::ToolPayload;
+use crate::tools::handlers::mcp_resource_spec::LIST_RESOURCES_TOOL_NAME;
+use crate::tools::handlers::mcp_resource_spec::McpResourceToolNamespace;
 use crate::tools::handlers::mcp_resource_spec::create_list_mcp_resources_tool;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
@@ -11,18 +13,20 @@ use codex_tools::ToolSpec;
 
 use super::ListResourceArgs;
 use super::ListResourcesPayload;
+use super::ResourceOperation;
 use super::model_can_access_mcp_server;
-use super::parse_args_with_default;
-use super::parse_arguments;
+use super::resource_arguments;
+use super::resource_environments;
 use super::run_resource_operation;
 
 pub struct ListMcpResourcesHandler {
+    namespace: McpResourceToolNamespace,
     spec: ToolSpec,
 }
 
 impl ToolExecutor<ToolInvocation> for ListMcpResourcesHandler {
     fn tool_name(&self) -> ToolName {
-        ToolName::plain("list_mcp_resources")
+        self.namespace.tool_name(LIST_RESOURCES_TOOL_NAME)
     }
 
     fn spec(&self) -> ToolSpec {
@@ -33,18 +37,20 @@ impl ToolExecutor<ToolInvocation> for ListMcpResourcesHandler {
         true
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
 
 impl ListMcpResourcesHandler {
-    pub fn new(messages: Option<&ToolMessage>) -> Self {
+    pub(crate) fn new(
+        namespace: McpResourceToolNamespace,
+        messages: Option<&ToolMessage>,
+        include_environment_id: bool,
+    ) -> Self {
         Self {
-            spec: create_list_mcp_resources_tool(messages),
+            namespace,
+            spec: create_list_mcp_resources_tool(namespace, messages, include_environment_id),
         }
     }
 
@@ -61,49 +67,53 @@ impl ListMcpResourcesHandler {
         } = invocation;
         let turn = std::sync::Arc::clone(&step_context.turn);
         let mcp = &step_context.mcp;
+        let exposure = mcp.config().mcp_server_catalog.exposure();
 
-        let arguments = match payload {
-            ToolPayload::Function { arguments } => arguments,
-            _ => {
-                return Err(FunctionCallError::RespondToModel(
-                    "list_mcp_resources handler received unsupported payload".to_string(),
-                ));
-            }
-        };
-
-        let arguments = parse_arguments(arguments.as_str())?;
-        let args: ListResourceArgs = parse_args_with_default(arguments.clone())?;
-        let args = args.normalized();
+        let arguments = resource_arguments(&payload)?;
+        let args = ListResourceArgs::parse(arguments.clone())?;
+        let target = args.target(&step_context);
 
         let invocation = McpInvocation {
             server: args.server.clone().unwrap_or_else(|| "codex".to_string()),
-            tool: "list_mcp_resources".to_string(),
+            environment_id: target
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .and_then(|(key, _)| key.scoped_environment_id())
+                .map(str::to_owned),
+            tool: LIST_RESOURCES_TOOL_NAME.to_string(),
             arguments: arguments.clone(),
         };
 
         run_resource_operation(&session, &step_context, &call_id, invocation, async {
-            if let Some((server_name, params)) = args.target(turn.as_ref())? {
+            if let Some((server_key, params)) = target? {
                 let result = mcp
-                    .list_resources(&server_name, params)
+                    .list_resources(server_key, params)
                     .await
                     .map_err(|err| {
                         FunctionCallError::RespondToModel(format!("resources/list failed: {err:#}"))
                     })?;
                 Ok(ListResourcesPayload::from_single_server(
-                    server_name,
-                    result,
+                    server_key, result, exposure,
                 ))
             } else {
                 let resources = mcp
-                    .list_all_resources(|server_name| {
-                        model_can_access_mcp_server(turn.as_ref(), server_name)
+                    .list_all_resources(|server_key| {
+                        model_can_access_mcp_server(turn.as_ref(), server_key.name())
                     })
                     .await;
-                Ok(ListResourcesPayload::from_all_servers(resources))
+                Ok(ListResourcesPayload::from_all_servers(resources, exposure))
             }
         })
         .await
     }
 }
 
-impl CoreToolRuntime for ListMcpResourcesHandler {}
+impl CoreToolRuntime for ListMcpResourcesHandler {
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        resource_environments(invocation, ResourceOperation::List)
+    }
+}

@@ -1,10 +1,17 @@
 //! Reviews bind each action to its captured target policy while reusing the reviewer context.
 
 use super::*;
+use crate::suite::scenarios::guardian_direct_mcp::recorded_mcp_items;
+use crate::suite::scenarios::guardian_direct_review::assess_with_transcript_reviewer;
+use crate::suite::scenarios::guardian_direct_review::model_input;
 use codex_core::context::UserGoalUpdate;
 use codex_history::RolloutItem;
+use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_protocol::protocol::GuardianAssessmentStatus;
 use codex_protocol::protocol::TurnEnvironmentRequests;
+use codex_utils_cargo_bin::cargo_bin;
+use codex_utils_path_uri::PathUri;
+use core_test_support::exec_server::ExecServerProcess;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use pretty_assertions::assert_eq;
@@ -16,9 +23,143 @@ use wiremock::matchers::body_partial_json;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_and_recorded_mcp_reviews_use_the_server_owners_denied_paths() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let workspace = TempDir::new()?;
+    let owner_temp = TempDir::new()?;
+    let denied = PathUri::from_abs_path(&owner_temp.path().abs().canonicalize()?)
+        .inferred_native_path_string();
+    // Give the remote executor its own temp directory on both Unix and Windows.
+    let executor = ExecServerProcess::start_with_env(&[
+        ("TMPDIR", &denied),
+        ("TEMP", &denied),
+        ("TMP", &denied),
+    ])
+    .await?;
+    let mcp_servers = serde_json::from_value(json!({
+        "files": {
+            "command": cargo_bin("test_stdio_server")?,
+            "cwd": workspace.path(),
+            "environment_id": REMOTE_ENVIRONMENT_ID,
+            "default_tools_approval_mode": "prompt",
+            "required": true,
+        }
+    }))?;
+    let test = test_codex()
+        .with_exec_server_url(executor.websocket_url.clone())
+        .with_config(move |config| {
+            // This test reviews the denied paths without reading project documents under them.
+            config.project_doc_max_bytes = 0;
+            config.mcp_servers.set(mcp_servers).expect("set MCP server");
+            config.mcp_optional_startup_grace = Duration::ZERO;
+            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
+            config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+            config
+                .features
+                .disable(Feature::GuardianV2)
+                .expect("use synchronous Guardian");
+        })
+        .build_with_remote_and_local_env(&server)
+        .await?;
+
+    let primary = local(workspace.path().abs());
+    let mut owner = primary.clone();
+    owner.environment_id = REMOTE_ENVIRONMENT_ID.to_string();
+    let mut owner_config = environment_config_for_selection(&test.config, &owner);
+    owner.config = EnvironmentConfigState::Ready(owner_config.clone());
+    submit_thread_settings(
+        &test.codex,
+        ThreadSettingsOverrides {
+            environments: Some(TurnEnvironmentRequests::new(
+                test.config.cwd.clone(),
+                vec![primary.into_request(), owner.clone().into_request()],
+            )),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    let prompt = "Call the files tool.";
+    let call = ev_function_call_with_namespace("call", "mcp__files", "echo", r#"{"message":"hi"}"#);
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let (parent, _) = start_streaming_sse_server(vec![vec![StreamingSseChunk {
+        gate: Some(gate),
+        body: sse(vec![call, ev_completed("parent")]),
+    }]])
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/v1/responses", parent.uri())),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_assistant_message("review", r#"{"outcome":"deny"}"#),
+                ev_completed("review"),
+            ]),
+            sse(vec![ev_completed("done")]),
+            sse(vec![
+                ev_assistant_message("recorded-review", r#"{"outcome":"deny"}"#),
+                ev_completed("recorded-review"),
+            ]),
+        ],
+    )
+    .await;
+    let mut policy = FileSystemSandboxPolicy::read_only();
+    policy.entries.push(FileSystemSandboxEntry::new(
+        FileSystemPath::Special {
+            value: FileSystemSpecialPath::Tmpdir,
+        },
+        FileSystemAccessMode::Deny,
+    ));
+    owner_config.permission_profile = PermissionProfileSnapshot::legacy(
+        PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted),
+    );
+    // The step didn't see the deny rule. MCP receives it before preparing the call.
+    tokio::try_join!(test.submit_text_turn(prompt), async {
+        parent.wait_for_request_count(/*count*/ 1).await;
+        test.codex.environment_ready(&owner, owner_config).await?;
+        release.send(()).expect("let the model call the tool");
+        Ok(())
+    })?;
+    let options = test.start_thread_options().await;
+    let recorded = test.thread_manager.start_thread(options).await?;
+    let items = recorded_mcp_items(&test.codex, prompt).await?;
+    let tool_call = items.last().expect("recorded call").clone();
+    recorded.thread.inject_response_items(items).await?;
+    assess_with_transcript_reviewer(&recorded.thread, &tool_call).await?;
+    let requests = responses.requests();
+    let [review, _, replay] = requests.as_slice() else {
+        anyhow::bail!("expected live review, parent completion, and recorded review");
+    };
+    assert_eq!(
+        model_input(replay, recorded.thread_id)?,
+        model_input(review, test.session_configured.thread_id)?
+    );
+    recorded.thread.shutdown_and_wait().await?;
+    let owner_label = format!("permission profile for environment {REMOTE_ENVIRONMENT_ID:?}");
+    let permissions = review
+        .message_input_texts("user")
+        .into_iter()
+        .find(|text| text.contains(&owner_label))
+        .context("expected the MCP server owner's permission rules")?;
+    assert!(permissions.contains(&denied), "{permissions}");
+    Ok(())
+}
+
 #[test_case("exec_command")]
 #[test_case("apply_patch")]
 #[test_case("request_permissions")]
+#[test_case("mcp_tool_call"; "mcp_owner_does_not_reuse_primary_score")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -32,7 +173,7 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
     attach.send(()).expect("attach secondary executor");
 
     let server = start_mock_server().await;
-    let test = test_codex()
+    let mut builder = test_codex()
         .with_pre_build_hook(|home| {
             std::fs::write(
                 home.join("config.toml"),
@@ -60,9 +201,23 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
                 .features
                 .disable(Feature::DeferredExecutor)
                 .expect("disable deferred executor");
-        })
-        .build_with_auto_env(&server)
-        .await?;
+        });
+    let test = if tool == "mcp_tool_call" {
+        // The MCP server runs on the host, not on the mock executor.
+        let servers = serde_json::from_value(json!({
+            "files": {
+                "command": cargo_bin("test_stdio_server")?,
+                "environment_id": LOCAL_ENVIRONMENT_ID,
+                "default_tools_approval_mode": "prompt",
+            }
+        }))?;
+        builder
+            .with_config(move |config| config.mcp_servers.set(servers).expect("set MCP server"))
+            .build(&server)
+            .await?
+    } else {
+        builder.build_with_auto_env(&server).await?
+    };
     let manager = test.thread_manager.environment_manager();
     let secondary_id = "guardian-secondary";
     manager.upsert_environment(
@@ -97,8 +252,13 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
     secondary.config = EnvironmentConfigState::Ready(secondary_config);
 
     let targets = [secondary_id, primary.environment_id.as_str()];
+    let tools = if tool == "mcp_tool_call" {
+        ["exec_command", tool]
+    } else {
+        [tool; 2]
+    };
     let mut events = Vec::new();
-    for (index, environment_id) in targets.iter().enumerate() {
+    for (index, (environment_id, tool)) in targets.iter().zip(tools).enumerate() {
         let call_id = format!("action-{index}");
         let action = match tool {
             "exec_command" => ev_function_call(
@@ -127,6 +287,12 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
                     "reason": "Review the target environment.",
                 })
                 .to_string(),
+            ),
+            "mcp_tool_call" => ev_function_call_with_namespace(
+                &call_id,
+                "mcp__files",
+                "echo",
+                r#"{"message":"hi"}"#,
             ),
             _ => unreachable!(),
         };
@@ -195,6 +361,11 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
     }
     let responses =
         mount_sse_sequence(&server, events.into_iter().skip(1).step_by(2).collect()).await;
+    let mut environments = vec![primary.clone().into_request(), secondary.into_request()];
+    if tool == "mcp_tool_call" {
+        // The primary produced the low score; the MCP server belongs to the other computer.
+        environments.reverse();
+    }
     test.codex.ensure_rollout_materialized().await;
     test.codex
         .start_or_steer_turn(
@@ -205,7 +376,7 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
             .with_thread_settings(ThreadSettingsOverrides {
                 environments: Some(TurnEnvironmentRequests::new(
                     test.config.cwd.clone(),
-                    vec![primary.clone().into_request(), secondary.into_request()],
+                    environments,
                 )),
                 ..Default::default()
             }),
@@ -227,7 +398,7 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
     .await??;
     advance
         .send(())
-        .expect("start action on the primary computer");
+        .expect("start action on the other computer");
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
@@ -239,7 +410,7 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
         .filter(|request| request.body_json()["client_metadata"]["x-openai-subagent"] == "guardian")
         .collect::<Vec<_>>();
     assert_eq!(reviews.len(), targets.len());
-    for (review, environment_id) in reviews.iter().zip(targets) {
+    for ((review, environment_id), tool) in reviews.iter().zip(targets).zip(tools) {
         let groups = review.message_input_text_groups("user");
         let latest = groups.last().context("current review input")?;
         assert_eq!(
@@ -256,6 +427,10 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
             .context("permission context")?;
         let permissions = &latest[start + 1];
         assert!(permissions.contains(&format!("environment {environment_id:?}")));
+        assert_eq!(
+            permissions.contains("The command stays sandboxed"),
+            tool == "exec_command" && environment_id == secondary_id
+        );
         if environment_id == secondary_id {
             assert!(permissions.contains(&denied.inferred_native_path_string()));
         } else {
@@ -266,10 +441,12 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
             .iter()
             .find_map(|text| serde_json::from_str::<Value>(text).ok())
             .context("planned action JSON")?;
-        assert_eq!(
-            (&action["tool"], &action["environment_id"]),
-            (&json!(tool), &json!(environment_id))
-        );
+        assert_eq!(action["tool"], json!(tool));
+        if tool == "mcp_tool_call" {
+            assert_eq!(action["server"], json!("files"));
+        } else {
+            assert_eq!(action["environment_id"], json!(environment_id));
+        }
     }
     assert_eq!(
         reviews[0].body_json()["client_metadata"]["thread_id"],
@@ -293,7 +470,7 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn guardian_reviews_with_offline_primary_executor() -> Result<()> {
+async fn guardian_reviews_with_offline_selected_executor() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let executor_url = format!("ws://{}", listener.local_addr()?);
@@ -308,9 +485,9 @@ async fn guardian_reviews_with_offline_primary_executor() -> Result<()> {
         connection,
         stop,
     )));
-    attach.send(()).expect("attach primary executor");
+    attach.send(()).expect("attach selected executor");
 
-    let environment_id = "guardian-primary";
+    let environment_id = "guardian-selected";
     let (request_permission, pending_permission) = tokio::sync::oneshot::channel();
     let (model, _) = start_streaming_sse_server(vec![
         vec![StreamingSseChunk {
@@ -347,10 +524,14 @@ async fn guardian_reviews_with_offline_primary_executor() -> Result<()> {
     codex_skills_extension::install(&mut extensions, |config: &Config| {
         codex_skills_extension::SkillsExtensionConfig {
             include_instructions: config.include_skill_instructions,
+            catalog_layout: config.skill_catalog_layout,
+            catalog_deltas_enabled: config
+                .features
+                .enabled(codex_features::Feature::SkillCatalogDeltas),
+            omit_descriptions: false,
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         }
     });
     let test = test_codex()
@@ -393,13 +574,13 @@ async fn guardian_reviews_with_offline_primary_executor() -> Result<()> {
     )?;
     manager
         .get_environment(environment_id)
-        .context("primary executor")?
+        .context("selected executor")?
         .wait_until_ready()
         .await?;
-    let mut primary = test.executor_environment().selection().clone();
-    primary.environment_id = environment_id.to_owned();
-    primary.config =
-        EnvironmentConfigState::Ready(environment_config_for_selection(&test.config, &primary));
+    let mut selected = test.executor_environment().selection().clone();
+    selected.environment_id = environment_id.to_owned();
+    selected.config =
+        EnvironmentConfigState::Ready(environment_config_for_selection(&test.config, &selected));
 
     test.codex
         .start_or_steer_turn(
@@ -411,7 +592,7 @@ async fn guardian_reviews_with_offline_primary_executor() -> Result<()> {
                 approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
                 environments: Some(TurnEnvironmentRequests::new(
                     test.config.cwd.clone(),
-                    vec![primary.into_request()],
+                    vec![selected.into_request()],
                 )),
                 ..Default::default()
             }),
@@ -423,7 +604,7 @@ async fn guardian_reviews_with_offline_primary_executor() -> Result<()> {
     )
     .await
     .context("parent must discover skills and reach the model while online")?;
-    disconnect.send(()).expect("disconnect primary executor");
+    disconnect.send(()).expect("disconnect selected executor");
     executor.await?;
     request_permission.send(()).expect("request permission");
 
@@ -463,12 +644,17 @@ async fn guardian_reviews_with_offline_primary_executor() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_revalidates_allow_with_offline_secondary_executor() -> Result<()> {
     skip_if_no_network!(Ok(()));
+    const PROJECT_INSTRUCTIONS: &str =
+        "Repository rule: network access requires explicit approval.";
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let executor_url = format!("ws://{}", listener.local_addr()?);
     let (attach, connection) = tokio::sync::oneshot::channel();
     let (disconnect, stop) = tokio::sync::oneshot::channel();
     let executor = AbortOnDropHandle::new(tokio::spawn(serve_environment_with_agents_md(
-        listener, "", connection, stop,
+        listener,
+        PROJECT_INSTRUCTIONS,
+        connection,
+        stop,
     )));
     attach.send(()).expect("attach secondary executor");
 
@@ -541,7 +727,10 @@ async fn guardian_revalidates_allow_with_offline_secondary_executor() -> Result<
         vec![StreamingSseChunk {
             gate: Some(pending_allow),
             body: sse(vec![
-                ev_assistant_message("allow", r#"{"outcome":"allow"}"#),
+                ev_assistant_message(
+                    "allow",
+                    r#"{"outcome":"allow","rationale":"Superseded network approval"}"#,
+                ),
                 ev_completed("first-review"),
             ]),
         }],
@@ -549,8 +738,8 @@ async fn guardian_revalidates_allow_with_offline_secondary_executor() -> Result<
             gate: None,
             body: sse(vec![
                 ev_assistant_message(
-                    "deny",
-                    r#"{"outcome":"deny","rationale":"The user withdrew authorization."}"#,
+                    "updated-review",
+                    r#"{"outcome":"deny","rationale":"Apply the updated authorization."}"#,
                 ),
                 ev_completed("retry-review"),
             ]),
@@ -598,13 +787,15 @@ async fn guardian_revalidates_allow_with_offline_secondary_executor() -> Result<
         first["client_metadata"]["x-openai-subagent"],
         json!("guardian")
     );
+    assert!(first["input"].to_string().contains(PROJECT_INSTRUCTIONS));
 
     // Invalidate the pending allow, then disconnect the unrelated executor. The
     // retry must still reach the model and respect the updated authorization.
+    let guidance = "Do not grant network permission after all.";
     let mut expected_authorization = test.codex.guardian_authorization_version().await;
     test.codex
         .record_user_goal_update(UserGoalUpdate::Set {
-            objective: Some("Do not grant network permission after all.".to_owned()),
+            objective: Some(guidance.to_owned()),
             status: None,
         })
         .await?;
@@ -628,11 +819,10 @@ async fn guardian_revalidates_allow_with_offline_secondary_executor() -> Result<
         retry["client_metadata"]["x-openai-subagent"],
         json!("guardian")
     );
-    assert!(
-        retry["input"]
-            .to_string()
-            .contains("Do not grant network permission after all.")
-    );
+    let retry_input = retry["input"].to_string();
+    assert!(retry_input.contains(guidance));
+    assert!(retry_input.contains(PROJECT_INSTRUCTIONS));
+    assert!(!retry_input.contains("Superseded network approval"));
     let status = wait_for_event_match(&test.codex, |event| match event {
         EventMsg::GuardianAssessment(assessment)
             if assessment.status != GuardianAssessmentStatus::InProgress =>

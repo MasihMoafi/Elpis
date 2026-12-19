@@ -32,6 +32,7 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::TurnEnvironmentSelection;
+use codex_protocol_test_support::ContentItemTestExt;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use core_test_support::PathBufExt;
@@ -45,6 +46,8 @@ use std::ops::DerefMut;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::sync::Semaphore;
@@ -66,6 +69,7 @@ struct FailingFileSystem {
 }
 
 struct MetadataCallCounts {
+    batch_calls: Option<Arc<AtomicUsize>>,
     paths: Mutex<Vec<PathUri>>,
     started: Notify,
     release: Semaphore,
@@ -74,6 +78,7 @@ struct MetadataCallCounts {
 impl Default for MetadataCallCounts {
     fn default() -> Self {
         Self {
+            batch_calls: None,
             paths: Mutex::new(Vec::new()),
             started: Notify::new(),
             release: Semaphore::new(0),
@@ -271,6 +276,21 @@ impl ExecutorFileSystem for FailingFileSystem {
         ))
     }
 
+    fn get_metadata_batch<'a>(
+        &'a self,
+        paths: &'a [PathUri],
+        options: GetMetadataOptions,
+        sandbox: Option<&'a FileSystemSandboxContext>,
+    ) -> ExecutorFileSystemFuture<'a, Vec<io::Result<FileMetadata>>> {
+        Box::pin(async move {
+            let Some(calls) = &self.metadata_calls.batch_calls else {
+                return Err(io::ErrorKind::Unsupported.into());
+            };
+            calls.fetch_add(1, Ordering::Relaxed);
+            codex_file_system::resolve_metadata_batch(self, paths, options, sandbox).await
+        })
+    }
+
     fn read_directory<'a>(
         &'a self,
         path: &'a PathUri,
@@ -340,13 +360,13 @@ async fn get_user_instructions(config: &TestConfig) -> Option<String> {
 async fn load_agents_md(config: &TestConfig) -> Option<LoadedAgentsMd> {
     let environments = resolved_local_environments([("local", config.config.cwd.clone())]);
 
-    load_project_instructions(
-        &config.config,
-        config.user_instructions.clone(),
-        &environments,
-    )
-    .await
-    .expect("project instructions should load")
+    load_project_instructions(config, &environments, &mut Vec::new())
+        .await
+        .expect("project instructions should load")
+        .with_instructions(
+            config.user_instructions.clone(),
+            /*thread_instructions*/ None,
+        )
 }
 
 async fn agents_md_paths(config: &TestConfig) -> std::io::Result<Vec<PathUri>> {
@@ -355,6 +375,23 @@ async fn agents_md_paths(config: &TestConfig) -> std::io::Result<Vec<PathUri>> {
         &PathUri::from_abs_path(&config.cwd),
         LOCAL_FS.as_ref(),
         /*sandbox*/ None,
+    )
+    .await
+}
+
+async fn read_agents_md(
+    config: &TestConfig,
+    fs: &dyn ExecutorFileSystem,
+) -> io::Result<LoadedAgentsMd> {
+    let environments = resolved_local_environments([("local", config.cwd.clone())]);
+    super::read_agents_md(
+        config,
+        fs,
+        environments.local_selection().expect("local environment"),
+        config.project_doc_max_bytes,
+        /*sandbox*/ None,
+        &mut Vec::new(),
+        &mut None,
     )
     .await
 }
@@ -373,6 +410,7 @@ fn resolved_local_environments<const N: usize>(
                         cwd: PathUri::from_abs_path(&cwd),
                         workspace_roots: Vec::new(),
                         config: EnvironmentConfigState::Ready(EnvironmentConfig {
+                            environment_hooks: Default::default(),
                             allow_login_shell: true,
                             workspace_roots: Vec::new(),
                             windows_sandbox_level: WindowsSandboxLevel::Disabled,
@@ -383,6 +421,7 @@ fn resolved_local_environments<const N: usize>(
                             ),
                             shell_environment_policy: Default::default(),
                             exec_policy: None,
+                            plugins: Default::default(),
                             mcp_policy: None,
                             network_policy: None,
                             selected_capability_roots: Vec::new(),
@@ -436,7 +475,7 @@ fn foreign_agents_md_uses_environment_native_paths() {
     };
 
     assert_eq!(
-        loaded.contextual_user_fragment().render(),
+        loaded.contextual_user_fragment().render().expect_text(),
         format!(
             "# AGENTS.md instructions for {rendered_cwd}
 
@@ -480,7 +519,7 @@ fn multi_environment_agents_md_renders_mixed_path_conventions() {
     };
 
     assert_eq!(
-        loaded.contextual_user_fragment().render(),
+        loaded.contextual_user_fragment().render().expect_text(),
         r#"# AGENTS.md instructions
 
 <INSTRUCTIONS>
@@ -673,12 +712,15 @@ async fn doc_larger_than_limit_is_truncated() {
     let huge = "A".repeat(LIMIT * 2); // 2 KiB
     fs::write(tmp.path().join("AGENTS.md"), &huge).unwrap();
 
-    let res = get_user_instructions(&make_config(&tmp, LIMIT, /*instructions*/ None).await)
+    let config = make_config(&tmp, LIMIT, /*instructions*/ None).await;
+    let environments = resolved_local_environments([("local", config.cwd.clone())]);
+    let mut warnings = Vec::new();
+    let loaded = load_project_instructions(&config, &environments, &mut warnings)
         .await
-        .expect("doc expected");
-
-    assert_eq!(res.len(), LIMIT, "doc should be truncated to LIMIT bytes");
-    assert_eq!(res, huge[..LIMIT]);
+        .expect("project instructions should load");
+    assert_eq!(loaded.text(), huge[..LIMIT]);
+    let path = config.cwd.join("AGENTS.md");
+    insta::assert_snapshot!(warnings.join("\n").replace(path.to_string_lossy().as_ref(), "AGENTS.md"), @"Loaded only 1024 of 2048 bytes from `AGENTS.md` in environment `local` under the 1024-byte project instruction budget. Trim your project instructions to fit the budget. If you need to keep them all, increase `project_doc_max_bytes`.");
 }
 
 #[tokio::test]
@@ -732,18 +774,9 @@ async fn read_agents_md_loads_cwd_instructions_when_parent_markers_are_unreadabl
         metadata_calls: Arc::default(),
     };
 
-    let cwd = config.cwd.clone();
-    let loaded = read_agents_md(
-        &config.config,
-        &fs,
-        "local",
-        &PathUri::from_abs_path(&cwd),
-        config.project_doc_max_bytes,
-        /*sandbox*/ None,
-    )
-    .await
-    .expect("unreadable parent markers should not hide cwd instructions")
-    .expect("cwd instructions");
+    let loaded = read_agents_md(&config, &fs)
+        .await
+        .expect("unreadable parent markers should not hide cwd instructions");
 
     assert_eq!(loaded.text(), "project doc");
 }
@@ -759,17 +792,7 @@ async fn read_agents_md_propagates_read_errors() {
         metadata_calls: Arc::default(),
     };
 
-    let cwd = config.cwd.clone();
-    let err = read_agents_md(
-        &config.config,
-        &fs,
-        "local",
-        &PathUri::from_abs_path(&cwd),
-        config.project_doc_max_bytes,
-        /*sandbox*/ None,
-    )
-    .await
-    .expect_err("read error");
+    let err = read_agents_md(&config, &fs).await.expect_err("read error");
 
     assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
 }
@@ -785,19 +808,11 @@ async fn read_agents_md_ignores_files_removed_after_discovery() {
         metadata_calls: Arc::default(),
     };
 
-    let cwd = config.cwd.clone();
-    let loaded = read_agents_md(
-        &config.config,
-        &fs,
-        "local",
-        &PathUri::from_abs_path(&cwd),
-        config.project_doc_max_bytes,
-        /*sandbox*/ None,
-    )
-    .await
-    .expect("removed file is recoverable");
+    let loaded = read_agents_md(&config, &fs)
+        .await
+        .expect("removed file is recoverable");
 
-    assert_eq!(loaded, None);
+    assert_eq!(loaded, LoadedAgentsMd::default());
 }
 
 #[tokio::test]
@@ -1095,6 +1110,30 @@ async fn finds_doc_in_repo_root() {
 
     let res = get_user_instructions(&cfg).await.expect("doc expected");
     assert_eq!(res, "root level doc");
+    let batch_calls = Arc::new(AtomicUsize::new(0));
+    let metadata_calls = Arc::new(MetadataCallCounts {
+        batch_calls: Some(Arc::clone(&batch_calls)),
+        ..MetadataCallCounts::default()
+    });
+    let filesystem = FailingFileSystem {
+        path: cfg.cwd.join("unused"),
+        failure: InjectedFailure::Read(io::ErrorKind::PermissionDenied),
+        metadata_calls: Arc::clone(&metadata_calls),
+    };
+    let cwd = PathUri::from_abs_path(&cfg.cwd);
+    assert_eq!(
+        super::agents_md_paths(&cfg.config, &cwd, &filesystem, /*sandbox*/ None)
+            .await
+            .expect("batched nested discovery"),
+        vec![PathUri::from_abs_path(&repo.path().join("AGENTS.md").abs())]
+    );
+    assert_eq!(batch_calls.load(Ordering::Relaxed), 3);
+    batch_calls.store(0, Ordering::Relaxed);
+    let cwd = PathUri::from_abs_path(&repo.abs());
+    super::agents_md_paths(&cfg.config, &cwd, &filesystem, /*sandbox*/ None)
+        .await
+        .expect("batched shallow discovery");
+    assert_eq!(batch_calls.load(Ordering::Relaxed), 2);
 }
 
 /// Explicitly setting the byte-limit to zero disables project docs.
@@ -1145,12 +1184,14 @@ async fn multiple_environment_docs_use_labeled_layout_and_preserve_source_order(
         ("primary", config.cwd.clone()),
         ("secondary", secondary.abs()),
     ]);
-    let user_instructions = config.user_instructions.clone();
-
-    let loaded = load_project_instructions(&config.config, user_instructions, &environments)
+    let loaded = load_project_instructions(&config, &environments, &mut Vec::new())
         .await
         .expect("project instructions should load")
-        .expect("instructions expected");
+        .with_instructions(
+            config.user_instructions.clone(),
+            /*thread_instructions*/ None,
+        )
+        .expect("global instructions");
     let inner = format!(
         r#"global instructions
 
@@ -1177,7 +1218,7 @@ secondary doc"#,
 </INSTRUCTIONS>"#
     );
     assert_eq!(
-        loaded.contextual_user_fragment().render(),
+        loaded.contextual_user_fragment().render().expect_text(),
         expected_fragment
     );
     assert_eq!(
@@ -1209,12 +1250,14 @@ async fn secondary_only_project_doc_uses_single_contributor_layout() {
         ("primary", config.cwd.clone()),
         ("secondary", secondary.abs()),
     ]);
-    let user_instructions = config.user_instructions.clone();
-
-    let loaded = load_project_instructions(&config.config, user_instructions, &environments)
+    let loaded = load_project_instructions(&config, &environments, &mut Vec::new())
         .await
         .expect("project instructions should load")
-        .expect("instructions expected");
+        .with_instructions(
+            config.user_instructions.clone(),
+            /*thread_instructions*/ None,
+        )
+        .expect("global instructions");
     let inner = format!("global instructions{AGENTS_MD_SEPARATOR}secondary doc");
 
     assert_eq!(loaded.legacy_text(), inner);
@@ -1224,7 +1267,7 @@ async fn secondary_only_project_doc_uses_single_contributor_layout() {
         secondary.path().display()
     );
     assert_eq!(
-        loaded.contextual_user_fragment().render(),
+        loaded.contextual_user_fragment().render().expect_text(),
         expected_fragment
     );
 }
@@ -1239,12 +1282,14 @@ async fn primary_only_project_doc_preserves_legacy_layout_with_multiple_bound_en
         ("primary", config.cwd.clone()),
         ("secondary", secondary.abs()),
     ]);
-    let user_instructions = config.user_instructions.clone();
-
-    let loaded = load_project_instructions(&config.config, user_instructions, &environments)
+    let loaded = load_project_instructions(&config, &environments, &mut Vec::new())
         .await
         .expect("project instructions should load")
-        .expect("instructions expected");
+        .with_instructions(
+            config.user_instructions.clone(),
+            /*thread_instructions*/ None,
+        )
+        .expect("global instructions");
     let inner = format!("global instructions{AGENTS_MD_SEPARATOR}primary doc");
 
     assert_eq!(loaded.legacy_text(), inner);
@@ -1254,7 +1299,7 @@ async fn primary_only_project_doc_preserves_legacy_layout_with_multiple_bound_en
         primary.path().display()
     );
     assert_eq!(
-        loaded.contextual_user_fragment().render(),
+        loaded.contextual_user_fragment().render().expect_text(),
         expected_fragment
     );
 }
@@ -1270,12 +1315,9 @@ async fn project_doc_byte_limit_is_shared_across_environments() {
         ("primary", config.cwd.clone()),
         ("secondary", secondary.abs()),
     ]);
-    let user_instructions = config.user_instructions.clone();
-
-    let loaded = load_project_instructions(&config.config, user_instructions, &environments)
+    let loaded = load_project_instructions(&config, &environments, &mut Vec::new())
         .await
-        .expect("project instructions should load")
-        .expect("instructions expected");
+        .expect("project instructions should load");
 
     assert_eq!(
         loaded.text(),
@@ -1288,7 +1330,7 @@ async fn project_doc_byte_limit_is_shared_across_environments() {
 }
 
 #[tokio::test]
-async fn full_primary_environment_budget_excludes_later_environment_docs() {
+async fn exhausted_instruction_budget_skips_later_files_and_environments() {
     const LIMIT: usize = 8;
     let primary = tempfile::tempdir().expect("primary tempdir");
     let secondary = tempfile::tempdir().expect("secondary tempdir");
@@ -1297,29 +1339,23 @@ async fn full_primary_environment_budget_excludes_later_environment_docs() {
     fs::write(primary.path().join("AGENTS.md"), &primary_doc).unwrap();
     fs::write(secondary.path().join("AGENTS.md"), &secondary_doc).unwrap();
     let config = make_config(&primary, LIMIT, /*instructions*/ None).await;
-    let environments = resolved_local_environments([
-        ("primary", config.cwd.clone()),
-        ("secondary", secondary.abs()),
-    ]);
+    fs::create_dir(primary.path().join(".git")).unwrap();
+    let nested = config.cwd.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let skipped = nested.join("AGENTS.md");
+    fs::write(&skipped, "nested instructions").unwrap();
+    let environments =
+        resolved_local_environments([("primary", nested), ("secondary", secondary.abs())]);
 
-    let loaded = load_project_instructions(
-        &config.config,
-        /*user_instructions*/ None,
-        &environments,
-    )
-    .await
-    .expect("project instructions should load")
-    .expect("instructions expected");
-    let project_bytes = loaded
-        .entries
-        .iter()
-        .filter(|entry| matches!(&entry.provenance, InstructionProvenance::Project { .. }))
-        .map(|entry| entry.contents.len())
-        .sum::<usize>();
-
-    assert_eq!(project_bytes, LIMIT);
-    assert!(loaded.text().contains(&primary_doc));
-    assert!(!loaded.text().contains(&secondary_doc));
+    let mut warnings = Vec::new();
+    let loaded = load_project_instructions(&config, &environments, &mut warnings)
+        .await
+        .expect("project instructions should load");
+    insta::assert_snapshot!(warnings.join("\n").replace(skipped.to_string_lossy().as_ref(), "nested/AGENTS.md"), @r"
+    Skipped project instructions in environment `primary` starting at `nested/AGENTS.md` because the 8-byte budget was exhausted. Trim your project instructions to fit the budget. If you need to keep them all, increase `project_doc_max_bytes`.
+    The 8-byte project instruction budget was exhausted before checking environment `secondary` or any later environments. Trim your project instructions to fit the budget. If you need to keep them all, increase `project_doc_max_bytes`.
+    ");
+    assert_eq!(loaded.text(), primary_doc);
 }
 
 #[tokio::test]
@@ -1334,14 +1370,9 @@ async fn secondary_environment_invalid_utf8_does_not_suppress_other_docs() {
         ("secondary", secondary.abs()),
     ]);
 
-    let loaded = load_project_instructions(
-        &config.config,
-        /*user_instructions*/ None,
-        &environments,
-    )
-    .await
-    .expect("project instructions should load")
-    .expect("instructions expected");
+    let loaded = load_project_instructions(&config, &environments, &mut Vec::new())
+        .await
+        .expect("project instructions should load");
 
     assert!(loaded.text().contains("primary doc"));
     assert!(loaded.text().contains("secondary\u{FFFD}doc"));

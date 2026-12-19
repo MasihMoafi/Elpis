@@ -6,6 +6,7 @@
 //! rather than reproducing the complete response's source spelling (available through `/copy`).
 
 use std::ops::Range;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use pulldown_cmark::Event;
@@ -14,6 +15,7 @@ use pulldown_cmark::Tag;
 use crate::clipboard_copy::CopyFormat;
 use crate::terminal_hyperlinks::LogicalLineSource;
 
+pub(crate) mod block;
 pub(crate) mod table;
 
 /// A transformed fenced block and its coordinates in the renderer input.
@@ -39,21 +41,39 @@ pub(crate) const MAX_COPY_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SelectionOutput {
+    Blocks(usize),
     Markdown,
     PlainText,
 }
 
 impl SelectionOutput {
+    fn prefix(self, prefix: &str, indentation: Option<usize>) -> String {
+        let Self::Blocks(outer) = self else {
+            return dedent(prefix, indentation.unwrap_or_default());
+        };
+        let prefix = prefix.get(outer..).unwrap_or_default();
+        // Checkboxes extend their marker but do not increase the continuation indent.
+        if outer > 0 {
+            prefix
+                .strip_prefix("[x] ")
+                .or_else(|| prefix.strip_prefix("[ ] "))
+                .unwrap_or(prefix)
+        } else {
+            prefix
+        }
+        .to_owned()
+    }
+
     fn render(self, plain: &str, markdown: impl FnOnce() -> String) -> String {
         match self {
-            Self::Markdown => markdown(),
+            Self::Blocks(_) | Self::Markdown => markdown(),
             Self::PlainText => plain.to_owned(),
         }
     }
 
     fn push_prose(self, out: &mut String, plain: &str, markdown: impl FnOnce() -> String) {
         match self {
-            Self::Markdown => push_prose_fragment(out, &markdown()),
+            Self::Blocks(_) | Self::Markdown => push_prose_fragment(out, &markdown()),
             Self::PlainText => out.push_str(plain),
         }
     }
@@ -68,19 +88,28 @@ pub(crate) enum Inline {
     Code,
     /// Copy a generated file target literally without changing mixed-selection Markdown.
     Literal,
+    /// Paint the target like code while copying its original Markdown formatting.
+    FormattedPath,
     /// Balance parser events for links whose visible text has no copied wrapper.
     Ignored,
 }
 
 impl Inline {
-    pub(crate) fn from_event(event: &Event<'_>) -> Option<Self> {
+    pub(crate) fn from_event(
+        event: &Event<'_>,
+        is_hidden_destination: &dyn Fn(&str) -> bool,
+    ) -> Option<Self> {
         match event {
             Event::Start(Tag::Emphasis) => Some(Self::Delimiter("_")),
             Event::Start(Tag::Strong) => Some(Self::Delimiter("**")),
             Event::Start(Tag::Strikethrough) => Some(Self::Delimiter("~~")),
             Event::Start(Tag::Link { dest_url, .. }) => Some(
-                if crate::terminal_hyperlinks::web_destination(dest_url).is_some()
-                    && !dest_url.starts_with(crate::inline_visualization::LINK_PLACEHOLDER_PREFIX)
+                if (crate::terminal_hyperlinks::web_destination(dest_url).is_some()
+                    && !dest_url.starts_with(crate::inline_visualization::LINK_PLACEHOLDER_PREFIX))
+                    || (is_hidden_destination(dest_url)
+                        && crate::markdown_render::sidebar_file_link(dest_url)
+                            .and_then(|link| link.location)
+                            .is_some_and(|location| location.end.is_some()))
                 {
                     Self::Link(dest_url.as_ref().into())
                 } else {
@@ -95,11 +124,16 @@ impl Inline {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CopyLine {
+    pub(crate) images: Vec<MarkdownImage>,
+    pub(crate) block: Option<Arc<block::Block>>,
     pub(crate) prefix: String,
     pub(crate) continuation: String,
     /// Restore the containing item when a multiline selection starts in its later paragraph.
     pub(crate) item_prefix: String,
     pub(crate) code: bool,
+    pub(crate) fenced_code: bool,
+    /// Language of the displayed code, absent when the renderer replaces its body.
+    pub(crate) code_language: Option<Arc<str>>,
     /// Source shared by rows when rendering replaces code with a diagram or table.
     pub(crate) code_source: Option<Arc<str>>,
     /// Outer quote source, retained even when it contains only code.
@@ -112,18 +146,74 @@ pub(crate) struct CopyLine {
     /// A visual separator inserted between sibling list items, never source content.
     pub(crate) omit: bool,
     runs: Vec<(Range<usize>, Vec<Inline>)>,
-    literal_ranges: Vec<Range<usize>>,
+    pub(crate) literal_ranges: Vec<Range<usize>>,
+    pub(crate) formatted_paths: Vec<Range<usize>>,
+}
+
+/// Keep literal prompt spacing when parsing only changed whitespace, and retain the source
+/// when Markdown renders nothing (for example, a reference definition on its own).
+pub(crate) fn has_visible_markup(
+    lines: &[crate::terminal_hyperlinks::HyperlinkLine],
+    source: &str,
+) -> bool {
+    let mut displayed = lines
+        .iter()
+        .flat_map(|line| &line.line.spans)
+        .flat_map(|span| span.content.chars())
+        .filter(|ch| !ch.is_whitespace())
+        .peekable();
+    displayed.peek().is_some()
+        && (displayed.ne(source.chars().filter(|ch| !ch.is_whitespace()))
+            || lines.iter().any(|line| {
+                line.source
+                    .as_ref()
+                    .and_then(|source| source.copy.as_deref())
+                    .is_some_and(|copy| {
+                        !copy.prefix.is_empty()
+                            || copy.code
+                            || copy.code_source.is_some()
+                            || copy.quote_source.is_some()
+                            || copy.table.is_some()
+                            || copy.rule
+                            || copy.heading != 0
+                            || copy.hard_break
+                            || copy.runs.iter().any(|(_, inline)| !inline.is_empty())
+                    })
+            }))
+}
+
+/// A local image and its rendered label in this line's byte coordinates.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MarkdownImage {
+    pub(crate) path: Arc<std::path::Path>,
+    pub(crate) label: Range<usize>,
 }
 
 impl CopyLine {
+    pub(crate) fn byte_len(&self) -> usize {
+        self.runs
+            .last()
+            .map_or(/*default*/ 0, |(range, _)| range.end)
+    }
+
+    pub(crate) fn has_list_marker(&self) -> bool {
+        self.prefix != self.continuation
+    }
+
     pub(crate) fn push(&mut self, length: usize, inline: &[Inline]) {
         if length == 0 {
             return;
         }
+        let start = self.byte_len();
+        let inline = if let [marks @ .., Inline::FormattedPath] = inline {
+            self.formatted_paths.push(start..start + length);
+            marks
+        } else {
+            inline
+        };
+        // Code and generated targets are leaves, even below the copy formatting limit.
+        let literal = matches!(inline.last(), Some(Inline::Code | Inline::Literal));
         let inline = &inline[..inline.len().min(MAX_COPY_DEPTH)];
-        let literal = inline
-            .iter()
-            .any(|mark| matches!(mark, Inline::Code | Inline::Literal));
         let mut inline = inline
             .iter()
             .filter(|mark| !matches!(mark, Inline::Ignored | Inline::Literal))
@@ -131,10 +221,6 @@ impl CopyLine {
             .collect::<Vec<_>>();
         inline.sort();
         inline.dedup();
-        let start = self
-            .runs
-            .last()
-            .map_or(/*default*/ 0, |(range, _)| range.end);
         // Keep literal spans separate so they never split context-sensitive prose escaping.
         if literal {
             if let Some(range) = self.literal_ranges.last_mut()
@@ -152,6 +238,13 @@ impl CopyLine {
         } else {
             self.runs.push((start..start + length, inline));
         }
+    }
+
+    /// Restore inline marks from a former table cell without replacing the prose block or prefix.
+    pub(crate) fn take_inline_from(&mut self, cell: Self) {
+        self.runs = cell.runs;
+        self.literal_ranges = cell.literal_ranges;
+        self.formatted_paths = cell.formatted_paths;
     }
 
     fn is_literal(&self, range: &Range<usize>) -> bool {
@@ -234,7 +327,10 @@ impl CopyLine {
                                 .replace('\r', "%0D");
                             append_inline(&mut out, &format!("[{trimmed}](<{destination}>)"));
                         }
-                        Inline::Code | Inline::Literal | Inline::Ignored => unreachable!(),
+                        Inline::Code
+                        | Inline::Literal
+                        | Inline::FormattedPath
+                        | Inline::Ignored => unreachable!(),
                     }
                     out.push_str(&body[body.trim_end().len()..]);
                 }
@@ -286,12 +382,36 @@ pub(crate) struct SelectedLine {
 }
 
 impl SelectedLine {
+    fn block(&self) -> Option<&Arc<block::Block>> {
+        self.source.copy.as_ref()?.block.as_ref()
+    }
+
     pub(crate) fn append(
         lines: &mut Vec<Self>,
         source: LogicalLineSource,
         range: Range<usize>,
         separator: &str,
     ) {
+        if let Some((label_end, body)) = source.labelled_body.as_deref() {
+            let body_start = source.text.len() - body.text.len();
+            let mut separator = separator;
+            if range.start < *label_end {
+                let mut label = LogicalLineSource::new(source.text[..*label_end].to_owned());
+                label.copy_as_prose = true;
+                Self::append(
+                    lines,
+                    label,
+                    range.start..range.end.min(*label_end),
+                    separator,
+                );
+                separator = "";
+            }
+            if range.end > body_start {
+                let body_range = range.start.saturating_sub(body_start)..range.end - body_start;
+                Self::append(lines, body.clone(), body_range, separator);
+            }
+            return;
+        }
         // Streaming can split the same logical line across history cells.
         if let Some(previous) = lines.last_mut()
             && Arc::ptr_eq(&previous.source.text, &source.text)
@@ -330,21 +450,43 @@ impl SelectedLine {
     }
 }
 
-pub(crate) fn selection(lines: &[SelectedLine], plain: &str) -> (String, CopyFormat) {
-    render_selection(lines, plain, SelectionOutput::Markdown)
+pub(crate) fn selection(
+    lines: &[SelectedLine],
+    plain: &str,
+    rectangle_rows: Option<&RangeInclusive<usize>>,
+) -> (String, CopyFormat) {
+    render_selection(lines, plain, rectangle_rows, SelectionOutput::Markdown)
 }
 
-pub(crate) fn literal_selection(lines: &[SelectedLine], plain: &str) -> String {
-    render_selection(lines, plain, SelectionOutput::PlainText).0
+pub(crate) fn block_selection(lines: &[SelectedLine], outer_prefix: usize) -> String {
+    render_selection(
+        lines,
+        "",
+        /*rectangle_rows*/ None,
+        SelectionOutput::Blocks(outer_prefix),
+    )
+    .0
+}
+
+pub(crate) fn literal_selection(
+    lines: &[SelectedLine],
+    plain: &str,
+    rectangle_rows: Option<&RangeInclusive<usize>>,
+) -> String {
+    render_selection(lines, plain, rectangle_rows, SelectionOutput::PlainText).0
 }
 
 fn render_selection(
     lines: &[SelectedLine],
     plain: &str,
+    rectangle_rows: Option<&RangeInclusive<usize>>,
     output: SelectionOutput,
 ) -> (String, CopyFormat) {
+    let blocks = matches!(output, SelectionOutput::Blocks(_));
     // Soft wraps and streamed fragments of the same logical line are already coalesced.
-    if let [line] = lines
+    if !blocks
+        && rectangle_rows.is_none()
+        && let [line] = lines
         && line
             .source
             .copy
@@ -361,7 +503,8 @@ fn render_selection(
             !line.range.is_empty() && !line.source.copy.as_ref().is_some_and(|copy| copy.omit)
         })
         .peekable();
-    let quote_only = content.peek().is_some()
+    let quote_only = !blocks
+        && content.peek().is_some()
         && content.all(|line| {
             line.source
                 .copy
@@ -402,15 +545,15 @@ fn render_selection(
     } else {
         lines
     };
-    let rich = lines.iter().any(|line| {
-        !line.range.is_empty()
+    let rich = lines.iter().enumerate().any(|(index, line)| {
+        (!line.range.is_empty() || index == 0 && rectangle_rows.is_some())
             && line
                 .source
                 .copy
                 .as_ref()
                 .is_some_and(|copy| !copy.code && !copy.omit)
     });
-    if !rich {
+    if !rich && !blocks {
         return (plain.to_owned(), CopyFormat::PlainText);
     }
     let mut out = String::new();
@@ -425,23 +568,40 @@ fn render_selection(
             out.push_str(line.separator(output));
         }
         let prefix = line.source.copy.as_ref().map_or("", |copy| {
-            if indentation.is_none() && !line.range.is_empty() && lines.peek().is_some() {
+            if !blocks && indentation.is_none() && !line.range.is_empty() && lines.peek().is_some()
+            {
                 &copy.item_prefix
             } else {
                 &copy.prefix
             }
         });
-        if !line.range.is_empty() {
+        if !blocks && !line.range.is_empty() {
             let spaces = prefix
                 .split("> ")
                 .map(|part| part.len() - part.trim_start_matches(' ').len())
                 .sum();
             indentation = Some(indentation.map_or(spaces, |previous| previous.min(spaces)));
         }
-        let prefix = dedent(prefix, indentation.unwrap_or(/*default*/ 0));
-        if line.range.is_empty() {
+        let prefix = output.prefix(prefix, indentation);
+        let task_marker = prefix.ends_with("[ ] ") || prefix.ends_with("[x] ");
+        // A rectangle is scoped to the table at the start of the selection.
+        let rectangle = rectangle_rows.filter(|_| first);
+        if line.range.is_empty()
+            && rectangle.is_none()
+            && !(blocks
+                && line
+                    .source
+                    .copy
+                    .as_ref()
+                    .is_some_and(|copy| copy.code || copy.table.is_some()))
+        {
             if line.source.text.is_empty() {
-                out.push_str(prefix.trim_end());
+                // Keep the space after an empty checkbox so it still parses as a task item.
+                out.push_str(if blocks && task_marker {
+                    &prefix
+                } else {
+                    prefix.trim_end()
+                });
             }
             first = false;
             continue;
@@ -464,7 +624,8 @@ fn render_selection(
                 selected.extend(lines.next());
             }
             let entire_selection = first && lines.peek().is_none();
-            let (mut body, format) = table::render(&selected, table, entire_selection, output);
+            let (mut body, format) =
+                table::render(&selected, table, entire_selection, rectangle, output);
             if format == CopyFormat::PlainText {
                 body.retain(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'));
                 return (body, format);
@@ -474,7 +635,7 @@ fn render_selection(
                 .copy
                 .as_ref()
                 .map_or("", |copy| copy.continuation.as_str());
-            let continuation = dedent(continuation, indentation.unwrap_or(/*default*/ 0));
+            let continuation = output.prefix(continuation, indentation);
             for (index, row) in body.lines().enumerate() {
                 if index > 0 {
                     out.push('\n');
@@ -512,7 +673,12 @@ fn render_selection(
                 .copy
                 .as_ref()
                 .map_or("", |copy| copy.continuation.as_str());
+            let block = line.block();
             while let Some(next) = lines.peek()
+                && (!blocks
+                    || block
+                        .zip(next.block())
+                        .is_some_and(|(a, b)| Arc::ptr_eq(a, b)))
                 && !next.source.copy_as_prose
                 && next.source.copy.is_some() == line.source.copy.is_some()
                 && next.source.copy.as_ref().is_none_or(|copy| copy.code)
@@ -543,16 +709,25 @@ fn render_selection(
             if !out.is_empty() && !out.ends_with('\n') {
                 out.push('\n');
             }
-            let continuation = dedent(continuation, indentation.unwrap_or(/*default*/ 0));
+            let continuation = output.prefix(continuation, indentation);
             // A checkbox label must precede the fence on its own line.
-            if prefix.ends_with("[ ] ") || prefix.ends_with("[x] ") {
+            if task_marker {
                 out.push_str(prefix.trim_end());
                 out.push('\n');
                 out.push_str(&continuation);
             } else {
                 out.push_str(&prefix);
             }
-            out.push_str(&format!("{fence}\n"));
+            let language = if blocks {
+                line.source
+                    .copy
+                    .as_ref()
+                    .and_then(|copy| copy.code_language.as_deref())
+                    .unwrap_or_default()
+            } else {
+                ""
+            };
+            out.push_str(&format!("{fence}{language}\n"));
             for row in code.split_inclusive('\n') {
                 out.push_str(&continuation);
                 out.push_str(row);

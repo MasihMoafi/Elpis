@@ -12,6 +12,8 @@ use codex_protocol::config_types::ApprovalsReviewer;
 #[cfg(not(target_os = "windows"))]
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::InternalSessionSource;
+use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadSource;
 use codex_protocol::user_input::UserInput;
 use core_test_support::PathBufExt;
@@ -35,7 +37,7 @@ use test_case::test_case;
 
 const ORIGIN_URL: &str = "https://example.invalid/cxa5426/repo.git";
 
-fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .args(args)
         .current_dir(cwd)
@@ -53,21 +55,14 @@ fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
 fn create_git_repo() -> Result<(TempDir, String)> {
     let repo = TempDir::new()?;
     run_git(repo.path(), &["init", "-q", "-b", "main"])?;
-    std::fs::write(repo.path().join("README.md"), "initial\n")?;
-    run_git(repo.path(), &["add", "README.md"])?;
+    run_git(repo.path(), &["config", "user.name", "CXA-5426"])?;
     run_git(
         repo.path(),
-        &[
-            "-c",
-            "user.name=CXA-5426",
-            "-c",
-            "user.email=cxa5426@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-            "initial",
-        ],
+        &["config", "user.email", "cxa5426@example.invalid"],
     )?;
+    std::fs::write(repo.path().join("README.md"), "initial\n")?;
+    run_git(repo.path(), &["add", "README.md"])?;
+    run_git(repo.path(), &["commit", "-qm", "initial"])?;
     run_git(repo.path(), &["remote", "add", "origin", ORIGIN_URL])?;
     let head = run_git(repo.path(), &["rev-parse", "HEAD"])?;
     Ok((repo, head))
@@ -92,6 +87,164 @@ fn expected_workspace(repo: &Path, head: &str, has_changes: bool) -> Value {
     })
 }
 
+#[cfg(unix)]
+fn assert_request_workspace(
+    request: &core_test_support::responses::ResponsesRequest,
+    expected: Value,
+) -> Result<()> {
+    let header: Value = serde_json::from_str(
+        &request
+            .header("x-codex-turn-metadata")
+            .context("turn metadata header")?,
+    )?;
+    assert_eq!(header["workspaces"], expected);
+    assert_eq!(turn_metadata(&request.body_json())?["workspaces"], expected);
+    Ok(())
+}
+
+/// Requests remain prompt while status is blocked, then carry the fresh complete snapshot.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn requests_refresh_git_refs_after_model_lookup_without_waiting_for_status() -> Result<()> {
+    use super::wake_reservation::GatedModelsManager;
+    use core_test_support::responses;
+    use std::io::Write;
+    use std::sync::Arc;
+    use std::time::UNIX_EPOCH;
+
+    skip_if_no_network!(Ok(()));
+    let (repo, old_head) = create_git_repo()?;
+    let root = repo.path();
+    let next_origin = "https://example.invalid/cxa5426/next.git";
+    let next = run_git(
+        root,
+        &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "next"],
+    )?;
+    let server = responses::start_mock_server().await;
+    let first_requests = responses::mount_sse_once(
+        &server,
+        responses::sse(vec![
+            ev_response_created("initial"),
+            ev_function_call(
+                "wait",
+                "test_sync_tool",
+                r#"{"wait_for_git_enrichment":true}"#,
+            ),
+            ev_completed("initial"),
+        ]),
+    )
+    .await;
+    let mut catalog = codex_models_manager::bundled_models_response()?;
+    catalog
+        .models
+        .iter_mut()
+        .find(|model| model.slug == "gpt-5.5")
+        .context("bundled gpt-5.5 model")?
+        .experimental_supported_tools
+        .push("test_sync_tool".to_string());
+    let models = Arc::new(GatedModelsManager::with_catalog(catalog));
+    let cwd = root.to_path_buf().abs();
+    let test = test_codex()
+        .with_model("gpt-5.5")
+        .with_models_manager(models.clone())
+        .with_config(move |config| config.cwd = cwd)
+        .build(&server)
+        .await?;
+
+    let tracked = root.join("README.md");
+    std::fs::write(&tracked, "changed\n")?;
+    std::fs::File::open(&tracked)?.set_modified(UNIX_EPOCH + Duration::from_secs(1))?;
+    std::fs::create_dir_all(root.join(".git/info"))?;
+    std::fs::write(
+        root.join(".git/info/attributes"),
+        "README.md filter=hold-status\n",
+    )?;
+    let fifo = root.join(".git/release-status");
+    ensure!(
+        Command::new("mkfifo").arg(&fifo).status()?.success(),
+        "create status gate"
+    );
+    let mut gate = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)?;
+    run_git(
+        root,
+        &[
+            "config",
+            "filter.hold-status.clean",
+            "read -r line < .git/release-status && cat",
+        ],
+    )?;
+
+    let model_lookup = models.gate_next_lookup();
+    let release_model = async {
+        tokio::time::timeout(Duration::from_secs(5), model_lookup.entered.notified()).await?;
+        let switched = run_git(root, &["update-ref", "HEAD", &next])
+            .and_then(|_| run_git(root, &["remote", "set-url", "origin", next_origin]));
+        model_lookup.release.notify_one();
+        switched?;
+        Ok(())
+    };
+    let release_status = async {
+        // The Git command timeout is five seconds. This request must arrive before status
+        // could time out, while the clean filter is still blocked on the FIFO.
+        let first = tokio::time::timeout(
+            Duration::from_secs(4),
+            first_requests.wait_for_request(/*index*/ 0),
+        )
+        .await?;
+        let metadata = turn_metadata(&first.body_json())?;
+        if let Some(workspace) = metadata["workspaces"].get(root.to_string_lossy().as_ref()) {
+            assert_ne!(
+                workspace["latest_git_commit_hash"].as_str(),
+                Some(old_head.as_str())
+            );
+            assert_ne!(
+                workspace["associated_remote_urls"]["origin"].as_str(),
+                Some(ORIGIN_URL)
+            );
+            assert!(workspace.get("has_changes").is_none());
+        }
+        let following =
+            responses::mount_sse_once(&server, responses::sse_completed("follow-up")).await;
+        gate.write_all(b"release\n")?;
+        Ok(following)
+    };
+    let ((), (), following) = tokio::time::timeout(Duration::from_secs(12), async {
+        tokio::try_join!(
+            test.submit_text_turn("inspect the workspace"),
+            release_model,
+            release_status,
+        )
+    })
+    .await??;
+
+    let follow_up = following.single_request();
+    assert_eq!(
+        follow_up.function_call_output_text("wait").as_deref(),
+        Some("ok")
+    );
+    assert_request_workspace(
+        &follow_up,
+        json!({
+            root.to_string_lossy().as_ref(): {
+                "associated_remote_urls": {"origin": next_origin},
+                "latest_git_commit_hash": next,
+                "has_changes": true,
+            },
+        }),
+    )?;
+    let input = follow_up.body_json()["input"].to_string();
+    assert!(!input.contains(&old_head));
+    assert!(!input.contains(&next));
+    assert!(!input.contains(ORIGIN_URL));
+    assert!(!input.contains(next_origin));
+    assert!(!input.contains("codex_git_state"));
+    test.codex.shutdown_and_wait().await?;
+    Ok(())
+}
+
 enum GitMetadataAtStartup {
     Present,
     RestoredAfterPrewarm,
@@ -105,7 +258,7 @@ async fn startup_prewarm_skips_git_enrichment_and_user_turn_observes_fresh_state
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    let (repo, head) = create_git_repo()?;
+    let (repo, initial_head) = create_git_repo()?;
     let saved_git = TempDir::new()?;
     if matches!(git_metadata, GitMetadataAtStartup::RestoredAfterPrewarm) {
         std::fs::rename(repo.path().join(".git"), saved_git.path().join("git"))?;
@@ -148,6 +301,9 @@ async fn startup_prewarm_skips_git_enrichment_and_user_turn_observes_fresh_state
     if matches!(git_metadata, GitMetadataAtStartup::RestoredAfterPrewarm) {
         std::fs::rename(saved_git.path().join("git"), repo.path().join(".git"))?;
     }
+    run_git(repo.path(), &["checkout", "-qb", "next"])?;
+    run_git(repo.path(), &["commit", "--allow-empty", "-qm", "next"])?;
+    let head = run_git(repo.path(), &["rev-parse", "HEAD"])?;
     std::fs::write(repo.path().join("untracked.txt"), "dirty\n")?;
     test.submit_turn("inspect the workspace").await?;
     let turn = server
@@ -160,17 +316,47 @@ async fn startup_prewarm_skips_git_enrichment_and_user_turn_observes_fresh_state
         expected_workspace(repo.path(), &head, /*has_changes*/ true)
     );
 
+    let rollout_path = test.codex.rollout_path().context("rollout path")?;
     test.codex.shutdown_and_wait().await?;
+    let header = codex_rollout::read_session_meta_line(&rollout_path).await?;
+    let expected = match git_metadata {
+        GitMetadataAtStartup::Present => json!({
+            "commit_hash": initial_head,
+            "branch": "main",
+            "repository_url": ORIGIN_URL,
+        }),
+        GitMetadataAtStartup::RestoredAfterPrewarm => Value::Null,
+    };
+    assert_eq!(serde_json::to_value(header.git)?, expected);
     server.shutdown().await;
     Ok(())
 }
 
 /// Repository credentials must never cross the outbound model-request boundary.
+#[test_case(false; "ordinary clone")]
+#[test_case(true; "partial clone")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_turn_git_enrichment_redacts_remote_credentials() -> Result<()> {
+async fn user_turn_git_enrichment_redacts_remote_credentials(partial_clone: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    let (repo, head) = create_git_repo()?;
+    let (source, head) = create_git_repo()?;
+    let repo = if partial_clone {
+        run_git(source.path(), &["config", "uploadpack.allowFilter", "true"])?;
+        let clone = TempDir::new()?;
+        run_git(
+            clone.path(),
+            &[
+                "clone",
+                "--no-local",
+                "--filter=blob:none",
+                source.path().to_str().context("source repo path")?,
+                ".",
+            ],
+        )?;
+        clone
+    } else {
+        source
+    };
     run_git(
         repo.path(),
         &[
@@ -204,7 +390,7 @@ async fn user_turn_git_enrichment_redacts_remote_credentials() -> Result<()> {
         .with_config(move |config| {
             config.cwd = cwd.abs();
         });
-    let test = builder.build_with_websocket_server(&server).await?;
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
 
     test.submit_turn("inspect the workspace").await?;
     let turn = server
@@ -306,16 +492,22 @@ async fn guardian_prewarm_and_review_skip_redundant_git_enrichment() -> Result<(
         turn_metadata(&user_turn)?["auto_review_enabled"].as_bool(),
         Some(true)
     );
+    let dirty_workspace = expected_workspace(repo.path(), &head, /*has_changes*/ true);
     if let Some(workspaces) = initial_user_turn_metadata.get("workspaces") {
+        let root = repo.path().to_string_lossy();
         assert_eq!(
-            workspaces,
-            &expected_workspace(repo.path(), &head, /*has_changes*/ true)
+            workspaces.as_object().context("initial workspaces")?.len(),
+            1
         );
+        let fields = workspaces[root.as_ref()]
+            .as_object()
+            .context("initial workspace")?;
+        assert!(!fields.is_empty());
+        for (field, value) in fields {
+            assert_eq!(Some(value), dirty_workspace[root.as_ref()].get(field));
+        }
     }
-    assert_eq!(
-        turn_metadata(&user_turn)?["workspaces"],
-        expected_workspace(repo.path(), &head, /*has_changes*/ true)
-    );
+    assert_eq!(turn_metadata(&user_turn)?["workspaces"], dirty_workspace);
     assert_eq!(
         guardian_turn["client_metadata"]["x-openai-subagent"].as_str(),
         Some("guardian")
@@ -332,10 +524,9 @@ async fn guardian_prewarm_and_review_skip_redundant_git_enrichment() -> Result<(
 #[test_case("ambient_suggestions"; "ambient suggestions")]
 #[test_case("ambient_suggestion_safety"; "ambient suggestion safety")]
 #[test_case("title"; "title background thread")]
+#[test_case("memory_consolidation"; "internal memory workspace")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn ephemeral_system_thread_prewarm_skips_and_turn_observes_fresh_state(
-    thread_source: &str,
-) -> Result<()> {
+async fn ephemeral_turns_only_report_user_workspaces(thread_source: &str) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let (repo, head) = create_git_repo()?;
@@ -348,7 +539,7 @@ async fn ephemeral_system_thread_prewarm_skips_and_turn_observes_fresh_state(
                 ev_function_call(
                     "wait-for-git",
                     "test_sync_tool",
-                    r#"{"sleep_after_ms":1000}"#,
+                    r#"{"wait_for_git_enrichment":true}"#,
                 ),
                 ev_completed("resp-1"),
             ],
@@ -375,10 +566,15 @@ async fn ephemeral_system_thread_prewarm_skips_and_turn_observes_fresh_state(
 
     let mut config = test.config.clone();
     config.ephemeral = true;
+    let source: ThreadSource = thread_source.parse().expect("thread source");
+    let consolidation = source == ThreadSource::MemoryConsolidation;
     let system_thread = test
         .thread_manager
         .start_thread(StartThreadOptions {
-            thread_source: Some(ThreadSource::Feature(thread_source.to_string())),
+            session_source: consolidation.then_some(SessionSource::Internal(
+                InternalSessionSource::MemoryConsolidation,
+            )),
+            thread_source: Some(source),
             ..StartThreadOptions::new(config)
         })
         .await?;
@@ -412,10 +608,9 @@ async fn ephemeral_system_thread_prewarm_skips_and_turn_observes_fresh_state(
         panic!("background input should start a turn");
     };
     assert_root_turn(&turn, Some(&turn_id))?;
-    assert_eq!(
-        turn_metadata(&turn)?["workspaces"],
-        expected_workspace(repo.path(), &head, /*has_changes*/ true)
-    );
+    let expected =
+        (!consolidation).then(|| expected_workspace(repo.path(), &head, /*has_changes*/ true));
+    assert_eq!(turn_metadata(&turn)?.get("workspaces"), expected.as_ref());
 
     system_thread.thread.shutdown_and_wait().await?;
     test.codex.shutdown_and_wait().await?;
@@ -443,19 +638,7 @@ async fn concurrent_turns_keep_distinct_worktree_and_repository_metadata() -> Re
     )?;
     std::fs::write(worktree.join("branch.txt"), "branch commit\n")?;
     run_git(&worktree, &["add", "branch.txt"])?;
-    run_git(
-        &worktree,
-        &[
-            "-c",
-            "user.name=CXA-5426",
-            "-c",
-            "user.email=cxa5426@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-            "branch commit",
-        ],
-    )?;
+    run_git(&worktree, &["commit", "-qm", "branch commit"])?;
     let worktree_head = run_git(&worktree, &["rev-parse", "HEAD"])?;
     let (other_repo, other_head) = create_git_repo()?;
 

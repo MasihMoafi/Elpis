@@ -26,6 +26,11 @@ pub enum PlanType {
     SelfServeBusinessUsageBased,
     Business,
     Ent26,
+    #[serde(rename = "hc_consumption")]
+    #[ts(rename = "hc_consumption")]
+    HcConsumption,
+    Law,
+    FinServ,
     #[serde(rename = "enterprise_cbp_automation")]
     #[ts(rename = "enterprise_cbp_automation")]
     EnterpriseCbpAutomation,
@@ -40,6 +45,10 @@ pub enum PlanType {
     #[serde(rename = "edu_pro")]
     #[ts(rename = "edu_pro")]
     EduPro,
+    Sci,
+    #[serde(rename = "sci_plus")]
+    #[ts(rename = "sci_plus")]
+    SciPlus,
     #[serde(other)]
     Unknown,
 }
@@ -55,9 +64,25 @@ pub enum ProviderAccount {
     AmazonBedrock {
         uses_codex_managed_credentials: bool,
     },
+    Gcp,
 }
 
 impl PlanType {
+    pub fn supports_thread_usage(self) -> bool {
+        self.has_native_usd_thread_usage()
+            || matches!(
+                self,
+                Self::Business | Self::EnterpriseCbpUsageBased | Self::EnterpriseCbpAutomation
+            )
+    }
+
+    pub fn has_native_usd_thread_usage(self) -> bool {
+        matches!(
+            self,
+            Self::Ent26 | Self::HcConsumption | Self::Law | Self::FinServ
+        )
+    }
+
     pub fn is_team_like(self) -> bool {
         matches!(
             self,
@@ -70,6 +95,9 @@ impl PlanType {
             self,
             Self::Business
                 | Self::Ent26
+                | Self::HcConsumption
+                | Self::Law
+                | Self::FinServ
                 | Self::EnterpriseCbpAutomation
                 | Self::EnterpriseCbpUsageBased
         )
@@ -84,7 +112,7 @@ impl PlanType {
         self.is_team_like()
             || self.is_business_like()
             || self.is_education_like()
-            || self == Self::Enterprise
+            || matches!(self, Self::Enterprise | Self::Sci | Self::SciPlus)
     }
 }
 
@@ -111,12 +139,17 @@ impl From<KnownPlan> for PlanType {
             KnownPlan::SelfServeBusinessUsageBased => Self::SelfServeBusinessUsageBased,
             KnownPlan::Business => Self::Business,
             KnownPlan::Ent26 => Self::Ent26,
+            KnownPlan::HcConsumption => Self::HcConsumption,
+            KnownPlan::Law => Self::Law,
+            KnownPlan::FinServ => Self::FinServ,
             KnownPlan::EnterpriseCbpAutomation => Self::EnterpriseCbpAutomation,
             KnownPlan::EnterpriseCbpUsageBased => Self::EnterpriseCbpUsageBased,
             KnownPlan::Enterprise => Self::Enterprise,
             KnownPlan::Edu => Self::Edu,
             KnownPlan::EduPlus => Self::EduPlus,
             KnownPlan::EduPro => Self::EduPro,
+            KnownPlan::Sci => Self::Sci,
+            KnownPlan::SciPlus => Self::SciPlus,
         }
     }
 }
@@ -228,6 +261,10 @@ mod tests {
         assert_eq!(PlanType::Edu.is_workspace_account(), true);
         assert_eq!(PlanType::EduPlus.is_workspace_account(), true);
         assert_eq!(PlanType::EduPro.is_workspace_account(), true);
+        for plan in [KnownPlan::Sci, KnownPlan::SciPlus] {
+            assert!(plan.is_workspace_account());
+            assert!(PlanType::from(plan).is_workspace_account());
+        }
         assert_eq!(PlanType::Pro.is_workspace_account(), false);
     }
 
@@ -257,5 +294,31 @@ mod tests {
             PlanType::from(AuthPlanType::Unknown("mystery-tier".to_string())),
             PlanType::Unknown
         );
+    }
+
+    #[test]
+    fn industry_consumption_plans_keep_their_skus_as_workspaces() {
+        for (raw, known) in [
+            ("hc_consumption", KnownPlan::HcConsumption),
+            ("law", KnownPlan::Law),
+            ("finserv", KnownPlan::FinServ),
+        ] {
+            let auth = AuthPlanType::from_raw_value(raw);
+            assert_eq!(auth, AuthPlanType::Known(known));
+            assert!(known.is_workspace_account());
+            assert_eq!(known.display_name(), "Enterprise");
+            let account = PlanType::from(auth);
+            assert!(account.is_workspace_account());
+            assert!(account.is_business_like());
+            assert!(account.supports_thread_usage());
+            assert!(account.has_native_usd_thread_usage());
+            assert_eq!(serde_json::to_value(account).unwrap(), raw);
+            assert_eq!(
+                serde_json::from_value::<PlanType>(serde_json::json!(raw)).unwrap(),
+                account
+            );
+        }
+        assert!(PlanType::Ent26.has_native_usd_thread_usage());
+        assert!(!PlanType::Enterprise.has_native_usd_thread_usage());
     }
 }

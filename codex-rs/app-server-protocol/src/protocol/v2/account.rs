@@ -1,3 +1,4 @@
+use super::BedrockProviderId;
 use super::ThreadUsage;
 use crate::JsonSchema;
 use crate::TS;
@@ -10,6 +11,7 @@ use codex_protocol::protocol::RateLimitReachedType as CoreRateLimitReachedType;
 use codex_protocol::protocol::RateLimitSnapshot as CoreRateLimitSnapshot;
 use codex_protocol::protocol::RateLimitWindow as CoreRateLimitWindow;
 use codex_protocol::protocol::SpendControlLimitSnapshot as CoreSpendControlLimitSnapshot;
+pub use codex_protocol::protocol::SpendControlUnit;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -33,6 +35,8 @@ pub enum Account {
         )]
         email: Option<String>,
         plan_type: PlanType,
+        /// Display name of the selected ChatGPT workspace, when available.
+        workspace_name: Option<String>,
     },
 
     #[serde(rename = "amazonBedrock", rename_all = "camelCase")]
@@ -41,18 +45,28 @@ pub enum Account {
         #[serde(default)]
         uses_codex_managed_credentials: bool,
     },
+
+    /// Google Cloud Vertex AI with externally managed credentials.
+    #[serde(rename = "gcp", rename_all = "camelCase")]
+    #[ts(rename = "gcp", rename_all = "camelCase")]
+    Gcp {},
 }
 
 impl From<ProviderAccount> for Account {
     fn from(account: ProviderAccount) -> Self {
         match account {
             ProviderAccount::ApiKey => Self::ApiKey {},
-            ProviderAccount::Chatgpt { email, plan_type } => Self::Chatgpt { email, plan_type },
+            ProviderAccount::Chatgpt { email, plan_type } => Self::Chatgpt {
+                email,
+                plan_type,
+                workspace_name: None,
+            },
             ProviderAccount::AmazonBedrock {
                 uses_codex_managed_credentials,
             } => Self::AmazonBedrock {
                 uses_codex_managed_credentials,
             },
+            ProviderAccount::Gcp => Self::Gcp {},
         }
     }
 }
@@ -105,7 +119,13 @@ pub enum LoginAccountParams {
     #[experimental("account/login/start.amazonBedrock")]
     #[serde(rename = "amazonBedrock", rename_all = "camelCase")]
     #[ts(rename = "amazonBedrock", rename_all = "camelCase")]
-    AmazonBedrock { api_key: String, region: String },
+    AmazonBedrock {
+        api_key: String,
+        region: String,
+        /// Defaults to Amazon Bedrock Mantle when omitted.
+        #[ts(optional = nullable)]
+        provider_id: Option<BedrockProviderId>,
+    },
     /// [UNSTABLE] Managed Amazon Bedrock AWS access key login is experimental.
     #[experimental("account/login/start.amazonBedrockAccessKeys")]
     #[serde(rename = "amazonBedrockAccessKeys", rename_all = "camelCase")]
@@ -116,6 +136,9 @@ pub enum LoginAccountParams {
         #[ts(optional = nullable)]
         session_token: Option<String>,
         region: String,
+        /// Defaults to Amazon Bedrock Mantle when omitted.
+        #[ts(optional = nullable)]
+        provider_id: Option<BedrockProviderId>,
     },
 }
 
@@ -196,6 +219,15 @@ pub struct AccountSessionsAddParams {
     pub switch_to_added_account: bool,
 }
 
+/// A pending browser authorization that adds an independently managed ChatGPT login.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AccountSessionsAddResponse {
+    pub login_id: String,
+    pub auth_url: String,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
@@ -215,14 +247,35 @@ pub struct AccountSessionsLogoutParams {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct AccountSessionsSwitchParams {
+    /// Opaque saved-login identifier returned by accountSession/list.
     pub session_id: String,
+    /// Workspace to select within that login; this is not a user identifier.
     pub account_id: String,
+    /// Allow Core to start browser sign-in if this session needs SSO for the workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub allow_browser_login: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+#[ts(untagged, rename_all_fields = "camelCase", export_to = "v2/")]
+pub enum AccountSessionsSwitchResponse {
+    Switched {
+        #[serde(flatten)]
+        sessions: AccountSessionsResponse,
+    },
+    /// Open the URL and await account/login/completed for this login ID.
+    BrowserLogin { login_id: String, auth_url: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct AccountSessionsResponse {
+    /// Older servers only support selecting workspaces within the active login.
+    #[serde(default)]
+    pub supports_chatgpt_account_switching: bool,
     pub active_session_id: Option<String>,
     pub sessions: Vec<AccountSession>,
 }
@@ -250,6 +303,11 @@ pub struct AccountSessionWorkspace {
     pub name: Option<String>,
     pub image_url: Option<String>,
     pub kind: Option<AccountSessionWorkspaceKind>,
+    #[serde(default)]
+    pub is_deactivated: bool,
+    #[serde(default)]
+    pub is_fedramp_compliant_workspace: bool,
+    pub can_access_with_session: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
@@ -308,11 +366,14 @@ impl fmt::Debug for ChatgptAuthTokensRefreshResponse {
     }
 }
 
-/// Usage-read capabilities of the requesting client, never inferred from its experiment arm.
+/// Provider selection and client capabilities for an account rate-limit read.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct GetAccountRateLimitsParams {
+    /// Use the loaded thread's provider for this account-wide read. Omit for the default provider.
+    #[ts(optional = nullable)]
+    pub thread_id: Option<String>,
     /// The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users,
     /// allow the backend to record experiment exposure after ordinary usage is blocked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -457,6 +518,47 @@ pub struct GetAccountTokenUsageResponse {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
+pub struct AccountVoiceSettingsReadParams {
+    #[ts(optional = nullable)]
+    pub spoken_language: Option<String>,
+}
+
+pub type NullableAccountVoiceSettingsReadParams = Option<AccountVoiceSettingsReadParams>;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AccountVoiceSettingsReadResponse {
+    pub selected: String,
+    pub voices: Vec<AccountVoiceOption>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AccountVoiceOption {
+    pub voice: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub accent: Option<String>,
+    pub preview_url: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AccountVoiceSettingsWriteParams {
+    pub voice: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AccountVoiceSettingsWriteResponse {}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
 pub struct GetWorkspaceMessagesResponse {
     /// Whether the workspace-message backend route is available for this client.
     pub feature_enabled: bool,
@@ -562,6 +664,9 @@ pub struct GetAccountParams {
 #[ts(export_to = "v2/")]
 pub struct GetAccountResponse {
     pub account: Option<Account>,
+    /// ChatGPT user ID belonging to this account response, when available.
+    #[serde(default)]
+    pub user_id: Option<String>,
     pub requires_openai_auth: bool,
     #[experimental("account/read.workspaceRouting")]
     pub workspace_routing: Option<WorkspaceRouting>,
@@ -594,6 +699,17 @@ pub enum AccountRoutingOverride {
 pub struct AccountUpdatedNotification {
     pub auth_mode: Option<AuthMode>,
     pub plan_type: Option<PlanType>,
+    /// Set when initial routing discovery completes for the same authenticated owner.
+    pub reason: Option<AccountUpdateReason>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/", rename_all = "camelCase")]
+pub enum AccountUpdateReason {
+    WorkspaceRoutingReady,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
@@ -610,6 +726,8 @@ pub enum GatewayOAuthStatus {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct GatewayOAuthChangedNotification {
+    /// Identifies the completed device login attempt.
+    pub login_id: Option<String>,
     /// Authorization handoff, sent only to the connection that started login.
     pub auth_url: Option<String>,
     pub provider_id: String,
@@ -628,6 +746,63 @@ impl std::fmt::Debug for GatewayOAuthChangedNotification {
     }
 }
 
+/// Read credential readiness for a configured provider without starting browser login.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct GatewayOAuthReadParams {
+    /// Defaults to the current provider when omitted.
+    #[ts(optional = nullable)]
+    pub model_provider: Option<String>,
+}
+
+pub type NullableGatewayOAuthReadParams = Option<GatewayOAuthReadParams>;
+
+/// An explicit service to authorize instead of the selected model provider.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(tag = "kind", rename_all = "camelCase", export_to = "v2/")]
+pub enum GatewayOAuthTarget {
+    ConfigServer,
+}
+
+/// Browser handoff on the dedicated `--startup-oauth` connection.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct StartupGatewayOAuthChangedNotification {
+    pub target: GatewayOAuthTarget,
+    pub status: GatewayOAuthStatus,
+    pub auth_url: String,
+}
+
+impl std::fmt::Debug for StartupGatewayOAuthChangedNotification {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StartupGatewayOAuthChangedNotification")
+            .field("target", &self.target)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Authorize a configured service without changing the selected model provider.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct GatewayOAuthLoginParams {
+    /// Defaults to the current provider when omitted.
+    #[ts(optional = nullable)]
+    pub model_provider: Option<String>,
+    /// Available only on `--startup-oauth`. Mutually exclusive with `modelProvider`.
+    #[ts(optional = nullable)]
+    pub target: Option<GatewayOAuthTarget>,
+    /// Select device authorization when the server advertises support for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device_auth: bool,
+}
+
+pub type NullableGatewayOAuthLoginParams = Option<GatewayOAuthLoginParams>;
+
 /// Current effective gateway policy and credential readiness; never contains credentials.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -637,6 +812,10 @@ pub struct GatewayOAuthReadResponse {
     pub provider_name: String,
     /// Whether the selected provider uses gateway OAuth, even when already signed in.
     pub required: bool,
+    /// Whether the administrator configured a device authorization endpoint.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub supports_device_auth: bool,
     /// Null when the effective provider does not use gateway OAuth.
     pub status: Option<GatewayOAuthStatus>,
     pub error: Option<String>,
@@ -645,7 +824,26 @@ pub struct GatewayOAuthReadResponse {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct GatewayOAuthLoginResponse {}
+pub struct GatewayOAuthLoginResponse {
+    pub prompt: Option<GatewayOAuthPrompt>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct GatewayOAuthPrompt {
+    pub login_id: String,
+    pub verification_url: String,
+    pub user_code: String,
+}
+
+impl std::fmt::Debug for GatewayOAuthPrompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GatewayOAuthPrompt")
+            .field("login_id", &self.login_id)
+            .finish_non_exhaustive()
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -796,8 +994,13 @@ impl From<CoreCreditsSnapshot> for CreditsSnapshot {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct SpendControlLimitSnapshot {
+    /// Unit of `used` and any numeric `limit`. Older servers omit this for credits.
+    #[serde(default)]
+    pub unit: SpendControlUnit,
+    /// Decimal amount, or "unlimited" when the provider has no spend cap.
     pub limit: String,
     pub used: String,
+    /// For an unlimited cap this is 100 for compatibility. Ignore it for display and warnings.
     pub remaining_percent: i32,
     #[ts(type = "number")]
     pub resets_at: i64,
@@ -806,6 +1009,7 @@ pub struct SpendControlLimitSnapshot {
 impl From<CoreSpendControlLimitSnapshot> for SpendControlLimitSnapshot {
     fn from(value: CoreSpendControlLimitSnapshot) -> Self {
         Self {
+            unit: value.unit,
             limit: value.limit,
             used: value.used,
             remaining_percent: value.remaining_percent,
@@ -832,4 +1036,32 @@ pub struct AccountLoginCompletedNotification {
 #[ts(export_to = "v2/")]
 pub enum DesktopOnboardingEntrypoint {
     LifeSciences,
+}
+
+/// Optional security reminder bound to the account that fetched it. Unavailable or
+/// ineligible accounts return no notice; this read never changes account security.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct GetAccountSecuritySetupResponse {
+    pub notice: Option<AccountSecuritySetupNotice>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AccountSecuritySetupNotice {
+    pub account_id: String,
+    pub user_id: String,
+    pub title: String,
+    pub description: String,
+    pub action: AccountSecuritySetupAction,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AccountSecuritySetupAction {
+    pub label: String,
+    pub url: String,
 }

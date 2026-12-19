@@ -95,8 +95,8 @@ pub(crate) async fn check_directory_trust(
                 "Folder trust changed. Reopen the destination with its restricted settings."
             );
         }
-        let remote_trust_key =
-            connected.then(|| project.trust_target.to_string_lossy().into_owned());
+        let remote_trust_key = (connected || project.trust_target != Path::new(&project.trust_key))
+            .then_some(project.trust_key);
         if let Some(draft) = startup_draft.as_deref_mut() {
             draft.flush_pending_events(tui).await?;
         }
@@ -105,11 +105,7 @@ pub(crate) async fn check_directory_trust(
             steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
                 restricted: project.trust_level == Some(TrustLevel::Untrusted),
                 existing_task: connected && resumed_thread.is_some(),
-                cancel: cancel.unwrap_or(if connected {
-                    TrustCancelAction::AgentsOverview
-                } else {
-                    TrustCancelAction::Quit
-                }),
+                cancel: cancel.unwrap_or(TrustCancelAction::AgentsOverview),
                 cwd: project.cwd,
                 trust_target: project.trust_target,
                 show_windows_create_sandbox_hint: false,

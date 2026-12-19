@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use std::time::Instant;
 use tokio::net::UnixListener;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -68,6 +69,8 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                     launch_thread["cwd"] = json!(cwd);
                     launch_thread["preview"] = json!("Launch-folder task");
                     launch_thread["updatedAt"] = json!(1);
+                    let mut pending_hooks = None;
+                    let mut saw_model_list = false;
                     while let Some(Ok(Message::Text(text))) = socket.next().await {
                         let JSONRPCMessage::Request(request) = serde_json::from_str(&text)? else {
                             continue;
@@ -134,13 +137,21 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                                 continue;
                             }
                         };
-                        socket
-                            .send(Message::Text(
-                                json!({"id": request.id, "result": result})
-                                    .to_string()
-                                    .into(),
-                            ))
-                            .await?;
+                        let response = Message::Text(
+                            json!({"id": request.id, "result": result}).to_string().into(),
+                        );
+                        // Startup must request the catalog even while hooks/list is outstanding.
+                        if request.method == "hooks/list" && !saw_model_list {
+                            pending_hooks = Some(response);
+                            continue;
+                        }
+                        socket.send(response).await?;
+                        if request.method == "model/list" {
+                            saw_model_list = true;
+                            if let Some(hooks) = pending_hooks.take() {
+                                socket.send(hooks).await?;
+                            }
+                        }
                     }
                     Ok(())
                 });
@@ -156,8 +167,14 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
         } else {
             "Trust and continue"
         };
+        let trust_pair = [
+            "state=blocked:app=codex:kind=permission:id=startup/trust",
+            "state=clear:id=startup/trust",
+        ];
+        let mut consent_count = 0;
         for (expected, input) in [
             (prompt, b"\x1b".as_slice()),
+            ("Launch-folder task", b"\x1b"),
             ("Launch-folder task", b"\x1b[Bn"),
             (prompt, b"\x1b"),
             ("n new", b"n"),
@@ -189,7 +206,18 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                 );
             }
             if is_consent {
+                consent_count += 1;
                 terminal.wait_for_screen("Back to Agent Command Center")?;
+            }
+            if is_consent && consent_count == 1 {
+                // The host must see the first pending decision before we answer it.
+                let deadline = Instant::now() + Duration::from_secs(/*secs*/ 5);
+                while !String::from_utf8_lossy(&terminal.output).contains(trust_pair[0]) {
+                    anyhow::ensure!(Instant::now() < deadline, "missing trust status");
+                    terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+                }
+                // This PTY is not the controlling terminal. Ctrl-Z must leave the record intact.
+                terminal.write_input(b"\x1a")?;
             }
             // Confirmations must be fresh input after the protected-screen transition.
             tokio::time::sleep(Duration::from_millis(/*millis*/ 200)).await;
@@ -209,9 +237,37 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             terminal.write_input(b"3")?;
         }
         terminal.wait_for_screen("Consent accepted")?;
+        let output = String::from_utf8_lossy(&terminal.output);
+        let records: Vec<_> = output
+            .split("\x1b]7501;")
+            .skip(1)
+            .filter_map(|s| s.split_once("\x1b\\"))
+            .map(|(record, _)| record)
+            .filter(|record| record.contains(":id=startup/"))
+            .collect();
+        // Each consent step contributes one blocked/clear pair, followed by optional hook review.
+        let (trust, hooks) = records
+            .split_at_checked(2 * consent_count)
+            .expect("missing folder consent reports");
+        assert_eq!(trust, trust_pair.repeat(consent_count));
+        if trust_level.is_none() {
+            insta::assert_snapshot!(hooks.join("\n"), @r"
+            state=blocked:app=codex:kind=permission:id=startup/hooks
+            state=clear:id=startup/hooks
+            ");
+        } else {
+            assert!(hooks.is_empty());
+        }
         drop(terminal);
         server.abort();
         let methods = methods.lock().unwrap();
+        assert_eq!(
+            methods
+                .iter()
+                .filter(|method| *method == "model/list")
+                .count(),
+            1
+        );
         let mutations: Vec<_> = methods
             .iter()
             .map(String::as_str)

@@ -35,12 +35,17 @@
         "self_serve_business_usage_based",
         "business",
         "ent26",
+        "hc_consumption",
+        "law",
+        "finserv",
         "enterprise_cbp_automation",
         "enterprise_cbp_usage_based",
         "enterprise",
         "edu",
         "edu_plus",
         "edu_pro",
+        "sci",
+        "sci_plus",
         "unknown"
       ],
       "type": "string"
@@ -261,15 +266,26 @@
     "SpendControlLimitSnapshot": {
       "properties": {
         "limit": {
+          "description": "Decimal amount, or \"unlimited\" when the provider has no spend cap.",
           "type": "string"
         },
         "remainingPercent": {
+          "description": "For an unlimited cap this is 100 for compatibility. Ignore it for display and warnings.",
           "format": "int32",
           "type": "integer"
         },
         "resetsAt": {
           "format": "int64",
           "type": "integer"
+        },
+        "unit": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SpendControlUnit"
+            }
+          ],
+          "default": "credit",
+          "description": "Unit of `used` and any numeric `limit`. Older servers omit this for credits."
         },
         "used": {
           "type": "string"
@@ -282,6 +298,13 @@
         "used"
       ],
       "type": "object"
+    },
+    "SpendControlUnit": {
+      "enum": [
+        "credit",
+        "usd"
+      ],
+      "type": "string"
     }
   },
   "properties": {

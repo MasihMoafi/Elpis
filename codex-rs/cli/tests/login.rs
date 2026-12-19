@@ -15,6 +15,9 @@ use codex_login::REVOKE_TOKEN_URL_OVERRIDE_ENV_VAR;
 use codex_login::login_with_bedrock_access_keys;
 use codex_protocol::shell_environment::OPENAI_FEDERATION_RULE_ID_ENV_VAR;
 use codex_protocol::shell_environment::OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR;
+use codex_protocol::shell_environment::OPENAI_IDENTITY_TOKEN_SOURCE_ENV_VAR;
+use codex_protocol::shell_environment::OPENAI_SPIFFE_AUDIENCE_ENV_VAR;
+use codex_protocol::shell_environment::OPENAI_SPIFFE_ID_ENV_VAR;
 use predicates::str::contains;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -33,6 +36,18 @@ fn codex_command(codex_home: &Path) -> Result<assert_cmd::Command> {
     Ok(cmd)
 }
 
+fn workload_identity_command(codex_home: &Path, token_file: &Path) -> Result<assert_cmd::Command> {
+    let mut command = codex_command(codex_home)?;
+    command
+        .env_remove(CODEX_ACCESS_TOKEN_ENV_VAR)
+        .env_remove(OPENAI_SPIFFE_AUDIENCE_ENV_VAR)
+        .env_remove(OPENAI_SPIFFE_ID_ENV_VAR)
+        .env(OPENAI_IDENTITY_TOKEN_SOURCE_ENV_VAR, "file")
+        .env(OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR, token_file)
+        .env(OPENAI_FEDERATION_RULE_ID_ENV_VAR, "rule-test");
+    Ok(command)
+}
+
 fn write_file_auth_config(codex_home: &Path) -> Result<()> {
     std::fs::write(
         codex_home.join("config.toml"),
@@ -46,27 +61,136 @@ fn read_auth_json(codex_home: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&auth_json)?)
 }
 
+const SITES_GIT_REQUEST: &str = "capability[]=authtype\nprotocol=https\nhost=chatgpt.com\npath=backend-api/codex/sites/git/fixture.git\n\n";
+
+#[test]
+fn git_credential_advertises_authtype_before_login() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    codex_command(codex_home.path())?
+        .args(["git-credential", "capability"])
+        .assert()
+        .success()
+        .stdout(contains("capability authtype\n"));
+    Ok(())
+}
+
+#[test]
+fn git_credential_reads_only_the_first_record() -> Result<()> {
+    let home = TempDir::new()?;
+    codex_command(home.path())?
+        .args(["git-credential", "get"])
+        .write_stdin(format!(
+            "protocol=https\nhost=chatgpt.com\n\n{SITES_GIT_REQUEST}"
+        ))
+        .assert()
+        .success()
+        .stdout("");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_credential_declines_personal_access_tokens_without_a_lookup() -> Result<()> {
+    let home = TempDir::new()?;
+    write_file_auth_config(home.path())?;
+    let auth_api = MockServer::start().await;
+    codex_command(home.path())?
+        .env_remove(OPENAI_FEDERATION_RULE_ID_ENV_VAR)
+        .env_remove(OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR)
+        .env(CODEX_ACCESS_TOKEN_ENV_VAR, "at-fixture")
+        .env("CODEX_AUTHAPI_BASE_URL", auth_api.uri())
+        .args(["git-credential", "get"])
+        .write_stdin(SITES_GIT_REQUEST)
+        .assert()
+        .success()
+        .stdout("quit=true\n\n");
+    assert!(auth_api.received_requests().await.unwrap().is_empty());
+    Ok(())
+}
+
 #[test]
 fn login_with_api_key_reads_stdin_and_writes_auth_json() -> Result<()> {
     let codex_home = TempDir::new()?;
     write_file_auth_config(codex_home.path())?;
 
     let mut cmd = codex_command(codex_home.path())?;
-    cmd.args([
-        "-c",
-        "forced_login_method=\"api\"",
-        "login",
-        "--with-api-key",
-    ])
-    .write_stdin("sk-test\n")
-    .assert()
-    .success()
-    .stderr(contains("Successfully logged in"));
+    let login = cmd
+        .args([
+            "-c",
+            "forced_login_method=\"api\"",
+            "login",
+            "--with-api-key",
+        ])
+        .write_stdin("sk-test\n")
+        .assert()
+        .success();
+    insta::assert_snapshot!(String::from_utf8_lossy(&login.get_output().stderr), @r"
+    Reading API key from stdin...
+    API key saved. Authentication is checked when you send a request.
+    ");
 
     let auth = read_auth_json(codex_home.path())?;
     assert_eq!(auth["OPENAI_API_KEY"], "sk-test");
     assert!(auth.get("tokens").is_none());
     assert!(auth.get("agent_identity").is_none());
+
+    let status = codex_command(codex_home.path())?
+        .env_remove(CODEX_ACCESS_TOKEN_ENV_VAR)
+        .env_remove(OPENAI_FEDERATION_RULE_ID_ENV_VAR)
+        .env_remove(OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR)
+        .args(["login", "status"])
+        .assert()
+        .success();
+    insta::assert_snapshot!(String::from_utf8_lossy(&status.get_output().stderr), @r"
+    API key configured - ***
+    Authentication is checked when you send a request.
+    ");
+
+    for args in [vec!["login"], vec!["login", "--device-auth"]] {
+        codex_command(codex_home.path())?
+            .args(["-c", "forced_login_method=\"api\""])
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(contains("ChatGPT login is disabled"));
+        assert_eq!(read_auth_json(codex_home.path())?, auth);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn api_key_auth_commands_work_when_log_dir_is_unavailable() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    let log_dir = codex_home.path().join("unavailable-logs");
+    std::fs::write(&log_dir, "not a directory")?;
+    std::fs::write(
+        codex_home.path().join("config.toml"),
+        format!("cli_auth_credentials_store = \"file\"\nlog_dir = {log_dir:?}\n"),
+    )?;
+
+    codex_command(codex_home.path())?
+        .args(["login", "--with-api-key"])
+        .write_stdin("sk-test\n")
+        .assert()
+        .success()
+        .stderr(contains("Warning: failed to create login log directory"));
+    assert_eq!(
+        read_auth_json(codex_home.path())?["OPENAI_API_KEY"],
+        "sk-test"
+    );
+
+    codex_command(codex_home.path())?
+        .args(["login", "status"])
+        .assert()
+        .success()
+        .stderr(contains("API key"));
+
+    codex_command(codex_home.path())?
+        .arg("logout")
+        .assert()
+        .success()
+        .stderr(contains("Successfully logged out"));
+    assert!(!codex_home.path().join("auth.json").exists());
 
     Ok(())
 }
@@ -92,14 +216,44 @@ fn login_status_validates_configured_workload_identity() -> Result<()> {
     write_file_auth_config(codex_home.path())?;
     let missing_assertion = codex_home.path().join("missing-identity-token");
 
-    codex_command(codex_home.path())?
-        .env_remove(CODEX_ACCESS_TOKEN_ENV_VAR)
-        .env(OPENAI_FEDERATION_RULE_ID_ENV_VAR, "rule-test")
-        .env(OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR, &missing_assertion)
-        .args(["login", "status"])
+    for login_method in ["chatgpt", "api"] {
+        let status = workload_identity_command(codex_home.path(), &missing_assertion)?
+            .args([
+                "-c",
+                &format!("forced_login_method=\"{login_method}\""),
+                "login",
+                "status",
+            ])
+            .assert()
+            .failure();
+        let stderr = String::from_utf8_lossy(&status.get_output().stderr)
+            .replace(missing_assertion.to_string_lossy().as_ref(), "[token file]");
+        insta::allow_duplicates! {
+            insta::assert_snapshot!(stderr, @"Error checking login status: Workload identity token file not found. Check that OPENAI_IDENTITY_TOKEN_FILE points to a file visible to the Codex process. Path: [token file]");
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn login_status_explains_unsupported_workload_identity_routing() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    write_file_auth_config(codex_home.path())?;
+    let token_file = codex_home.path().join("identity-token");
+    let status = workload_identity_command(codex_home.path(), &token_file)?
+        .args([
+            "-c",
+            "chatgpt_base_url=\"https://example.invalid/backend-api\"",
+            "login",
+            "status",
+        ])
         .assert()
-        .failure()
-        .stderr(contains("could not read workload identity assertion file"));
+        .failure();
+
+    insta::assert_snapshot!(String::from_utf8_lossy(&status.get_output().stderr), @r"
+    Error checking login status: Workload identity requires a supported production or staging ChatGPT URL. Check `chatgpt_base_url` in your Codex configuration.
+    ");
 
     Ok(())
 }
@@ -184,19 +338,84 @@ fn logout_clears_only_the_selected_bedrock_provider() -> Result<()> {
 }
 
 #[tokio::test]
+async fn logout_attempts_enterprise_cleanup_for_personal_tokens_and_agent_identities() -> Result<()>
+{
+    let server = MockServer::start().await;
+    Mock::given(path("/v1/user-auth-credential/whoami"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chatgpt_user_id": "user",
+            "chatgpt_account_id": "workspace",
+            "chatgpt_plan_type": "enterprise",
+            "chatgpt_account_is_fedramp": false,
+        })))
+        .mount(&server)
+        .await;
+    let manager = codex_login::test_support::auth_manager_with_agent_identity().await?;
+    let Some(codex_login::CodexAuth::AgentIdentity(agent)) = manager.auth_cached() else {
+        anyhow::bail!("expected Agent Identity fixture");
+    };
+    let home = TempDir::new()?;
+    let base_url = format!("{}/backend-api", server.uri());
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            r#"cli_auth_credentials_store = "file"
+chatgpt_base_url = "{base_url}"
+[mcp_enterprise_managed_auth.idp]
+issuer = "https://idp.example"
+client_id = "enterprise-client""#
+        ),
+    )?;
+    // Force a lock error so the warning proves cleanup ran without using the real keyring.
+    std::fs::write(home.path().join("mcp-oauth-locks"), "not a directory")?;
+    let auth_path = home.path().join("auth.json");
+    for auth in [
+        json!({"personal_access_token": "at-synthetic-logout"}),
+        json!({
+            "auth_mode": codex_protocol::auth::AuthMode::AgentIdentity,
+            "agent_identity": agent.record(),
+        }),
+    ] {
+        std::fs::write(&auth_path, serde_json::to_vec(&auth)?)?;
+        codex_command(home.path())?
+            .current_dir(home.path())
+            .env("CODEX_AUTHAPI_BASE_URL", server.uri())
+            .env("CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL", server.uri())
+            .env("CODEX_AGENT_IDENTITY_JWKS_BASE_URL", &base_url)
+            .env_remove("CODEX_API_KEY")
+            .env_remove("OPENAI_API_KEY")
+            .env_remove(CODEX_ACCESS_TOKEN_ENV_VAR)
+            .arg("logout")
+            .assert()
+            .success()
+            .stderr(contains("continuing account logout"));
+        assert!(!auth_path.exists());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn logout_survives_enterprise_cleanup_failure_with_xaa_disabled() -> Result<()> {
     let server = MockServer::start().await;
     Mock::given(path("/backend-api/wham/config/bundle"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "config_toml": {"enterprise_managed": []},
-            "requirements_toml": {"enterprise_managed": []},
-        })))
+        .and(header("chatgpt-account-id", "inactive"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                codex_config::test_support::CloudConfigBundleFixture::enterprise_config(
+                    r#"[mcp_enterprise_managed_auth.idp]
+issuer = "https://inactive-idp.example"
+client_id = "inactive-client""#,
+                )
+                .into_bundle(),
+            ),
+        )
+        .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/oauth/revoke"))
         .respond_with(ResponseTemplate::new(200))
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     let home = TempDir::new()?;
@@ -207,6 +426,17 @@ async fn logout_survives_enterprise_cleanup_failure_with_xaa_disabled() -> Resul
             server.uri()
         ),
     )?;
+    let auth_path = home.path().join("auth.json");
+    write_chatgpt_auth(
+        home.path(),
+        ChatGptAuthFixture::new("inactive-access")
+            .refresh_token("inactive-refresh")
+            .account_id("inactive")
+            .chatgpt_user_id("inactive-user")
+            .plan_type("enterprise"),
+        AuthCredentialsStoreMode::File,
+    )?;
+    let inactive = read_auth_json(home.path())?;
     write_chatgpt_auth(
         home.path(),
         ChatGptAuthFixture::new("account-access")
@@ -214,6 +444,10 @@ async fn logout_survives_enterprise_cleanup_failure_with_xaa_disabled() -> Resul
             .chatgpt_user_id("user"),
         AuthCredentialsStoreMode::File,
     )?;
+    // CLI logout must discover the inactive account's policy even without a desktop gate.
+    let mut active = read_auth_json(home.path())?;
+    active["other_sessions"] = json!([inactive]);
+    std::fs::write(&auth_path, serde_json::to_vec(&active)?)?;
     // Fail before touching the real keyring; the subprocess owns this isolated home.
     std::fs::write(home.path().join("mcp-oauth-locks"), "not a directory")?;
     for enabled in [false, true] {
@@ -236,6 +470,14 @@ async fn logout_survives_enterprise_cleanup_failure_with_xaa_disabled() -> Resul
             .stderr(contains("failed to delete enterprise authorization"));
         assert!(home.path().join("auth.json").exists());
     }
+    // Only the inactive login has enterprise authorization during the full logout.
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            "cli_auth_credentials_store = \"file\"\nchatgpt_base_url = \"{}/backend-api\"\n[features]\nuse_xaa = false\n",
+            server.uri()
+        ),
+    )?;
     codex_command(home.path())?
         .current_dir(home.path())
         .env("NO_PROXY", "127.0.0.1,localhost")

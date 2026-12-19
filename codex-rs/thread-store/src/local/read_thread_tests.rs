@@ -1,7 +1,8 @@
-//! Regression coverage for metadata reads without SQLite.
+//! Regression coverage for rollout metadata reads and SQLite fallback.
 
 use std::fs;
 use std::fs::FileTimes;
+use std::sync::Arc;
 
 use chrono::DateTime;
 use chrono::Utc;
@@ -12,10 +13,13 @@ use codex_protocol::protocol::ThreadSource;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutLine;
 use pretty_assertions::assert_eq;
+use serde_json::to_value;
 use tempfile::TempDir;
 
 use super::LocalThreadStore;
 use super::test_support::test_config;
+use crate::ArchiveThreadParams;
+use crate::LoadThreadHistoryParams;
 use crate::ReadThreadParams;
 use crate::ThreadStore;
 
@@ -34,7 +38,7 @@ async fn empty_archived_reads_without_sqlite_preserve_source_and_file_time()
     let line = RolloutLine {
         timestamp: timestamp.to_string(),
         ordinal: None,
-        item: RolloutItem::SessionMeta(SessionMetaLine {
+        item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
             meta: SessionMeta {
                 id: thread_id,
                 session_id: thread_id.into(),
@@ -43,7 +47,7 @@ async fn empty_archived_reads_without_sqlite_preserve_source_and_file_time()
                 ..SessionMeta::default()
             },
             git: None,
-        }),
+        })),
     };
     fs::write(&path, format!("{}\n", serde_json::to_string(&line)?))?;
     fs::OpenOptions::new()
@@ -85,5 +89,25 @@ async fn empty_archived_reads_without_sqlite_preserve_source_and_file_time()
             ),
         );
     }
+    let other = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+    other
+        .unarchive_thread(ArchiveThreadParams { thread_id })
+        .await?;
+    let config = test_config(home.path());
+    let state_db = codex_state::StateRuntime::init(
+        config.sqlite.clone(),
+        config.default_model_provider_id.clone(),
+    )
+    .await?;
+    let indexed_store = LocalThreadStore::new(config, Some(Arc::clone(&state_db)));
+    let params = LoadThreadHistoryParams {
+        thread_id,
+        include_archived: true,
+    };
+    assert!(state_db.get_thread(thread_id).await?.is_none());
+    let meta = indexed_store.read_session_meta(params).await?;
+    let expected = to_value(&line.item)?;
+    assert_eq!(to_value(meta)?, expected["payload"]);
+    assert!(state_db.get_thread(thread_id).await?.is_none());
     Ok(())
 }

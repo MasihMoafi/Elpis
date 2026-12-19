@@ -35,6 +35,7 @@ use file_update::derive_new_contents_from_chunks;
 pub use file_update::unified_diff_from_chunks;
 pub use file_update::unified_diff_from_chunks_with_context;
 pub use invocation::MaybeApplyPatch;
+pub use invocation::checked_patch_cwd;
 pub use invocation::maybe_parse_apply_patch;
 pub use invocation::maybe_parse_apply_patch_verified;
 pub use invocation::verify_apply_patch_args;
@@ -128,7 +129,6 @@ impl PartialEq for IoError {
 pub struct ApplyPatchArgs {
     pub patch: String,
     pub hunks: Vec<Hunk>,
-    pub workdir: Option<String>,
     pub environment_id: Option<String>,
 }
 
@@ -483,7 +483,7 @@ async fn apply_hunks_to_files(
                     write_file_with_missing_parent_retry(
                         fs,
                         &path_uri,
-                        contents.clone().into_bytes(),
+                        contents.as_bytes(),
                         follow_symlinks,
                         sandbox,
                     )
@@ -594,7 +594,7 @@ async fn apply_hunks_to_files(
                         write_file_with_missing_parent_retry(
                             fs,
                             &dest_uri,
-                            new_contents.clone().into_bytes(),
+                            new_contents.as_bytes(),
                             follow_symlinks,
                             sandbox,
                         )
@@ -765,14 +765,14 @@ async fn note_existing_path_delta_support(
 async fn write_file_with_missing_parent_retry(
     fs: &dyn ExecutorFileSystem,
     path: &PathUri,
-    contents: Vec<u8>,
+    contents: &[u8],
     follow_symlinks: bool,
     sandbox: Option<&FileSystemSandboxContext>,
 ) -> anyhow::Result<()> {
     match fs
         .write_file(
             path,
-            contents.clone(),
+            contents.to_vec(),
             WriteFileOptions { follow_symlinks },
             sandbox,
         )
@@ -799,7 +799,7 @@ async fn write_file_with_missing_parent_retry(
             }
             fs.write_file(
                 path,
-                contents,
+                contents.to_vec(),
                 WriteFileOptions { follow_symlinks },
                 sandbox,
             )

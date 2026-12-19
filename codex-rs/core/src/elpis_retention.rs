@@ -12,6 +12,8 @@ const GAP: &str = "[Earlier conversation omitted during compaction.]";
 
 fn gap() -> ResponseItemEnvelope {
     ResponseItemEnvelope::new(ResponseItem::Message {
+        status: None,
+        encrypted_content: None,
         id: None,
         role: "developer".to_string(),
         content: vec![ContentItem::InputText {
@@ -28,7 +30,79 @@ pub(super) fn is_gap(envelope: &ResponseItemEnvelope) -> bool {
             [ContentItem::InputText { text }] if text == GAP))
 }
 
-type Group = HistoryItemGroup<ResponseItemEnvelope>;
+// Preserve the original positions so a ranking cannot move or replace a pin,
+// active context, pending mail, or a structured tool call and its result.
+struct Group {
+    position: usize,
+    source: ResponseItemEnvelope,
+    notice: Option<ResponseItemEnvelope>,
+    tokens: usize,
+    gap_before: bool,
+}
+
+fn group_tokens(
+    source: &ResponseItemEnvelope,
+    notice: Option<&ResponseItemEnvelope>,
+    budget: RetainedImageBudget,
+    audio: &FileAudioDurations,
+) -> usize {
+    retained_message_token_count(&source.item, budget, audio)
+        .max(1)
+        .saturating_add(notice.map_or(0, |notice| {
+            retained_message_token_count(&notice.item, RetainedImageBudget::Disabled, audio).max(1)
+        }))
+}
+
+// Delegate all boundary edits to the same annotated media-aware path used for
+// the final window. Map its positions back to the original transcript.
+fn truncate_groups(
+    groups: Vec<Group>,
+    limit: usize,
+    budget: RetainedImageBudget,
+    audio: &FileAudioDurations,
+) -> Vec<Group> {
+    let mut items = Vec::new();
+    let mut positions = Vec::new();
+    for group in groups {
+        if group.gap_before {
+            items.push(gap());
+        }
+        positions.push((
+            items.len(),
+            group.position,
+            group.gap_before,
+            group.notice.is_some(),
+        ));
+        items.push(group.source);
+        items.extend(group.notice);
+    }
+    let mut selected = select_retained_items(
+        &items,
+        |_| true,
+        ResponseItemEnvelope::is_always_retained,
+        limit,
+        budget,
+        audio,
+    );
+    positions
+        .into_iter()
+        .filter_map(|(index, position, had_gap, had_notice)| {
+            let source = selected.remove(&index)?;
+            let notice = if had_notice {
+                selected.remove(&(index + 1))
+            } else {
+                None
+            };
+            Some(Group {
+                tokens: group_tokens(&source, notice.as_ref(), budget, audio),
+                position,
+                source,
+                notice,
+                gap_before: had_gap && selected.contains_key(&(index - 1)),
+            })
+        })
+        .collect()
+}
 
 struct Exchange {
     groups: Vec<Group>,
@@ -93,7 +167,7 @@ fn preview(exchanges: &[Exchange], first: usize) -> Option<String> {
     (input.len() <= MAX_BYTES * 2).then_some(input)
 }
 
-fn exchanges(groups: Vec<Group>, budget: RetainedImageBudget) -> Vec<Exchange> {
+fn exchanges(groups: Vec<Group>) -> Vec<Exchange> {
     let mut result: Vec<Exchange> = Vec::new();
     let mut gap_before = false;
     for group in groups {
@@ -101,7 +175,7 @@ fn exchanges(groups: Vec<Group>, budget: RetainedImageBudget) -> Vec<Exchange> {
             gap_before = true;
             continue;
         }
-        let tokens = group_cost(&group, budget).total;
+        let tokens = group.tokens;
         let is_reply = matches!(&group.source.item,
             ResponseItem::Message { role, .. } if role == "assistant");
         match result.last_mut() {
@@ -122,7 +196,12 @@ fn exchanges(groups: Vec<Group>, budget: RetainedImageBudget) -> Vec<Exchange> {
 
 // A single long answer must not consume the entire window ahead of the
 // instruction it answers. Use the recent-tail allowance for its excerpt.
-fn bound_oversized_reply(exchange: &mut Exchange, limit: usize, budget: RetainedImageBudget) {
+fn bound_oversized_reply(
+    exchange: &mut Exchange,
+    limit: usize,
+    budget: RetainedImageBudget,
+    audio: &FileAudioDurations,
+) {
     if exchange.tokens <= limit || exchange.groups.len() < 2 {
         return;
     }
@@ -130,46 +209,87 @@ fn bound_oversized_reply(exchange: &mut Exchange, limit: usize, budget: Retained
     if !matches!(&first.source.item, ResponseItem::Message { role, .. } if role == "user") {
         return;
     }
-    let reply_cost = exchange
-        .tokens
-        .saturating_sub(group_cost(first, budget).total);
+    let reply_cost = exchange.tokens.saturating_sub(first.tokens);
     if reply_cost <= limit.div_ceil(4) {
         return;
     }
     let reserve = approx_token_count(&format!("…{} tokens truncated…", u64::MAX));
     let available = limit.div_ceil(4).saturating_sub(reserve);
-    let answers = exchange
+    let answers = exchange.groups.drain(1..).collect();
+    exchange
         .groups
-        .drain(1..)
-        .flat_map(HistoryItemGroup::into_items)
-        .collect();
-    let excerpt = truncate_retained_messages(answers, available, budget);
-    exchange.groups.extend(v2_history_item_groups(excerpt));
+        .extend(truncate_groups(answers, available, budget, audio));
     exchange.tokens = exchange
         .groups
         .iter()
-        .map(|group| group_cost(group, budget).total)
+        .map(|group| group.tokens)
         .fold(0usize, usize::saturating_add);
 }
 
 pub(super) async fn select(
+    items: Vec<ResponseItemEnvelope>,
+    limit: usize,
+    budget: RetainedImageBudget,
+    audio: &FileAudioDurations,
+    eligible: impl Fn(&ResponseItemEnvelope) -> bool,
+    ranker: impl AsyncFnOnce(String) -> CodexResult<Option<String>>,
+) -> CodexResult<Vec<ResponseItemEnvelope>> {
+    let mut candidates = Vec::new();
+    let mut total = 0usize;
+    for group in newest_history_item_groups(&items, ResponseItemEnvelope::is_always_retained) {
+        if eligible(group.source) && group.tool_call.is_none() {
+            let tokens = group_tokens(group.source, group.attached_notice, budget, audio);
+            total = total.saturating_add(tokens);
+            candidates.push((group.source_position, group.attached_notice.is_some(), tokens));
+        }
+    }
+    if total <= limit {
+        return Ok(items);
+    }
+    let mut items = items.into_iter().map(Some).collect::<Vec<_>>();
+    let groups = candidates
+        .into_iter()
+        .rev()
+        .map(|(position, has_notice, tokens)| Group {
+            position,
+            source: items[position].take().expect("distinct source positions"),
+            notice: if has_notice {
+                items[position + 1].take()
+            } else {
+                None
+            },
+            tokens,
+            gap_before: false,
+        })
+        .collect();
+    let selected = select_exchanges(groups, limit, budget, audio, ranker).await?;
+    let mut gaps = std::collections::BTreeSet::new();
+    for group in selected {
+        if group.gap_before {
+            gaps.insert(group.position);
+        }
+        items[group.position] = Some(group.source);
+        if let Some(notice) = group.notice {
+            items[group.position + 1] = Some(notice);
+        }
+    }
+    Ok(items
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, item)| gaps.contains(&index).then(gap).into_iter().chain(item))
+        .collect())
+}
+
+async fn select_exchanges(
     groups: Vec<Group>,
     limit: usize,
     budget: RetainedImageBudget,
+    audio: &FileAudioDurations,
     ranker: impl AsyncFnOnce(String) -> CodexResult<Option<String>>,
-) -> CodexResult<Vec<ResponseItemEnvelope>> {
-    let total = groups.iter().fold(0usize, |total, group| {
-        total.saturating_add(group_cost(group, budget).total)
-    });
-    if total <= limit {
-        return Ok(groups
-            .into_iter()
-            .flat_map(HistoryItemGroup::into_items)
-            .collect());
-    }
-    let mut exchanges = exchanges(groups, budget);
+) -> CodexResult<Vec<Group>> {
+    let mut exchanges = exchanges(groups);
     for exchange in &mut exchanges {
-        bound_oversized_reply(exchange, limit, budget);
+        bound_oversized_reply(exchange, limit, budget, audio);
     }
     let gap_cost = approx_token_count(GAP);
     let mut keep = vec![false; exchanges.len()];
@@ -179,8 +299,9 @@ pub(super) async fn select(
     while first > 0 && limit - remaining < limit.div_ceil(4) {
         let index = first - 1;
         let exchange = &exchanges[index];
-        let cost = exchange.tokens
-            + usize::from(exchanges.get(first).is_some_and(|next| next.gap_before)) * gap_cost;
+        let cost = exchange.tokens.saturating_add(
+            usize::from(exchanges.get(first).is_some_and(|next| next.gap_before)) * gap_cost,
+        );
         if cost > remaining {
             // Keep the native image boundary policy when the tail includes oversized media.
             if first == exchanges.len()
@@ -189,20 +310,16 @@ pub(super) async fn select(
                     .iter()
                     .any(|g| retained_input_image_count(&g.source.item) > 0)
             {
-                let tail = exchanges.into_iter().skip(index).flat_map(|exchange| {
-                    exchange.gap_before.then(gap).into_iter().chain(
-                        exchange
-                            .groups
-                            .into_iter()
-                            .flat_map(HistoryItemGroup::into_items),
-                    )
+                let tail = exchanges.into_iter().skip(index).flat_map(|mut exchange| {
+                    exchange.groups[0].gap_before = exchange.gap_before;
+                    exchange.groups
                 });
-                // Leave space for the native middle-truncation notice.
                 let reserve = approx_token_count(&format!("…{} tokens truncated…", u64::MAX));
-                return Ok(truncate_retained_messages(
+                return Ok(truncate_groups(
                     tail.collect(),
                     limit.saturating_sub(reserve),
                     budget,
+                    audio,
                 ));
             }
             break;
@@ -241,7 +358,8 @@ pub(super) async fn select(
         let start = span.start;
         let end = span.end.min(first - 1);
         let joins_left = start > 0 && keep[start - 1] && !exchanges[start].gap_before;
-        let joins_right = keep[end + 1] && !exchanges[end + 1].gap_before;
+        let joins_right = keep.get(end + 1).copied().unwrap_or_default()
+            && !exchanges[end + 1].gap_before;
         let cost =
             exchanges[start..=end]
                 .iter()
@@ -263,21 +381,16 @@ pub(super) async fn select(
     }
     let mut history = Vec::new();
     let mut omitted = false;
-    for (exchange, selected) in exchanges.into_iter().zip(keep) {
+    for (mut exchange, selected) in exchanges.into_iter().zip(keep) {
         if !selected {
             omitted = true;
             continue;
         }
         if (omitted || exchange.gap_before) && !history.is_empty() {
-            history.push(gap());
+            exchange.groups[0].gap_before = true;
         }
         omitted = false;
-        history.extend(
-            exchange
-                .groups
-                .into_iter()
-                .flat_map(HistoryItemGroup::into_items),
-        );
+        history.extend(exchange.groups);
     }
     Ok(history)
 }
@@ -289,11 +402,17 @@ mod tests {
 
     fn line(role: &str, text: &str) -> ResponseItemEnvelope {
         let part = if role == "assistant" {
-            ContentItem::OutputText { text: text.into() }
+            ContentItem::OutputText {
+                text: text.into(),
+                annotations: None,
+                logprobs: None,
+            }
         } else {
             ContentItem::InputText { text: text.into() }
         };
         ResponseItemEnvelope::new(ResponseItem::Message {
+            status: None,
+            encrypted_content: None,
             id: None,
             role: role.into(),
             content: vec![part],
@@ -302,15 +421,25 @@ mod tests {
         })
     }
 
+    fn message_text_token_count(item: &ResponseItem) -> usize {
+        retained_message_token_count(
+            item,
+            RetainedImageBudget::Disabled,
+            &FileAudioDurations::default(),
+        )
+    }
+
     async fn compact(
         items: Vec<ResponseItemEnvelope>,
         limit: usize,
         answer: &str,
     ) -> Vec<ResponseItemEnvelope> {
         select(
-            v2_history_item_groups(items).collect(),
+            items,
             limit,
             RetainedImageBudget::Enabled,
+            &FileAudioDurations::default(),
+            |_| true,
             async |_| Ok(Some(answer.to_owned())),
         )
         .await
@@ -409,6 +538,42 @@ mod tests {
                 vec![recent.clone(), tail.clone()]
             );
         }
+    }
+
+    #[tokio::test]
+    async fn ranking_does_not_move_or_expose_protected_items() {
+        let protected = line("developer", "private context");
+        let mut pinned = line("user", "pinned instruction");
+        pinned.metadata = Some(CodexHarnessMetadata {
+            retain_across_windows: Some(true),
+            ..Default::default()
+        });
+        let recent = line("user", &"recent ".repeat(10));
+        let input = vec![
+            line("user", &"noise ".repeat(40)),
+            protected.clone(),
+            line("user", "skip"),
+            pinned.clone(),
+            recent.clone(),
+        ];
+        let selected = select(
+            input,
+            60,
+            RetainedImageBudget::Enabled,
+            &FileAudioDurations::default(),
+            |item| {
+                !item.is_always_retained()
+                    && matches!(&item.item, ResponseItem::Message { role, .. } if role == "user")
+            },
+            async |input| {
+                assert!(!input.contains("private context"));
+                assert!(!input.contains("pinned instruction"));
+                Ok(Some(r#"{"ranges":[]}"#.to_owned()))
+            },
+        )
+        .await
+        .expect("selection");
+        assert_eq!(selected, vec![protected, pinned, recent]);
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-//! Session-only model picker actions leave durable defaults untouched. Astra picker actions retain
+//! Session-only model selections leave durable defaults untouched. Explicit Astra selections retain
 //! their originating task and are checked against its effective model when the app applies them.
 
 use super::*;
@@ -10,8 +10,12 @@ use crate::model_catalog::LUNA_RESERVE_MODEL;
 #[derive(Debug)]
 pub(crate) enum AstraModelPickerAction {
     UpdateModel,
+    ApplyModelSelection {
+        effort: Option<ReasoningEffortConfig>,
+    },
     SelectSessionModel {
         effort: Option<ReasoningEffortConfig>,
+        service_tier: Option<String>,
     },
 }
 
@@ -30,18 +34,33 @@ impl AstraModelPickerAction {
     pub(crate) fn into_app_event(self, model: String) -> AppEvent {
         match self {
             Self::UpdateModel => AppEvent::UpdateModel(model),
-            Self::SelectSessionModel { effort } => AppEvent::SelectSessionModel { model, effort },
+            Self::ApplyModelSelection { effort } => AppEvent::ApplyModelSelection { model, effort },
+            Self::SelectSessionModel {
+                effort,
+                service_tier,
+            } => AppEvent::SelectSessionModel {
+                model,
+                effort,
+                service_tier,
+            },
         }
     }
 }
 
 impl ChatWidget {
-    pub(super) fn session_model_action(
+    pub(super) fn provider_requires_session_selection(&self) -> bool {
+        !self.model_catalog.is_default_provider()
+            || (self.model_catalog.provider().is_none()
+                && self.thread_params_mode != crate::ThreadParamsMode::Cloud)
+    }
+
+    pub(super) fn select_session_model_action(
         &self,
         model: String,
         effort: Option<ReasoningEffortConfig>,
     ) -> SelectionAction {
         let thread_id = self.thread_id();
+        let scoped = self.scope_model_picker_event();
         let warning = effort
             .as_ref()
             .and_then(|effort| self.ultra_reasoning_concurrency_warning(effort));
@@ -49,23 +68,24 @@ impl ChatWidget {
         Box::new(move |tx| {
             if model == LUNA_RESERVE_MODEL {
                 if let Some(thread_id) = thread_id {
-                    tx.send(AppEvent::UpdateLunaReserveReasoning {
+                    tx.send(scoped(AppEvent::UpdateLunaReserveReasoning {
                         thread_id,
                         effort: effort.clone(),
-                    });
+                    }));
                 }
             } else {
-                tx.send(
+                tx.send(scoped(
                     AstraModelPickerAction::SelectSessionModel {
                         effort: effort.clone(),
+                        service_tier: None,
                     }
                     .into_picker_event(sparkle_thread, model.clone()),
-                );
+                ));
             }
             if let Some(warning) = warning.clone() {
-                tx.send(AppEvent::InsertHistoryCell(Box::new(
+                tx.send(scoped(AppEvent::InsertHistoryCell(Box::new(
                     history_cell::new_warning_event(warning),
-                )));
+                ))));
             }
         })
     }
@@ -80,8 +100,9 @@ impl ChatWidget {
             return None;
         }
         let session = key_hint::plain(KeyCode::Char('s'));
-        let ultra = effort == Some(ReasoningEffortConfig::Ultra);
-        let key = if ultra {
+        let session_only = self.provider_requires_session_selection()
+            || effort == Some(ReasoningEffortConfig::Ultra);
+        let key = if session_only {
             session
         } else {
             key_hint::plain(KeyCode::Char('d'))
@@ -91,37 +112,40 @@ impl ChatWidget {
         if let Some(accept) = keymap.primary_hint(ListAction::Accept) {
             hints.extend([accept.into(), " this chat".dim()]);
         }
-        if !ultra {
+        if !session_only {
             hints.extend([" · ".dim(), key.into(), " save default".dim()]);
         }
         if let Some(cancel) = keymap.primary_hint(ListAction::Cancel) {
             hints.extend([" · ".dim(), cancel.into(), " back".dim()]);
         }
-        let prompt = self.should_prompt_plan_mode_reasoning_scope(&model, effort.clone());
+        let scoped = self.scope_model_picker_event();
+        let cloud = self.thread_params_mode == crate::ThreadParamsMode::Cloud;
+        let prompt = !cloud
+            && self.should_prompt_plan_mode_reasoning_scope(&model, effort.clone());
         let sparkle_thread = self.sparkle_thread_for_picker_action(&model);
-        let action: SelectionAction = if ultra {
-            self.session_model_action(model, effort)
+        let action: SelectionAction = if session_only {
+            self.select_session_model_action(model, effort)
         } else {
             Box::new(move |tx| {
                 if prompt {
-                    tx.send(AppEvent::OpenPlanReasoningScopePrompt {
+                    tx.send(scoped(AppEvent::OpenPlanReasoningScopePrompt {
                         model: model.clone(),
                         effort: effort.clone(),
-                    });
-                    return;
-                }
-                tx.send(
-                    AstraModelPickerAction::UpdateModel
-                        .into_picker_event(sparkle_thread, model.clone()),
-                );
-                tx.send(AppEvent::UpdateReasoningEffort(effort.clone()));
-                if effort_only {
-                    tx.send(AppEvent::PersistEffortSelection(effort.clone()));
+                    }));
+                } else if effort_only && !cloud {
+                    tx.send(scoped(
+                        AstraModelPickerAction::UpdateModel
+                            .into_picker_event(sparkle_thread, model.clone()),
+                    ));
+                    tx.send(scoped(AppEvent::UpdateReasoningEffort(effort.clone())));
+                    tx.send(scoped(AppEvent::PersistEffortSelection(effort.clone())));
                 } else {
-                    tx.send(AppEvent::PersistModelSelection {
-                        model: model.clone(),
-                        effort: effort.clone(),
-                    });
+                    tx.send(scoped(
+                        AstraModelPickerAction::ApplyModelSelection {
+                            effort: effort.clone(),
+                        }
+                        .into_picker_event(sparkle_thread, model.clone()),
+                    ));
                 }
             })
         };

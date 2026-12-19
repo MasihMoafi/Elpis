@@ -38,6 +38,12 @@ impl FileSearchManager {
         }
     }
 
+    /// Each search session returns matches to the editor that requested them.
+    pub(crate) fn bind(&mut self, search_dir: PathBuf, sender: &AppEventSender) {
+        self.update_search_dir(search_dir);
+        self.app_tx = sender.clone();
+    }
+
     /// Updates the directory used for file searches.
     /// This should be called when the session's CWD changes on resume.
     /// Drops the current session so it will be recreated with the new directory on next query.
@@ -83,7 +89,7 @@ impl FileSearchManager {
         let session = file_search::create_session(
             vec![self.search_dir.clone()],
             file_search::FileSearchOptions {
-                compute_indices: true,
+                index_unit: Some(file_search::IndexUnit::Scalar),
                 ..Default::default()
             },
             reporter,

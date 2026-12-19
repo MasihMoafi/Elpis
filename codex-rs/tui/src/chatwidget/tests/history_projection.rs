@@ -1,23 +1,132 @@
-//! Persisted tool cells must match initial replay in compact and detailed presentations.
+//! Persisted history cells must match initial replay in compact and detailed presentations.
 
 use super::*;
 use crate::thread_transcript::RawReasoningVisibility;
 use crate::thread_transcript::thread_items_to_transcript_cells;
 use codex_app_server_protocol::McpToolCallResult;
 use codex_app_server_protocol::McpToolCallStatus;
+use codex_app_server_protocol::ThreadItem;
 use pretty_assertions::assert_eq;
+
+#[tokio::test]
+async fn replay_resolves_visualizations_only_for_messages_that_can_use_them() -> anyhow::Result<()>
+{
+    use crate::inline_visualization::CODE_BLOCK_SCANS;
+    use crate::inline_visualization::ROOT_RESOLUTIONS;
+    use crate::terminal_hyperlinks::TerminalHyperlink;
+
+    let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    // This UUIDv7 encodes midnight UTC on 1970-01-01.
+    let thread_id = ThreadId::from_string("00000000-0000-7000-8000-000000000001")?;
+    chat.thread_id = Some(thread_id);
+    chat.config
+        .permissions
+        .set_permission_profile(PermissionProfile::read_only())?;
+    drain_insert_history(&mut rx);
+    ROOT_RESOLUTIONS.set(0);
+    let dir = std::fs::canonicalize(chat.config.codex_home.as_path())?
+        .join("visualizations/1970/01/01")
+        .join(thread_id.to_string());
+    std::fs::create_dir_all(&dir)?;
+    let chart = dir.join("chart.html");
+    std::fs::write(&chart, "<div>saved chart</div>")?;
+    let payload = serde_json::json!({ "path": chart });
+    let reference = format!("\u{e200}visualize\u{e202}{payload}\u{e201}");
+    let directive = r#"::codex-inline-vis{file="chart.html"}"#;
+    let literal = format!("Write {directive} on a separate line.");
+    let example = format!("Example:\n\n```text\n{directive}\n```");
+    let messages = [
+        ("plain", "This is ordinary **Markdown**."),
+        ("literal", literal.as_str()),
+        ("chart", directive),
+        ("example", example.as_str()),
+        ("reference", reference.as_str()),
+    ]
+    .map(|(id, text)| AppServerThreadItemPayload::AgentMessage {
+        id: id.into(),
+        text: text.into(),
+        phase: Some(MessagePhase::FinalAnswer),
+        memory_citation: None,
+        delivery: None,
+        questions: None,
+        moderation: None,
+    });
+    for (item, expected) in messages.iter().zip([0, 0, 1, 0, 1]) {
+        chat.replay_thread_item(item.clone(), "turn".into(), ReplayKind::ThreadSnapshot);
+        assert_eq!(ROOT_RESOLUTIONS.replace(0), expected, "{item:?}");
+    }
+    let replayed = take_history_cells(&mut rx);
+    assert_eq!(replayed.len(), messages.len());
+
+    // Both directive formats share a single check within a batch.
+    let project = |chat: &ChatWidget, items: &[AppServerThreadItemPayload]| {
+        thread_items_to_transcript_cells(
+            chat.thread_id,
+            &chat.config.cwd,
+            items.iter().cloned(),
+            RawReasoningVisibility::Hidden,
+            Some(&chat.config),
+        )
+    };
+    assert_eq!(project(&chat, &messages[..2]).len(), 2);
+    assert_eq!(ROOT_RESOLUTIONS.replace(0), 0);
+    let projected = project(&chat, &messages);
+    assert_eq!(projected.len(), messages.len());
+    assert_eq!(ROOT_RESOLUTIONS.replace(0), 1);
+
+    for index in [2, 4] {
+        for cell in [replayed[index].as_ref(), projected[index].as_ref()] {
+            let destination = cell
+                .display_hyperlink_lines(/*width*/ 80)
+                .iter()
+                .flat_map(|line| &line.hyperlinks)
+                .find_map(TerminalHyperlink::terminal_destination)
+                .expect("openable visualization link");
+            let url = url::Url::parse(&destination)?;
+            let viewer = std::fs::read_to_string(url.to_file_path().expect("local viewer"))?;
+            assert!(viewer.contains("&lt;div&gt;saved chart&lt;/div&gt;"));
+        }
+    }
+
+    // A cloud ID without a timestamp cannot resolve a local visualization.
+    CODE_BLOCK_SCANS.set(0);
+    chat.thread_id = Some(ThreadId::from_string(
+        "00000000-0000-8000-8000-000000000001",
+    )?);
+    chat.replay_thread_item(
+        messages[2].clone(),
+        "remote".into(),
+        ReplayKind::ThreadSnapshot,
+    );
+    let cloud = take_history_cells(&mut rx);
+    assert_eq!(cloud.len(), 1);
+    let projected = project(&chat, &messages[2..3]);
+    assert_eq!(projected.len(), 1);
+    assert_eq!(CODE_BLOCK_SCANS.get(), 0);
+    for cell in [cloud[0].as_ref(), projected[0].as_ref()] {
+        assert!(cell.display_lines(/*width*/ 80).iter().any(|line| {
+            line.to_string()
+                .contains("Visualization unavailable on this device")
+        }));
+        // Only rendering the fallback needs to distinguish directives from code.
+        assert_eq!(CODE_BLOCK_SCANS.replace(0), 1);
+    }
+    assert_eq!(ROOT_RESOLUTIONS.replace(0), 0);
+    Ok(())
+}
 
 #[tokio::test]
 async fn older_tool_projection_matches_initial_replay() {
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
     drain_insert_history(&mut rx);
     let command = "cargo check";
-    let mut items = vec![AppServerThreadItem::CommandExecution {
+    let mut items = vec![AppServerThreadItemPayload::CommandExecution {
         id: "command".to_string(),
         plugin_id: None,
         script_path: None,
         model_context: None,
         sandbox_type: None,
+        executor_environment_id: None,
         command: command.to_string(),
         cwd: chat.config.cwd.clone().into(),
         process_id: None,
@@ -38,12 +147,13 @@ async fn older_tool_projection_matches_initial_replay() {
     // Completion-only replay must group consecutive exploration just like older-page projection.
     for name in ["one.rs", "two.rs"] {
         let command = format!("cat {name}");
-        items.push(AppServerThreadItem::CommandExecution {
+        items.push(AppServerThreadItemPayload::CommandExecution {
             id: name.to_string(),
             plugin_id: None,
             script_path: None,
             model_context: None,
             sandbox_type: None,
+            executor_environment_id: None,
             command: command.clone(),
             cwd: chat.config.cwd.clone().into(),
             process_id: None,
@@ -69,13 +179,14 @@ async fn older_tool_projection_matches_initial_replay() {
         ("cua_repl", "5"),
     ] {
         if id == "2" {
-            items.push(AppServerThreadItem::Reasoning {
+            items.push(AppServerThreadItemPayload::Reasoning {
                 id: "computer-reasoning".to_string(),
                 summary: vec!["**Inspecting the page**".to_string()],
                 content: Vec::new(),
             });
         }
-        items.push(AppServerThreadItem::McpToolCall {
+        items.push(AppServerThreadItemPayload::McpToolCall {
+            environment_id: None,
             id: id.to_string(),
             server: server.to_string(),
             tool: "js".to_string(),
@@ -99,14 +210,14 @@ async fn older_tool_projection_matches_initial_replay() {
     // inside the active exploration group until the completed turn commits it.
     for (index, id) in [(1, "trailing-read-one"), (2, "trailing-read-two")] {
         if index == 2 {
-            items.push(AppServerThreadItem::Reasoning {
+            items.push(AppServerThreadItemPayload::Reasoning {
                 id: "exploration-reasoning".to_string(),
                 summary: vec!["**Checking the implementation**".to_string()],
                 content: Vec::new(),
             });
         }
         let mut read = items[index].clone();
-        if let AppServerThreadItem::CommandExecution { id: read_id, .. } = &mut read {
+        if let AppServerThreadItemPayload::CommandExecution { id: read_id, .. } = &mut read {
             *read_id = id.to_string();
         }
         items.push(read);
@@ -120,7 +231,7 @@ async fn older_tool_projection_matches_initial_replay() {
     );
     chat.replay_thread_turns(
         vec![AppServerTurn {
-            items,
+            items: items.into_iter().map(ThreadItem::untimed).collect(),
             ..app_server_turn(
                 "turn",
                 AppServerTurnStatus::Completed,
@@ -185,7 +296,7 @@ async fn snapshot_formatter_reasoning_matches_compact_and_detailed_replay() {
         let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
         drain_insert_history(&mut rx);
         chat.config.show_raw_agent_reasoning = visibility == RawReasoningVisibility::Visible;
-        let item = AppServerThreadItem::Reasoning {
+        let item = AppServerThreadItemPayload::Reasoning {
             id: "reasoning".to_string(),
             summary: vec![
                 "**Plan**\n\nRead [src/main.rs](src/main.rs:3).".to_string(),
@@ -222,7 +333,7 @@ async fn snapshot_formatter_reasoning_matches_compact_and_detailed_replay() {
         ));
         chat.replay_thread_turns(
             vec![AppServerTurn {
-                items: vec![item],
+                items: vec![ThreadItem::untimed(item)],
                 ..app_server_turn(
                     "turn",
                     AppServerTurnStatus::Completed,
@@ -250,7 +361,7 @@ fn raw_reasoning_keeps_its_own_heading() {
     let projected = thread_items_to_transcript_cells(
         /*thread_id*/ None,
         &codex_utils_absolute_path::AbsolutePathBuf::current_dir().unwrap(),
-        [AppServerThreadItem::Reasoning {
+        [AppServerThreadItemPayload::Reasoning {
             id: "raw".into(),
             summary: Vec::new(),
             content: vec!["**Raw investigation**\nKeep this heading and its details.".into()],
@@ -312,21 +423,22 @@ async fn snapshot_formatter_live_and_buffered_patch_notifications_render_once() 
         let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
         drain_insert_history(&mut rx);
         chat.handle_server_notification(
-            ServerNotification::ItemStarted(ItemStartedNotification {
-                thread_id: "thread".to_string(),
-                turn_id: "turn".to_string(),
-                item: patch_item(AppServerPatchApplyStatus::InProgress),
-                started_at_ms: 0,
-            }),
+            ServerNotification::ItemStarted(ItemStartedNotification::new(
+                "thread".to_string(),
+                "turn".to_string(),
+                patch_item(AppServerPatchApplyStatus::InProgress),
+                /*started_at_ms*/ 0,
+            )),
             replay_kind,
         );
         chat.handle_server_notification(
-            ServerNotification::ItemCompleted(ItemCompletedNotification {
-                thread_id: "thread".to_string(),
-                turn_id: "turn".to_string(),
-                item: patch_item(AppServerPatchApplyStatus::Completed),
-                completed_at_ms: 0,
-            }),
+            ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+                "thread".to_string(),
+                "turn".to_string(),
+                patch_item(AppServerPatchApplyStatus::Completed),
+                /*started_at_ms*/ None,
+                /*completed_at_ms*/ 0,
+            )),
             replay_kind,
         );
         let replayed = take_history_cells(&mut rx);
@@ -343,7 +455,7 @@ async fn snapshot_formatter_empty_success_and_failed_patch_keep_their_outcomes()
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
     drain_insert_history(&mut rx);
     chat.replay_thread_item(
-        AppServerThreadItem::FileChange {
+        AppServerThreadItemPayload::FileChange {
             id: "empty".to_string(),
             changes: Vec::new(),
             status: AppServerPatchApplyStatus::Completed,
@@ -363,8 +475,8 @@ async fn snapshot_formatter_empty_success_and_failed_patch_keep_their_outcomes()
     ");
 }
 
-fn patch_item(status: AppServerPatchApplyStatus) -> AppServerThreadItem {
-    AppServerThreadItem::FileChange {
+fn patch_item(status: AppServerPatchApplyStatus) -> AppServerThreadItemPayload {
+    AppServerThreadItemPayload::FileChange {
         id: "patch".to_string(),
         changes: vec![FileUpdateChange {
             path: "sample.txt".to_string(),

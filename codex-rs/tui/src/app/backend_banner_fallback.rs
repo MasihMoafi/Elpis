@@ -1,7 +1,6 @@
 //! Apply backend-authorized fallback and task-local Reserve settings without saving defaults.
 
 use super::App;
-use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::chatwidget::AutomaticModelSwitchReason;
 use crate::model_catalog::LUNA_RESERVE_MODEL;
@@ -20,13 +19,13 @@ impl App {
         effort: Option<ReasoningEffort>,
     ) {
         // A picker left open during recovery or a task switch must not affect the new model.
-        if self.active_thread_id != Some(thread_id)
+        if self.active_thread_id() != Some(thread_id)
             || self.chat_widget.thread_id() != Some(thread_id)
             || self.chat_widget.current_model() != LUNA_RESERVE_MODEL
         {
             return;
         }
-        self.app_event_tx.send(AppEvent::FollowTranscript);
+        self.request_follow_transcript();
         let mut mode = self.chat_widget.effective_collaboration_mode();
         mode.settings.reasoning_effort = effort.clone();
         let params = ThreadSettingsUpdateParams {
@@ -51,7 +50,7 @@ impl App {
         if self.rate_limit_refresh_state.has_pending_recovery() {
             return;
         }
-        let Some(thread_id) = self.active_thread_id else {
+        let Some(thread_id) = self.active_thread_id() else {
             return;
         };
         if Some(thread_id) != self.chat_widget.thread_id() {
@@ -85,8 +84,9 @@ impl App {
             effort: Some(effort.clone()),
             collaboration_mode: Some(mode.clone()),
             service_tier: service_tier_resolution::service_tier_update_for_core(
-                self.chat_widget.config_ref(),
-                &self.local_settings.notices,
+                self.chat_widget.config_ref().service_tier.as_deref(),
+                self.local_settings.notices.fast_default_opt_out,
+                self.chat_widget.config_ref().features.get(),
                 &target.model,
                 &self.model_catalog.try_list_models().unwrap_or_default(),
             ),

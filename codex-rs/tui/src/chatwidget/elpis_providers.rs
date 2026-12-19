@@ -492,6 +492,7 @@ impl ChatWidget {
     /// Every configured provider, each with what it needs to answer, and each bridged
     /// subscription while the model list carries its models.
     pub(crate) fn open_elpis_provider_popup(&mut self) {
+        self.provider_popup_request_id = None;
         self.model_catalog_error = None;
         self.fetch_claude_accounts();
         self.show_elpis_provider_popup();
@@ -503,17 +504,32 @@ impl ChatWidget {
         }
     }
 
+    /// Bridged subscriptions belong to the startup server, even when a chat
+    /// is using a different provider's scoped catalog.
+    fn startup_provider_models(&self) -> &[ModelPreset] {
+        if self.model_catalog.is_default_provider() {
+            self.model_catalog.models()
+        } else {
+            self.model_catalog.models_for(&elpis_catalog_provider())
+        }
+    }
+
     fn searchable_providers(&self) -> Vec<(String, String)> {
         elpis_chat_model_providers(
             &self.config.model_providers,
             &self.config.model_provider_id,
-            &self.model_catalog.models,
+            self.startup_provider_models(),
         )
+    }
+
+    pub(crate) fn provider_popup_request_is_current(&self, request_id: uuid::Uuid) -> bool {
+        self.provider_popup_request_id == Some(request_id)
+            && !self.model_catalog.provider_may_have_changed()
     }
 
     pub(super) fn refresh_model_search(&mut self) {
         let request_id = uuid::Uuid::new_v4();
-        self.model_popup_request_id = Some(request_id);
+        self.provider_popup_request_id = Some(request_id);
         for (provider_id, _) in self.searchable_providers() {
             if bridged_provider(&provider_id).is_none() && !self.elpis_needs_key(&provider_id) {
                 send(
@@ -613,8 +629,9 @@ impl ChatWidget {
 
     pub(super) fn invalidate_provider_picker_cache(&mut self) {
         self.provider_picker_cache.clear();
+        self.provider_presets.clear();
         self.picker_can_use_startup_catalog = false;
-        self.model_popup_request_id = None;
+        self.provider_popup_request_id = None;
         self.bottom_pane
             .dismiss_view_by_id(ELPIS_PROVIDER_MODELS_VIEW_ID);
         self.bottom_pane
@@ -630,7 +647,7 @@ impl ChatWidget {
         }
         // The same server catalog that made a subscription visible already contains its
         // selectable rows. Never borrow another provider's rows, or reuse them after sign-in changes.
-        let catalog = &self.model_catalog.models;
+        let catalog = self.startup_provider_models();
         if let Some(bridged) = bridged_provider(provider) {
             let rows = bridged.presets(catalog);
             return (!rows.is_empty()).then_some(rows);
@@ -639,7 +656,7 @@ impl ChatWidget {
             && catalog
                 .iter()
                 .any(|m| m.show_in_picker && !is_bridged_model(&m.model)))
-        .then(|| catalog.clone())
+        .then(|| catalog.to_vec())
     }
 
     /// Reuse only results from this opening of the provider picker. Earlier lists
@@ -648,11 +665,11 @@ impl ChatWidget {
         let Some((request_id, models)) = self.provider_picker_cache.get(provider_id) else {
             return false;
         };
-        if self.model_popup_request_id != Some(*request_id) {
+        if !self.provider_popup_request_is_current(*request_id) {
             return false;
         }
         let models = models.clone();
-        self.model_popup_request_id = None;
+        self.provider_popup_request_id = None;
         self.open_elpis_provider_models(provider_id.to_string(), Ok(models));
         true
     }
@@ -665,9 +682,9 @@ impl ChatWidget {
         self.bottom_pane
             .dismiss_view_by_id(ELPIS_PROVIDER_LOADING_VIEW_ID);
         let request_id = uuid::Uuid::new_v4();
-        // The same slot native model replies use: a newer model picker or an account change
-        // invalidates this lookup.
-        self.model_popup_request_id = Some(request_id);
+        // The provider browser must not supersede account discovery, which can
+        // have queued input waiting for its result.
+        self.provider_popup_request_id = Some(request_id);
         self.model_catalog_error = None;
         if let Some(models) = self.cached_picker_models(provider_id) {
             self.show_provider_model_rows(
@@ -703,7 +720,7 @@ impl ChatWidget {
         provider_id: String,
         result: Result<Vec<ModelPreset>, String>,
     ) {
-        if self.model_popup_request_id != Some(request_id) {
+        if !self.provider_popup_request_is_current(request_id) {
             return;
         }
         if self.bottom_pane.active_view_id() == Some(ELPIS_PROVIDER_SELECTION_VIEW_ID) {
@@ -720,7 +737,7 @@ impl ChatWidget {
             }
             return;
         }
-        self.model_popup_request_id = None;
+        self.provider_popup_request_id = None;
         if let Ok(models) = &result {
             self.provider_picker_cache
                 .insert(provider_id.clone(), (request_id, models.clone()));
@@ -763,18 +780,18 @@ impl ChatWidget {
         }
         let provider_id = provider.to_string();
         let model = preset.model;
+        let scoped = self.scope_model_picker_event();
         SelectionItem {
             search_value: Some(format!("{} {model}", preset.display_name)),
             name: preset.display_name,
             description: (!preset.description.is_empty()).then_some(preset.description),
             actions: vec![Box::new(move |tx| {
-                send(
-                    tx,
+                tx.send(scoped(AppEvent::Elpis(ElpisAppEvent::Provider(
                     ElpisProviderEvent::Switch {
                         provider_id: provider_id.clone(),
                         model: model.clone(),
                     },
-                );
+                ))));
             })],
             dismiss_on_select: true,
             ..Default::default()
@@ -793,11 +810,9 @@ impl ChatWidget {
         let bridged_rows: Vec<SelectionItem> = bridged
             .map(|bridged| match &result {
                 Ok(models) if !models.is_empty() => bridged.presets(models),
-                _ if self.picker_can_use_startup_catalog => self
-                    .model_catalog
-                    .try_list_models()
-                    .map(|models| bridged.presets(&models))
-                    .unwrap_or_default(),
+                _ if self.picker_can_use_startup_catalog => {
+                    bridged.presets(self.startup_provider_models())
+                }
                 _ => Vec::new(),
             })
             .unwrap_or_default()
@@ -962,7 +977,6 @@ impl ChatWidget {
         ) {
             Ok(()) => {
                 self.invalidate_provider_picker_cache();
-                self.provider_presets.remove(&provider_id);
                 self.add_info_message(
                     format!("{name} key saved."),
                     Some(

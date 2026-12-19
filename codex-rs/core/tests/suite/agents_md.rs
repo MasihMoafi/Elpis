@@ -43,6 +43,7 @@ use codex_thread_store::PrepareForkParams;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use codex_utils_string::approx_bytes_for_tokens;
+use core_test_support::AnswerPrompt;
 use core_test_support::PathBufExt;
 use core_test_support::create_directory_symlink;
 use core_test_support::load_default_config_for_test;
@@ -1074,13 +1075,13 @@ async fn tightening_environment_read_permissions_invalidates_cached_project_inst
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn loads_user_instructions_without_a_primary_environment() -> Result<()> {
+async fn loads_user_instructions_without_a_default_environment() -> Result<()> {
     let server = start_mock_server().await;
     let response_mock = mount_sse_once(
         &server,
         sse(vec![
-            ev_response_created("no-primary-environment-response"),
-            ev_completed("no-primary-environment-response"),
+            ev_response_created("no-default-environment-response"),
+            ev_completed("no-default-environment-response"),
         ]),
     )
     .await;
@@ -1214,6 +1215,14 @@ async fn thread_provider_composes_and_clears_only_its_instructions() -> Result<(
     )
     .await;
     let fixture = ThreadInstructionsFixture::new(&server).await?;
+    let warning = core_test_support::wait_for_event_match(&fixture.thread, |event| match event {
+        EventMsg::Warning(warning) if warning.message.contains("project_doc_max_bytes") => {
+            Some(warning.message.clone())
+        }
+        _ => None,
+    })
+    .await;
+    insta::assert_snapshot!(warning, @"Combined user instructions use 86 bytes, above the 20-byte `project_doc_max_bytes` setting. The total includes global and thread instructions. The limit applies only to project files.");
     let sources = vec![
         PathUri::from_abs_path(&fixture.test.config.codex_home.join(GLOBAL_AGENTS_FILENAME)),
         fixture.test.workspace_path_uri(GLOBAL_AGENTS_FILENAME)?,
@@ -1411,9 +1420,9 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
     }));
     fixture
         .thread
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &request,
+            RequestUserInputResponse {
                 answers: HashMap::from([(
                     "continue".to_string(),
                     RequestUserInputAnswer {
@@ -1421,7 +1430,7 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&fixture.thread, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -1746,7 +1755,11 @@ async fn fork_preserves_thread_instructions(
                 })
                 .await?;
             test.thread_manager
-                .fork_prepared_thread(options, prepared)
+                .fork_prepared_thread(
+                    options,
+                    prepared,
+                    codex_thread_store::InheritedHistoryVisibility::Full,
+                )
                 .await?
         }
     };
@@ -2048,12 +2061,12 @@ async fn multi_environment_project_instructions_share_one_byte_budget() -> Resul
     submit_thread_turn(&thread.thread, "inspect the shared AGENTS.md budget").await?;
 
     let contents = format!(
-        "for `{REMOTE_ENVIRONMENT_ID}` with root {}\n\nABCDE\n\nfor `{LOCAL_ENVIRONMENT_ID}` with root {}\n\nVW",
+        "for `{LOCAL_ENVIRONMENT_ID}` with root {}\n\nVWXYZ\n\nfor `{REMOTE_ENVIRONMENT_ID}` with root {}\n\nAB",
+        local_root.path().display(),
         test.executor_environment()
             .selection()
             .cwd
             .inferred_native_path_string(),
-        local_root.path().display(),
     );
     let expected =
         format!("# AGENTS.md instructions\n\n<INSTRUCTIONS>\n{contents}\n</INSTRUCTIONS>");
@@ -2134,8 +2147,8 @@ async fn multi_environment_thread_refreshes_global_and_keeps_repository_snapshot
         thread.thread.instruction_sources().await,
         vec![
             PathUri::from_abs_path(&global_source),
-            executor_path_uri(&remote_source)?,
             PathUri::from_host_native_path(&local_source)?,
+            executor_path_uri(&remote_source)?,
         ]
     );
 
@@ -2161,12 +2174,12 @@ async fn multi_environment_thread_refreshes_global_and_keeps_repository_snapshot
     submit_thread_turn(&thread.thread, "second multi-environment turn").await?;
 
     let contents = format!(
-        "{GLOBAL_INSTRUCTIONS}\n\nfor `{REMOTE_ENVIRONMENT_ID}` with root {}\n\nremote project instructions\n\nfor `{LOCAL_ENVIRONMENT_ID}` with root {}\n\nlocal project instructions",
+        "{GLOBAL_INSTRUCTIONS}\n\nfor `{LOCAL_ENVIRONMENT_ID}` with root {}\n\nlocal project instructions\n\nfor `{REMOTE_ENVIRONMENT_ID}` with root {}\n\nremote project instructions",
+        local_root.path().display(),
         test.executor_environment()
             .selection()
             .cwd
             .inferred_native_path_string(),
-        local_root.path().display(),
     );
     let expected =
         format!("# AGENTS.md instructions\n\n<INSTRUCTIONS>\n{contents}\n</INSTRUCTIONS>");
@@ -2186,8 +2199,8 @@ async fn multi_environment_thread_refreshes_global_and_keeps_repository_snapshot
         thread.thread.instruction_sources().await,
         vec![
             PathUri::from_abs_path(&new_global_source),
-            executor_path_uri(&remote_source)?,
             PathUri::from_host_native_path(&local_source)?,
+            executor_path_uri(&remote_source)?,
         ]
     );
 

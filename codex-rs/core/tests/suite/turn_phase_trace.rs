@@ -4,6 +4,7 @@
 use codex_core::RecoverTurnRequest;
 use codex_core::StartIfIdleSubmission;
 use codex_core::StartThreadOptions;
+use codex_core::SteerSubmission;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
@@ -20,6 +21,7 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::test_codex::test_codex;
+use core_test_support::tracing::run_in_trace_subprocess;
 use core_test_support::wait_for_event;
 use opentelemetry::KeyValue;
 use opentelemetry::trace::TracerProvider as _;
@@ -30,10 +32,7 @@ use opentelemetry_sdk::trace::SpanData;
 use pretty_assertions::assert_eq;
 use std::time::Duration;
 use test_case::test_case;
-use tokio::process::Command;
 use tracing_subscriber::prelude::*;
-
-const SUBPROCESS_ENV_VAR: &str = "CODEX_TURN_PHASE_TRACE_TEST_SUBPROCESS";
 
 fn attribute(attributes: &[KeyValue], key: &str) -> Option<String> {
     attributes
@@ -63,32 +62,14 @@ enum Finish {
     Interrupt,
 }
 
-#[test_case(Finish::Reply; "reply")]
-#[test_case(Finish::Interrupt; "interrupt")]
+#[test_case(Finish::Reply, false; "reply_disabled")]
+#[test_case(Finish::Interrupt, true; "interrupt_enabled")]
 #[tokio::test(flavor = "current_thread")]
 async fn steer_joins_existing_turn_without_extending_sampling(
     finish: Finish,
+    critical_path_timing: bool,
 ) -> anyhow::Result<()> {
-    if std::env::var_os(SUBPROCESS_ENV_VAR).is_none() {
-        let case = match finish {
-            Finish::Reply => "reply",
-            Finish::Interrupt => "interrupt",
-        };
-        let test_name = format!(
-            "suite::turn_phase_trace::steer_joins_existing_turn_without_extending_sampling::{case}"
-        );
-        let output = Command::new(std::env::current_exe()?)
-            .arg("--exact")
-            .arg(&test_name)
-            .env(SUBPROCESS_ENV_VAR, "1")
-            .output()
-            .await?;
-        assert!(
-            output.status.success(),
-            "subprocess test `{test_name}` failed\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
+    if run_in_trace_subprocess().await? {
         return Ok(());
     }
 
@@ -117,7 +98,22 @@ async fn steer_joins_existing_turn_without_extending_sampling(
         ]),
     )
     .await;
-    let mut test = test_codex().build_with_auto_env(&server).await?;
+    let mut test = test_codex()
+        .with_config(move |config| {
+            config
+                .features
+                .enable(codex_features::Feature::RuntimeMetrics)
+                .expect("runtime metrics feature can be configured");
+            config
+                .features
+                .set_enabled(
+                    codex_features::Feature::CriticalPathTiming,
+                    critical_path_timing,
+                )
+                .expect("critical path capture can be configured independently");
+        })
+        .build_with_auto_env(&server)
+        .await?;
     let thread = test
         .thread_manager
         .start_thread(StartThreadOptions {
@@ -125,6 +121,7 @@ async fn steer_joins_existing_turn_without_extending_sampling(
                 name: "gate".to_string(),
                 description: "Wait for the host.".to_string(),
                 input_schema: serde_json::json!({"type": "object", "properties": {}}),
+                output_schema: None,
                 defer_loading: false,
             })],
             ..StartThreadOptions::new(test.config.clone())
@@ -152,21 +149,40 @@ async fn steer_joins_existing_turn_without_extending_sampling(
         unreachable!();
     };
     first.single_request();
+    let timing_start = std::time::Instant::now();
+    let observe_timing = codex_core::test_support::observe_turn_timing(&test.codex)
+        .await
+        .expect("active turn");
     // The tool is still blocked. Sampling must already be exportable, even though
     // the dispatch future and its trace remain alive until the host responds.
     let sampling = wait_for_span(&exported, |span| span.name == "codex.sampling").await?;
     let steer = tracing::info_span!(parent: None, "steer_request");
-    assert_eq!(
+    let request = input("New question").with_trace(codex_otel::span_w3c_trace_context(&steer));
+    match finish {
+        Finish::Reply => assert_eq!(
+            test.codex.start_or_steer_turn(request).await?,
+            TurnInputSubmission::Steered {
+                root_turn_id: call.turn_id.clone(),
+                turn_id: call.turn_id.clone(),
+            }
+        ),
+        Finish::Interrupt => assert_eq!(
+            test.codex.steer_turn(request, call.turn_id.clone()).await?,
+            SteerSubmission::Steered {
+                turn_id: call.turn_id.clone(),
+            }
+        ),
+    }
+    let stale = tracing::info_span!(parent: None, "stale_request");
+    assert!(matches!(
         test.codex
-            .start_or_steer_turn(
-                input("New question").with_trace(codex_otel::span_w3c_trace_context(&steer)),
+            .steer_turn(
+                input("Stale steer").with_trace(codex_otel::span_w3c_trace_context(&stale)),
+                "stale-turn".to_string(),
             )
             .await?,
-        TurnInputSubmission::Steered {
-            root_turn_id: call.turn_id.clone(),
-            turn_id: call.turn_id.clone()
-        }
-    );
+        SteerSubmission::NotSubmitted { .. }
+    ));
     match finish {
         Finish::Reply => {
             let reply = mount_sse_once(
@@ -204,6 +220,8 @@ async fn steer_joins_existing_turn_without_extending_sampling(
                 matches!(event, EventMsg::TurnAborted(_))
             })
             .await;
+            let closed_at = std::time::Instant::now();
+            let captured = observe_timing(timing_start, closed_at);
             let reply = mount_sse_once(
                 &server,
                 sse(vec![
@@ -220,6 +238,7 @@ async fn steer_joins_existing_turn_without_extending_sampling(
                         turn_id: call.turn_id.clone(),
                         thread_settings: Default::default(),
                         trace: codex_otel::span_w3c_trace_context(&recovery),
+                        prompt_cache_ttl: None,
                         cyber_access_program: None,
                     })
                     .await?,
@@ -233,6 +252,8 @@ async fn steer_joins_existing_turn_without_extending_sampling(
             })
             .await;
             reply.single_request();
+            // Recovery reuses a turn ID, but must not mutate the closed capture.
+            assert_eq!(observe_timing(timing_start, closed_at), captured);
             drop(recovery);
             let recovery = wait_for_span(&exported, |span| span.name == "recovery_request").await?;
             let admitted = wait_for_span(&exported, |span| {
@@ -253,6 +274,21 @@ async fn steer_joins_existing_turn_without_extending_sampling(
             );
         }
     }
+    let timing_end = std::time::Instant::now();
+    let totals = observe_timing(timing_start, timing_end);
+    if critical_path_timing {
+        let [_, review, tools, _, unknown] = totals.expect("captured direct-tool path");
+        assert!(tools > Duration::ZERO);
+        assert_eq!((review, unknown), (Duration::ZERO, Duration::ZERO));
+    } else {
+        assert_eq!(totals, None);
+    }
+    // The task can close while the incoming requests and session are still open.
+    let task = wait_for_span(&exported, |span| {
+        span.name == "session_task.turn"
+            && span.span_context.trace_id() == sampling.span_context.trace_id()
+    })
+    .await?;
     test.codex.submit(Op::Shutdown).await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::ShutdownComplete)
@@ -260,6 +296,7 @@ async fn steer_joins_existing_turn_without_extending_sampling(
     .await;
     drop(initial);
     drop(steer);
+    drop(stale);
     // ShutdownComplete can precede the final dispatch span's drop. Wait for
     // its exported ready event rather than racing the last task cleanup.
     let tool_span = wait_for_span(&exported, |span| {
@@ -269,11 +306,42 @@ async fn steer_joins_existing_turn_without_extending_sampling(
         })
     })
     .await?;
+    let run_turn = wait_for_span(&exported, |span| span.name == "run_turn").await?;
     let spans = exported.get_finished_spans()?;
-    let steer = spans
+    let dispatch_for = |request: &str| {
+        let parent = spans
+            .iter()
+            .find(|span| span.name == request)
+            .unwrap_or_else(|| panic!("missing request span {request}"));
+        spans
+            .iter()
+            .find(|span| {
+                span.name == "op.dispatch.turn_input"
+                    && span.span_context.trace_id() == parent.span_context.trace_id()
+                    && span.parent_span_id == parent.span_context.span_id()
+            })
+            .unwrap_or_else(|| panic!("missing dispatch parented to {request}"))
+    };
+    assert!(dispatch_for("initial_request").links.is_empty());
+    assert!(dispatch_for("stale_request").links.is_empty());
+    let steer = dispatch_for("steer_request");
+    assert_eq!(steer.links.len(), 1);
+    assert_eq!(steer.links[0].span_context, task.span_context);
+    assert!(steer.end_time <= task.end_time);
+    let dispatch = spans
         .iter()
-        .find(|span| span.name == "steer_request")
-        .expect("steer request span exported");
+        .find(|span| {
+            attribute(&span.attributes, "call_id").as_deref() == Some(call.call_id.as_str())
+                && attribute(&span.attributes, "tool_source").as_deref() == Some("direct")
+        })
+        .expect("tool dispatch can be joined without following parent spans");
+    assert_eq!(
+        [&run_turn.attributes, &dispatch.attributes].map(|attributes| (
+            attribute(attributes, "conversation.id"),
+            attribute(attributes, "turn.id"),
+        )),
+        std::array::from_fn::<_, 2, _>(|_| (Some(thread_id.clone()), Some(call.turn_id.clone())))
+    );
     let accepted = spans
         .iter()
         .find(|span| {
@@ -315,7 +383,56 @@ async fn steer_joins_existing_turn_without_extending_sampling(
                 && attribute(&event.attributes, "call_id").as_deref() == Some(call.call_id.as_str())
         })
         .expect("gated tool result-ready event exported");
+    let dispatch_to_ready_ms = attribute(&ready.attributes, "dispatch_to_result_ready_ms")
+        .expect("completion carries its own timing")
+        .parse::<f64>()?;
+    assert!(dispatch_to_ready_ms.is_finite() && dispatch_to_ready_ms >= 0.0);
     assert!(accepted.end_time <= ready.timestamp);
     assert!(ready.timestamp <= blocking.end_time);
+    let expected_counts = match finish {
+        Finish::Reply => vec!["2"],
+        Finish::Interrupt => vec!["1", "1"],
+    };
+    // Profiles are recorded during task finalization, after run_turn ends, and
+    // exported when their enclosing spans close. ShutdownComplete does not join
+    // detached task cleanup, so wait for every completion before reading counts.
+    let mut profiles = tokio::time::timeout(Duration::from_secs(/* secs */ 10), async {
+        loop {
+            let profiles: Vec<_> = exported
+                .get_finished_spans()?
+                .iter()
+                .flat_map(|span| span.events.events.iter())
+                .filter(|event| {
+                    event.name == "codex.turn_profile"
+                        && attribute(&event.attributes, "turn_id").as_deref()
+                            == Some(call.turn_id.as_str())
+                })
+                .map(|event| {
+                    (
+                        attribute(&event.attributes, "conversation.id"),
+                        attribute(&event.attributes, "sampling_request_count"),
+                        attribute(&event.attributes, "sampling_retry_count"),
+                    )
+                })
+                .collect();
+            if profiles.len() >= expected_counts.len() {
+                break anyhow::Ok(profiles);
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await??;
+    profiles.sort();
+    assert_eq!(
+        profiles,
+        expected_counts
+            .into_iter()
+            .map(|count| (
+                Some(thread_id.clone()),
+                Some(count.to_string()),
+                Some("0".to_string())
+            ))
+            .collect::<Vec<_>>()
+    );
     Ok(())
 }

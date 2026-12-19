@@ -22,7 +22,13 @@ use std::path::PathBuf;
 
 pub fn summarize_session(path: &Path) -> io::Result<Option<SessionSummary>> {
     let file = File::open(path)?;
-    let reader = BufReader::new(file);
+    summarize_session_from_reader(path, BufReader::new(file))
+}
+
+pub(crate) fn summarize_session_from_reader(
+    path: &Path,
+    reader: impl BufRead,
+) -> io::Result<Option<SessionSummary>> {
     let mut cwd = None;
     let mut custom_title = None;
     let mut ai_title = None;
@@ -40,6 +46,15 @@ pub fn summarize_session(path: &Path) -> io::Result<Option<SessionSummary>> {
         let Ok(mut record) = serde_json::from_str::<JsonValue>(trimmed) else {
             continue;
         };
+        // Backgrounding replaces this session with a continuation that includes its history.
+        if record.get("type").and_then(JsonValue::as_str) == Some("continued-in")
+            && record
+                .get("continuedInSessionId")
+                .and_then(JsonValue::as_str)
+                .is_some_and(|id| !id.trim().is_empty())
+        {
+            return Ok(None);
+        }
         if cwd.is_none() {
             cwd = record
                 .get("cwd")

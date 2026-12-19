@@ -30,6 +30,419 @@ fn finish_scan(view: &mut TranscriptView, cells: &[Arc<dyn HistoryCell>]) {
     panic!("search did not yield after bounded scanning frames");
 }
 
+fn dot_message(text: &str) -> Arc<dyn HistoryCell> {
+    let message = serde_json::from_value(serde_json::json!({
+        "id": text,
+        "role": "user",
+        "created_at": "2026-10-26T16:00:00Z",
+        "account_user_id": "dot",
+        "content": {"text": text}
+    }))
+    .unwrap();
+    Arc::new(crate::dot::irc::DotMessageCell {
+        quote: Some(crate::dot::irc::QuoteStyle::Link),
+        reply_label: None,
+        reaction_status: None,
+        message: Arc::new(message),
+        links: Vec::new(),
+
+        viewer: "viewer".into(),
+        show_time: false,
+        receipt: None,
+    })
+}
+
+#[test]
+fn entering_dot_messages_prefers_the_accepted_find_result() {
+    let image_cell = |preview| {
+        let mut cell = dot_message("first");
+        let dot = Arc::get_mut(&mut cell)
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<crate::dot::irc::DotMessageCell>()
+            .unwrap();
+        Arc::make_mut(&mut dot.message).content.attachments.push(
+            crate::dot::transport::Attachment::File {
+                file_id: Some("file".into()),
+                file: None,
+                preview,
+            },
+        );
+        cell
+    };
+    let text = "needle one, needle two";
+    let mut cells = vec![image_cell(/*preview*/ None), dot_message(text)];
+    let area = Rect::new(0, 0, 60, 8);
+    let mut view = TranscriptView {
+        image_protocol: Some(crate::pets::ImageProtocol::Kitty),
+        ..Default::default()
+    };
+    view.render(area, &mut Buffer::empty(area), &cells);
+    view.begin_search();
+    view.paste_search("needle");
+    finish_scan(&mut view, &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    let updated = image_cell(Some(crate::dot::transport::Preview::new(
+        image::DynamicImage::new_rgb8(192, 192),
+        /*name*/ None,
+    )));
+    view.replace_range(&cells, 0..1, &updated);
+    cells[0] = updated;
+    // A receipt can replace the hit between starting the next scan and painting it.
+    view.handle_key(
+        crossterm::event::KeyEvent::new(
+            KeyCode::Char('p'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ),
+        &cells,
+    );
+    let later = dot_message(text);
+    view.replace_range(&cells, 1..2, &later);
+    cells[1] = later;
+    finish_scan(&mut view, &cells);
+    assert_eq!(view.search.match_anchor().unwrap().offset, 0);
+    assert_eq!(
+        view.search.match_anchor().unwrap().key,
+        EntryKey::cell(&cells[1])
+    );
+    view.render(area, &mut Buffer::empty(area), &cells);
+    assert!(view.visible.iter().any(|row| row.index == 1));
+    assert!(view.begin_select_mode(&cells));
+    assert!(matches!(
+        view.handle_key(KeyCode::Char('c').into(), &cells),
+        Some(ViewAction::Copy(copied)) if copied == text
+    ));
+    view.handle_key(KeyCode::Char('s').into(), &cells);
+    assert!(view.selection.is_some());
+    let held = view.search.match_anchor().unwrap();
+    view.refresh_dot_find(&cells[1..], &[dot_message(text)]);
+    assert_eq!(view.search.match_anchor(), Some(held));
+
+    // A receipt or late thumbnail updates the matched cell in raw output too.
+    let mut raw = TranscriptView {
+        image_protocol: view.image_protocol,
+        ..Default::default()
+    };
+    raw.set_presentation(/*detailed*/ true, HistoryRenderMode::Raw);
+    let earlier = [image_cell(/*preview*/ None)];
+    raw.render(area, &mut Buffer::empty(area), &earlier);
+    raw.begin_search();
+    raw.paste_search("first");
+    finish_scan(&mut raw, &earlier);
+    raw.handle_key(KeyCode::Enter.into(), &earlier);
+    raw.replace_range(&earlier, 0..1, &cells[0]);
+    raw.render(area, &mut Buffer::empty(area), &cells[..1]);
+    assert_eq!(
+        raw.search.match_anchor().unwrap().key,
+        EntryKey::cell(&cells[0])
+    );
+    assert!(raw.image_placements().is_empty());
+}
+
+#[test]
+fn accepted_dot_search_moves_focus_between_matching_messages() {
+    let cells = vec![dot_message("needle one"), dot_message("needle two")];
+    let area = Rect::new(0, 0, 60, 12);
+    let mut view = TranscriptView::default();
+    view.render(area, &mut Buffer::empty(area), &cells);
+    assert!(view.begin_select_mode(&cells));
+    view.handle_key(KeyCode::Char('/').into(), &cells);
+    view.paste_search("needle");
+    finish_scan(&mut view, &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    for (key, expected) in [('p', "needle one"), ('n', "needle two")] {
+        view.handle_key(
+            crossterm::event::KeyEvent::new(
+                KeyCode::Char(key),
+                crossterm::event::KeyModifiers::CONTROL,
+            ),
+            &cells,
+        );
+        finish_scan(&mut view, &cells);
+        assert!(
+            matches!(view.handle_key(KeyCode::Char('c').into(), &cells), Some(ViewAction::Copy(text)) if text == expected)
+        );
+    }
+}
+
+#[test]
+fn dot_focus_survives_shrinking_and_scrolling_a_mark_offscreen() {
+    let cells = vec![
+        dot_message("Alpha"),
+        dot_message("Beta"),
+        dot_message("Gamma"),
+    ];
+    let mut view = TranscriptView::default();
+    let wide = Rect::new(0, 0, 40, 8);
+    view.render(wide, &mut Buffer::empty(wide), &cells);
+    assert!(view.begin_select_mode(&cells));
+    let small = Rect::new(0, 0, 40, 2);
+    let mut buf = Buffer::empty(small);
+    view.render(small, &mut buf, &cells);
+    assert!(matches!(
+        view.handle_key(KeyCode::Char('c').into(), &cells),
+        Some(ViewAction::Copy(text)) if text == "Gamma"
+    ));
+    view.handle_key(KeyCode::Home.into(), &cells);
+    view.render(small, &mut buf, &cells);
+    view.handle_key(KeyCode::Char('s').into(), &cells);
+    view.handle_key(KeyCode::Char('v').into(), &cells);
+    view.scroll(&cells, /*rows*/ 8);
+    view.render(small, &mut buf, &cells);
+    assert!(!buf.content.iter().any(|cell| cell.symbol() == "›"));
+    assert!(matches!(
+        view.handle_key(KeyCode::Char('c').into(), &cells),
+        Some(ViewAction::Copy(text)) if text == "A"
+    ));
+    view.handle_key(KeyCode::Esc.into(), &cells);
+    assert!(matches!(
+        view.handle_key(KeyCode::Char('c').into(), &cells),
+        Some(ViewAction::Copy(text)) if text == "Alpha"
+    ));
+}
+
+#[test]
+fn dot_beginning_waits_for_the_oldest_page_and_skips_the_room_header() {
+    for key in [KeyCode::Home, KeyCode::Char('g')] {
+        let mut cells = vec![cell("Room"), dot_message("Recent")];
+        let mut view = TranscriptView {
+            history: TranscriptHistoryState::Partial,
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 50, 8);
+        view.render(area, &mut Buffer::empty(area), &cells);
+        assert!(view.begin_select_mode(&cells));
+        view.handle_key(key.into(), &cells);
+        assert_eq!(view.history, TranscriptHistoryState::LoadingBeginning);
+        for text in ["Earlier", "Oldest"] {
+            cells.insert(1, dot_message(text));
+            view.history_loaded(&cells, 1..2);
+            assert!(matches!(
+                view.handle_key(KeyCode::Char('c').into(), &cells),
+                Some(ViewAction::Copy(text)) if text == "Recent"
+            ));
+        }
+        view.history = TranscriptHistoryState::Complete;
+        view.finish_jump_to_beginning(&cells);
+        view.render(area, &mut Buffer::empty(area), &cells);
+        assert!(matches!(
+            view.handle_key(KeyCode::Char('c').into(), &cells),
+            Some(ViewAction::Copy(text)) if text == "Oldest"
+        ));
+    }
+}
+
+#[test]
+fn dot_yank_uses_the_focused_message_even_with_unloaded_history() {
+    let cells = [
+        dot_message("before"),
+        dot_message("one\ntwo\nthree"),
+        dot_message("after"),
+    ];
+    for (motion, expected) in [('g', "one\ntwo\n"), ('G', "two\nthree")] {
+        let mut view = TranscriptView::default();
+        view.set_presentation(/*detailed*/ false, HistoryRenderMode::Raw);
+        let area = Rect::new(
+            /*x*/ 0, /*y*/ 0, /*width*/ 88, /*height*/ 12,
+        );
+        view.render(area, &mut Buffer::empty(area), &cells);
+        assert!(view.begin_select_mode(&cells));
+        for key in ['k', 's', 'g', 'j', 'y'] {
+            view.handle_key(KeyCode::Char(key).into(), &cells);
+        }
+        view.history = TranscriptHistoryState::Partial;
+        let Some(ViewAction::Copy(text)) = view.handle_key(KeyCode::Char(motion).into(), &cells)
+        else {
+            panic!("y{motion} should copy inside the focused message");
+        };
+        assert_eq!(text, expected);
+        assert_eq!(view.history, TranscriptHistoryState::Partial);
+    }
+}
+
+#[test]
+fn dot_select_link_hint_keeps_message_actions() {
+    let cells = [dot_message("[guide](https://example.org)")];
+    let mut view = TranscriptView::default();
+    let area = Rect::new(0, 0, 88, 6);
+    view.render(area, &mut Buffer::empty(area), &cells);
+    assert!(view.begin_select_mode(&cells));
+    view.handle_key(KeyCode::Char('s').into(), &cells);
+    view.handle_key(KeyCode::Char('y').into(), &cells);
+    let footer = view
+        .footer_with_navigation(/*width*/ 88, crate::motion::MotionMode::Reduced, "")
+        .unwrap();
+    insta::assert_snapshot!(footer.text.to_string(), @"y copy line · h/l/w/b/e/0/$ copy text · j/k/g/G copy lines · esc cancel");
+    view.handle_key(KeyCode::Esc.into(), &cells);
+    let hints = [88, 60].map(|width| view.dot_footer(width).unwrap().text.to_string());
+    insta::assert_snapshot!(hints.join("\n"), @r"
+    Select text · Enter open link · v mark · arrows move · c copy · r reply · Esc back
+    Enter open link · c copy · r reply · v mark · Esc back
+    ");
+    assert!(matches!(
+        view.handle_key(KeyCode::Enter.into(), &cells),
+        Some(ViewAction::OpenLink(url)) if url == "https://example.org"
+    ));
+}
+
+#[test]
+fn dot_raw_mode_exposes_markdown_and_whole_copy_strips_controls() {
+    let cells = vec![dot_message(
+        "\x1b[31m[Read](https://example.org)\x1b[0m\ttext\nnext\x07",
+    )];
+    let mut view = TranscriptView::default();
+    let area = Rect::new(0, 0, 60, 6);
+    view.set_presentation(/*detailed*/ false, HistoryRenderMode::Raw);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf, &cells);
+    let rows = buf
+        .content
+        .chunks(usize::from(area.width))
+        .map(|row| {
+            row.iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    insta::assert_snapshot!(rows.join("\n").trim_end(), @r###"
+    [Read](https://example.org)     text
+    next
+    "###);
+    assert!(view.begin_select_mode(&cells));
+    assert!(matches!(
+        view.handle_key(KeyCode::Char('c').into(), &cells),
+        Some(ViewAction::Copy(text)) if text == "[Read](https://example.org)\ttext\nnext"
+    ));
+    view.set_presentation(/*detailed*/ true, HistoryRenderMode::Raw);
+    view.render(area, &mut buf, &cells);
+    assert!(
+        view.visible
+            .iter()
+            .any(|row| row.layout.dot_frame.is_some())
+    );
+}
+
+#[test]
+fn retained_dot_search_match_keeps_frame_after_resize() {
+    let mut shared = dot_message("Shared session");
+    let dot = Arc::get_mut(&mut shared)
+        .unwrap()
+        .as_any_mut()
+        .downcast_mut::<crate::dot::irc::DotMessageCell>()
+        .unwrap();
+    Arc::make_mut(&mut dot.message).content.attachments.push(
+        crate::dot::transport::Attachment::Thread {
+            thread_id: codex_protocol::ThreadId::new().to_string(),
+        },
+    );
+    let cells = vec![
+        shared,
+        dot_message("- A note with a needle in a list item wrapping across lines"),
+    ];
+    let area = Rect::new(0, 0, 60, 12);
+    let mut view = TranscriptView {
+        image_protocol: Some(crate::pets::ImageProtocol::Kitty),
+        ..Default::default()
+    };
+    view.render(area, &mut Buffer::empty(area), &cells);
+    view.begin_search();
+    view.paste_search("needle");
+    finish_scan(&mut view, &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    // A shared session has fixed height and should remain visible above the hit.
+    assert!(matches!(view.position, Position::Reading(anchor) if anchor.index == 0));
+
+    let wide = &view.search.current.as_ref().unwrap().layout;
+    let wide_body_rows = wide.dot_frame.as_ref().unwrap().focus_rows.len();
+    let text = wide.text().to_owned();
+    view.prepare_width(/*width*/ 24);
+    let narrow = &view.search.current.as_ref().unwrap().layout;
+    assert!(narrow.dot_frame.as_ref().unwrap().focus_rows.len() > wide_body_rows);
+    assert_eq!(narrow.text(), text);
+}
+#[test]
+fn search_match_separates_user_prompts_only_while_visible() {
+    use crate::history_cell::ReasoningSummaryCell;
+    use crate::history_cell::new_user_prompt;
+    use std::path::Path;
+
+    crate::terminal_palette::with_test_default_colors(
+        crate::terminal_probe::DefaultColors {
+            fg: (235, 235, 235),
+            bg: (18, 20, 30),
+        },
+        || {
+            let prompt = |text| {
+                Arc::new(new_user_prompt(text, Vec::new(), Vec::new(), Vec::new()))
+                    as Arc<dyn HistoryCell>
+            };
+            let cells: Vec<Arc<dyn HistoryCell>> = vec![
+                prompt("first".into()),
+                Arc::new(ReasoningSummaryCell::new(
+                    "Reasoning".into(),
+                    "needle detail".into(),
+                    Path::new("."),
+                    /*transcript_only*/ true,
+                )),
+                prompt("needle second".into()),
+            ];
+            let area = Rect::new(
+                /*x*/ 0, /*y*/ 0, /*width*/ 30, /*height*/ 12,
+            );
+            let mut view = TranscriptView::default();
+            view.render(area, &mut Buffer::empty(area), &cells);
+            view.begin_search();
+            view.paste_search("needle");
+            finish_scan(&mut view, &cells);
+            assert_eq!(view.search.current.as_ref().unwrap().anchor.index, 2);
+
+            view.handle_key(
+                KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+                &cells,
+            );
+            finish_scan(&mut view, &cells);
+            assert_eq!(view.search.current.as_ref().unwrap().anchor.index, 1);
+            assert!(view.current_layout(&cells, /*index*/ 2).unwrap().separated);
+
+            view.handle_key(
+                KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL),
+                &cells,
+            );
+            finish_scan(&mut view, &cells);
+            assert_eq!(view.search.current.as_ref().unwrap().anchor.index, 2);
+            let mut buffer = Buffer::empty(area);
+            view.render(area, &mut buffer, &cells);
+            let rendered = crate::transcript_view::tests::text(&buffer);
+            let rows = rendered.lines().collect::<Vec<_>>();
+            let first = rows.iter().position(|row| row.contains("› first")).unwrap();
+            let second = rows
+                .iter()
+                .position(|row| row.contains("› needle second"))
+                .unwrap();
+            let background = buffer[(area.width - 1, first as u16)].bg;
+            assert_ne!(background, ratatui::style::Color::Reset);
+            let joined = (first..=second)
+                .map(|row| {
+                    let marker = if buffer[(area.width - 1, row as u16)].bg == background {
+                        '#'
+                    } else {
+                        '.'
+                    };
+                    format!("{marker}|{}|", rows[row])
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            insta::assert_snapshot!(joined, @r"
+            #|› first|
+            #||
+            #|› needle second|
+            ");
+        },
+    );
+}
+
 #[test]
 fn find_keeps_context_and_allows_reading_without_losing_the_query() {
     let cells = vec![
@@ -805,9 +1218,20 @@ fn search_scans_a_page_inserted_after_the_retained_session_header() {
     view.paste_search("needle");
     finish_scan(&mut view, &cells);
     assert!(view.search.needs_history(view.history));
-    cells.insert(/*index*/ 1, cell("older NEEDLE"));
+    view.search.saved_select = Some(SavedSelectSearch {
+        query: "needle".to_string(),
+        current: None,
+        progress: view.search.progress,
+        page_start: view.search.page_start,
+    });
+    view.search.progress = Progress::Restart;
+    cells.insert(/*index*/ 1, cell("older messages"));
+    view.history = TranscriptHistoryState::Partial;
+    view.history_loaded(&cells, 1..2);
+    cells.insert(/*index*/ 1, cell("oldest NEEDLE"));
     view.history = TranscriptHistoryState::Complete;
     view.history_loaded(&cells, 1..2);
+    assert!(view.search.restore_saved_select());
     finish_scan(&mut view, &cells);
     let found = view
         .search
@@ -821,9 +1245,83 @@ fn search_scans_a_page_inserted_after_the_retained_session_header() {
             found.anchor.offset,
             found.end
         ),
-        (EntryKey::cell(&cells[1]), 1, 6, 12)
+        (EntryKey::cell(&cells[1]), 1, 7, 13)
     );
     assert!(Arc::ptr_eq(&cells[0], &header));
+}
+
+#[test]
+fn search_resumes_from_the_text_in_a_page_with_a_relocated_image() {
+    let mut cells = vec![cell("answer"), cell("completion")];
+    let mut view = TranscriptView {
+        area: Rect::new(
+            /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 6,
+        ),
+        history: TranscriptHistoryState::Partial,
+        ..TranscriptView::default()
+    };
+    view.begin_search();
+    view.paste_search("needle");
+    finish_scan(&mut view, &cells);
+    assert!(view.search.needs_history(view.history));
+
+    let match_cell = cell("older needle");
+    cells.insert(/*index*/ 1, cell("Generated image"));
+    cells.insert(/*index*/ 0, Arc::clone(&match_cell));
+    view.history = TranscriptHistoryState::Complete;
+    view.history_page_loaded(&cells, 0..1, Some(1..2));
+    finish_scan(&mut view, &cells);
+    assert_eq!(
+        view.search.current.as_ref().unwrap().anchor.key,
+        EntryKey::cell(&match_cell)
+    );
+}
+
+#[test]
+fn search_finds_the_first_older_entry_after_replaying_the_session_header() {
+    let header = || -> Arc<dyn HistoryCell> {
+        Arc::new(crate::history_cell::SessionHeaderHistoryCell::new(
+            "test model".to_string(),
+            /*reasoning_effort*/ None,
+            std::path::PathBuf::from("/project"),
+            "test",
+        ))
+    };
+    let parked = vec![header(), cell("recent needle")];
+    let mut view = TranscriptView {
+        history: TranscriptHistoryState::Partial,
+        ..TranscriptView::default()
+    };
+    view.begin_search();
+    view.paste_search("needle");
+    finish_scan(&mut view, &parked);
+    view.handle_key(KeyCode::Enter.into(), &parked);
+
+    let mut replayed = vec![header(), cell("recent needle")];
+    let mut view = view.take_for_replay(&parked);
+    view.restore_after_replay(
+        &replayed, /*replay_may_have_output*/ false, /*replayed_live*/ None,
+    );
+    view.handle_key(
+        KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+        &replayed,
+    );
+    finish_scan(&mut view, &replayed);
+    assert!(view.needs_history(&replayed));
+
+    let oldest = cell("oldest needle");
+    replayed.splice(1..1, [Arc::clone(&oldest), cell("older messages")]);
+    view.history = TranscriptHistoryState::Complete;
+    view.history_loaded(&replayed, 1..3);
+    assert!(Arc::ptr_eq(
+        &view.snapshot().expect("held reading").cells[0],
+        &parked[0]
+    ));
+    finish_scan(&mut view, &replayed);
+    assert_eq!(
+        view.search.current.as_ref().map(|found| found.anchor.key),
+        Some(EntryKey::cell(&oldest)),
+    );
 }
 
 #[test]
@@ -1011,7 +1509,7 @@ fn find_expands_only_the_match_and_preserves_manual_disclosures() {
     insta::assert_snapshot!(hints.join("\n"), @"
     ↑ Loading earlier messages… · esc latest
     Retry history: ⌥</⌃home.  esc latest
-    ↑ previous · ↓ next · enter details · esc back
+    ↑ previous · ↓ next · enter expand · esc back
     ");
     view.handle_key(KeyCode::Enter.into(), &cells);
     view.handle_key(KeyCode::Esc.into(), &cells);
@@ -1025,6 +1523,13 @@ fn find_expands_only_the_match_and_preserves_manual_disclosures() {
     view.handle_key(KeyCode::F(4).into(), &cells);
     view.handle_key(KeyCode::End.into(), &cells);
     view.handle_key(KeyCode::Up.into(), &cells);
+    assert!(
+        view.footer(/*width*/ 80, crate::motion::MotionMode::Reduced)
+            .unwrap()
+            .text
+            .to_string()
+            .contains("enter collapse")
+    );
     for (key, expanded) in [
         (KeyCode::Right, true),
         (KeyCode::Left, false),

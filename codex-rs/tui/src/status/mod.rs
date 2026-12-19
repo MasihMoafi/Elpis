@@ -15,12 +15,13 @@ pub(crate) mod remote_connection;
 mod thread_usage;
 
 pub(crate) use account::StatusAccountDisplay;
-pub(crate) use card::StatusHistoryHandle;
+pub(crate) use card::StatusReport;
 #[cfg(test)]
 pub(crate) use card::new_status_output;
 #[cfg(test)]
 pub(crate) use card::new_status_output_with_rate_limits;
-pub(crate) use card::new_status_output_with_rate_limits_handle;
+pub(crate) use format::StatusFieldId;
+pub(crate) use format::StatusTab;
 pub(crate) use helpers::compose_agents_summary;
 pub(crate) use helpers::format_directory_display;
 pub(crate) use helpers::format_reset_timestamp;
@@ -33,6 +34,7 @@ pub(crate) use rate_limits::rate_limit_snapshot_display;
 pub(crate) use rate_limits::rate_limit_snapshot_display_for_limit;
 pub(crate) use thread_usage::format_credit_micros;
 pub(crate) use thread_usage::format_estimated_usd_micros;
+pub(crate) use thread_usage::thread_cost_micros;
 
 #[cfg(test)]
 mod tests;

@@ -18,6 +18,7 @@ use crate::oauth::oauth_token_status;
 use crate::oauth_callback::McpOAuthCallbackMode;
 use crate::oauth_callback::callback_mode;
 use crate::oauth_http_client::OAuthHttpClientAdapter;
+use crate::perform_oauth_login::login_discovery_error;
 use crate::utils::build_default_headers;
 use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::OAuthCredentialsStoreMode;
@@ -163,6 +164,10 @@ fn auth_status_before_discovery(
         return Ok(AuthStatusCheck::Complete(McpAuthState::BearerToken));
     }
 
+    if store_mode == OAuthCredentialsStoreMode::Disabled {
+        return Ok(AuthStatusCheck::Complete(McpAuthState::Unsupported));
+    }
+
     match oauth_token_status(server_name, url, store_mode, keyring_backend_kind)? {
         StoredOAuthTokenStatus::Usable => {
             return Ok(AuthStatusCheck::Complete(McpAuthState::OAuth));
@@ -246,7 +251,7 @@ async fn discover_streamable_http_oauth_with_headers_and_http_client(
     let mut authorization_manager =
         AuthorizationManager::new_with_oauth_http_client(url, Arc::new(oauth_http_client)).await?;
     authorization_manager.set_allow_missing_issuer(true);
-    discover_streamable_http_oauth_with_manager(&authorization_manager).await
+    discover_streamable_http_oauth_with_manager(&mut authorization_manager).await
 }
 
 fn has_configured_headers(
@@ -262,26 +267,29 @@ fn has_configured_headers(
 }
 
 async fn discover_streamable_http_oauth_with_manager(
-    authorization_manager: &AuthorizationManager,
+    authorization_manager: &mut AuthorizationManager,
 ) -> Result<Option<StreamableHttpOAuthDiscovery>> {
     match authorization_manager.resolve_metadata().boxed().await {
         Ok(resolution) if !resolution.source.is_discovered() => Ok(None),
         Ok(resolution) => {
             let metadata = resolution.metadata;
+            let callback_mode =
+                callback_mode(&metadata).unwrap_or(McpOAuthCallbackMode::CallbackSpecific);
+            authorization_manager.set_metadata(metadata);
             Ok(Some(StreamableHttpOAuthDiscovery {
-                callback_mode: callback_mode(&metadata)
-                    .unwrap_or(McpOAuthCallbackMode::CallbackSpecific),
-                scopes_supported: normalize_scopes(metadata.scopes_supported),
+                callback_mode,
+                // Prefer the initial challenge's scopes, falling back to resource metadata.
+                scopes_supported: normalize_scopes(
+                    authorization_manager.select_initial_scopes(&[]).await,
+                ),
             }))
         }
         Err(AuthError::NoAuthorizationSupport) => Ok(None),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(login_discovery_error(err)),
     }
 }
 
-fn normalize_scopes(scopes_supported: Option<Vec<String>>) -> Option<Vec<String>> {
-    let scopes_supported = scopes_supported?;
-
+fn normalize_scopes(scopes_supported: Vec<String>) -> Option<Vec<String>> {
     let mut normalized = Vec::new();
     for scope in scopes_supported {
         let scope = scope.trim();
@@ -405,14 +413,11 @@ mod tests {
 
     fn assert_recorded_discovery_failure(discovery: Result<Option<StreamableHttpOAuthDiscovery>>) {
         let error = discovery.expect_err("the recording HTTP client rejects OAuth discovery");
-        assert!(
-            matches!(
-                error.downcast_ref::<AuthError>(),
-                Some(AuthError::MetadataError(reason))
-                    if reason.contains("expected discovery request failure")
-            ),
-            "OAuth discovery must preserve the executor transport failure: {error:#}"
+        assert_eq!(
+            format!("{error:#}"),
+            "OAuth metadata discovery failed: HTTP transport error"
         );
+        assert!(!format!("{error:?}").contains("expected discovery request failure"));
     }
 
     async fn spawn_oauth_discovery_server(metadata: serde_json::Value) -> TestServer {
@@ -476,6 +481,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn disabled_oauth_store_reports_host_credentials_without_discovery() -> Result<()> {
+        let headers = HashMap::from([("Authorization".to_string(), "Bearer host".to_string())]);
+        for (env_var, headers, expected) in [
+            (None, None, McpAuthState::Unsupported),
+            (Some("HOST_TOKEN"), None, McpAuthState::BearerToken),
+            (None, Some(headers), McpAuthState::BearerToken),
+        ] {
+            let status = determine_streamable_http_auth_status_from_credentials(
+                "server",
+                "https://example.invalid/mcp",
+                env_var,
+                headers,
+                /*env_http_headers*/ None,
+                OAuthCredentialsStoreMode::Disabled,
+                AuthKeyringBackendKind::default(),
+            )?;
+            assert_eq!(status, Some(expected));
+        }
+        Ok(())
     }
 
     #[tokio::test]
@@ -621,15 +648,11 @@ mod tests {
         .await
         .expect_err("cross-origin OAuth discovery redirects must be rejected");
 
-        assert!(
-            matches!(
-                error.downcast_ref::<AuthError>(),
-                Some(AuthError::MetadataError(reason))
-                    if reason.contains("OAuth discovery redirect to non-same-origin URL rejected")
-                        && reason.contains(&redirect_url)
-            ),
-            "OAuth discovery must preserve the cross-origin redirect rejection: {error:#}"
+        assert_eq!(
+            format!("{error:#}"),
+            "OAuth metadata discovery failed: cross-origin redirect rejected"
         );
+        assert!(!format!("{error:?}").contains(&redirect_url));
         redirect_target.verify().await;
         resource_server.verify().await;
     }
@@ -641,6 +664,7 @@ mod tests {
             StatusCode::REQUEST_TIMEOUT,
             StatusCode::TOO_EARLY,
             StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::SERVICE_UNAVAILABLE,
         ] {
             let server = MockServer::start().await;
             Mock::given(method("GET"))
@@ -665,19 +689,17 @@ mod tests {
             .await
             .expect_err("transient OAuth discovery failures must not become unsupported access");
 
-            assert!(
-                matches!(
-                    error.downcast_ref::<AuthError>(),
-                    Some(AuthError::MetadataError(reason)) if reason.contains(status.as_str())
-                ),
-                "auth-status discovery must preserve HTTP {status}: {error:#}"
+            assert_eq!(
+                error.to_string(),
+                format!("OAuth metadata discovery failed: HTTP {status}")
             );
+            assert!(!format!("{error:?}").contains(&server.uri()));
             server.verify().await;
         }
     }
 
     #[tokio::test]
-    async fn discover_streamable_http_oauth_returns_normalized_scopes() {
+    async fn discover_streamable_http_oauth_does_not_use_authorization_server_scopes() {
         let server = spawn_oauth_discovery_server(serde_json::json!({
             "authorization_endpoint": "https://example.com/authorize",
             "token_endpoint": "https://example.com/token",
@@ -701,7 +723,7 @@ mod tests {
         assert_eq!(
             discovery,
             StreamableHttpOAuthDiscovery {
-                scopes_supported: Some(vec!["profile".to_string(), "email".to_string()]),
+                scopes_supported: None,
                 callback_mode: McpOAuthCallbackMode::IssuerBound,
             }
         );
@@ -834,85 +856,72 @@ mod tests {
         let authorization_server = spawn_oauth_discovery_server(serde_json::json!({
             "authorization_endpoint": "https://example.com/authorize",
             "token_endpoint": "https://example.com/token",
-            "scopes_supported": ["read", " write ", "read"],
+            "scopes_supported": ["unrelated:admin", "offline_access"],
         }))
         .await;
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("listener should bind");
-        let address = listener.local_addr().expect("listener should have address");
-        let resource_metadata_url = format!("http://{address}/oauth-resource");
-        let challenge = format!("Bearer resource_metadata=\"{resource_metadata_url}\"");
-        let authorization_server_url = authorization_server.url.clone();
-        let app = Router::new()
-            .route(
-                "/mcp",
-                get(move || {
-                    let challenge = challenge.clone();
-                    async move { (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)]) }
-                }),
+        for (challenge_scope, expected_scopes) in [
+            ("", vec!["read", "write", "offline_access"]),
+            (", scope=\"read\"", vec!["read", "offline_access"]),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("listener should bind");
+            let address = listener.local_addr().expect("listener should have address");
+            // Resolve the relative pointer against the redirected path.
+            let challenge =
+                format!(r#"Bearer resource_metadata="oauth-resource"{challenge_scope}"#);
+            let authorization_server_url = authorization_server.url.clone();
+            let app = Router::new()
+                .route(
+                    "/mcp",
+                    get(|| async { axum::response::Redirect::temporary("/tenant/mcp") }),
+                )
+                .route(
+                    "/tenant/mcp",
+                    get(move || {
+                        let challenge = challenge.clone();
+                        async move { (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)]) }
+                    }),
+                )
+                .route(
+                    "/tenant/oauth-resource",
+                    get(move || {
+                        let authorization_server_url = authorization_server_url.clone();
+                        async move {
+                            Json(serde_json::json!({
+                                "resource": format!("http://{address}/mcp"),
+                                "authorization_servers": [authorization_server_url],
+                                "scopes_supported": ["read", " write ", "read", "", "   "],
+                            }))
+                        }
+                    }),
+                );
+            let handle = tokio::spawn(async move {
+                axum::serve(listener, app).await.expect("server should run");
+            });
+            let resource_server = TestServer {
+                url: format!("http://{address}/mcp"),
+                handle,
+            };
+
+            let discovery = discover_streamable_http_oauth(
+                &resource_server.url,
+                /*http_headers*/ None,
+                /*env_http_headers*/ None,
+                test_http_client().await,
+                OAuthDiscoveryTimeout::LOCAL,
+                StreamableHttpRedirectMode::Legacy,
             )
-            .route(
-                "/oauth-resource",
-                get(move || {
-                    let authorization_server_url = authorization_server_url.clone();
-                    async move {
-                        Json(serde_json::json!({
-                            "resource": format!("http://{address}/mcp"),
-                            "authorization_servers": [authorization_server_url],
-                        }))
-                    }
-                }),
+            .await
+            .expect("discovery should succeed")
+            .expect("oauth support should be detected");
+
+            assert_eq!(
+                discovery.scopes_supported,
+                Some(expected_scopes.into_iter().map(str::to_string).collect())
             );
-        let handle = tokio::spawn(async move {
-            axum::serve(listener, app).await.expect("server should run");
-        });
-        let resource_server = TestServer {
-            url: format!("http://{address}/mcp"),
-            handle,
-        };
-
-        let discovery = discover_streamable_http_oauth(
-            &resource_server.url,
-            /*http_headers*/ None,
-            /*env_http_headers*/ None,
-            test_http_client().await,
-            OAuthDiscoveryTimeout::LOCAL,
-            StreamableHttpRedirectMode::Legacy,
-        )
-        .await
-        .expect("discovery should succeed")
-        .expect("oauth support should be detected");
-
-        assert_eq!(
-            discovery.scopes_supported,
-            Some(vec!["read".to_string(), "write".to_string()])
-        );
-    }
-
-    #[tokio::test]
-    async fn discover_streamable_http_oauth_ignores_empty_scopes() {
-        let server = spawn_oauth_discovery_server(serde_json::json!({
-            "authorization_endpoint": "https://example.com/authorize",
-            "token_endpoint": "https://example.com/token",
-            "scopes_supported": ["", "   "],
-        }))
-        .await;
-
-        let discovery = discover_streamable_http_oauth(
-            &server.url,
-            /*http_headers*/ None,
-            /*env_http_headers*/ None,
-            test_http_client().await,
-            OAuthDiscoveryTimeout::LOCAL,
-            StreamableHttpRedirectMode::Legacy,
-        )
-        .await
-        .expect("discovery should succeed")
-        .expect("oauth support should be detected");
-
-        assert_eq!(discovery.scopes_supported, None);
+        }
     }
 
     #[tokio::test]

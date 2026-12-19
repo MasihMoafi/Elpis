@@ -35,9 +35,6 @@ pub(crate) enum ElpisAppEvent {
     /// `/dashboard`: serve this chat's Trajectory page on 127.0.0.1 and open it.
     OpenTrajectory,
 
-    /// Bare `/usage`: show the session card as an overlay Escape closes.
-    OpenUsage(Box<dyn crate::history_cell::HistoryCell>),
-
     LoadSmartPruneLog(codex_protocol::ThreadId, uuid::Uuid),
     SmartPruneLogLoaded(
         codex_protocol::ThreadId,

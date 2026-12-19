@@ -1,10 +1,17 @@
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::GitInfo;
+use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::ThreadHistoryMode;
+use codex_protocol::realtime::RealtimeItem;
+use codex_rollout::ResponseItemEnvelope;
 use codex_rollout::RolloutItem;
+use futures::future::BoxFuture;
 use std::any::Any;
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use tokio::sync::mpsc;
 
 use crate::AddThreadAttachmentOutcome;
 use crate::AddThreadAttachmentParams;
@@ -47,10 +54,12 @@ use crate::StoredProject;
 use crate::StoredProjectsPage;
 use crate::StoredThread;
 use crate::StoredThreadHistory;
+use crate::StoredThreadSearchResult;
 use crate::StoredThreadSection;
 use crate::StoredThreadSectionsPage;
 use crate::ThreadAttachmentOwnerPage;
 use crate::ThreadAttachmentPage;
+use crate::ThreadHistoryHead;
 use crate::ThreadMetadataPatch;
 use crate::ThreadOccurrenceSearchPage;
 use crate::ThreadPage;
@@ -64,6 +73,76 @@ use crate::UpdatedProject;
 
 /// Future returned by [`ThreadStore`] operations.
 pub type ThreadStoreFuture<'a, T> = Pin<Box<dyn Future<Output = ThreadStoreResult<T>> + Send + 'a>>;
+
+/// Request lifetime and optional progress sink for a thread search.
+pub struct ThreadSearchObserver {
+    /// Verified matches discovered before the authoritative page is complete.
+    pub progress: Option<mpsc::Sender<Vec<StoredThreadSearchResult>>>,
+    /// Resolves when the requester no longer needs the result.
+    pub cancelled: BoxFuture<'static, ()>,
+}
+
+/// Data a [`ThreadStore`] has already loaded while preparing a thread for resume.
+///
+/// Core does not inspect this value. It gives the value back to the store when reopening the
+/// thread, allowing the store to reuse the loaded history and writer state instead of loading them
+/// again. The value can only be used once because it may own resources that cannot be copied.
+pub struct ThreadStoreResumePreparation {
+    state: Box<dyn Any + Send>,
+}
+
+impl ThreadStoreResumePreparation {
+    pub fn new<T: Any + Send>(state: T) -> Self {
+        Self {
+            state: Box::new(state),
+        }
+    }
+
+    pub fn downcast<T: Any + Send>(self) -> Result<T, Self> {
+        match self.state.downcast::<T>() {
+            Ok(state) => Ok(*state),
+            Err(state) => Err(Self { state }),
+        }
+    }
+}
+
+impl fmt::Debug for ThreadStoreResumePreparation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ThreadStoreResumePreparation")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Data a [`ThreadStore`] has prepared before Core creates a thread.
+///
+/// Core does not inspect this value. It gives the value back to the store when creating the
+/// thread, allowing the store to reuse work started before Core startup. The value can only be
+/// used once because it may own resources that cannot be copied.
+pub struct ThreadStoreCreatePreparation {
+    state: Box<dyn Any + Send>,
+}
+
+impl ThreadStoreCreatePreparation {
+    pub fn new<T: Any + Send>(state: T) -> Self {
+        Self {
+            state: Box::new(state),
+        }
+    }
+
+    pub fn downcast<T: Any + Send>(self) -> Result<T, Self> {
+        match self.state.downcast::<T>() {
+            Ok(state) => Ok(*state),
+            Err(state) => Err(Self { state }),
+        }
+    }
+}
+
+impl fmt::Debug for ThreadStoreCreatePreparation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ThreadStoreCreatePreparation")
+            .finish_non_exhaustive()
+    }
+}
 
 /// Why thread persistence is being requested.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,6 +159,9 @@ pub enum PersistContext {
     /// Accepted user input is being recorded before an active turn's next sampling request.
     /// This does not apply to tool outputs, cancellation, or task cleanup.
     SteeredUserInput,
+    /// A private reviewer has appended its terminal event. An ordered writer may accept
+    /// the checkpoint before the action runs and finish it before its next flush or shutdown.
+    PrivateGuardianCompletion,
 }
 
 impl PersistContext {
@@ -88,8 +170,27 @@ impl PersistContext {
     pub fn allows_background_persistence(self) -> bool {
         match self {
             Self::ThreadPreparation | Self::Standard => false,
-            Self::SubagentSpawn | Self::TurnStart | Self::SteeredUserInput => true,
+            Self::SubagentSpawn
+            | Self::TurnStart
+            | Self::SteeredUserInput
+            | Self::PrivateGuardianCompletion => true,
         }
+    }
+}
+
+/// A saved Daybreak choice staged for a thread before its stored row is materialized.
+pub struct PendingDaybreakPreference(Option<bool>);
+
+impl PendingDaybreakPreference {
+    /// Read staging before the stored row: materialization can consume the staged metadata.
+    pub async fn read(store: &dyn ThreadStore, thread_id: ThreadId) -> ThreadStoreResult<Self> {
+        let pending = store.read_pending_thread_metadata(thread_id).await?;
+        Ok(Self(pending.and_then(|patch| patch.daybreak_enabled)))
+    }
+
+    /// A stored choice, including explicit Off, takes precedence over the staged snapshot.
+    pub fn resolve(&self, stored: Option<bool>) -> Option<bool> {
+        stored.or(self.0)
     }
 }
 
@@ -97,6 +198,10 @@ impl PersistContext {
 pub trait ThreadStore: Any + Send + Sync {
     /// Return this store as [`Any`] for implementation-owned escape hatches.
     fn as_any(&self) -> &dyn Any;
+
+    /// Returns the shared store for session aliases. Persistent backends must preserve assignments
+    /// across restarts for the lifetime of the session.
+    fn model_ids(&self) -> ThreadStoreResult<Arc<dyn codex_state::SessionModelIdStore>>;
 
     /// Returns the history mode to use when history does not carry a persisted mode.
     ///
@@ -108,6 +213,31 @@ pub trait ThreadStore: Any + Send + Sync {
 
     /// Creates a new live thread.
     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()>;
+
+    /// Stores that write an initial history header can reuse the live thread's Git snapshot.
+    fn create_thread_with_git_info(
+        &self,
+        params: CreateThreadParams,
+        _git_info: Option<GitInfo>,
+    ) -> ThreadStoreFuture<'_, ()> {
+        self.create_thread(params)
+    }
+
+    /// Creates a thread using implementation-owned state prepared before Core startup.
+    ///
+    /// Stores should only override this when they also produce the preparation. Creation and
+    /// failure cleanup guarantees are the same as [`Self::create_thread`].
+    fn create_thread_with_preparation(
+        &self,
+        _params: CreateThreadParams,
+        _preparation: ThreadStoreCreatePreparation,
+    ) -> ThreadStoreFuture<'_, ()> {
+        Box::pin(async {
+            Err(ThreadStoreError::Unsupported {
+                operation: "create_thread_with_preparation",
+            })
+        })
+    }
 
     /// Stages host-owned metadata for a thread ID reserved before Core starts the thread.
     ///
@@ -154,6 +284,22 @@ pub trait ThreadStore: Any + Send + Sync {
         &self,
         params: ResumeThreadParams,
     ) -> ThreadStoreFuture<'_, Arc<Vec<RolloutItem>>>;
+
+    /// Reopens a thread using implementation-owned state prepared before Core startup.
+    ///
+    /// Stores should only override this when they also produce the preparation. The returned
+    /// history and failure cleanup guarantees are the same as [`Self::resume_thread`].
+    fn resume_thread_with_preparation(
+        &self,
+        _params: ResumeThreadParams,
+        _preparation: ThreadStoreResumePreparation,
+    ) -> ThreadStoreFuture<'_, Arc<Vec<RolloutItem>>> {
+        Box::pin(async {
+            Err(ThreadStoreError::Unsupported {
+                operation: "resume_thread_with_preparation",
+            })
+        })
+    }
 
     /// Appends raw rollout items to a live thread.
     ///
@@ -206,6 +352,111 @@ pub trait ThreadStore: Any + Send + Sync {
         params: LoadThreadHistoryParams,
     ) -> ThreadStoreFuture<'_, StoredThreadHistory>;
 
+    /// Returns canonical session metadata; filesystem stores read only the rollout header.
+    fn read_session_meta(
+        &self,
+        params: LoadThreadHistoryParams,
+    ) -> ThreadStoreFuture<'_, SessionMeta> {
+        Box::pin(async move {
+            let thread_id = params.thread_id;
+            let find_meta = |items: Vec<RolloutItem>| {
+                items.into_iter().find_map(|item| match item {
+                    RolloutItem::SessionMeta(meta) if meta.meta.id == thread_id => Some(meta.meta),
+                    _ => None,
+                })
+            };
+            match self.load_latest_model_context(params.clone()).await {
+                Ok(context) => {
+                    if let Some(meta) = find_meta(context.items) {
+                        return Ok(meta);
+                    }
+                }
+                Err(ThreadStoreError::Unsupported { .. }) => {}
+                Err(err) => return Err(err),
+            }
+            find_meta(self.load_history(params).await?.items)
+                .ok_or(ThreadStoreError::ThreadNotFound { thread_id })
+        })
+    }
+
+    /// Loads one logical call from authoritative persisted history. Separated-frame stores
+    /// must override this method to include their frame table; a lagging projection must fail
+    /// rather than report that the session is absent.
+    fn load_realtime_session(
+        &self,
+        thread_id: ThreadId,
+        realtime_session_id: String,
+    ) -> ThreadStoreFuture<'_, Option<Vec<codex_protocol::realtime::RealtimeItem>>> {
+        Box::pin(async move {
+            let history = self
+                .load_history(LoadThreadHistoryParams {
+                    thread_id,
+                    include_archived: true,
+                })
+                .await?;
+            let items: Vec<_> = history
+                .items
+                .iter()
+                .filter_map(|item| item.realtime_item().map(std::borrow::Cow::into_owned))
+                .filter(|item| item.realtime_session_id == realtime_session_id)
+                .collect();
+            Ok(items
+                .iter()
+                .any(|item| {
+                    matches!(
+                        item.content,
+                        codex_protocol::realtime::RealtimeItemContent::RealtimeSessionStarted
+                    )
+                })
+                .then_some(items))
+        })
+    }
+
+    /// Returns the latest logical session ID from authoritative start records, including a
+    /// closed session. Used only when a newly requested ID has no persisted session yet.
+    fn load_realtime_session_head(
+        &self,
+        thread_id: ThreadId,
+    ) -> ThreadStoreFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let history = self
+                .load_history(LoadThreadHistoryParams {
+                    thread_id,
+                    include_archived: true,
+                })
+                .await?;
+            Ok(history
+                .items
+                .iter()
+                .rev()
+                .filter_map(RolloutItem::realtime_item)
+                .find_map(|item| {
+                    matches!(
+                        item.content,
+                        codex_protocol::realtime::RealtimeItemContent::RealtimeSessionStarted
+                    )
+                    .then(|| item.realtime_session_id.clone())
+                }))
+        })
+    }
+
+    /// Captures a complete tail, optionally reading originals after a saved position.
+    /// Local storage uses one reader for the cutoff and records; compressed rollouts
+    /// are decoded once per call. It supports append-only paginated roots;
+    /// other histories and backends must fail explicitly rather than omit originals.
+    /// Callers flush pending writes before capturing a boundary and own progress.
+    fn read_original_history(
+        &self,
+        _thread_id: ThreadId,
+        _request: crate::OriginalHistoryRequest,
+    ) -> ThreadStoreFuture<'_, crate::OriginalHistoryRead> {
+        Box::pin(async {
+            Err(ThreadStoreError::Unsupported {
+                operation: "read_original_history",
+            })
+        })
+    }
+
     /// Loads the persisted rollout items needed to reconstruct the latest model-visible context.
     ///
     /// Implementations that cannot perform a targeted read may return the full persisted history.
@@ -218,6 +469,19 @@ pub trait ThreadStore: Any + Send + Sync {
                 operation: "load_latest_model_context",
             })
         })
+    }
+
+    /// Checks whether a previously loaded model context still represents the stored history.
+    ///
+    /// Stores that cannot validate the opaque revision must return false. A false result or an
+    /// error requires a fresh read. This does not acquire writer ownership;
+    /// [`Self::resume_thread`] must still validate the snapshot after acquisition.
+    fn is_model_context_current(
+        &self,
+        _params: LoadThreadHistoryParams,
+        _revision: String,
+    ) -> ThreadStoreFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
     }
 
     /// Freezes source history and model context used to initialize a referenced fork.
@@ -448,6 +712,55 @@ pub trait ThreadStore: Any + Send + Sync {
         })
     }
 
+    /// Hosted frame stores can acknowledge a seal independently of ordinary rollout writes.
+    fn uses_separate_realtime_frame_store(&self) -> bool {
+        false
+    }
+
+    /// Seal in input order. A durable receipt implies that every preceding source
+    /// frame is durable. Hosted stores may commit frames outside the rollout.
+    fn seal_realtime_items(
+        &self,
+        thread_id: ThreadId,
+        items: Vec<RealtimeItem>,
+    ) -> ThreadStoreFuture<'_, ()> {
+        Box::pin(async move {
+            let items = items.into_iter().map(RolloutItem::RealtimeItem).collect();
+            self.append_items(AppendThreadItemsParams { thread_id, items })
+                .await?;
+            self.flush_thread(thread_id).await
+        })
+    }
+
+    /// Commit an accepted model input after its realtime source frames are durable.
+    /// Implementations must safely accept retries of the same input after an uncertain
+    /// append or flush outcome without appending the model input more than once.
+    fn seal_realtime_input(
+        &self,
+        _thread_id: ThreadId,
+        _frames: Vec<RealtimeItem>,
+        _input: ResponseItemEnvelope,
+    ) -> ThreadStoreFuture<'_, ()> {
+        Box::pin(async {
+            Err(ThreadStoreError::Unsupported {
+                operation: "thread/realtime/sealInput",
+            })
+        })
+    }
+
+    /// Highest durable observation time outside the rollout, if the store has one.
+    fn realtime_frame_clock_floor(
+        &self,
+        _thread_id: ThreadId,
+    ) -> ThreadStoreFuture<'_, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Whether this live thread writes canonical realtime frames and handoff receipts.
+    fn realtime_frames_enabled(&self, _thread_id: ThreadId) -> ThreadStoreFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// Whether paginated threads can hydrate durable history through turn and item lists.
     fn supports_paginated_history_lists(&self) -> bool {
         false
@@ -465,6 +778,23 @@ pub trait ThreadStore: Any + Send + Sync {
         })
     }
 
+    /// Searches threads with cancellation and optional progress where supported.
+    fn search_threads_observed(
+        &self,
+        params: SearchThreadsParams,
+        observer: ThreadSearchObserver,
+    ) -> ThreadStoreFuture<'_, ThreadSearchPage> {
+        Box::pin(async move {
+            tokio::select! {
+                biased;
+                () = observer.cancelled => Err(ThreadStoreError::Internal {
+                    message: "thread search cancelled".to_string(),
+                }),
+                result = self.search_threads(params) => result,
+            }
+        })
+    }
+
     /// Searches visible message occurrences within one paginated thread.
     fn search_thread_occurrences(
         &self,
@@ -475,6 +805,12 @@ pub trait ThreadStore: Any + Send + Sync {
                 operation: "thread/searchOccurrences",
             })
         })
+    }
+
+    /// Returns the latest turn and item cursors, including for archived threads.
+    /// Stores can read these together to avoid loading the underlying item payloads.
+    fn read_history_head(&self, thread_id: ThreadId) -> ThreadStoreFuture<'_, ThreadHistoryHead> {
+        Box::pin(default_read_history_head(self, thread_id))
     }
 
     /// Lists turns within a stored thread.
@@ -491,6 +827,22 @@ pub trait ThreadStore: Any + Send + Sync {
         Box::pin(async {
             Err(ThreadStoreError::Unsupported {
                 operation: "list_items",
+            })
+        })
+    }
+
+    /// Reads a bounded immutable snapshot of the independent realtime stream.
+    fn list_realtime(
+        &self,
+        _params: crate::ListRealtimeParams,
+    ) -> ThreadStoreFuture<'_, crate::RealtimePage> {
+        Box::pin(async {
+            Ok(crate::RealtimePage {
+                data: Vec::new(),
+                next_cursor: None,
+                snapshot_end: 0,
+                projected_through_item_index: 0,
+                coverage: codex_app_server_protocol::ThreadRealtimeCoverage::Unsupported,
             })
         })
     }
@@ -558,6 +910,44 @@ pub trait ThreadStore: Any + Send + Sync {
     /// Unarchives a thread and returns its updated metadata.
     fn unarchive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, StoredThread>;
 
+    /// Restores threads in order, returning the first thread's metadata and restored ids.
+    ///
+    /// The requested thread must restore successfully; active descendants are skipped and
+    /// descendant failures are best effort. Stores can share rollout discovery work.
+    fn unarchive_threads(
+        &self,
+        params: ArchiveThreadParams,
+        descendant_thread_ids: Vec<ThreadId>,
+    ) -> ThreadStoreFuture<'_, (StoredThread, Vec<ThreadId>)> {
+        Box::pin(async move {
+            let thread_id = params.thread_id;
+            let root = self.unarchive_thread(params).await?;
+            let mut restored = vec![thread_id];
+            for thread_id in descendant_thread_ids {
+                let result = async {
+                    let thread = self
+                        .read_thread(ReadThreadParams {
+                            thread_id,
+                            include_archived: true,
+                            include_history: false,
+                        })
+                        .await?;
+                    if thread.archived_at.is_some() {
+                        self.unarchive_thread(ArchiveThreadParams { thread_id })
+                            .await?;
+                        restored.push(thread_id);
+                    }
+                    Ok::<_, ThreadStoreError>(())
+                }
+                .await;
+                if let Err(err) = result {
+                    tracing::warn!("failed to unarchive thread {thread_id}: {err}");
+                }
+            }
+            Ok((root, restored))
+        })
+    }
+
     /// Deletes a thread's persisted rollout data and associated metadata.
     /// Success includes cleanup of associated persisted state; callers must not repeat it.
     fn delete_thread(&self, params: DeleteThreadParams) -> ThreadStoreFuture<'_, ()>;
@@ -578,4 +968,41 @@ pub trait ThreadStore: Any + Send + Sync {
             Ok(())
         })
     }
+}
+
+pub(crate) async fn default_read_history_head(
+    store: &(impl ThreadStore + ?Sized),
+    thread_id: ThreadId,
+) -> ThreadStoreResult<ThreadHistoryHead> {
+    // Read the item revision before the item cursor. A matching revision on a later
+    // turn page then covers that cursor as well as any intervening item reads.
+    let turns_page = store
+        .list_turns(ListTurnsParams {
+            thread_id,
+            include_archived: true,
+            cursor: None,
+            page_size: 1,
+            sort_direction: crate::SortDirection::Desc,
+            items_view: crate::StoredTurnItemsView::NotLoaded,
+        })
+        .await?;
+    let items_page = store
+        .list_items(ListItemsParams {
+            item_ids: None,
+            thread_id,
+            turn_id: None,
+            include_archived: true,
+            position: None,
+            page_size: 1,
+            sort_direction: crate::SortDirection::Desc,
+            sort_key: crate::ItemSortKey::CreatedAtOrdinal,
+            after_updated_at_ordinal: None,
+            before_updated_at_ordinal: None,
+        })
+        .await?;
+    Ok(ThreadHistoryHead {
+        turns_backwards_cursor: turns_page.backwards_cursor,
+        items_backwards_cursor: items_page.backwards_cursor,
+        items_revision: turns_page.items_revision,
+    })
 }

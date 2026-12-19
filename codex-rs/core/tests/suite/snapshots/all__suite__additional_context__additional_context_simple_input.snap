@@ -8,11 +8,19 @@ Scenario: additional context is inserted before the user turn input.
 -- request 1 (turn; Request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer:
     <automation_info>run one</automation_info>
-03:message/user:
-    <external_browser_info>tab one</external_browser_info>
-04:message/user:
+03:function_call_output/agent.browser_info:tab one
+04:message/developer:
+    <workspace_info>project one</workspace_info>
+05:message/user:
+    <AGENTS_MD>
+06:message/user:
     inspect the active tab

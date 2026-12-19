@@ -2,8 +2,11 @@
 
 use super::*;
 use crate::app_event::AppEvent;
+use crate::app_event::RateLimitReadError;
 use crate::app_event::RateLimitRefreshOrigin;
+use crate::app_event::RateLimitSource;
 use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
+use crate::chatwidget::tests::set_chatgpt_auth;
 use crate::tui::FrameRequester;
 use chrono::TimeZone;
 use codex_app_server_protocol::RateLimitReachedType;
@@ -316,6 +319,7 @@ async fn notice_redraws_when_only_limit_blockers_change() {
 #[tokio::test]
 async fn overlapping_reads_keep_older_success_when_newer_read_fails() -> color_eyre::Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
+    set_chatgpt_auth(&mut app.chat_widget);
     let mut session = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let low = snapshot(/*used_percent*/ 92);
@@ -335,20 +339,24 @@ async fn overlapping_reads_keep_older_success_when_newer_read_fails() -> color_e
         ),
         (5, None, healthy, None),
     ] {
-        for request_id in first_id..=first_id + 1 {
+        let origin = |id: u64| RateLimitRefreshOrigin::StatusCommand {
+            request_id: uuid::Uuid::from_u128(id.into()),
+        };
+        for id in first_id..=first_id + 1 {
             app.chat_widget
-                .add_status_output(/*refreshing_rate_limits*/ true, Some(request_id));
-            app.refresh_rate_limits(
-                &session,
-                RateLimitRefreshOrigin::StatusCommand { request_id },
-            );
+                .show_status(Some(uuid::Uuid::from_u128(id.into())));
+            app.refresh_rate_limits(&session, origin(id));
         }
         if let Some(rolling) = rolling {
             app.chat_widget.on_rolling_rate_limit_snapshot(rolling);
         }
         let before = app.chat_widget.usage_notice_state.current();
         for (request_id, result, expected) in [
-            (first_id + 1, Err("transient failure".into()), before),
+            (
+                first_id + 1,
+                Err(RateLimitReadError::Failed("transient failure".into())),
+                before,
+            ),
             (first_id, Ok(update), expected),
         ] {
             app.handle_event(
@@ -356,8 +364,9 @@ async fn overlapping_reads_keep_older_success_when_newer_read_fails() -> color_e
                 &mut session,
                 AppEvent::RateLimitsLoaded {
                     request_id,
-                    origin: RateLimitRefreshOrigin::StatusCommand { request_id },
+                    origin: origin(request_id),
                     hard_stop_generation: 0,
+                    source: RateLimitSource::Account,
                     result: result.map(|update| {
                         serde_json::from_value(serde_json::json!({"rateLimits": update})).unwrap()
                     }),

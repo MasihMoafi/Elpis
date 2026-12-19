@@ -3,8 +3,6 @@
 use super::active_reconnect::drain_history;
 use super::disconnect::serve_reconnect_requests;
 use super::*;
-use crate::app::reconnect::ReconnectPresentation;
-use crate::app::reconnect::reconnect;
 use crate::app_event::AgentsOverviewThreadRefresh;
 use crate::app_event::WindowsSandboxEnableMode;
 use crate::app_server_session::ThreadParamsMode;
@@ -29,6 +27,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         (Some(ThreadId::new()), true, true),
     ] {
         let (mut app, mut events, _) = make_test_app_with_channels().await;
+        crate::app::test_support::use_modal_agents_overview(&mut app);
         app.keymap.app.open_agents = vec![crate::key_hint::alt(KeyCode::Char('a'))];
         let child = ThreadId::new();
         let child_recap = recap::RecapProgress {
@@ -36,8 +35,8 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             last_recapped_turn_count: Some(3),
         };
         app.config.model = Some("gpt-test".into());
-        app.active_thread_id = previous_thread;
-        app.primary_thread_id = previous_thread;
+        app.bind_thread_view(previous_thread);
+        app.task_root = previous_thread.map(|id| app.selected_backend_id().thread(id));
         if let Some(id) = previous_thread {
             app.config
                 .permissions
@@ -50,7 +49,6 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             let mut session = test_thread_session(id, app.config.cwd.to_path_buf());
             session.approval_policy = AskForApproval::OnRequest;
             session.permission_profile = PermissionProfile::read_only();
-            app.primary_session_configured = Some(session.clone());
             app.chat_widget.handle_thread_session(session.clone());
             app.ensure_thread_channel(id)
                 .store
@@ -61,7 +59,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                     vec![test_turn(
                         "cached",
                         TurnStatus::Completed,
-                        vec![ThreadItem::Plan {
+                        vec![ThreadItemPayload::Plan {
                             id: "cached-plan".into(),
                             text: "Cached previous conversation".into(),
                         }],
@@ -69,7 +67,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 );
             app.chat_widget
                 .restore_user_message_to_composer("old draft".into());
-            app.store_active_thread_receiver().await;
+            app.save_active_thread_state().await;
             app.chat_widget
                 .handle_key_event(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
             assert!(app.chat_widget.composer_is_empty());
@@ -83,7 +81,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 .lock()
                 .await
                 .set_session(child_session, Vec::new());
-            app.thread_event_channels[&child]
+            app.threads.thread_event_channels[&child]
                 .store
                 .lock()
                 .await
@@ -129,13 +127,17 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             .iter()
             .map(|thread| Ok((ThreadId::from_string(&thread.id)?, Some(thread.clone()))))
             .collect::<Result<HashMap<_, _>>>()?;
-        app.agents_overview.threads = stale_threads.clone();
-        app.agents_overview
+        app.threads.overview.threads = stale_threads.clone();
+        app.threads
+            .overview
             .last_messages
             .insert(selected, "Pre-disconnect answer".into());
-        app.agents_overview.initialized = overview_initialized;
         // This task was unarchived elsewhere while disconnected.
-        app.agents_overview.removed_threads.insert(added);
+        app.threads.overview.removed_threads.insert(added);
+        if previous_thread.is_none() && !overview_initialized {
+            let config = toml::from_str("[list]\naccept = ['enter', 'ctrl-r n']")?;
+            app.keymap = RuntimeKeymap::from_config(&config).expect("valid list keymap");
+        }
         let mut view = app.agents_overview_view(
             stale.clone(),
             Some(if previous_thread.is_some() {
@@ -146,9 +148,12 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         );
         view.handle_key_event(KeyCode::Char('r').into());
         view.handle_key_event(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        view.handle_paste("Keep this task draft".into());
+        view.handle_paste("Keep this task draft!".into());
         app.agents_overview.visible_thread_ids = view.thread_ids();
-        app.chat_widget.show_bottom_pane_view(Box::new(view));
+        app.thread_views
+            .current_mut()
+            .chat_widget
+            .show_bottom_pane_view(Box::new(view));
         let draft = |app: &App| {
             app.agents_overview
                 .view_state
@@ -159,10 +164,13 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 .to_string()
         };
         let stale_request = Uuid::new_v4();
-        app.agents_overview.request_id = Some(stale_request);
-        app.agents_overview.refresh_pending = true;
-        let refresh = tokio::spawn(std::future::pending::<()>());
-        app.agents_overview.refresh_task = Some(refresh.abort_handle());
+        let refresh_owner = app.selected_backend_id();
+        app.agents_overview.active_refresh = Some((stale_request, refresh_owner));
+        let (refresh_guard, refresh_dropped) = tokio::sync::oneshot::channel::<()>();
+        app.agents_overview.refresh_task = Some(tokio::spawn(async move {
+            let _guard = refresh_guard;
+            std::future::pending::<()>().await;
+        }));
         let directory = tempfile::tempdir()?;
         let socket_path = directory.path().join("daemon.sock");
         let listener = UnixListener::bind(&socket_path)?;
@@ -183,7 +191,10 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 Some((WindowsSandboxEnableMode::Elevated, preset, None));
             app.windows_sandbox.setup_started_at = Some(Instant::now());
         } else if previous_thread.is_none() {
-            app.chat_widget.windows_sandbox_elevated_setup_complete = true;
+            app.thread_views
+                .current_mut()
+                .chat_widget
+                .windows_sandbox_elevated_setup_complete = true;
         }
         let available = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let server_available = Arc::clone(&available);
@@ -211,6 +222,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                                 restored_previous.clone().unwrap()
                             };
                             if changed_child_permissions && thread.id != child.to_string() {
+                                thread.status = ThreadStatus::Active { active_flags: Vec::new() };
                                 thread.turns = vec![test_turn("saved", TurnStatus::InProgress, Vec::new())];
                             }
                             let (approval, sandbox) = if changed_child_permissions && thread.id != child.to_string() {
@@ -222,8 +234,8 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                         }
                         "turn/start" => {
                             let params = request.params.as_ref().unwrap();
-                            assert_eq!(params["approvalPolicy"], "on-request");
-                            assert_eq!(params["sandboxPolicy"]["type"], if changed_child_permissions { json!(null) } else { json!("readOnly") });
+                            assert!(params["approvalPolicy"].is_null());
+                            assert!(params["sandboxPolicy"].is_null());
                             assert_eq!(params["input"][0]["text"], "latest draft!");
                             Some(json!({"result": {"turn": {"id": "fresh", "items": [], "status": "inProgress"}}}))
                         }
@@ -252,9 +264,28 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             Ok::<_, color_eyre::Report>(methods)
         });
         let mut session = AppServerSession::new(
+            refresh_owner,
             crate::connect_remote_app_server(endpoint).await?,
             ThreadParamsMode::Embedded,
         );
+        app.bind_test_backend(session.backend_id());
+        app.backend_registry.connect(&session);
+        let parked =
+            crate::boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        let parked_owner = parked.backend_id();
+        app.backend_registry.connect(&parked);
+        app.backend_registry.observe(session.backend_id(), added);
+
+        app.agents_overview.pending_refresh_backends = [session.backend_id()].into();
+        if overview_initialized {
+            app.agents_overview.initialized.insert(session.backend_id());
+        }
+        if let Some(thread_id) = previous_thread {
+            assert!(
+                app.backend_registry
+                    .observe(session.backend_id(), thread_id)
+            );
+        }
         assert!(
             session
                 .thread_loaded_list(ThreadLoadedListParams {
@@ -265,22 +296,33 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 .is_err()
         );
         let disconnected = session.next_event().await.unwrap();
-        app.handle_app_server_event(&session, disconnected).await;
+        // A shutdown error can cover the initial command center when its first New fails.
+        if previous_thread.is_none() && overview_initialized {
+            app.show_agents_overview_error(
+                Some("Codex's background server is shutting down"),
+                "Waiting for active turns.".into(),
+            );
+        }
+        app.agents_overview.pending_usage = Some((ThreadId::new(), Uuid::new_v4()));
+        app.handle_backend_event(&session, disconnected).await;
+        assert_eq!(app.agents_overview.pending_usage, None);
         assert!(app.reconnect.offline);
-        assert!(app.agents_overview.last_messages.is_empty());
-        assert!(refresh.await.unwrap_err().is_cancelled());
-        assert_eq!(
-            (
-                app.agents_overview.request_id,
-                app.agents_overview.refresh_pending
-            ),
-            (None, false)
+        assert!(
+            app.backend_registry
+                .request_handle(session.backend_id())
+                .is_none()
         );
+        assert!(app.backend_registry.request_handle(parked_owner).is_some());
+        assert!(app.threads.overview.last_messages.is_empty());
+        assert!(refresh_dropped.await.is_err());
+        assert_eq!(app.agents_overview.active_refresh, None);
+        assert!(app.agents_overview.pending_refresh_backends.is_empty());
         app.apply_agents_overview_thread_refresh(
             &session,
             stale_request,
             Ok(AgentsOverviewThreadRefresh {
                 unmaterialized_threads: HashSet::new(),
+                cleared_unread: Vec::new(),
                 last_messages: HashMap::new(),
                 threads: HashMap::new(),
                 recent_seed_complete: false,
@@ -290,49 +332,51 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         );
         assert_eq!(app.agents_overview.visible_thread_ids.len(), 2);
         let mut tui = crate::tui::test_support::make_test_tui()?;
-        app.handle_tui_event(
-            &mut tui,
-            &mut session,
-            TuiEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-        )
-        .await?;
-        app.handle_tui_event(&mut tui, &mut session, TuiEvent::Paste("!".into()))
-            .await?;
         assert_eq!(draft(&app), "Keep this task draft!");
-        if previous_thread.is_none() {
+        if previous_thread.is_none() && !overview_initialized {
             assert_snapshot!(
                 "daemon_command_center_reconnecting",
                 render_bottom_popup(&app.chat_widget, /*width*/ 100)
             );
-            app.agents_overview
-                .view_state
-                .lock()
-                .unwrap()
-                .connection_notice =
-                Some("Reconnect failed — agent list is stale; relaunch to retry");
+            app.reconnect_failed();
+            for key in [KeyCode::Down, KeyCode::Enter] {
+                app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key.into()))
+                    .await?;
+            }
+            drain_app_events(&mut app, &mut tui, &mut session, &mut events).await?;
+            assert!(
+                render_bottom_popup(&app.chat_widget, /*width*/ 100).contains("Discard and exit")
+            );
+            app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Esc.into()))
+                .await?;
             assert_snapshot!(
                 "daemon_command_center_failed",
                 render_bottom_popup(&app.chat_widget, /*width*/ 100)
             );
+            app.handle_tui_event(
+                &mut tui,
+                &mut session,
+                TuiEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+            )
+            .await?;
+            drain_app_events(&mut app, &mut tui, &mut session, &mut events).await?;
+            assert!(!app.reconnect.failed);
+            assert_eq!(draft(&app), "Keep this task draft!");
         }
-        let connected = reconnect(
-            app.app_server_target.clone(),
-            app.config.clone(),
-            app.local_settings.clone(),
-            previous_thread,
-            /*remote_cwd*/ None,
-            session.thread_tool_transport(),
-            ReconnectPresentation::Overview,
-        )
-        .await?;
-        app.finish_reconnect(
+        let connected = app.prepare_reconnect(&session).await?;
+        let old_event_tx = app.app_event_tx.channel();
+        app.agents_overview.active_refresh = Some((Uuid::new_v4(), parked_owner));
+        crate::boxed_future!(app.finish_reconnect(
             &mut tui,
             &mut session,
             &mut events,
             connected,
             CODEX_CLI_VERSION,
-        )
+        ))
         .await?;
+        assert_eq!(app.selected_backend_id(), session.backend_id());
+        assert!(old_event_tx.is_closed());
+        assert_eq!(app.agents_overview.pending_usage, None);
         if interrupted_setup {
             assert!(app.windows_sandbox.pending_setup.is_none());
             assert!(app.windows_sandbox.setup_started_at.is_none());
@@ -361,10 +405,10 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
 
         tokio::time::timeout(Duration::from_secs(/*secs*/ 5), async {
             let mut deferred = Vec::new();
-            while app.agents_overview.request_id.is_some() {
+            while app.agents_overview.active_refresh.is_some() {
                 let event = events.recv().await.expect("inventory refresh event");
                 if matches!(event, AppEvent::AgentsOverviewThreadsLoaded { .. }) {
-                    app.handle_event(&mut tui, &mut session, event).await?;
+                    crate::boxed_future!(app.handle_event(&mut tui, &mut session, event)).await?;
                 } else {
                     deferred.push(event);
                 }
@@ -375,6 +419,14 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             Ok::<_, color_eyre::Report>(())
         })
         .await??;
+        assert!(app.agents_overview.initialized.contains(&parked_owner));
+        assert!(
+            app.backend_registry
+                .request_handle(session.backend_id())
+                .is_some()
+        );
+        assert!(app.backend_registry.request_handle(parked_owner).is_some());
+        parked.shutdown().await?;
         assert!(app.agents_overview.visible_thread_ids.contains(&vanished));
 
         // Missing metadata alone does not evict a retained row; an archive notification does.
@@ -435,8 +487,12 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             stale_request,
             Ok(AgentsOverviewThreadRefresh {
                 unmaterialized_threads: HashSet::new(),
+                cleared_unread: Vec::new(),
                 last_messages: HashMap::new(),
-                threads: stale_threads,
+                threads: stale_threads
+                    .into_iter()
+                    .map(|(id, thread)| (id, thread.map(|thread| (thread, false, None))))
+                    .collect(),
                 recent_seed_complete: true,
                 discovery: None,
                 pinned_thread_ids: None,
@@ -496,8 +552,12 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 app.chat_widget.composer_text_with_pending(),
                 "latest draft!"
             );
-            app.handle_event(&mut tui, &mut session, AppEvent::OpenAgentsOverview)
-                .await?;
+            crate::boxed_future!(app.handle_event(
+                &mut tui,
+                &mut session,
+                AppEvent::OpenAgentsOverview
+            ))
+            .await?;
             assert!(app.chat_widget.has_active_view());
             app.handle_tui_event(
                 &mut tui,
@@ -516,7 +576,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             app.select_agent_thread(&mut tui, &mut session, child)
                 .await?;
             assert_eq!(app.recap.progress(), child_recap);
-            assert_eq!(app.primary_thread_id, Some(id));
+            assert_eq!(app.root_thread_id(), Some(id));
             assert_eq!(
                 app.chat_widget
                     .config_ref()
@@ -531,7 +591,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 app.runtime_permission_profile_override = Some(
                     RuntimePermissionProfileOverride::from_config(app.chat_widget.config_ref()),
                 );
-                app.select_agent_thread(&mut tui, &mut session, id).await?;
+                crate::boxed_future!(app.select_agent_thread(&mut tui, &mut session, id)).await?;
                 assert!(app.thread_unavailable(id));
                 assert_eq!(app.current_displayed_thread_id(), Some(id));
                 assert_eq!(
@@ -543,20 +603,17 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 );
             }
             available.store(true, std::sync::atomic::Ordering::SeqCst);
-            app.handle_event(
+            crate::boxed_future!(app.handle_event(
                 &mut tui,
                 &mut session,
                 AppEvent::SelectAgentsOverviewThread { thread_id: id },
-            )
+            ))
             .await?;
             assert!(!app.thread_unavailable(id));
-            assert_eq!(
-                app.primary_session_configured,
-                app.thread_event_channels[&id].store.lock().await.session
-            );
-            assert!(!app.agent_navigation.get(&id).unwrap().is_closed);
-            app.agent_navigation.mark_running(id);
-            assert!(app.agent_navigation.get(&id).unwrap().is_running);
+            assert_eq!(app.root_session().await.unwrap().thread_id, id);
+            assert!(!app.agents().get(&id).unwrap().is_closed);
+            app.agents_mut().mark_running(id);
+            assert!(app.agents().get(&id).unwrap().is_running);
             assert_eq!(
                 app.chat_widget.composer_text_with_pending(),
                 "latest draft!"
@@ -593,15 +650,15 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             .await?;
             while let Ok(event) = events.try_recv() {
                 if matches!(event, AppEvent::CodexOp(AppCommand::UserTurn { .. })) {
-                    app.handle_event(&mut tui, &mut session, event).await?;
+                    crate::boxed_future!(app.handle_event(&mut tui, &mut session, event)).await?;
                 }
             }
-            let channel = app.thread_event_channels.get(&id).unwrap();
             let event = ThreadBufferedEvent::Notification(Box::new(
                 agent_message_delta_notification(id, "new-turn", "new-item", "fresh delivery"),
             ));
-            channel.sender.send(event).await?;
-            assert!(app.active_thread_rx.as_mut().unwrap().try_recv().is_ok());
+            let store = Arc::clone(&app.ensure_thread_channel(id).store);
+            app.deliver_view_event(id, &store, event);
+            assert!(app.pop_active_thread_event().is_some());
         }
         session.shutdown().await?;
         let methods = server.await??;

@@ -1,6 +1,8 @@
 use super::*;
+use crate::McpRefreshReason;
 use crate::agents_md_manager::AgentsMdManager;
 use crate::agents_md_manager::SessionInstructions;
+use crate::context::UserGoalUpdate;
 use crate::session::Submission;
 use crate::session::handlers::submission_loop;
 use crate::session::step_context::StepContext;
@@ -32,17 +34,22 @@ use codex_models_manager::manager::ModelsManagerFuture;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::StaticModelsManager;
 use codex_models_manager::model_info::with_config_overrides;
+use codex_protocol::RequestCountry;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
+use codex_protocol::openai_models::AsyncClassifierMode;
 use codex_protocol::openai_models::AutoReviewMessages;
+use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::GuardianV2ModelConfig;
 use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
+use codex_protocol::openai_models::ModelOrigin;
 use codex_protocol::openai_models::ModelTokenBudgetConfig;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AskForApproval;
+use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::TurnAbortReason;
 use pretty_assertions::assert_eq;
@@ -189,14 +196,30 @@ async fn next_step_waits_for_environment_publication_before_capturing() {
             .turn_environments
             .update_selections(&selections);
     }
+    {
+        // Thread attachments publish under state independently of active-turn settings.
+        // A capture waiting for that publication must not retain the previous attachments.
+        let mut state = session.state.lock().await;
+        let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
+        assert!(std::future::Future::poll(capture.as_mut(), &mut context).is_pending());
+        session
+            .services
+            .turn_environments
+            .update_configured_selections(&selections);
+        state.session_configuration.environments = selections.clone();
+    }
 
     let step = capture.await.expect("capture after publication");
     assert_eq!(
         (
             step.settings.model_info.slug.as_str(),
-            step.environments.primary().map(TurnEnvironment::cwd),
+            step.environments
+                .resolve_env(/*target*/ None)
+                .ok()
+                .map(TurnEnvironment::cwd),
+            step.inherited_environments.all_selections(),
         ),
-        ("next-step-model", Some(&next_cwd)),
+        ("next-step-model", Some(&next_cwd), selections),
     );
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
 }
@@ -342,6 +365,7 @@ impl GatedModelsManager {
                 inner: StaticModelsManager::new(
                     /*auth_manager*/ None,
                     ModelsResponse { models },
+                    codex_models_manager::ModelOrigin::ExplicitConfig,
                 ),
                 first_b_lookup: StdMutex::new(Some(Arc::clone(&lookup))),
             }),
@@ -351,12 +375,16 @@ impl GatedModelsManager {
 }
 
 impl ModelsManager for GatedModelsManager {
-    fn raw_model_catalog(
+    fn ensure_initialized(&self, factory: HttpClientFactory) -> ModelsManagerFuture<'_, ()> {
+        self.inner.ensure_initialized(factory)
+    }
+
+    fn model_catalog_with_origins(
         &self,
         strategy: RefreshStrategy,
         factory: HttpClientFactory,
-    ) -> ModelsManagerFuture<'_, ModelsResponse> {
-        self.inner.raw_model_catalog(strategy, factory)
+    ) -> ModelsManagerFuture<'_, Vec<codex_models_manager::CatalogModel>> {
+        self.inner.model_catalog_with_origins(strategy, factory)
     }
 
     fn get_remote_models(&self) -> ModelsManagerFuture<'_, Vec<ModelInfo>> {
@@ -387,7 +415,7 @@ impl ModelsManager for GatedModelsManager {
         &'a self,
         model: &'a str,
         config: &'a ModelsManagerConfig,
-    ) -> ModelsManagerFuture<'a, ModelInfo> {
+    ) -> ModelsManagerFuture<'a, CatalogModel> {
         Box::pin(async move {
             let pause = if model == MODEL_B {
                 self.first_b_lookup.lock().expect("lookup gate").take()
@@ -401,6 +429,77 @@ impl ModelsManager for GatedModelsManager {
             self.inner.get_model_info(model, config).await
         })
     }
+}
+
+#[tokio::test]
+async fn thread_metadata_and_goal_recording_do_not_resolve_the_selected_model() {
+    let (mut session, _) = make_session_and_context().await;
+    let (tx_event, rx_event) = async_channel::unbounded();
+    session.tx_event = tx_event;
+    let (models, lookup) = GatedModelsManager::new(activation_models());
+    session.services.models_manager = models;
+    let configuration = &mut session.state.get_mut().session_configuration;
+    let settings = Arc::make_mut(&mut configuration.step_settings);
+    settings.collaboration_mode = settings.collaboration_mode.with_updates(
+        Some(MODEL_B.to_owned()),
+        /*effort*/ None,
+        /*developer_instructions*/ None,
+    );
+    settings.service_tier = Some("unsupported".into());
+
+    // The first lookup of MODEL_B blocks until we release it.
+    let local = tokio::select! {
+        snapshot = session.configured_snapshot() => snapshot,
+        _ = lookup.started.notified() => panic!("thread metadata requested model info"),
+    };
+    assert_eq!(local.model, MODEL_B);
+    assert_eq!(local.service_tier.as_deref(), Some("unsupported"));
+
+    let view = tokio::select! {
+        settings = session.thread_view_settings() => settings,
+        _ = lookup.started.notified() => panic!("list settings requested model info"),
+    };
+    assert_eq!(
+        view,
+        crate::ThreadViewSettings {
+            model: local.model.clone(),
+            reasoning_effort: local.reasoning_effort.clone(),
+            environments: local
+                .environment_selections()
+                .iter()
+                .map(Into::into)
+                .collect(),
+            session_source: local.session_source.clone(),
+        },
+    );
+
+    let update = UserGoalUpdate::Set {
+        objective: Some("Keep the existing tests".into()),
+        status: None,
+    };
+    tokio::select! {
+        result = session.record_user_goal_update(update) => result.expect("record goal"),
+        _ = lookup.started.notified() => panic!("goal recording requested model info"),
+    }
+    let event = rx_event.try_recv().expect("goal event");
+    let EventMsg::RawResponseItem(raw) = event.msg else {
+        panic!("expected raw goal instruction");
+    };
+    assert_eq!(raw.item.turn_id(), Some(event.id.as_str()));
+    assert!(
+        UserGoalUpdate::message_text(&raw.item)
+            .unwrap()
+            .contains("Keep the existing tests")
+    );
+    assert_eq!(
+        session.clone_history().await.raw_items().last(),
+        Some(&raw.item)
+    );
+
+    lookup.release();
+    let effective = session.thread_config_snapshot().await;
+    assert_eq!(effective.model, local.model);
+    assert_eq!(effective.service_tier, None);
 }
 
 struct ActivationFixture {
@@ -424,6 +523,7 @@ async fn activation_fixture_with_features(
     let (models, lookup) = GatedModelsManager::new(models);
     mutable.services.models_manager = models;
     for feature in [
+        Feature::SubagentThreadEnvironments,
         Feature::StepModelSwitching,
         Feature::FastMode,
         Feature::TokenBudget,
@@ -515,11 +615,13 @@ fn settings_submission(
                 turn_id: turn_id.to_string(),
                 update,
                 reply,
-            },
+            }
+            .into(),
             trace: None,
             parent_turn_id: None,
             root_turn_id: None,
             residency_guard: None,
+            message_delivery: None,
         },
         receiver,
     )
@@ -588,9 +690,9 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
             enabled: false,
             use_history_notes_extension: false,
             reminder_threshold_tokens: 2_000,
-            reminder_message_template: "{n_remaining} tokens remain.".to_string(),
-            guidance_message: format!("Guidance for {}.", model.slug),
-            auto_compact_fallback_prompt: "Save state before rollover.".to_string(),
+            reminder_message_template: "{n_remaining} tokens remain.".into(),
+            guidance_message: format!("Guidance for {}.", model.slug).into(),
+            auto_compact_fallback_prompt: "Save state before rollover.".into(),
             auto_compact_fallback_buffer_tokens: 4_000,
         });
     }
@@ -615,7 +717,7 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
         .model_messages
         .as_mut()
         .expect("model messages")
-        .instructions_template = Some("Destination-model instructions.".to_string());
+        .instructions_template = Some("Destination-model instructions.".into());
     let expected_destination = destination.clone();
     let ActivationFixture {
         session,
@@ -652,16 +754,16 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
         },
     );
     submissions
-        .send(submission)
+        .send(Box::new(submission))
         .await
         .expect("submit model update");
     lookup.wait_until_blocked().await;
     let refresh = session
         .mcp_refresh
-        .acquire()
+        .acquire("test")
         .await
         .expect("MCP refresh lock");
-    session.mark_mcp_runtime_dirty();
+    session.mark_mcp_runtime_dirty(McpRefreshReason::ExplicitInvalidation);
     let capture_cancel = CancellationToken::new();
     let mut during = Box::pin(tokio::task::unconstrained(
         session.capture_step_context(Arc::clone(&turn), &capture_cancel),
@@ -691,7 +793,10 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
         ),
     ] {
         let (submission, reply) = settings_submission(id, &turn.sub_id, update);
-        submissions.send(submission).await.expect("queue update");
+        submissions
+            .send(Box::new(submission))
+            .await
+            .expect("queue update");
         replies.push(reply);
     }
     lookup.release();
@@ -740,7 +845,13 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
         ]
     );
     assert!(Arc::ptr_eq(&before.turn, &after.turn));
-    assert_eq!(after.settings.model_info.as_ref(), &expected_destination);
+    assert_eq!(
+        after.settings.model_info.as_ref(),
+        &CatalogModel {
+            model: expected_destination.into(),
+            origin: ModelOrigin::ExplicitConfig
+        }
+    );
     let initial_budget = turn
         .config
         .token_budget
@@ -798,6 +909,16 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
     assert_eq!(step_values(&retained), step_values(&after));
     assert_eq!(before.settings.model_info.slug, MODEL_A);
     assert_eq!(turn.model_info().slug, MODEL_A);
+    for step in [&before, &during, &after, &retained] {
+        let extension_model = step
+            .extension_data
+            .get::<ModelInfo>()
+            .expect("step metadata");
+        assert!(Arc::ptr_eq(
+            &step.settings.model_info.model,
+            &extension_model
+        ));
+    }
     drop(submissions);
     loop_task.await.expect("submission loop teardown");
 }
@@ -912,6 +1033,62 @@ async fn delayed_activation_does_not_retarget_a_task(change: TaskChangeDuringLoo
 enum ManagedAuthorizationChange {
     ApprovalPolicy,
     ApprovalsReviewer,
+}
+
+#[tokio::test]
+async fn country_updates_preserve_captured_steps_without_model_switching() {
+    let (mut session, turn) = make_session_and_context().await;
+    session
+        .features
+        .disable(Feature::StepModelSwitching)
+        .unwrap();
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    session
+        .spawn_task(
+            Arc::clone(&turn),
+            Vec::new(),
+            HeldStepTask {
+                kind: TaskKind::Compact,
+                finish: Arc::new(Notify::new()),
+            },
+        )
+        .await;
+    let original = turn.next_step_settings.load_full();
+    let defaults = desired_step_settings(&session).await;
+    for request_country in [
+        RequestCountry::from_iso_code("DE").unwrap(),
+        RequestCountry::UNKNOWN,
+    ] {
+        let captured = turn.next_step_settings.load_full();
+        let expected = captured.request_country().clone();
+        assert_eq!(
+            session
+                .apply_turn_settings(
+                    &turn.sub_id,
+                    TurnSettingsUpdate {
+                        request_country: Some(request_country.clone()),
+                        ..Default::default()
+                    },
+                )
+                .await,
+            TurnSettingsUpdateOutcome::Applied,
+        );
+        assert_eq!(
+            turn.next_step_settings.load().request_country(),
+            &request_country
+        );
+        assert_eq!(captured.request_country(), &expected);
+    }
+    let issuing_step = session
+        .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
+        .await
+        .unwrap();
+    let review = crate::guardian::GuardianReviewContext::from(&issuing_step);
+    assert_eq!(review.request_country, RequestCountry::UNKNOWN);
+    assert_eq!(original.request_country(), &RequestCountry::default());
+    assert_eq!(desired_step_settings(&session).await, defaults);
+    session.abort_all_tasks(TurnAbortReason::Replaced).await;
 }
 
 #[test_case(false; "reviewer allow-list")]
@@ -1099,10 +1276,11 @@ async fn activation_must_match_the_retained_turn_authority(change: ManagedPolicy
         });
         let model_info = Arc::make_mut(&mut settings.model_info);
         model_info.model_specialty = None;
-        model_info.used_fallback_model_metadata = false;
+        model_info.origin = ModelOrigin::Provider;
     });
     assert!(
         !turn
+            .permission_profile()
             .file_system_sandbox_policy()
             .has_full_disk_write_access()
     );
@@ -1203,7 +1381,7 @@ async fn activation_must_match_the_retained_turn_authority(change: ManagedPolicy
     );
 }
 
-fn safety_models() -> (ModelInfo, ModelInfo) {
+fn safety_models() -> (CatalogModel, CatalogModel) {
     let [mut admitted, mut destination]: [ModelInfo; 2] = activation_models()
         .try_into()
         .expect("two activation models");
@@ -1212,12 +1390,20 @@ fn safety_models() -> (ModelInfo, ModelInfo) {
         model.node_repl_auto_review_required = false;
         model.node_repl_disabled = false;
         model.auto_review_model_override = None;
-        model.used_fallback_model_metadata = false;
         let messages = model.model_messages.as_mut().expect("model messages");
         messages.auto_review = None;
         messages.guardian_v2 = None;
     }
-    (admitted, destination)
+    (
+        CatalogModel {
+            model: admitted.into(),
+            origin: ModelOrigin::Provider,
+        },
+        CatalogModel {
+            model: destination.into(),
+            origin: ModelOrigin::Provider,
+        },
+    )
 }
 
 fn parent_review_messages(model: &mut ModelInfo) -> &mut AutoReviewMessages {
@@ -1227,6 +1413,7 @@ fn parent_review_messages(model: &mut ModelInfo) -> &mut AutoReviewMessages {
         .expect("model messages")
         .auto_review
         .get_or_insert(AutoReviewMessages {
+            deny_threshold_basis_points: None,
             policy: None,
             policy_template: None,
             node_repl_policy: None,
@@ -1277,7 +1464,7 @@ async fn model_safety_rejects_fallback_metadata() {
     let (_, turn) = make_session_and_context().await;
     let (admitted, destination) = safety_models();
     let mut fallback = admitted.clone();
-    fallback.used_fallback_model_metadata = true;
+    fallback.origin = ModelOrigin::Synthetic;
     for (old, current, next, reason) in [
         (
             &fallback,
@@ -1321,8 +1508,8 @@ async fn parent_fallback_policy_uses_both_config_lifetimes(
     let mut live_config = admitted_config.clone();
     live_config.guardian_policy_config = live_policy.map(str::to_string);
     let (mut admitted, mut destination) = safety_models();
-    parent_review_messages(&mut admitted).policy = Some("catalog policy A".to_string());
-    parent_review_messages(&mut destination).policy = Some("catalog policy B".to_string());
+    parent_review_messages(&mut admitted).policy = Some("catalog policy A".into());
+    parent_review_messages(&mut destination).policy = Some("catalog policy B".into());
     assert_eq!(
         check_legacy_model_safety(
             &admitted,
@@ -1346,27 +1533,27 @@ async fn parent_fallback_preserves_explicit_empty_and_bundled_defaults() {
     let mut config = turn.config.as_ref().clone();
     config.guardian_policy_config = None;
     let (admitted, mut destination) = safety_models();
-    let check = |destination: &ModelInfo| {
+    let check = |destination: &CatalogModel| {
         check_legacy_model_safety(&admitted, &admitted, destination, &config, &config)
     };
-    parent_review_messages(&mut destination).policy = Some(defaults.policy.to_string());
+    parent_review_messages(&mut destination).policy = Some(defaults.policy.into());
     parent_review_messages(&mut destination).policy_template =
-        Some(defaults.policy_template.to_string());
+        Some(defaults.policy_template.into());
     assert_eq!(check(&destination), Ok(()));
-    parent_review_messages(&mut destination).policy_template = Some(String::new());
+    parent_review_messages(&mut destination).policy_template = Some("".into());
     assert_eq!(
         check(&destination),
         Err("the destination changes the Guardian parent-fallback policy template".to_string())
     );
     parent_review_messages(&mut destination).policy_template = None;
-    parent_review_messages(&mut destination).policy = Some(String::new());
+    parent_review_messages(&mut destination).policy = Some("".into());
     assert_eq!(
         check(&destination),
         Err("the destination changes the Guardian parent-fallback policy".to_string())
     );
     parent_review_messages(&mut destination).policy = None;
     assert_eq!(check(&destination), Ok(()));
-    parent_review_messages(&mut destination).node_repl_policy = Some(String::new());
+    parent_review_messages(&mut destination).node_repl_policy = Some("".into());
     assert_eq!(
         check(&destination),
         Err("the destination changes the Guardian parent-fallback node REPL policy".to_string())
@@ -1380,10 +1567,10 @@ async fn unchanged_explicit_reviewer_does_not_use_parent_policy() {
     for model in [&mut admitted, &mut destination] {
         model.auto_review_model_override = Some("shared-reviewer".to_string());
     }
-    parent_review_messages(&mut admitted).policy = Some("catalog policy A".to_string());
-    parent_review_messages(&mut destination).policy = Some("catalog policy B".to_string());
-    parent_review_messages(&mut destination).policy_template = Some(String::new());
-    parent_review_messages(&mut destination).node_repl_policy = Some(String::new());
+    parent_review_messages(&mut admitted).policy = Some("catalog policy A".into());
+    parent_review_messages(&mut destination).policy = Some("catalog policy B".into());
+    parent_review_messages(&mut destination).policy_template = Some("".into());
+    parent_review_messages(&mut destination).node_repl_policy = Some("".into());
     assert_eq!(
         check_legacy_model_safety(
             &admitted,
@@ -1397,7 +1584,7 @@ async fn unchanged_explicit_reviewer_does_not_use_parent_policy() {
 }
 
 #[test_case(GuardianV2ModelConfig {
-    classifier_instructions: Some("Review the complete action.".to_string()),
+    classifier_instructions: Some("Review the complete action.".into()),
     ..Default::default()
 }; "classifier instructions")]
 #[test_case(GuardianV2ModelConfig {
@@ -1410,7 +1597,7 @@ async fn unchanged_explicit_reviewer_does_not_use_parent_policy() {
 }; "classifier effort")]
 #[test_case(GuardianV2ModelConfig {
     transcript: Some(GuardianV2TranscriptModelConfig {
-        sources: Some(vec!["reasoning".to_string()]),
+        sources: Some(vec!["reasoning".into()]),
         ..Default::default()
     }),
     ..Default::default()
@@ -1516,8 +1703,17 @@ async fn inactive_guardian_v2_does_not_restrict_model_defaults(
     );
 }
 
+#[test_case(None, None; "default")]
+#[test_case(Some(AsyncClassifierMode::Snapshot), None; "remove snapshot")]
+#[test_case(Some(AsyncClassifierMode::Conversation), None; "remove conversation")]
+#[test_case(None, Some(AsyncClassifierMode::Snapshot); "legacy snapshot")]
+#[test_case(None, Some(AsyncClassifierMode::Conversation); "legacy conversation")]
+#[test_case(Some(AsyncClassifierMode::Snapshot), Some(AsyncClassifierMode::Conversation); "change legacy mode")]
 #[tokio::test]
-async fn guardian_v2_empty_model_defaults_are_equivalent() {
+async fn guardian_v2_empty_or_legacy_model_defaults_are_equivalent(
+    admitted_mode: Option<AsyncClassifierMode>,
+    destination_mode: Option<AsyncClassifierMode>,
+) {
     let (_, turn) = make_session_and_context().await;
     let mut config = turn.config.as_ref().clone();
     for feature in [Feature::GuardianV2, Feature::GuardianApproval] {
@@ -1526,23 +1722,34 @@ async fn guardian_v2_empty_model_defaults_are_equivalent() {
             .set_enabled(feature, /*enabled*/ true)
             .expect("enable Guardian V2");
     }
-    let (admitted, mut destination) = safety_models();
+    let (mut admitted, mut destination) = safety_models();
+    admitted
+        .model_messages
+        .as_mut()
+        .expect("model messages")
+        .guardian_v2 = admitted_mode.map(|mode| GuardianV2ModelConfig {
+        async_classifier_mode: Some(mode),
+        ..Default::default()
+    });
     destination.context_window = Some(123_456);
-    for settings in [
+    for mut settings in [
         GuardianV2ModelConfig::default(),
         GuardianV2ModelConfig {
             transcript: Some(GuardianV2TranscriptModelConfig::default()),
             ..Default::default()
         },
     ] {
+        settings.async_classifier_mode = destination_mode;
         destination
             .model_messages
             .as_mut()
             .expect("model messages")
             .guardian_v2 = Some(settings);
-        assert_eq!(
-            check_legacy_model_safety(&admitted, &admitted, &destination, &config, &config,),
-            Ok(())
-        );
+        for current in [&admitted, &destination] {
+            assert_eq!(
+                check_legacy_model_safety(&admitted, current, &destination, &config, &config,),
+                Ok(())
+            );
+        }
     }
 }

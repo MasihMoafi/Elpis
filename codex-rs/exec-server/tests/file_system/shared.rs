@@ -131,6 +131,49 @@ async fn file_system_get_metadata_reports_files_and_directories(
     );
     assert!(directory_metadata.modified_at_ms > 0);
 
+    let nested = directory_path.join("note.txt");
+    std::fs::write(&nested, "nested")?;
+    let paths = [
+        PathUri::from_host_native_path(&nested)?,
+        PathUri::from_host_native_path(tmp.path().join("missing"))?,
+        PathUri::from_host_native_path(&directory_path)?,
+    ];
+    let batch = file_system
+        .get_metadata_batch(&paths, Default::default(), /*sandbox*/ None)
+        .await;
+    if matches!(implementation, FileSystemImplementation::Local) {
+        assert_eq!(
+            batch
+                .expect_err("unrestricted local metadata keeps the original short-circuit path")
+                .kind(),
+            std::io::ErrorKind::Unsupported
+        );
+        return Ok(());
+    }
+    let results = batch?;
+    assert_eq!(results.len(), paths.len());
+    assert!(results[0].as_ref().expect("file metadata").is_file);
+    assert_eq!(
+        results[1].as_ref().expect_err("missing metadata").kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(
+        results[2]
+            .as_ref()
+            .expect("directory metadata")
+            .is_directory
+    );
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&nested)?;
+        std::os::unix::fs::symlink("note.txt", &nested)?;
+        let results = file_system
+            .get_metadata_batch(&paths, Default::default(), /*sandbox*/ None)
+            .await?;
+        assert!(results[0].is_err(), "individual path errors are preserved");
+        assert!(results[2].as_ref().expect("later result").is_directory);
+    }
+
     Ok(())
 }
 
@@ -1051,6 +1094,68 @@ async fn file_system_full_disk_read_skips_sandbox_only_for_reads() -> Result<()>
     Ok(())
 }
 
+#[test_case(FileSystemImplementation::Local ; "local")]
+#[test_case(FileSystemImplementation::Remote ; "remote")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_disk_reads_reject_foreign_permission_paths(
+    implementation: FileSystemImplementation,
+) -> Result<()> {
+    let context = create_file_system_context(implementation).await?;
+    let tmp = TempDir::new()?;
+    let file = tmp.path().join("note.txt");
+    std::fs::write(&file, b"note")?;
+    let file = PathUri::from_host_native_path(file)?;
+    let root = PathUri::from_host_native_path(tmp.path())?;
+    let foreign = PathUri::parse(if cfg!(windows) {
+        "file:///private"
+    } else {
+        "file:///C:/private"
+    })?;
+    let policy = FileSystemSandboxPolicy::restricted(vec![
+        FileSystemSandboxEntry::new(
+            FileSystemPath::Special {
+                value: FileSystemSpecialPath::Root,
+            },
+            FileSystemAccessMode::Read,
+        ),
+        FileSystemSandboxEntry::new(foreign.clone().into(), FileSystemAccessMode::Write),
+    ]);
+    let sandbox = FileSystemSandboxContext::from_permission_profile(
+        PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted),
+        root.clone(),
+    );
+    let fs = context.file_system;
+    for result in [
+        fs.canonicalize(&file, Some(&sandbox)).await.map(|_| ()),
+        fs.read_file(&file, Default::default(), Some(&sandbox))
+            .await
+            .map(|_| ()),
+        fs.read_file_stream(&file, Some(&sandbox)).await.map(|_| ()),
+        fs.get_metadata(&file, Default::default(), Some(&sandbox))
+            .await
+            .map(|_| ()),
+        fs.read_directory(&root, Some(&sandbox)).await.map(|_| ()),
+        fs.walk(
+            &root,
+            WalkOptions {
+                max_depth: 1,
+                max_directories: 1,
+                max_entries: 1,
+                follow_directory_symlinks: false,
+                prune_hidden_directories: false,
+            },
+            Some(&sandbox),
+        )
+        .await
+        .map(|_| ()),
+    ] {
+        let error = result.expect_err("foreign permission paths must not bypass validation");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains(&foreign.to_string()));
+    }
+    Ok(())
+}
+
 /// A stream already opened under one environment remains usable after its accessor is dropped;
 /// cache keys still distinguish a new filesystem or changed captured permissions.
 #[test_case(FileSystemImplementation::Local ; "local")]
@@ -1135,7 +1240,7 @@ async fn file_system_restricted_reads_require_sandbox() -> Result<()> {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sandboxed_file_operations_cannot_read_helper_siblings() -> Result<()> {
+async fn sandboxed_file_operations_cannot_read_or_write_helper_siblings() -> Result<()> {
     let helper_paths = crate::common::exec_server::test_codex_helper_paths()?;
     let root = TempDir::new()?;
     let runtime_dir = root.path().join("runtime");
@@ -1163,13 +1268,18 @@ async fn sandboxed_file_operations_cannot_read_helper_siblings() -> Result<()> {
     std::os::unix::fs::symlink(&sibling, &escaping_link)?;
     let sandbox = workspace_write_sandbox(workspace.clone());
     let allowed_file = workspace.join("allowed.txt");
-    std::fs::write(&allowed_file, b"allowed")?;
-    let allowed_contents = file_system
-        .read_file(
-            &PathUri::from_host_native_path(&allowed_file)?,
+    let allowed_uri = PathUri::from_host_native_path(&allowed_file)?;
+    file_system
+        .write_file(
+            &allowed_uri,
+            b"allowed".to_vec(),
             Default::default(),
             Some(&sandbox),
         )
+        .await?;
+    assert_eq!(std::fs::read(&allowed_file)?, b"allowed");
+    let allowed_contents = file_system
+        .read_file(&allowed_uri, Default::default(), Some(&sandbox))
         .await?;
     assert_eq!(allowed_contents, b"allowed");
 
@@ -1187,6 +1297,22 @@ async fn sandboxed_file_operations_cannot_read_helper_siblings() -> Result<()> {
 
     let sibling_uri = PathUri::from_host_native_path(&sibling)?;
     let destination = PathUri::from_host_native_path(workspace.join("copied.json"))?;
+
+    // Bubblewrap may create a file at this path in its private tmpfs. Check the host file,
+    // whether the sandbox rejected the write or isolated it.
+    let write_result = file_system
+        .write_file(
+            &sibling_uri,
+            b"replacement".to_vec(),
+            Default::default(),
+            Some(&sandbox),
+        )
+        .await;
+    assert_eq!(
+        std::fs::read(&sibling)?,
+        b"secret",
+        "sandboxed write changed host file {sibling_uri} (write returned {write_result:?})"
+    );
 
     for path in [sibling, escaping_link] {
         let path = PathUri::from_host_native_path(path)?;
@@ -1366,5 +1492,160 @@ async fn file_system_copy_rejects_copying_directory_into_descendant(
         "fs/copy cannot copy a directory to itself or one of its descendants"
     );
 
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn track_helper_spawns() -> (tracing::subscriber::DefaultGuard, impl Fn() -> usize) {
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    struct SpawnCounter(Arc<AtomicUsize>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SpawnCounter {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _: &tracing::span::Id,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if attrs.metadata().name() == "fs.sandbox_spawn" {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let subscriber = tracing_subscriber::registry().with(SpawnCounter(Arc::clone(&count)));
+    let guard = tracing::subscriber::set_default(subscriber);
+    (guard, move || count.load(Ordering::Relaxed))
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn scoped_reads_pick_up_retargeted_deny_path() -> Result<()> {
+    let context = create_file_system_context(FileSystemImplementation::Local).await?;
+    let directory = TempDir::new()?;
+    let root = directory.path().canonicalize()?;
+    let first = root.join("first.txt");
+    let second = root.join("second.txt");
+    let denied = root.join("denied");
+    std::fs::write(&first, b"first")?;
+    std::fs::write(&second, b"second")?;
+    std::os::unix::fs::symlink(&first, &denied)?;
+
+    let sandbox = FileSystemSandboxContext::from_permission_profile(
+        PermissionProfile::from_runtime_permissions(
+            &FileSystemSandboxPolicy::restricted(vec![
+                FileSystemSandboxEntry::new(
+                    FileSystemPath::Special {
+                        value: FileSystemSpecialPath::Root,
+                    },
+                    FileSystemAccessMode::Read,
+                ),
+                FileSystemSandboxEntry::new(
+                    absolute_path(denied.clone()).into(),
+                    FileSystemAccessMode::Deny,
+                ),
+            ]),
+            NetworkSandboxPolicy::Restricted,
+        ),
+        PathUri::from_host_native_path(&root)?,
+    );
+    let first_uri = PathUri::from_host_native_path(&first)?;
+    let second_uri = PathUri::from_host_native_path(&second)?;
+    let access = FileSystemEnvironmentAccessor::new(&context.file_system, sandbox);
+    let (_guard, spawns) = track_helper_spawns();
+
+    let read = |path| access.read_file(path, Default::default());
+    assert_eq!(read(&second_uri).await?, b"second");
+    assert!(read(&first_uri).await.is_err());
+
+    std::fs::remove_file(&denied)?;
+    std::os::unix::fs::symlink(&second, &denied)?;
+    assert!(read(&second_uri).await.is_err());
+    assert_eq!(read(&first_uri).await?, b"first");
+
+    std::fs::remove_file(&denied)?;
+    std::os::unix::fs::symlink(&first, &denied)?;
+    assert_eq!(read(&second_uri).await?, b"second");
+    assert!(read(&first_uri).await.is_err());
+
+    assert_eq!(
+        spawns(),
+        3,
+        "each change to the resolved deny path should retire the previous helper"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn helper_rechecks_deny_mask_after_parent_replacement() -> Result<()> {
+    let context = create_file_system_context(FileSystemImplementation::Local).await?;
+    let directory = TempDir::new()?;
+    let root = directory.path();
+    let parent = root.join("config");
+    let replacement = root.join("incoming");
+    std::fs::create_dir(&parent)?;
+    std::fs::create_dir(&replacement)?;
+    let secret = parent.join("secret");
+    std::fs::write(&secret, b"private")?;
+    // Both links exist before the first mount. Renaming their parents preserves
+    // the leaf's inode and ctime while moving the mount off the requested path.
+    std::fs::hard_link(&secret, replacement.join("secret"))?;
+    let path = PathUri::from_host_native_path(&secret)?;
+    let mut sandbox = read_only_sandbox(root.to_path_buf());
+    let mut policy = sandbox.permissions.file_system_sandbox_policy();
+    policy.entries.push(FileSystemSandboxEntry::new(
+        FileSystemPath::Path { path: path.clone() },
+        FileSystemAccessMode::Deny,
+    ));
+    sandbox.permissions =
+        PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted);
+    let access = FileSystemEnvironmentAccessor::new(&context.file_system, sandbox);
+    let (_guard, spawns) = track_helper_spawns();
+    assert!(access.read_file(&path, Default::default()).await.is_err());
+    assert!(access.read_file(&path, Default::default()).await.is_err());
+    // Either one verified helper, or a rejected handshake plus two one-shot reads.
+    let before = spawns();
+    assert!(matches!(before, 1 | 3), "unexpected launches: {before}");
+    std::fs::rename(&parent, root.join("old"))?;
+    std::fs::rename(replacement, parent)?;
+    assert!(access.read_file(&path, Default::default()).await.is_err());
+    assert_eq!(spawns(), if before == 1 { 2 } else { 5 });
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn helper_rechecks_recreated_denied_directory() -> Result<()> {
+    let context = create_file_system_context(FileSystemImplementation::Local).await?;
+    let directory = TempDir::new()?;
+    let root = directory.path();
+    let denied = root.join("private");
+    std::fs::create_dir(&denied)?;
+    let path = PathUri::from_host_native_path(&denied)?;
+    let mut sandbox = read_only_sandbox(root.to_path_buf());
+    let mut policy = sandbox.permissions.file_system_sandbox_policy();
+    policy.entries.push(FileSystemSandboxEntry::new(
+        FileSystemPath::Path { path: path.clone() },
+        FileSystemAccessMode::Deny,
+    ));
+    sandbox.permissions =
+        PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted);
+    let access = FileSystemEnvironmentAccessor::new(&context.file_system, sandbox);
+    let (_guard, spawns) = track_helper_spawns();
+    assert!(access.read_directory(&path).await.is_err());
+    assert!(access.read_directory(&path).await.is_err());
+    // Either one verified helper, or a rejected handshake plus two one-shot reads.
+    let before = spawns();
+    assert!(matches!(before, 1 | 3), "unexpected launches: {before}");
+    std::fs::remove_dir(&denied)?;
+    std::fs::create_dir(&denied)?;
+    std::fs::write(denied.join("secret"), b"private")?;
+    assert!(access.read_directory(&path).await.is_err());
+    assert_eq!(spawns(), if before == 1 { 2 } else { 5 });
     Ok(())
 }

@@ -13,23 +13,18 @@ use codex_skills::SkillDependencies;
 use codex_skills::SkillPolicy;
 use codex_skills::parse_skill_frontmatter_metadata;
 use codex_utils_path_uri::PathUri;
-use codex_utils_plugins::SkillDiscoveryMode;
 use futures::StreamExt;
 
 use super::MAX_QUALIFIED_NAME_LEN;
-use super::discovery::DirectorySymlinkPolicy;
 use super::discovery::DiscoveredSkill;
-use super::discovery::HiddenDirectoryPolicy;
 use super::discovery::MAX_CONCURRENT_SKILL_LOADS;
-use super::discovery::SkillDiscoveryOptions;
+use super::discovery::SkillDiscoveryLayout;
 use super::discovery::SkillMetadataDiscovery;
 use super::discovery::discover_skills;
-use super::metadata::SkillMetadataFile;
-use super::metadata::resolve_dependencies;
-use super::metadata::resolve_policy;
 use super::metadata::sanitize_single_line;
 use super::metadata::validate_len;
 use super::namespace::SkillNamespaceResolver;
+use codex_skills::parse_skill_metadata;
 
 struct ParsedEnvironmentSkill {
     path_to_skills_md: PathUri,
@@ -49,6 +44,7 @@ pub struct EnvironmentSkillSnapshot {
 
 #[derive(Debug, Default)]
 pub struct EnvironmentSkillSnapshotOutcome {
+    pub plugin_description: Option<std::sync::Arc<str>>,
     pub skills: Vec<EnvironmentSkillSnapshot>,
     pub warnings: Vec<String>,
 }
@@ -118,16 +114,7 @@ pub async fn load_environment_skills_from_root(
     let mut outcome = EnvironmentSkillLoadOutcome::default();
     // Preserve environment discovery behavior by following directory aliases and including
     // hidden directories exposed by the executor.
-    let discovery = discover_skills(
-        file_system,
-        root,
-        SkillDiscoveryOptions {
-            directory_symlinks: DirectorySymlinkPolicy::Follow,
-            hidden_directories: HiddenDirectoryPolicy::Include,
-            mode: SkillDiscoveryMode::Recursive,
-        },
-    )
-    .await;
+    let discovery = discover_skills(file_system, root, SkillDiscoveryLayout::Environment).await;
     tracing::Span::current().record("skill_count", discovery.skills.len());
     outcome.warnings.extend(discovery.warnings);
     if discovery.skills.is_empty() {
@@ -200,10 +187,19 @@ pub async fn load_environment_skills_from_root(
     outcome
 }
 
+#[derive(serde::Deserialize)]
+struct DiscoveryManifest {
+    #[serde(default)]
+    name: String,
+    // A malformed description must not change namespace resolution.
+    description: Option<serde_json::Value>,
+}
+
 /// Parses an executor-produced manifest bundle without issuing additional filesystem requests.
 pub fn load_environment_skills_from_discovery(
     discovery: &CapabilityRootDiscovery,
     restriction_product: Option<Product>,
+    include_plugin_descriptions: bool,
 ) -> EnvironmentSkillSnapshotOutcome {
     let mut outcome = EnvironmentSkillSnapshotOutcome {
         warnings: discovery.warnings.clone(),
@@ -215,15 +211,18 @@ pub fn load_environment_skills_from_discovery(
     }
 
     let mut plugin_namespaces = HashMap::new();
+    let mut selected = discovery
+        .plugin
+        .as_ref()
+        .filter(|_| include_plugin_descriptions)
+        .map(|plugin| &plugin.manifest);
     for (plugin_root, name) in discovery.namespace_manifests.iter().filter_map(|manifest| {
-        #[derive(serde::Deserialize)]
-        struct ManifestName {
-            #[serde(default)]
-            name: String,
-        }
-
         let plugin_root = manifest.path.parent()?.parent()?;
-        let parsed = serde_json::from_str::<ManifestName>(&manifest.contents).ok()?;
+        let parsed = serde_json::from_str::<DiscoveryManifest>(&manifest.contents).ok()?;
+        if selected == Some(manifest) {
+            selected = None;
+            outcome.plugin_description = parsed.description();
+        }
         let name = if parsed.name.trim().is_empty() {
             plugin_root.basename()?
         } else {
@@ -269,7 +268,7 @@ pub fn load_environment_skills_from_discovery(
             .metadata
             .as_ref()
             .and_then(|metadata| {
-                serde_yaml::from_str::<SkillMetadataFile>(&metadata.contents)
+                parse_skill_metadata(&metadata.contents)
                     .map_err(|error| {
                         tracing::warn!(
                             path = %metadata.path,
@@ -278,12 +277,7 @@ pub fn load_environment_skills_from_discovery(
                     })
                     .ok()
             })
-            .map(|metadata| {
-                (
-                    resolve_dependencies(metadata.dependencies),
-                    resolve_policy(metadata.policy),
-                )
-            })
+            .map(|metadata| (metadata.dependencies, metadata.policy))
             .unwrap_or((None, None));
         let metadata = EnvironmentSkillMetadata {
             path_to_skills_md: skill.instructions.path.clone(),
@@ -300,6 +294,12 @@ pub fn load_environment_skills_from_discovery(
             });
         }
     }
+    // Some V1 executors supply the plugin only as a selected root.
+    if let Some(manifest) = selected
+        && !outcome.skills.is_empty()
+    {
+        outcome.plugin_description = manifest_description(&manifest.contents);
+    }
     outcome.skills.sort_by(|left, right| {
         left.metadata.name.cmp(&right.metadata.name).then_with(|| {
             left.metadata
@@ -309,6 +309,18 @@ pub fn load_environment_skills_from_discovery(
         })
     });
     outcome
+}
+
+pub(crate) fn manifest_description(contents: &str) -> Option<std::sync::Arc<str>> {
+    serde_json::from_str::<DiscoveryManifest>(contents)
+        .ok()?
+        .description()
+}
+
+impl DiscoveryManifest {
+    fn description(&self) -> Option<std::sync::Arc<str>> {
+        self.description.as_ref()?.as_str().map(Into::into)
+    }
 }
 
 fn nearest_plugin_namespace<'a>(
@@ -367,7 +379,7 @@ async fn read_skill_metadata(
             return (None, None);
         }
     };
-    let parsed: SkillMetadataFile = match serde_yaml::from_str(&contents) {
+    let parsed = match parse_skill_metadata(&contents) {
         Ok(parsed) => parsed,
         Err(error) => {
             tracing::warn!("ignoring {metadata_path}: invalid metadata: {error}");
@@ -375,10 +387,7 @@ async fn read_skill_metadata(
         }
     };
 
-    (
-        resolve_dependencies(parsed.dependencies),
-        resolve_policy(parsed.policy),
-    )
+    (parsed.dependencies, parsed.policy)
 }
 
 fn default_skill_name(path: &PathUri) -> String {

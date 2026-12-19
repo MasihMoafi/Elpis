@@ -13,7 +13,7 @@ fn user_verification_errors_use_typed_reasons_without_raw_provider_diagnostics()
         },
     };
     assert_eq!(
-        verification_error_message(&error),
+        verification_failure(&error).message,
         "No user-verification credential is available in the local Elpis binary."
     );
     let malformed = TypedRequestError::Server {
@@ -26,8 +26,15 @@ fn user_verification_errors_use_typed_reasons_without_raw_provider_diagnostics()
             ),
         },
     };
+    let failure = verification_failure(&malformed);
     assert_eq!(
-        verification_error_message(&malformed),
+        failure.details,
+        UserVerificationErrorDetails::Failed {
+            reason: UserVerificationFailureReason::ServiceError,
+        }
+    );
+    assert_eq!(
+        failure.message,
         "The local Elpis binary could not complete user verification."
     );
 }
@@ -52,6 +59,6 @@ fn unavailable_reasons_use_device_and_session_neutral_copy() {
                 data: Some(serde_json::json!({ "type": "unavailable", "reason": reason })),
             },
         };
-        assert_eq!(verification_error_message(&error), expected);
+        assert_eq!(verification_failure(&error).message, expected);
     }
 }

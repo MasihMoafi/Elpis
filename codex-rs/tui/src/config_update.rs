@@ -51,6 +51,7 @@ pub(crate) struct RemoteProjectTrust {
     pub trust_level: Option<TrustLevel>,
     pub cwd: PathBuf,
     pub trust_target: PathBuf,
+    pub trust_key: String,
 }
 
 pub(crate) fn replace_config_value(key_path: impl Into<String>, value: JsonValue) -> ConfigEdit {
@@ -136,19 +137,6 @@ pub(crate) fn build_feature_enabled_edit(feature_key: &str, enabled: bool) -> Co
     } else {
         clear_config_value(key_path)
     }
-}
-
-pub(crate) fn build_memory_settings_edits(
-    use_memories: bool,
-    generate_memories: bool,
-) -> Vec<ConfigEdit> {
-    vec![
-        replace_config_value("memories.use_memories", serde_json::json!(use_memories)),
-        replace_config_value(
-            "memories.generate_memories",
-            serde_json::json!(generate_memories),
-        ),
-    ]
 }
 
 pub(crate) fn build_oss_provider_edit(provider: &str) -> ConfigEdit {
@@ -246,6 +234,59 @@ pub(crate) async fn read_effective_config(
         .wrap_err("config/read failed in TUI")
 }
 
+pub(crate) async fn read_mcp_servers(
+    handle: &AppServerRequestHandle,
+    cwd: String,
+) -> Result<serde_json::Map<String, JsonValue>> {
+    let mut response = read_effective_config(handle.clone(), cwd).await?;
+    Ok(match response.config.additional.remove("mcp_servers") {
+        Some(JsonValue::Object(servers)) => servers,
+        _ => serde_json::Map::new(),
+    })
+}
+
+// PathUri equality folds case even on case-sensitive Windows volumes.
+pub(crate) fn directory_spelling(cwd: PathUri) -> String {
+    cwd.to_string().trim_end_matches('/').to_owned()
+}
+
+pub(crate) async fn resolve_remote_cwd(
+    request_handle: &AppServerRequestHandle,
+    cwd_string: String,
+) -> Result<PathUri> {
+    let path = LegacyAppPathString::from_string(cwd_string);
+    let convention = codex_utils_path_uri::Platform::from_platform_os(request_handle.platform_os())
+        .path_convention();
+    if let Some(platform) = convention
+        && let Ok(cwd) = path.to_path_uri(platform)
+    {
+        return Ok(cwd);
+    }
+    let environment = request_handle
+        .request_typed(ClientRequest::EnvironmentInfo {
+            request_id: RequestId::String(format!("tui-environment-info-{}", Uuid::new_v4())),
+            params: EnvironmentInfoParams {
+                environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+            },
+        })
+        .await;
+    // Older servers can lack both platformOs and environment/info.
+    if convention.is_none()
+        && let Err(error) = &environment
+        && crate::app_server_session::is_method_not_found(error)
+        && let Some(cwd) = path.to_inferred_path_uri()
+    {
+        return Ok(cwd);
+    }
+    let environment: EnvironmentInfoResponse =
+        environment.wrap_err("environment/info failed while resolving the remote directory")?;
+    environment
+        .cwd
+        .ok_or_else(|| color_eyre::eyre::eyre!("remote app server did not provide a cwd"))?
+        .join(path.as_str())
+        .wrap_err("failed to resolve the remote project directory")
+}
+
 pub(crate) async fn read_remote_project_trust(
     request_handle: AppServerRequestHandle,
     cwd: &Path,
@@ -257,27 +298,7 @@ pub(crate) async fn read_remote_project_trust(
             color_eyre::eyre::eyre!("Cannot check folder trust: directory path is not valid UTF-8")
         })?
         .to_owned();
-    let cwd = match LegacyAppPathString::from_string(cwd_string.clone()).to_inferred_path_uri() {
-        Some(cwd) => cwd,
-        None => {
-            let request_id = RequestId::String(format!("tui-environment-info-{}", Uuid::new_v4()));
-            let environment: EnvironmentInfoResponse = request_handle
-                .request_typed(ClientRequest::EnvironmentInfo {
-                    request_id,
-                    params: EnvironmentInfoParams {
-                        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-                    },
-                })
-                .await
-                .wrap_err("environment/info failed while resolving remote project trust")?;
-            environment
-                .cwd
-                .ok_or_else(|| color_eyre::eyre::eyre!("remote app server did not provide a cwd"))?
-                .join(&cwd_string)
-                .wrap_err("failed to resolve the remote project directory")?
-        }
-    };
-    let cwd_uri = cwd;
+    let cwd_uri = resolve_remote_cwd(&request_handle, cwd_string).await?;
     let cwd = cwd_uri.inferred_native_path_string();
     let request_id = RequestId::String(format!("tui-project-trust-read-{}", Uuid::new_v4()));
     let response: JsonValue = request_handle
@@ -330,6 +351,7 @@ pub(crate) async fn read_remote_project_trust(
             })
     };
     let mut projectless = false;
+    let mut git_trust_root = None;
     let local_roots = if host == ProjectTrustHost::Local && project_layers.is_empty() {
         let cwd = AbsolutePathBuf::from_absolute_path(&cwd)?;
         let markers = serde_json::from_value::<Option<Vec<String>>>(
@@ -337,14 +359,16 @@ pub(crate) async fn read_remote_project_trust(
         )?
         .unwrap_or_else(default_project_root_markers);
         let project_root = discover_project_root(LOCAL_FS.as_ref(), &cwd, &markers).await?;
-        let git_root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &cwd).await;
+        git_trust_root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &cwd).await;
         projectless = project_root.is_none()
             && discover_project_root(LOCAL_FS.as_ref(), &cwd, &default_project_root_markers())
                 .await?
                 .is_none();
         Some((
             normalized_project_trust_keys(project_root.as_ref().unwrap_or(&cwd).as_path()),
-            git_root.map(|root| normalized_project_trust_keys(root.as_path())),
+            git_trust_root
+                .as_ref()
+                .map(|root| normalized_project_trust_keys(root.as_path())),
         ))
     } else {
         None
@@ -433,6 +457,31 @@ pub(crate) async fn read_remote_project_trust(
         ));
     }
 
+    // A folded trust key may name the worktree instead of the main checkout.
+    // Keep the original Git root for display and the selected key for persistence.
+    let mut display_target = PathBuf::from(trust_target);
+    if host == ProjectTrustHost::Local
+        && LegacyAppPathString::from_string(trust_target)
+            .to_inferred_path_uri()
+            .as_ref()
+            == Some(&cwd_uri)
+    {
+        if local_roots.is_none() {
+            git_trust_root = resolve_root_git_project_for_trust(
+                LOCAL_FS.as_ref(),
+                &AbsolutePathBuf::from_absolute_path(&cwd)?,
+            )
+            .await;
+        }
+        if let Some(root) = git_trust_root
+            && PathUri::from_abs_path(&root) == cwd_uri
+            && (root.as_path() != Path::new(&cwd)
+                || codex_utils_path::paths_match_after_normalization(&cwd, trust_target))
+        {
+            display_target = root.into();
+        }
+    }
+
     Ok(Some(RemoteProjectTrust {
         trust_level: if explicitly_untrusted {
             Some(TrustLevel::Untrusted)
@@ -440,7 +489,8 @@ pub(crate) async fn read_remote_project_trust(
             trust_level
         },
         cwd: PathBuf::from(&cwd),
-        trust_target: PathBuf::from(trust_target),
+        trust_target: display_target,
+        trust_key: trust_target.to_owned(),
     }))
 }
 
@@ -471,6 +521,13 @@ pub(crate) async fn write_skill_enabled(
 #[path = "config_update_tests.rs"]
 mod tests;
 
+pub(crate) fn is_legacy_managed_layer(layer: &JsonValue) -> bool {
+    matches!(
+        layer["name"]["type"].as_str(),
+        Some("legacyManagedConfigTomlFromFile" | "legacyManagedConfigTomlFromMdm")
+    )
+}
+
 /// Settings and layer kinds used by the TUI; ignore server-native paths and origins.
 #[derive(serde::Deserialize)]
 pub(crate) struct EffectiveConfig {
@@ -478,22 +535,36 @@ pub(crate) struct EffectiveConfig {
     pub layers: Option<Vec<JsonValue>>,
 }
 
+pub(crate) async fn read_effective_config_with_layers(
+    request_handle: &AppServerRequestHandle,
+    cwd: String,
+) -> Result<EffectiveConfig> {
+    read_effective_config_with_optional_layers(request_handle, cwd, /*include_layers*/ true).await
+}
+
+pub(crate) async fn read_effective_config_with_optional_layers(
+    request_handle: &AppServerRequestHandle,
+    cwd: String,
+    include_layers: bool,
+) -> Result<EffectiveConfig> {
+    request_handle
+        .request_typed(ClientRequest::ConfigRead {
+            request_id: RequestId::String(format!("tui-config-read-{}", Uuid::new_v4())),
+            params: ConfigReadParams {
+                include_layers,
+                cwd: Some(cwd),
+            },
+        })
+        .await
+        .wrap_err("config/read failed in TUI")
+}
+
 /// Read effective server settings, retaining compatibility with servers without config/read.
 pub(crate) async fn read_effective_config_if_supported(
     request_handle: AppServerRequestHandle,
     cwd: &Path,
 ) -> Result<Option<EffectiveConfig>> {
-    match request_handle
-        .request_typed(ClientRequest::ConfigRead {
-            request_id: RequestId::String(format!("tui-config-read-{}", Uuid::new_v4())),
-            params: ConfigReadParams {
-                include_layers: true,
-                cwd: Some(cwd.display().to_string()),
-            },
-        })
-        .await
-        .wrap_err("config/read failed in TUI")
-    {
+    match read_effective_config_with_layers(&request_handle, cwd.display().to_string()).await {
         Ok(response) => Ok(Some(response)),
         Err(err)
             if matches!(

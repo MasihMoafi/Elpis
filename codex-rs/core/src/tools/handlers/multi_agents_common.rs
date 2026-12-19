@@ -5,6 +5,7 @@ use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
+use codex_code_mode::CodeModeToolResult;
 use codex_otel::SessionTelemetry;
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
@@ -31,36 +32,67 @@ pub(crate) fn function_arguments(payload: ToolPayload) -> Result<String, Functio
     }
 }
 
-pub(crate) fn tool_output_json_text<T>(value: &T, tool_name: &str) -> String
-where
-    T: Serialize,
-{
-    serde_json::to_string(value).unwrap_or_else(|err| {
-        JsonValue::String(format!("failed to serialize {tool_name} result: {err}")).to_string()
-    })
-}
-
-pub(crate) fn tool_output_response_item<T>(
-    call_id: &str,
-    payload: &ToolPayload,
-    value: &T,
+// Serialize the typed result directly for the model to preserve field order.
+// Code Mode consumes the structured value instead.
+struct AgentToolOutput<T> {
+    tool_name: &'static str,
+    result: T,
     success: Option<bool>,
-    tool_name: &str,
-) -> ResponseInputItem
-where
-    T: Serialize,
-{
-    FunctionToolOutput::from_text(tool_output_json_text(value, tool_name), success)
-        .to_response_item(call_id, payload)
 }
 
-pub(crate) fn tool_output_code_mode_result<T>(value: &T, tool_name: &str) -> JsonValue
-where
-    T: Serialize,
-{
-    serde_json::to_value(value).unwrap_or_else(|err| {
-        JsonValue::String(format!("failed to serialize {tool_name} result: {err}"))
+pub(super) fn agent_tool_output(
+    tool_name: &'static str,
+    result: impl Serialize + Send + 'static,
+) -> Box<dyn ToolOutput> {
+    Box::new(AgentToolOutput {
+        tool_name,
+        result,
+        success: Some(true),
     })
+}
+
+pub(super) fn wait_agent_output(result: impl Serialize + Send + 'static) -> Box<dyn ToolOutput> {
+    // Both versions of wait_agent report timeout in the result and omit the success flag.
+    Box::new(AgentToolOutput {
+        tool_name: "wait_agent",
+        result,
+        success: None,
+    })
+}
+
+impl<T: Serialize> AgentToolOutput<T> {
+    fn serialization_error(&self, err: serde_json::Error) -> JsonValue {
+        JsonValue::String(format!(
+            "failed to serialize {} result: {err}",
+            self.tool_name
+        ))
+    }
+
+    fn json_text(&self) -> String {
+        serde_json::to_string(&self.result)
+            .unwrap_or_else(|err| self.serialization_error(err).to_string())
+    }
+}
+
+impl<T: Serialize + Send> ToolOutput for AgentToolOutput<T> {
+    fn log_output(&self) -> String {
+        self.json_text()
+    }
+
+    fn success_for_logging(&self) -> bool {
+        true
+    }
+
+    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
+        FunctionToolOutput::from_text(self.json_text(), self.success)
+            .to_response_item(call_id, payload)
+    }
+
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
+        CodeModeToolResult::Json(
+            serde_json::to_value(&self.result).unwrap_or_else(|err| self.serialization_error(err)),
+        )
+    }
 }
 
 pub(crate) fn collab_spawn_error(err: CodexErr) -> FunctionCallError {
@@ -99,6 +131,7 @@ pub(crate) fn record_collab_spawn_failure(
         MultiAgentVersion::Disabled => "disabled",
         MultiAgentVersion::V1 => "v1",
         MultiAgentVersion::V2 => "v2",
+        MultiAgentVersion::V3 => "v3",
     };
     telemetry
         .clone()

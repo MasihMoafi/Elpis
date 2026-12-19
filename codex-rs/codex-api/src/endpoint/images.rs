@@ -8,13 +8,12 @@ use crate::provider::Provider;
 use codex_client::HttpTransport;
 use codex_client::RequestTelemetry;
 use codex_client::TransportError;
+use codex_http_client::CodexHeaderMap;
 use http::HeaderMap;
 use http::Method;
 use serde::Serialize;
 use serde_json::to_value;
 use std::sync::Arc;
-
-const X_CODEX_IMAGEGEN_REQUEST_ID_HEADER: &str = "x-codex-imagegen-request-id";
 
 pub struct ImagesClient<T: HttpTransport> {
     session: EndpointSession<T>,
@@ -30,9 +29,11 @@ pub struct ImageRequestError {
 impl ImageRequestError {
     fn from_api_error(error: ApiError) -> Self {
         let imagegen_request_id = match &error {
-            ApiError::Transport(TransportError::Http { headers, .. }) => {
-                headers.as_ref().and_then(imagegen_request_id_from_headers)
-            }
+            ApiError::Transport(TransportError::Http { headers, .. }) => headers
+                .as_ref()
+                .map(CodexHeaderMap::from_http)
+                .and_then(CodexHeaderMap::imagegen_request_id)
+                .map(str::to_owned),
             _ => None,
         };
         Self {
@@ -98,21 +99,15 @@ impl<T: HttpTransport> ImagesClient<T> {
             .execute(Method::POST, path, extra_headers, Some(body))
             .await
             .map_err(ImageRequestError::from_api_error)?;
-        let imagegen_request_id = imagegen_request_id_from_headers(&resp.headers);
+        let imagegen_request_id = CodexHeaderMap::from_http(&resp.headers)
+            .imagegen_request_id()
+            .map(str::to_owned);
         let response = serde_json::from_slice(&resp.body).map_err(|e| ImageRequestError {
             error: ApiError::Stream(format!("failed to decode {operation} response: {e}")),
             imagegen_request_id: imagegen_request_id.clone(),
         })?;
         Ok((response, imagegen_request_id))
     }
-}
-
-fn imagegen_request_id_from_headers(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get(X_CODEX_IMAGEGEN_REQUEST_ID_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .filter(|request_id| !request_id.is_empty())
-        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -139,7 +134,9 @@ mod tests {
     struct DummyAuth;
 
     impl AuthProvider for DummyAuth {
-        fn add_auth_headers(&self, _headers: &mut HeaderMap) {}
+        fn add_auth_headers(&self, _headers: &mut HeaderMap) -> Result<(), crate::AuthError> {
+            Ok(())
+        }
     }
 
     #[derive(Clone)]
@@ -201,7 +198,8 @@ mod tests {
             "background": "opaque",
             "data": [{"b64_json": "REDACT"}],
             "output_format": "png",
-            "quality": "medium",
+            // The server can report quality levels the client cannot request.
+            "quality": "future-quality",
             "size": "1024x1536",
             "usage": {
                 "input_tokens": 1474,
@@ -227,8 +225,8 @@ mod tests {
             data: vec![ImageData {
                 b64_json: "REDACT".to_string(),
                 generation_id: None,
+                image_metadata: Default::default(),
             }],
-            quality: Some(ImageQuality::Medium),
             size: Some("1024x1536".to_string()),
         }
     }
@@ -246,7 +244,7 @@ mod tests {
     async fn generate_posts_typed_request_and_parses_image_response() {
         let mut response_headers = HeaderMap::new();
         response_headers.insert(
-            X_CODEX_IMAGEGEN_REQUEST_ID_HEADER,
+            "x-codex-imagegen-request-id",
             http::HeaderValue::from_static("req-imagegen-123"),
         );
         response_headers.insert(
@@ -260,6 +258,7 @@ mod tests {
         let (response, imagegen_request_id) = client
             .generate(
                 &ImageGenerationRequest {
+                    output: None,
                     prompt: "a red fox in a field".to_string(),
                     background: Some(ImageBackground::Opaque),
                     model: "gpt-image-1.5".to_string(),
@@ -293,13 +292,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn preserves_distinct_generation_ids_on_image_data() {
+    async fn preserves_optional_metadata_on_each_image() {
+        let first = json!({"entries": [{"name": "first", "value": 1.5}]});
+        let second =
+            json!({"futureKey": {"zero": 0, "disabled": false, "nestedKeys": [null, "x"]}});
         let body = serde_json::to_vec(&json!({
             "created": 1,
             "data": [
-                {"b64_json": "first", "generation_id": "gen-first"},
-                {"b64_json": "second", "generation_id": "gen-second"},
-                {"b64_json": "legacy"}
+                {"b64_json": "first", "generation_id": "gen-first", "image_metadata": first},
+                {"b64_json": "second", "generation_id": "gen-second", "image_metadata": second},
+                {"b64_json": "legacy"},
+                {"b64_json": "empty", "image_metadata": {}},
+                {"b64_json": "null", "image_metadata": null},
+                {"b64_json": "list", "image_metadata": []},
+                {"b64_json": "scalar", "image_metadata": 0},
+                {"b64_json": "oversized", "image_metadata": {"value": "x".repeat(1024 * 1024)}}
             ]
         }))
         .expect("serialize response");
@@ -309,6 +316,7 @@ mod tests {
         let (response, _) = client
             .generate(
                 &ImageGenerationRequest {
+                    output: None,
                     prompt: "test".to_string(),
                     background: None,
                     model: "gpt-image-2".to_string(),
@@ -321,14 +329,47 @@ mod tests {
             .await
             .expect("image response should parse");
 
+        assert_eq!(response.data.len(), 8);
+        assert_eq!(response.data[0].generation_id.as_deref(), Some("gen-first"));
         assert_eq!(
-            response
-                .data
-                .iter()
-                .map(|image| image.generation_id.as_deref())
-                .collect::<Vec<_>>(),
-            vec![Some("gen-first"), Some("gen-second"), None]
+            response.data[1].generation_id.as_deref(),
+            Some("gen-second")
         );
+        assert_eq!(Some(&response.data[0].image_metadata), first.as_object());
+        assert_eq!(Some(&response.data[1].image_metadata), second.as_object());
+        for (image, label) in response.data[2..].iter().zip([
+            "legacy",
+            "empty",
+            "null",
+            "list",
+            "scalar",
+            "oversized",
+        ]) {
+            assert_eq!(image.b64_json, label);
+            assert!(image.image_metadata.is_empty());
+        }
+    }
+
+    #[test]
+    fn deeply_nested_metadata_does_not_drop_images() {
+        for (depth, keep_metadata) in [(23, true), (24, false), (120, false), (512, false)] {
+            let nested = format!("{}null{}", r#"{"child":"#.repeat(depth), "}".repeat(depth));
+            let body = format!(
+                r#"{{"created": 1, "data": [
+                    {{"image_metadata": {{"nested": {nested}}}, "b64_json": "first", "generation_id": "gen-first"}},
+                    {{"b64_json": "second", "image_metadata": {{"value": 1}}}}
+                ]}}"#
+            );
+            let response: ImageResponse = serde_json::from_str(&body).expect("decode images");
+            assert_eq!(response.data[0].b64_json, "first");
+            assert_eq!(response.data[0].generation_id.as_deref(), Some("gen-first"));
+            assert_eq!(
+                response.data[0].image_metadata.contains_key("nested"),
+                keep_metadata
+            );
+            assert_eq!(response.data[1].b64_json, "second");
+            assert_eq!(response.data[1].image_metadata["value"], json!(1));
+        }
     }
 
     #[tokio::test]
@@ -339,6 +380,7 @@ mod tests {
         let (response, imagegen_request_id) = client
             .edit(
                 &ImageEditRequest {
+                    output: None,
                     images: vec![
                         ImageReference::Inline {
                             image_url: "data:image/png;base64,Zm9v".to_string(),
@@ -387,6 +429,7 @@ mod tests {
         let error = client
             .generate(
                 &ImageGenerationRequest {
+                    output: None,
                     prompt: "a red fox in a field".to_string(),
                     background: None,
                     model: "gpt-image-1.5".to_string(),

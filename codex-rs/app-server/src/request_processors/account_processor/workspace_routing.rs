@@ -5,12 +5,20 @@
 
 use super::*;
 use codex_app_server_protocol::AccountRoutingOverride;
+use codex_app_server_protocol::AccountUpdateReason;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::WarningNotification;
 use codex_backend_client::AccountEntry;
+use codex_cloud_config::configured_discovery_url;
+use codex_config::ConfigLoadError;
+use codex_core::config::ProjectLayers::FromSession;
+use codex_core::config::ProjectLayers::Refreshed;
+use codex_http_client::NetworkPolicyDenied;
+use codex_login::RefreshTokenError;
 use codex_login::WorkspaceRouting;
 use codex_login::WorkspaceRoutingRequest;
 use codex_login::WorkspaceRoutingResolver;
+use codex_login::auth::RefreshTokenFailedError;
 use codex_model_provider::ProviderAccount;
 use codex_model_provider::ProviderAccountError;
 use codex_model_provider::ProviderAccountState;
@@ -25,6 +33,7 @@ use url::Url;
 pub(super) struct WorkspaceRoutingKey {
     auth_generation: u64,
     chatgpt_account_id: String,
+    discovery_override: Option<String>,
     effective_chatgpt_base_url: String,
     required_chatgpt_base_url: Option<String>,
 }
@@ -35,17 +44,21 @@ pub(super) type WorkspaceRoutingFetches = HashMap<WorkspaceRoutingKey, Weak<Work
 
 pub(super) struct WorkspaceRoutingFetch {
     discovery: Semaphore,
-    routing: Mutex<Option<WorkspaceRouting>>,
+    routing: Mutex<Option<CachedWorkspaceRouting>>,
 }
 
+#[derive(Clone)]
 pub(super) struct CachedWorkspaceRouting {
     key: WorkspaceRoutingKey,
     routing: WorkspaceRouting,
+    name: Option<String>,
 }
 
 pub(super) struct AccountRead {
     account_state: ProviderAccountState,
+    user_id: Option<String>,
     pub(super) workspace_routing: Option<WorkspaceRouting>,
+    workspace_name: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -56,11 +69,12 @@ pub(super) enum AccountReadError {
     Routing(#[from] WorkspaceRoutingError),
 }
 
-/// Routing failure categories carry no account, URL, or backend data.
+/// Routing failures carry no account, URL, or backend data. Config failures retain
+/// only a location or structured error category, never the raw config error.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum WorkspaceRoutingError {
-    #[error("failed to load workspace requirements")]
-    RequirementsLoad,
+    #[error("failed to load workspace requirements: {0}")]
+    RequirementsLoad(String),
     #[error("workspace routing requires a ChatGPT account id")]
     MissingAccountId,
     #[error("workspace routing discovery cancelled")]
@@ -69,14 +83,16 @@ pub(super) enum WorkspaceRoutingError {
     AccountChanged,
     #[error("workspace routing discovery unauthorized (401)")]
     DiscoveryUnauthorized,
+    #[error(transparent)]
+    RefreshTokenRejected(RefreshTokenFailedError),
     #[error("workspace routing discovery failed")]
     DiscoveryFailed,
     #[error("selected workspace missing from routing discovery")]
     MissingWorkspace,
     #[error("duplicate workspace in routing discovery")]
     DuplicateWorkspace,
-    #[error("failed to reload workspace requirements")]
-    RequirementsReload,
+    #[error("failed to reload workspace requirements: {0}")]
+    RequirementsReload(String),
     #[error("configuration changed during workspace routing discovery; retry account/read")]
     ConfigurationChanged,
     #[error("invalid model provider URL")]
@@ -99,6 +115,8 @@ pub(super) enum WorkspaceRoutingError {
     BackendIsNotOrigin,
     #[error("required ChatGPT backend conflicts with workspace routing")]
     BackendConflict,
+    #[error("Sign in to a government workspace to use the configured government backend.")]
+    GovernmentWorkspaceRequired,
     #[error("invalid workspace backend URL")]
     InvalidBackendUrl,
     #[error("workspace backend must use an HTTPS origin without credentials")]
@@ -155,6 +173,77 @@ where
     }
 }
 
+fn workspace_config_load_reason(error: &io::Error) -> String {
+    // Parser messages and cloud bundle errors can quote secrets, even without
+    // their source snippets. Retain only structured diagnostics before these
+    // errors reach JSON-RPC clients, login notifications, or tracing.
+    let mut current = error
+        .get_ref()
+        .map(|source| source as &(dyn std::error::Error + 'static));
+    while let Some(source) = current {
+        if let Some(config) = source.downcast_ref::<ConfigLoadError>() {
+            let config = config.config_error();
+            let start = config.range.start;
+            // Non-file diagnostics store a display name, which can contain
+            // backend-supplied policy names and IDs, in this field.
+            if !config.path.is_absolute() {
+                return format!(
+                    "invalid non-file configuration at line {}, column {}",
+                    start.line, start.column
+                );
+            }
+            return format!(
+                "invalid configuration at {}:{}:{}",
+                config.path.display(),
+                start.line,
+                start.column
+            );
+        }
+        if let Some(cloud) = source.downcast_ref::<CloudConfigBundleLoadError>() {
+            let reason = match cloud.code() {
+                CloudConfigBundleLoadErrorCode::Timeout => "request timed out",
+                CloudConfigBundleLoadErrorCode::Auth
+                | CloudConfigBundleLoadErrorCode::RequestFailed => {
+                    // Cloud loading currently erases the typed denial. Match
+                    // only known safe policy messages, never forward raw text.
+                    let message = cloud.to_string();
+                    if let Some(policy) = [
+                        NetworkPolicyDenied::Unavailable,
+                        NetworkPolicyDenied::Destination,
+                        NetworkPolicyDenied::Revoked,
+                        NetworkPolicyDenied::UnsupportedTransport,
+                    ]
+                    .into_iter()
+                    .find(|policy| policy.to_string() == message)
+                    {
+                        return policy.to_string();
+                    }
+                    if cloud.code() == CloudConfigBundleLoadErrorCode::Auth {
+                        "authentication failed"
+                    } else {
+                        "request failed"
+                    }
+                }
+                CloudConfigBundleLoadErrorCode::InvalidBundle => "invalid bundle",
+                CloudConfigBundleLoadErrorCode::Internal => "internal error",
+            };
+            return match cloud.status_code() {
+                Some(status) => format!("cloud config: {reason} (HTTP {status})"),
+                None => format!("cloud config: {reason}"),
+            };
+        }
+        if let Some(policy) = source.downcast_ref::<NetworkPolicyDenied>() {
+            return policy.to_string();
+        }
+        current = source.source();
+    }
+    // Use the OS error or kind, never an untyped error's potentially secret message.
+    match error.raw_os_error() {
+        Some(code) => io::Error::from_raw_os_error(code).to_string(),
+        None => error.kind().to_string(),
+    }
+}
+
 impl WorkspaceRoutingResolver for AccountRequestProcessor {
     fn resolve(
         &self,
@@ -166,6 +255,9 @@ impl WorkspaceRoutingResolver for AccountRequestProcessor {
                 .map(|account| account.workspace_routing)
                 .map_err(|error| match error {
                     AccountReadError::InvalidAccount(error) => io::Error::other(error),
+                    AccountReadError::Routing(WorkspaceRoutingError::RefreshTokenRejected(
+                        error,
+                    )) => io::Error::new(io::ErrorKind::PermissionDenied, error),
                     AccountReadError::Routing(error) => io::Error::new(
                         if error == WorkspaceRoutingError::DiscoveryUnauthorized {
                             io::ErrorKind::PermissionDenied
@@ -180,6 +272,21 @@ impl WorkspaceRoutingResolver for AccountRequestProcessor {
 }
 
 impl AccountRequestProcessor {
+    pub(super) async fn read_account_for_background_workspace_routing(
+        &self,
+    ) -> Result<Option<AccountRead>, AccountReadError> {
+        if !self
+            .auth_manager
+            .auth_cached()
+            .as_ref()
+            .is_some_and(CodexAuth::is_chatgpt_auth)
+        {
+            return Ok(None);
+        }
+
+        self.read_account(/*request*/ None).await.map(Some)
+    }
+
     pub(crate) fn notify_workspace_routing_to_connection(&self, connection_id: ConnectionId) {
         let processor = self.clone();
         let auth_changes = self.auth_manager.auth_change_state_receiver();
@@ -195,9 +302,9 @@ impl AccountRequestProcessor {
                         ));
                     }
                     processor
-                        .read_account(/*request*/ None)
+                        .read_account_for_background_workspace_routing()
                         .await
-                        .map(|read| read.workspace_routing)
+                        .map(|read| read.and_then(|account| account.workspace_routing))
                 }
             };
             let outcome = discover_in_background(&BACKGROUND_DISCOVERY_RETRY_DELAYS, attempt).await;
@@ -206,7 +313,8 @@ impl AccountRequestProcessor {
             }
             match outcome {
                 BackgroundDiscovery::Ready => {
-                    let notification = processor.current_account_updated_notification();
+                    let mut notification = processor.current_account_updated_notification();
+                    notification.reason = Some(AccountUpdateReason::WorkspaceRoutingReady);
                     processor
                         .outgoing
                         .send_account_notification(
@@ -246,11 +354,26 @@ impl AccountRequestProcessor {
         }
         .map_err(|error| match error {
             AccountReadError::InvalidAccount(error) => invalid_request(error.to_string()),
+            AccountReadError::Routing(
+                error @ WorkspaceRoutingError::GovernmentWorkspaceRequired,
+            ) => {
+                let mut error = invalid_request(error.to_string());
+                error.data = Some(serde_json::json!({
+                    "reason": "governmentWorkspaceRequired",
+                    "action": "relogin",
+                }));
+                error
+            }
             AccountReadError::Routing(error) => internal_error(error.to_string()),
         })?;
+        let mut account = read.account_state.account.map(Account::from);
+        if let Some(Account::Chatgpt { workspace_name, .. }) = &mut account {
+            *workspace_name = read.workspace_name;
+        }
         Ok(Some(
             GetAccountResponse {
-                account: read.account_state.account.map(Account::from),
+                account,
+                user_id: read.user_id,
                 requires_openai_auth: read.account_state.requires_openai_auth,
                 workspace_routing: read.workspace_routing.map(|routing| {
                     codex_app_server_protocol::WorkspaceRouting {
@@ -272,6 +395,8 @@ impl AccountRequestProcessor {
     /// The account as the server already knows it. It never waits for workspace discovery, so
     /// a slow network cannot hold up a client that only needs to know who is signed in.
     async fn read_account_without_discovery(&self) -> Result<AccountRead, AccountReadError> {
+        let auth_changes = self.auth_manager.auth_change_state_receiver();
+        let owner_generation = auth_changes.borrow().owner_generation;
         let config = match tokio::time::timeout(
             SKIPPED_DISCOVERY_CONFIG_WAIT,
             self.config_manager
@@ -287,9 +412,15 @@ impl AccountRequestProcessor {
         let account_state = provider
             .account_state()
             .map_err(AccountReadError::InvalidAccount)?;
+        let user_id = account_user_id(&account_state, self.auth_manager.auth_cached().as_ref());
+        if auth_changes.borrow().owner_generation != owner_generation {
+            return Err(WorkspaceRoutingError::AccountChanged.into());
+        }
         Ok(AccountRead {
             account_state,
+            user_id,
             workspace_routing: None,
+            workspace_name: None,
         })
     }
 
@@ -301,21 +432,31 @@ impl AccountRequestProcessor {
         let auth_state = *auth_changes.borrow_and_update();
         let current_auth_changes = auth_changes.clone();
         let read = Box::pin(async {
-            let load_config = async || {
-                match request.and_then(|request| request.session.as_deref()) {
-                    Some(session) => {
-                        self.config_manager
-                            .load_retained_session_config(&session.config_layer_stack, &session.cwd)
-                            .await
-                    }
-                    None => {
-                        self.config_manager
-                            .load_latest_config(/*fallback_cwd*/ None)
-                            .await
-                    }
-                }
+            let session = request.and_then(|request| request.session.as_ref());
+            let load_config = |layers| {
+                self.config_manager
+                    .load_workspace_routing_config(session.map(Arc::as_ref), layers)
             };
-            let config = match load_config().await {
+            // Project config cannot select the provider or backend. If the snapshot
+            // conflicts with current user settings, retry once with the current files.
+            let has_candidate = session.is_some() && self.workspace_routing.lock().await.is_some();
+            let mut fresh = None;
+            let result = if let Some(session) = session.filter(|_| has_candidate)
+                && self
+                    .config_manager
+                    .routing_layers_unchanged(session)
+                    .await
+                    .unwrap_or(false)
+            {
+                Ok(Arc::clone(session))
+            } else if has_candidate && let Ok(config) = load_config(FromSession).await {
+                Ok(Arc::new(config.workspace_routing_session()))
+            } else {
+                load_config(Refreshed)
+                    .await
+                    .map(|config| Arc::new(fresh.insert(config).workspace_routing_session()))
+            };
+            let config = match result {
                 Ok(config) => config,
                 Err(_)
                     if !self
@@ -324,9 +465,14 @@ impl AccountRequestProcessor {
                         .as_ref()
                         .is_some_and(CodexAuth::is_chatgpt_auth) =>
                 {
-                    self.config.as_ref().clone()
+                    Arc::new(self.config.workspace_routing_session())
                 }
-                Err(_) => return Err(WorkspaceRoutingError::RequirementsLoad.into()),
+                Err(error) => {
+                    return Err(WorkspaceRoutingError::RequirementsLoad(
+                        workspace_config_load_reason(&error),
+                    )
+                    .into());
+                }
             };
             let auth = self.auth_manager.auth_cached();
             let provider = create_model_provider(
@@ -336,6 +482,7 @@ impl AccountRequestProcessor {
             let account_state = provider
                 .account_state()
                 .map_err(AccountReadError::InvalidAccount)?;
+            let user_id = account_user_id(&account_state, auth.as_ref());
             let mut workspace_routing = if let Some((auth, account_id)) = auth
                 .as_ref()
                 .filter(|auth| {
@@ -359,6 +506,8 @@ impl AccountRequestProcessor {
                 let key = WorkspaceRoutingKey {
                     auth_generation: auth_state.generation,
                     chatgpt_account_id: account_id.clone(),
+                    discovery_override: configured_discovery_url(&config.config_layer_stack)
+                        .map(str::to_owned),
                     effective_chatgpt_base_url: config.chatgpt_base_url.clone(),
                     required_chatgpt_base_url: required_chatgpt_base_url.clone(),
                 };
@@ -376,45 +525,103 @@ impl AccountRequestProcessor {
                         fetch
                     }
                 };
-                let _permit = fetch
-                    .discovery
-                    .acquire()
-                    .await
-                    .map_err(|_| WorkspaceRoutingError::DiscoveryCancelled)?;
-                let fetched = fetch.routing.lock().await.clone();
-                let cached = match fetched {
-                    Some(routing) => Some(routing),
-                    None => self
-                        .workspace_routing
+                let cached_route = async || {
+                    if let Some(cached) = fetch.routing.lock().await.clone() {
+                        return Some(cached);
+                    }
+                    self.workspace_routing
                         .lock()
                         .await
                         .as_ref()
                         .filter(|cached| cached.key == key)
-                        .map(|cached| cached.routing.clone()),
+                        .cloned()
                 };
-                let routing = if let Some(cached) = cached {
-                    cached
-                } else {
+                let routing = 'resolve: {
+                    if let Some(cached) = cached_route().await {
+                        break 'resolve cached;
+                    }
+                    let reload_config = async || {
+                        let latest_config = load_config(Refreshed).await.map_err(|error| {
+                            WorkspaceRoutingError::RequirementsReload(workspace_config_load_reason(
+                                &error,
+                            ))
+                        })?;
+                        if latest_config.chatgpt_base_url != config.chatgpt_base_url
+                            || configured_discovery_url(&latest_config.config_layer_stack)
+                                != key.discovery_override.as_deref()
+                            || latest_config.model_provider_id != config.model_provider_id
+                            || latest_config
+                                .config_layer_stack
+                                .requirements_toml()
+                                .chatgpt_base_url
+                                != required_chatgpt_base_url
+                        {
+                            return Err(WorkspaceRoutingError::ConfigurationChanged);
+                        }
+                        Ok(latest_config)
+                    };
+                    // Project I/O can stall on a network drive. Let other sessions with
+                    // the same key discover a route while we load this project's settings.
+                    let config = match &fresh {
+                        Some(config) => config,
+                        None => &reload_config().await?,
+                    };
+                    let _permit = fetch
+                        .discovery
+                        .acquire()
+                        .await
+                        .map_err(|_| WorkspaceRoutingError::DiscoveryCancelled)?;
+                    if let Some(cached) = cached_route().await {
+                        break 'resolve cached;
+                    }
+                    let runtime = self
+                        .thread_manager
+                        .runtime_auth_for_config(config)
+                        .map_err(|_| WorkspaceRoutingError::DiscoveryFailed)?;
                     let mut recovery = self.auth_manager.unauthorized_recovery();
                     let mut discovery_auth = auth.clone();
                     let mut discovery_generation = auth_state.generation;
                     let response = loop {
-                        let client = BackendClient::from_auth(
-                            &config.chatgpt_base_url,
+                        let client = BackendClient::from_auth_with_runtime(
+                            codex_cloud_config::account_check_base_url(
+                                &config.config_layer_stack,
+                                discovery_auth.is_fedramp_account(),
+                            ),
                             &discovery_auth,
                             config.http_client_factory(),
-                        );
+                            runtime.as_ref(),
+                            /*headers*/ &Default::default(),
+                        )
+                        .await
+                        .map_err(|_| WorkspaceRoutingError::DiscoveryFailed)?;
                         match client.get_accounts_check().await {
                             Ok(response) => break response,
                             Err(error) => {
                                 let unauthorized = error.is_unauthorized();
-                                if unauthorized
-                                    && recovery.has_next()
-                                    && recovery.next().await.is_ok()
-                                {
+                                if unauthorized && recovery.has_next() {
+                                    let result = recovery.next().await;
                                     let refreshed = *current_auth_changes.borrow();
                                     if refreshed.owner_generation != auth_state.owner_generation {
                                         return Err(WorkspaceRoutingError::AccountChanged.into());
+                                    }
+                                    if let Err(error) = result
+                                        && refreshed.generation == discovery_generation
+                                    {
+                                        let cached_failure = self
+                                            .auth_manager
+                                            .refresh_failure_for_auth(&discovery_auth);
+                                        if let RefreshTokenError::Permanent(failed) = error
+                                            && !self.auth_manager.has_external_auth()
+                                            && cached_failure.as_ref() == Some(&failed)
+                                        {
+                                            return Err(
+                                                WorkspaceRoutingError::RefreshTokenRejected(failed)
+                                                    .into(),
+                                            );
+                                        }
+                                        return Err(
+                                            WorkspaceRoutingError::DiscoveryUnauthorized.into()
+                                        );
                                     }
                                     discovery_generation = refreshed.generation;
                                     discovery_auth = self
@@ -436,48 +643,46 @@ impl AccountRequestProcessor {
                         .accounts
                         .into_iter()
                         .filter(|account| account.id == account_id);
-                    let entry = accounts
+                    let mut entry = accounts
                         .next()
                         .ok_or(WorkspaceRoutingError::MissingWorkspace)?;
                     if accounts.next().is_some() {
                         return Err(WorkspaceRoutingError::DuplicateWorkspace.into());
                     }
-                    let latest_config = load_config()
-                        .await
-                        .map_err(|_| WorkspaceRoutingError::RequirementsReload)?;
-                    if latest_config.chatgpt_base_url != config.chatgpt_base_url
-                        || latest_config.model_provider != config.model_provider
-                        || latest_config
-                            .config_layer_stack
-                            .requirements_toml()
-                            .chatgpt_base_url
-                            != required_chatgpt_base_url
-                    {
+                    // Compare rebuilt providers on both sides of discovery. A session
+                    // can have in-memory retry overrides, for example in Guardian.
+                    if reload_config().await?.model_provider != config.model_provider {
                         return Err(WorkspaceRoutingError::ConfigurationChanged.into());
                     }
+                    let name = entry.name.take();
                     let routing = resolve_routing(
                         entry,
                         required_chatgpt_base_url.as_deref(),
                         &config.chatgpt_base_url,
                     )?;
-                    let mut cached = self.workspace_routing.lock().await;
-                    if current_auth_changes.borrow().owner_generation != auth_state.owner_generation
+                    let routing = CachedWorkspaceRouting {
+                        key: WorkspaceRoutingKey {
+                            auth_generation: discovery_generation,
+                            ..key
+                        },
+                        routing,
+                        name,
+                    };
                     {
-                        return Err(WorkspaceRoutingError::AccountChanged.into());
+                        let mut cached = self.workspace_routing.lock().await;
+                        if current_auth_changes.borrow().owner_generation
+                            != auth_state.owner_generation
+                        {
+                            return Err(WorkspaceRoutingError::AccountChanged.into());
+                        }
+                        // Same-owner refresh can complete a newer discovery first.
+                        if current_auth_changes.borrow().generation == discovery_generation {
+                            *cached = Some(routing.clone());
+                        }
                     }
-                    // Same-owner refresh can complete a newer discovery first.
-                    if current_auth_changes.borrow().generation == discovery_generation {
-                        *cached = Some(CachedWorkspaceRouting {
-                            key: WorkspaceRoutingKey {
-                                auth_generation: discovery_generation,
-                                ..key
-                            },
-                            routing: routing.clone(),
-                        });
-                    }
+                    *fetch.routing.lock().await = Some(routing.clone());
                     routing
                 };
-                *fetch.routing.lock().await = Some(routing.clone());
                 Some(routing)
             } else {
                 *self.workspace_routing.lock().await = None;
@@ -493,9 +698,9 @@ impl AccountRequestProcessor {
                 let session_bootstrap_origin = Url::parse(&request.chatgpt_base_url)
                     .map_err(|_| WorkspaceRoutingError::InvalidSessionBootstrapUrl)?
                     .origin();
-                let selected_backend = workspace_routing
-                    .as_ref()
-                    .is_some_and(|routing| routing.backend_origin == origin.ascii_serialization());
+                let selected_backend = workspace_routing.as_ref().is_some_and(|routing| {
+                    routing.routing.backend_origin == origin.ascii_serialization()
+                });
                 let workspace_bound = request.previously_routed
                     || request.provider_base_url == codex_model_provider::CHATGPT_CODEX_BASE_URL
                     || origin == session_bootstrap_origin
@@ -506,9 +711,14 @@ impl AccountRequestProcessor {
                     return Err(WorkspaceRoutingError::SessionBackendChanged.into());
                 }
             }
+            let (workspace_routing, workspace_name) = workspace_routing
+                .map(|workspace| (Some(workspace.routing), workspace.name))
+                .unwrap_or_default();
             Ok(AccountRead {
                 account_state,
+                user_id,
                 workspace_routing,
+                workspace_name,
             })
         });
         let result = tokio::select! {
@@ -528,6 +738,11 @@ impl AccountRequestProcessor {
         }
         result
     }
+}
+
+fn account_user_id(account_state: &ProviderAccountState, auth: Option<&CodexAuth>) -> Option<String> {
+    auth.filter(|_| matches!(&account_state.account, Some(ProviderAccount::Chatgpt { .. })))
+        .and_then(CodexAuth::get_chatgpt_user_id)
 }
 
 fn resolve_routing(
@@ -556,19 +771,22 @@ fn resolve_routing(
         }
         Some(url)
     };
-    let origin = match (required, discovered) {
+    let selected = match (required, discovered) {
         (Some(required), Some(discovered)) => {
             if required.origin() != discovered.origin() {
                 return Err(WorkspaceRoutingError::BackendConflict.into());
             }
-            required.origin()
+            required
         }
-        (Some(url), None) | (None, Some(url)) => url.origin(),
-        (None, None) => parse_backend_url(effective_base_url)?.origin(),
+        (Some(url), None) | (None, Some(url)) => url,
+        (None, None) => parse_backend_url(effective_base_url)?,
     };
+    if backend == "NO_CONSTRAINT" && selected.host_str() == Some("gov.chatgpt.com") {
+        return Err(WorkspaceRoutingError::GovernmentWorkspaceRequired.into());
+    }
     Ok(WorkspaceRouting {
         chatgpt_account_id: entry.id,
-        backend_origin: origin.ascii_serialization(),
+        backend_origin: selected.origin().ascii_serialization(),
         account_routing_override,
     })
 }

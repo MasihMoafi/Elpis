@@ -54,9 +54,10 @@ fn assert_checkpoints(test: &TestCodex, expected: &[ThreadSettingsSnapshot]) -> 
     let snapshots: Vec<_> = rollout
         .into_iter()
         .filter_map(|line| match line.item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(applied))
-                if applied.thread_id == Some(test.session_configured.thread_id) =>
-            {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(applied),
+                ..
+            } if applied.thread_id == Some(test.session_configured.thread_id) => {
                 Some(applied.thread_settings)
             }
             _ => None,
@@ -69,7 +70,7 @@ fn assert_checkpoints(test: &TestCodex, expected: &[ThreadSettingsSnapshot]) -> 
 #[test_case(ThreadHistoryMode::Legacy; "legacy")]
 #[test_case(ThreadHistoryMode::Paginated; "paginated")]
 #[tokio::test]
-async fn initial_plugin_ids_use_turn_context_without_extra_settings_checkpoints(
+async fn initial_settings_include_plugin_ids_without_duplicate_checkpoints(
     history_mode: ThreadHistoryMode,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -102,7 +103,8 @@ async fn initial_plugin_ids_use_turn_context_without_extra_settings_checkpoints(
     )
     .await;
     test.codex.flush_rollout().await?;
-    assert_checkpoints(&test, &[])?;
+    let mut expected = vec![test.codex.thread_settings_snapshot().await];
+    assert_checkpoints(&test, &expected)?;
     let rollout_path = test.codex.rollout_path().expect("rollout path");
     let (items, _, parse_errors) =
         codex_rollout::RolloutRecorder::load_rollout_items(&rollout_path).await?;
@@ -131,8 +133,9 @@ async fn initial_plugin_ids_use_turn_context_without_extra_settings_checkpoints(
         },
     )
     .await?;
-    let expected = vec![test.codex.thread_settings_snapshot().await];
-    assert!(expected[0].disabled_plugin_ids.is_empty());
+    let cleared = test.codex.thread_settings_snapshot().await;
+    assert!(cleared.disabled_plugin_ids.is_empty());
+    expected.push(cleared);
     test.codex.flush_rollout().await?;
     assert_checkpoints(&test, &expected)?;
     let response =
@@ -210,6 +213,7 @@ async fn settings_notifications_keep_their_commit_across_postcommit_work(
     initial.disabled_plugin_ids = None;
     let thread_settings = ThreadSettingsOverrides {
         model: Some(COMMITTED_MODEL.to_string()),
+        approval_policy: Some(AskForApproval::Never),
         disabled_plugin_ids: Some(vec!["slack@openai".to_string()]),
         ..Default::default()
     };
@@ -296,6 +300,28 @@ async fn settings_notifications_keep_their_commit_across_postcommit_work(
         expected_request_model
     );
     assert_eq!(test.codex.thread_settings_snapshot().await, restored);
+    test.codex.flush_rollout().await?;
+    let rollout_path = test.codex.rollout_path().expect("rollout path");
+    let (items, _, parse_errors) =
+        codex_rollout::RolloutRecorder::load_rollout_items(&rollout_path).await?;
+    assert_eq!(parse_errors, 0);
+    let latest_settings = items.iter().rev().find_map(|item| match item {
+        RolloutItem::TurnContext(context) => {
+            Some((context.model.as_str(), context.approval_policy))
+        }
+        RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(applied),
+            ..
+        } => Some((
+            applied.thread_settings.model.as_str(),
+            applied.thread_settings.approval_policy,
+        )),
+        _ => None,
+    });
+    assert_eq!(
+        latest_settings,
+        Some((restored.model.as_str(), restored.approval_policy))
+    );
     Ok(())
 }
 
@@ -369,9 +395,10 @@ async fn compaction_checkpoints_settings_changed_during_its_model_request() -> R
         .iter()
         .skip_while(|line| !matches!(line.item, RolloutItem::Compacted(_)))
         .find_map(|line| match &line.item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(applied)) => {
-                Some((applied.thread_id, &applied.thread_settings))
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(applied),
+                ..
+            } => Some((applied.thread_id, &applied.thread_settings)),
             _ => None,
         });
     assert_eq!(
@@ -449,7 +476,10 @@ async fn injected_context_saves_accepted_permissions(revoke: bool) -> Result<()>
                 .as_ref()
                 .map(|profile| profile.id.clone()),
         )),
-        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(applied)) => Some((
+        RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(applied),
+            ..
+        } => Some((
             applied.thread_settings.approval_policy,
             applied
                 .thread_settings

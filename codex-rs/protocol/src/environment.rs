@@ -3,6 +3,7 @@
 
 use crate::capabilities::EnvironmentCapabilityRoots;
 use crate::capabilities::SelectedCapabilityRoot;
+use crate::config_types::PluginsDefaultConfig;
 use crate::config_types::ShellEnvironmentPolicy;
 use crate::config_types::WindowsSandboxLevel;
 use crate::mcp_policy::EnvironmentMcpPolicy;
@@ -10,10 +11,14 @@ use crate::models::PermissionProfile;
 use crate::models::PermissionProfileSnapshot;
 use crate::protocol::AskForApproval;
 use crate::sandbox::SandboxType;
-use codex_execpolicy::RequirementsExecPolicy;
-use codex_network_proxy::EnvironmentNetworkPolicy;
+use codex_execpolicy_rules::RequirementsExecPolicy;
+use codex_network_policy_types::EnvironmentNetworkPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
+use serde::Deserialize;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// An environment requested by a caller, before attaching the receiving thread's roots.
 ///
@@ -43,6 +48,19 @@ pub struct TurnEnvironmentSelection {
 }
 
 impl TurnEnvironmentSelection {
+    /// Capture requests in ID order so equality, startup, and discovery ignore caller order.
+    pub fn select_all(
+        requests: Vec<TurnEnvironmentRequest>,
+        roots: &[SelectedCapabilityRoot],
+    ) -> Vec<Self> {
+        let mut selections: Vec<_> = requests
+            .into_iter()
+            .map(|request| Self::new(request, roots))
+            .collect();
+        selections.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
+        selections
+    }
+
     /// Attaches this environment's roots before the selection enters runtime state.
     /// The caller supplies the receiving thread's roots so reselection restores them and
     /// reusing an environment from another thread does not reuse that thread's root choices.
@@ -136,11 +154,7 @@ impl TurnEnvironmentRequests {
     pub fn select(self, roots: &[SelectedCapabilityRoot]) -> TurnEnvironmentSelections {
         TurnEnvironmentSelections {
             legacy_fallback_cwd: self.legacy_fallback_cwd,
-            environments: self
-                .environment_requests
-                .into_iter()
-                .map(|request| TurnEnvironmentSelection::new(request, roots))
-                .collect(),
+            environments: TurnEnvironmentSelection::select_all(self.environment_requests, roots),
         }
     }
 }
@@ -187,9 +201,31 @@ pub fn has_full_access<'a>(
         }
 }
 
+/// Activation preferences for installations on one executor.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct EnvironmentPluginsConfig {
+    #[serde(default, rename = "_default", skip_serializing_if = "Option::is_none")]
+    pub default: Option<PluginsDefaultConfig>,
+    #[serde(default, flatten)]
+    pub plugins: BTreeMap<String, EnvironmentPluginConfig>,
+    /// Rejected entries on this attachment. Thread preferences cannot enable these installations.
+    #[serde(skip)]
+    pub invalid_plugin_ids: BTreeSet<String>,
+}
+
+/// Naming a plugin lists this installation. An omitted flag inherits the default.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentPluginConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
 /// Resolved configuration for a thread/environment attachment.
 #[derive(Clone, PartialEq)]
 pub struct EnvironmentConfig {
+    /// Hooks from this environment's effective managed requirements.
+    pub environment_hooks: crate::hooks::HookEventsToml,
     /// Whether shell tools may start login shells in this environment.
     pub allow_login_shell: bool,
     /// Effective workspace roots resolved for this environment attachment.
@@ -202,10 +238,12 @@ pub struct EnvironmentConfig {
     pub windows_sandbox_level: WindowsSandboxLevel,
     /// Concrete Windows sandbox backend selected for this environment attachment.
     pub windows_sandbox_type: SandboxType,
-    /// Whether Linux sandbox processes use the legacy Landlock backend.
+    /// Whether this environment requests legacy Landlock mode.
     pub use_legacy_landlock: bool,
     /// Additional managed command restrictions for this environment attachment.
     pub exec_policy: Option<RequirementsExecPolicy>,
+    /// Executor-local activation preferences. Thread settings take precedence.
+    pub plugins: EnvironmentPluginsConfig,
     /// Additional managed MCP restrictions for this environment attachment.
     pub mcp_policy: Option<EnvironmentMcpPolicy>,
     /// Owner-provided traffic restrictions. `None` keeps the existing controller policy.
@@ -218,6 +256,7 @@ impl std::fmt::Debug for EnvironmentConfig {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("EnvironmentConfig")
+            .field("environment_hooks", &self.environment_hooks.handler_count())
             .field("allow_login_shell", &self.allow_login_shell)
             .field("workspace_roots", &self.workspace_roots)
             .field("permission_profile", &self.permission_profile)
@@ -226,6 +265,7 @@ impl std::fmt::Debug for EnvironmentConfig {
             .field("windows_sandbox_type", &self.windows_sandbox_type)
             .field("use_legacy_landlock", &self.use_legacy_landlock)
             .field("exec_policy", &self.exec_policy)
+            .field("plugins", &self.plugins.plugins.len())
             .field("mcp_policy", &self.mcp_policy)
             .field("network_policy", &self.network_policy)
             .field("selected_capability_roots", &self.selected_capability_roots)

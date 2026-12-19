@@ -1,4 +1,5 @@
 use super::*;
+use codex_app_server_protocol::ThreadItem;
 use pretty_assertions::assert_eq;
 
 fn paste_hidden_plan_shell_payload(chat: &mut ChatWidget) -> String {
@@ -15,6 +16,10 @@ fn paste_hidden_plan_shell_payload(chat: &mut ChatWidget) -> String {
 
 fn plan_test_session(thread_id: ThreadId) -> crate::session_state::ThreadSessionState {
     crate::session_state::ThreadSessionState {
+        read_only_history: false,
+        thread_settings_confirmed: true,
+        confirmed_permissions: None,
+        default_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
         thread_id,
@@ -22,13 +27,13 @@ fn plan_test_session(thread_id: ThreadId) -> crate::session_state::ThreadSession
         fork_parent_title: None,
         thread_name: None,
         model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
+        model_provider_id: "openai".to_string(),
         service_tier: None,
         approval_policy: AskForApproval::Never,
         approvals_reviewer: ApprovalsReviewer::User,
         permission_profile: PermissionProfile::read_only(),
         active_permission_profile: None,
-        cwd: test_path_buf("/home/user/project").abs(),
+        cwd: test_path_buf("/home/user/project").abs().into(),
         runtime_workspace_roots: Vec::new(),
         instruction_source_paths: Vec::new(),
         reasoning_effort: Some(ReasoningEffortConfig::default()),
@@ -137,16 +142,10 @@ async fn plan_implementation_popup_clear_context_emits_clear_submit_event() {
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
     let event = rx.try_recv().expect("expected AppEvent");
-    let AppEvent::ClearUiAndSubmitUserMessage { text } = event else {
-        panic!("expected ClearUiAndSubmitUserMessage, got {event:?}");
+    let AppEvent::ImplementPlanInFreshSession { plan } = event else {
+        panic!("expected ImplementPlanInFreshSession, got {event:?}");
     };
-    assert_eq!(
-        text,
-        "A previous agent produced the plan below to accomplish the user's task. \
-        Implement the plan in a fresh context. Treat the plan as the source of \
-        user intent, re-read files as needed, and carry the work through \
-        implementation and verification.\n\n- Step 1\n- Step 2\n"
-    );
+    assert_eq!(plan, plan_markdown);
 }
 
 #[tokio::test]
@@ -245,10 +244,14 @@ async fn reasoning_selection_in_plan_mode_opens_scope_prompt_event() {
     let _ = drain_insert_history(&mut rx);
     set_chatgpt_auth(&mut chat);
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
+    handle_turn_started(&mut chat, "turn-1");
+    while rx.try_recv().is_ok() {}
 
     let preset = get_available_model(&chat, "gpt-5.5");
     chat.open_reasoning_popup(preset);
     chat.handle_key_event(KeyEvent::from(KeyCode::Down));
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
+    insta::assert_snapshot!(popup.trim_end().lines().last().unwrap().trim(), @"enter this chat · d save default · esc back");
     chat.handle_key_event(KeyEvent::from(KeyCode::Char('d')));
 
     let event = rx.try_recv().expect("expected AppEvent");
@@ -282,15 +285,10 @@ async fn reasoning_selection_in_plan_mode_without_effort_change_does_not_open_sc
     assert!(
         events.iter().any(|event| matches!(
             event,
-            AppEvent::UpdateModel(model) if model == "gpt-5.5"
+            AppEvent::ApplyModelSelection { model, effort: Some(_) }
+                if model == "gpt-5.5"
         )),
-        "expected model update event; events: {events:?}"
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, AppEvent::UpdateReasoningEffort(Some(_)))),
-        "expected reasoning update event; events: {events:?}"
+        "expected model and reasoning update event; events: {events:?}"
     );
 }
 
@@ -425,6 +423,7 @@ async fn advanced_reasoning_selection_in_plan_mode_uses_expected_scope() {
             AppEvent::SelectSessionModel {
                 model,
                 effort: Some(selected),
+                service_tier: None,
             } if model == "gpt-5.5" && selected == &effort
         )));
         assert!(events.iter().all(|event| !matches!(
@@ -476,7 +475,7 @@ async fn reasoning_selection_in_plan_mode_model_switch_does_not_open_scope_promp
 
     assert_matches!(
         rx.try_recv(),
-        Ok(AppEvent::SelectSessionModel { model, effort: Some(_) }) if model == "gpt-5.6-terra"
+        Ok(AppEvent::SelectSessionModel { model, effort: Some(_), service_tier: None }) if model == "gpt-5.6-terra"
     );
     assert!(
         std::iter::from_fn(|| rx.try_recv().ok()).all(|event| !matches!(
@@ -586,10 +585,9 @@ async fn request_user_input_notification_overrides_pending_agent_turn_complete_n
     chat.notify(Notification::AgentTurnComplete {
         response: "done".to_string(),
     });
-    chat.handle_request_user_input_now(ToolRequestUserInputParams {
-        thread_id: "thread-1".to_string(),
-        item_id: "call-1".to_string(),
-        turn_id: "turn-1".to_string(),
+    chat.handle_request_user_input_now(crate::bottom_pane::UserInputRequest {
+        request_id: codex_app_server_protocol::RequestId::String("call-1".to_string()),
+        thread_id: codex_protocol::ThreadId::new(),
         questions: vec![ToolRequestUserInputQuestion {
             id: "reasoning_scope".to_string(),
             header: "Reasoning scope".to_string(),
@@ -602,7 +600,6 @@ async fn request_user_input_notification_overrides_pending_agent_turn_complete_n
             }]),
         }],
         is_blocking: true,
-        auto_resolution_ms: None,
     });
 
     assert_matches!(
@@ -612,15 +609,16 @@ async fn request_user_input_notification_overrides_pending_agent_turn_complete_n
 }
 
 #[tokio::test]
-async fn handle_request_user_input_sets_pending_notification() {
+async fn delayed_user_input_notifies_and_is_discarded_on_disconnect() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     chat.local_settings.tui.notification_settings.notifications =
         Notifications::Custom(vec!["plan-mode-prompt".to_string()]);
 
-    chat.handle_request_user_input_now(ToolRequestUserInputParams {
-        thread_id: "thread-1".to_string(),
-        item_id: "call-1".to_string(),
-        turn_id: "turn-1".to_string(),
+    chat.handle_paste("draft".to_string());
+    chat.open_terminal_title_setup();
+    chat.handle_request_user_input_now(crate::bottom_pane::UserInputRequest {
+        request_id: codex_app_server_protocol::RequestId::String("call-1".to_string()),
+        thread_id: codex_protocol::ThreadId::new(),
         questions: vec![ToolRequestUserInputQuestion {
             id: "reasoning_scope".to_string(),
             header: "Reasoning scope".to_string(),
@@ -633,13 +631,17 @@ async fn handle_request_user_input_sets_pending_notification() {
             }]),
         }],
         is_blocking: true,
-        auto_resolution_ms: None,
     });
 
     assert_matches!(
         chat.pending_notification,
         Some(Notification::PlanModePrompt { ref title }) if title == "Reasoning scope"
     );
+    assert!(chat.has_pending_protected_request());
+    chat.pause_for_disconnect();
+    assert!(!chat.has_pending_protected_request());
+    assert!(chat.active_view_accepts_input_when_disconnected());
+    assert_eq!(chat.composer_text_with_pending(), "draft");
 }
 
 #[tokio::test]
@@ -689,6 +691,10 @@ async fn plan_reasoning_scope_popup_plan_only_does_not_update_all_modes_reasonin
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
     let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AppEvent::PersistPlanModeReasoningEffort(Some(ReasoningEffortConfig::High))
+    )));
     assert!(
         events.iter().any(|event| matches!(
             event,
@@ -823,16 +829,20 @@ async fn plan_implementation_popup_skips_replayed_turn_complete() {
     chat.replay_thread_turns(
         vec![AppServerTurn {
             id: "turn-1".to_string(),
+            client_turn_id: None,
             root_turn_id: None,
             items_view: codex_app_server_protocol::TurnItemsView::Full,
-            items: vec![AppServerThreadItem::AgentMessage {
-                id: "msg-plan".to_string(),
-                text: "Plan details".to_string(),
-                phase: Some(MessagePhase::FinalAnswer),
-                memory_citation: None,
-                delivery: None,
-                questions: None,
-            }],
+            items: vec![ThreadItem::untimed(
+                AppServerThreadItemPayload::AgentMessage {
+                    moderation: None,
+                    id: "msg-plan".to_string(),
+                    text: "Plan details".to_string(),
+                    phase: Some(MessagePhase::FinalAnswer),
+                    memory_citation: None,
+                    delivery: None,
+                    questions: None,
+                },
+            )],
             status: AppServerTurnStatus::Completed,
             error: None,
             started_at: None,
@@ -864,16 +874,20 @@ async fn plan_implementation_popup_shows_once_when_replay_precedes_live_turn_com
     chat.replay_thread_turns(
         vec![AppServerTurn {
             id: "turn-1".to_string(),
+            client_turn_id: None,
             root_turn_id: None,
             items_view: codex_app_server_protocol::TurnItemsView::Full,
-            items: vec![AppServerThreadItem::AgentMessage {
-                id: "msg-plan-replay".to_string(),
-                text: "Plan details".to_string(),
-                phase: Some(MessagePhase::FinalAnswer),
-                memory_citation: None,
-                delivery: None,
-                questions: None,
-            }],
+            items: vec![ThreadItem::untimed(
+                AppServerThreadItemPayload::AgentMessage {
+                    moderation: None,
+                    id: "msg-plan-replay".to_string(),
+                    text: "Plan details".to_string(),
+                    phase: Some(MessagePhase::FinalAnswer),
+                    memory_citation: None,
+                    delivery: None,
+                    questions: None,
+                },
+            )],
             status: AppServerTurnStatus::Completed,
             error: None,
             started_at: None,
@@ -1175,6 +1189,7 @@ async fn submit_user_message_queues_while_compaction_turn_is_running() {
             thread_id: thread_id.to_string(),
             turn: AppServerTurn {
                 id: "turn-1".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: Vec::new(),
@@ -1221,6 +1236,7 @@ async fn submit_user_message_queues_while_compaction_turn_is_running() {
             thread_id: thread_id.to_string(),
             turn: AppServerTurn {
                 id: "turn-1".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: Vec::new(),
@@ -1246,39 +1262,11 @@ async fn submit_user_message_queues_while_compaction_turn_is_running() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn submit_user_message_emits_structured_plugin_mentions_from_bindings() {
-    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    let thread_id = ThreadId::new();
-    let rollout_file = NamedTempFile::new().unwrap();
-    let configured = crate::session_state::ThreadSessionState {
-        daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
-        thread_id,
-        forked_from_id: None,
-        fork_parent_title: None,
-        thread_name: None,
-        model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: AskForApproval::Never,
-        approvals_reviewer: ApprovalsReviewer::User,
-        permission_profile: PermissionProfile::read_only(),
-        active_permission_profile: None,
-        cwd: test_path_buf("/home/user/project").abs(),
-        runtime_workspace_roots: Vec::new(),
-        instruction_source_paths: Vec::new(),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        collaboration_mode: None,
-        message_history: None,
-        network_proxy: None,
-        rollout_path: Some(rollout_file.path().to_path_buf()),
-    };
-    chat.handle_thread_session(configured);
+fn install_plugin(chat: &mut ChatWidget, id: &str) {
     chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
     chat.bottom_pane
         .set_plugin_mentions(Some(vec![codex_plugin::PluginCapabilitySummary {
-            config_name: "sample@test".to_string(),
+            config_name: id.to_string(),
             display_name: "Sample Plugin".to_string(),
             plugin_namespace: None,
             description: None,
@@ -1286,35 +1274,153 @@ async fn submit_user_message_emits_structured_plugin_mentions_from_bindings() {
             mcp_server_names: Vec::new(),
             app_connector_ids: Vec::new(),
         }]));
+}
 
-    chat.submit_user_message(UserMessage {
+#[tokio::test]
+async fn local_plugin_selection_survives_unparseable_links() {
+    for (prefix, label) in [
+        ("@sample Compare [@ref]( and ", "sample"),
+        ("", "sample.tool"),
+    ] {
+        let (mut chat, _events, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
+        chat.thread_id = Some(ThreadId::new());
+        let id = format!("{label}@test");
+        install_plugin(&mut chat, &id);
+        let path = format!("plugin://{id}");
+        let binding = MentionBinding {
+            sigil: '@',
+            mention: label.into(),
+            path: path.clone(),
+        };
+        let text = format!("{prefix}@{label}");
+        chat.submit_user_message(UserMessage {
+            text_elements: vec![TextElement::new(
+                (prefix.len()..text.len()).into(),
+                Some(format!("@{label}")),
+            )],
+            text,
+            local_images: Vec::new(),
+            remote_image_urls: Vec::new(),
+            mention_bindings: vec![binding.clone()],
+        });
+        let Op::UserTurn { items, .. } = next_submit_op(&mut ops) else {
+            panic!("expected Op::UserTurn");
+        };
+        assert_eq!(mention_bindings_from_user_inputs(&items), vec![binding]);
+        assert_eq!(
+            &items[1..],
+            &[UserInput::Mention {
+                name: "Sample Plugin".into(),
+                path
+            }]
+        );
+    }
+}
+
+#[tokio::test]
+async fn oversized_plugin_link_preserves_draft_and_pauses_follow_ups() {
+    let plugin = UserMessage {
         text: "$sample".to_string(),
         local_images: Vec::new(),
         remote_image_urls: Vec::new(),
-        text_elements: Vec::new(),
+        text_elements: vec![TextElement::new((0..7).into(), Some("$sample".into()))],
         mention_bindings: vec![MentionBinding {
             sigil: '$',
             mention: "sample".to_string(),
             path: "plugin://sample@test".to_string(),
         }],
-    });
+    };
+    let limit = codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS;
+    for prefix in ["! ", " /new ", " /xyz ", "/plan ! ", "/plan /new "] {
+        let (mut chat, _events, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
+        chat.thread_id = Some(ThreadId::new());
+        install_plugin(&mut chat, "sample@test");
+        let mut message = plugin.clone();
+        message.prepend_prefix(prefix);
+        let padding = "a".repeat(limit - message.text.len() - 1);
+        message.text = format!("{} {padding}", message.text);
+        chat.restore_user_message_with_shell_policy(message, ShellEscapePolicy::Disallow);
+        let original = chat.bottom_pane.composer_draft_snapshot();
+        if prefix == "/plan /new " {
+            handle_turn_started(&mut chat, "turn-1");
+            chat.handle_key_event(KeyCode::Tab.into());
+            chat.handle_paste(" !later".into());
+            chat.handle_key_event(KeyCode::Tab.into());
+            handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
+            chat.on_modal_or_popup_closed();
+            let later = chat.pop_latest_queued_composer_state().unwrap();
+            assert_eq!(later.text, "!later");
+            assert_eq!(
+                later.command_prefix,
+                crate::bottom_pane::CommandPrefixHandling::NO_SHELL
+            );
+        } else {
+            chat.handle_key_event(KeyCode::Enter.into());
+        }
+        assert_no_submit_op(&mut ops);
+        let draft = chat.bottom_pane.composer_draft_snapshot();
+        assert!(draft.text == original.text);
+        assert_eq!(draft.command_prefix, original.command_prefix);
+        assert_eq!(draft.text_elements, original.text_elements);
+        assert_eq!(draft.mention_bindings, plugin.mention_bindings);
+    }
+}
 
+#[tokio::test]
+async fn recalled_local_plugin_mentions_send_links_for_installed_plugins() {
+    let (mut chat, mut events, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let thread_id = ThreadId::new();
+    chat.thread_id = Some(thread_id);
+    chat.bottom_pane
+        .set_history_metadata(thread_id, /*log_id*/ 1, /*entry_count*/ 1);
+    install_plugin(&mut chat, "sample@test");
+
+    let saved = "$sample or [$sample](plugin://sample@test)-based";
+    chat.handle_key_event(KeyEvent::from(KeyCode::Up));
+    chat.handle_history_entry_response(crate::app_event::HistoryLookupResponse::Entry {
+        log_id: 1,
+        offset: 0,
+        entry: Some(saved.into()),
+    });
+    insta::assert_snapshot!(chat.bottom_pane.composer_text(), @"$sample or $sample-based");
+    chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
     let Op::UserTurn { items, .. } = next_submit_op(&mut op_rx) else {
         panic!("expected Op::UserTurn");
     };
+    let link = "[@sample](plugin://sample@test)";
+    let span = TextElement::new((11..11 + link.len()).into(), Some("$sample".into()));
     assert_eq!(
         items,
-        vec![
-            UserInput::Text {
-                text: "$sample".to_string(),
-                text_elements: Vec::new(),
-            },
-            UserInput::Mention {
-                name: "Sample Plugin".to_string(),
-                path: "plugin://sample@test".to_string(),
-            },
-        ]
+        vec![UserInput::Text {
+            text: format!("$sample or {link}-based"),
+            text_elements: vec![span.into()],
+        }]
     );
+    insta::assert_snapshot!(crate::app_server_session::side_chat_prompt_preview(&items).unwrap(), @"$sample or $sample-based");
+    let mut with_context = items.clone();
+    if let UserInput::Text { text, .. } = &mut with_context[0] {
+        text.push_str("\n## My request for Codex:\nliteral heading");
+    }
+    crate::user_prompt::apply_prompt_context_to_user_input("IDE context", &mut with_context);
+    insta::assert_snapshot!(crate::app_server_session::side_chat_prompt_preview(&with_context).unwrap(), @"$sample or $sample-based");
+    let cells = crate::thread_transcript::thread_items_to_transcript_cells(
+        Some(thread_id),
+        &chat.config.cwd,
+        [AppServerThreadItemPayload::UserMessage {
+            id: "user-1".into(),
+            client_id: None,
+            content: items,
+        }],
+        crate::thread_transcript::RawReasoningVisibility::Hidden,
+        /*config*/ None,
+    );
+    let cell = cells[0].as_any().downcast_ref::<UserHistoryCell>().unwrap();
+    assert_eq!(cell.message, "$sample or $sample-based");
+    let visible = TextElement::new((11..18).into(), Some("$sample".into()));
+    assert_eq!(cell.text_elements, vec![visible]);
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
+        matches!(event, AppEvent::AppendMessageHistoryEntry { text, .. } if text == saved)
+    }));
 }
 
 #[tokio::test]
@@ -1482,7 +1588,7 @@ async fn plan_slash_command_with_hidden_shell_paste_rejected_image_remains_liter
         .expect("current model")
         .input_modalities
         .retain(|modality| *modality != InputModality::Image);
-    Arc::make_mut(&mut chat.model_catalog).models = models;
+    Arc::make_mut(&mut chat.model_catalog).set_models(models);
     let payload = paste_hidden_plan_shell_payload(&mut chat);
     chat.set_remote_image_urls(vec!["https://example.com/image.png".to_string()]);
 
@@ -1536,7 +1642,7 @@ async fn plan_slash_command_with_hidden_shell_paste_queued_before_session_submit
 
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
     chat.queue_user_message(UserMessage::from("queued follow-up"));
-    chat.finish_mcp_startup(Vec::new(), Vec::new());
+    chat.finish_mcp_startup();
     assert_eq!(
         chat.queued_user_message_texts(),
         vec![format!("/plan {payload}"), "queued follow-up".to_string()]
@@ -1557,12 +1663,12 @@ async fn rejected_initial_image_does_not_submit_later_queued_prompt() {
         .expect("current model")
         .input_modalities
         .retain(|modality| *modality != InputModality::Image);
-    Arc::make_mut(&mut chat.model_catalog).models = models;
+    Arc::make_mut(&mut chat.model_catalog).set_models(models);
     let mut initial_message = UserMessage::from("initial prompt");
     initial_message.remote_image_urls = vec!["https://example.com/image.png".to_string()];
     chat.initial_user_message = Some(initial_message);
     chat.queue_user_message(UserMessage::from("queued follow-up"));
-    chat.finish_mcp_startup(Vec::new(), Vec::new());
+    chat.finish_mcp_startup();
 
     let mut session = plan_test_session(ThreadId::new());
     session.model = current_model;
@@ -1630,7 +1736,7 @@ async fn make_startup_chat_with_cli_overrides(
     let session_telemetry = test_session_telemetry(&cfg, resolved_model.as_str());
     let init = ChatWidgetInit {
         requires_openai_auth: true,
-        local_settings: crate::local_settings::LocalSettings::from(&cfg),
+        local_settings: crate::test_support::client_settings(&cfg),
         config: cfg.clone(),
         frame_requester: FrameRequester::test_dummy(),
         app_event_tx: AppEventSender::new(unbounded_channel::<AppEvent>().0),
@@ -1701,30 +1807,6 @@ async fn set_reasoning_effort_does_not_override_active_plan_override() {
         Some(ReasoningEffortConfig::High)
     );
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Plan);
-}
-
-#[tokio::test]
-async fn collab_mode_is_sent_after_enabling() {
-    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
-    chat.thread_id = Some(ThreadId::new());
-    chat.set_feature_enabled(Feature::CollaborationModes, /*enabled*/ true);
-
-    chat.bottom_pane
-        .set_composer_text("hello".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
-    match next_submit_op(&mut op_rx) {
-        Op::UserTurn {
-            collaboration_mode:
-                Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    ..
-                }),
-            ..
-        } => {}
-        other => {
-            panic!("expected Op::UserTurn, got {other:?}")
-        }
-    }
 }
 
 #[tokio::test]

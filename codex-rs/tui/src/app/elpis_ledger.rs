@@ -73,7 +73,7 @@ impl App {
         &self,
         epoch: u64,
     ) -> Option<ManualMemoryRequestTarget> {
-        let primary_root_thread_id = self.primary_thread_id?;
+        let primary_root_thread_id = self.root_thread_id()?;
         let displayed_thread_id = self.current_displayed_thread_id()?;
         let config = self.chat_widget.config_ref();
         let (admission_path, memory_path) =
@@ -590,10 +590,10 @@ impl App {
     /// Mirrors the agent threads into the ledger's SUBAGENTS list, each with its latest activity.
     pub(super) fn sync_agent_ledger(&mut self) {
         let entries = self
-            .agent_navigation
+            .agents()
             .ordered_threads()
             .into_iter()
-            .filter(|(id, _)| Some(*id) != self.primary_thread_id)
+            .filter(|(id, _)| Some(*id) != self.root_thread_id())
             .map(
                 |(id, entry)| crate::chatwidget::agent_ledger::AgentLedgerEntry {
                     activity: self.agent_latest_activity(id),
@@ -606,7 +606,7 @@ impl App {
                         "Closed"
                     } else if entry.is_running {
                         "Running"
-                    } else if !self.thread_event_channels.contains_key(&id) {
+                    } else if !self.threads.thread_event_channels.contains_key(&id) {
                         "History"
                     } else {
                         "Idle"
@@ -620,7 +620,7 @@ impl App {
     /// The agent's newest buffered activity (command, message, tool call), if its event store is
     /// free right now; a busy store is skipped and the next sync fills it in.
     fn agent_latest_activity(&self, thread_id: ThreadId) -> Option<String> {
-        let channel = self.thread_event_channels.get(&thread_id)?;
+        let channel = self.threads.thread_event_channels.get(&thread_id)?;
         let store = channel.store.try_lock().ok()?;
         super::agent_status_feed::AgentStatusThreadPreview::from_store(String::new(), &store)
             .latest_activity()
@@ -711,8 +711,7 @@ impl App {
             | ElpisAppEvent::GlobalSmartPruneLogLoaded(_, _)
             | ElpisAppEvent::ReadGlobalSmartPruneRecord(_, _, _)
             | ElpisAppEvent::GlobalSmartPruneRecordLoaded(_, _, _, _)
-            | ElpisAppEvent::OpenTrajectory
-            | ElpisAppEvent::OpenUsage(_) => {
+            | ElpisAppEvent::OpenTrajectory => {
                 unreachable!("handled in app/elpis_events.rs")
             }
         }

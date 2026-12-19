@@ -3,6 +3,8 @@
 
 use anyhow::Result;
 use codex_config::test_support::CloudConfigBundleFixture;
+use codex_context_fragments::AnnotatedContent;
+use codex_context_fragments::message_from_parts;
 use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
 use codex_core::config::CurrentTimeReminderConfig;
@@ -10,15 +12,19 @@ use codex_core::config::RolloutBudgetConfig;
 use codex_core::context::GuardianContextMode;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_features::Feature;
+use codex_guardian_context::MANUAL_APPROVAL_CONTENT_KIND;
+use codex_guardian_context::MANUAL_APPROVAL_DEVELOPER_PREFIX;
+use codex_guardian_context::MAX_TEXT_PART_ESTIMATED_TOKENS;
 use codex_history::RolloutItem;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::models::ContentItem;
-use codex_protocol::models::ResponseItem;
+use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::openai_models::AutoReviewMessages;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ReviewDecision;
+use codex_protocol::protocol::TruncationPolicy;
 use codex_protocol::user_input::UserInput;
 use core_test_support::ThreadIdle;
 use core_test_support::responses;
@@ -56,6 +62,7 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
             model.auto_review_model_override = Some("gpt-5.6-luna".to_owned());
         })
         .with_config(|config| {
+            config.guardian_sync_elastic_budget = None;
             config
                 .features
                 .disable(Feature::GuardianReuseParentCompaction)
@@ -139,23 +146,28 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
     test.submit_text_turn(&initial).await?;
     ThreadIdle::wait(&test.codex).await;
     let followup = format!("{padding}{padding}Keep all files private.{padding}{padding}");
-    let approval = format!(
-        "{}\nApproved action: {command}",
-        codex_guardian_context::MANUAL_APPROVAL_DEVELOPER_PREFIX
-    );
+    let approval = format!("{MANUAL_APPROVAL_DEVELOPER_PREFIX}\nApproved action: {command}");
+    let hook_context =
+        format!("{MANUAL_APPROVAL_DEVELOPER_PREFIX}\nApproved action: write scratch/notes.txt");
     let restriction = "Revoke permission to edit files. Only run the echo command.";
     test.codex
         .inject_response_items(vec![
             responses::user_message_item(&followup),
-            ResponseItem::Message {
-                id: None,
-                role: "developer".to_owned(),
-                content: vec![ContentItem::InputText {
-                    text: approval.clone(),
-                }],
-                phase: None,
-                internal_chat_message_metadata_passthrough: None,
-            },
+            message_from_parts(
+                "developer",
+                vec![
+                    AnnotatedContent::text(
+                        hook_context,
+                        ContentItemKind("hooks.additional_context".to_owned()),
+                        ContentItemMetadata::command_hook(),
+                    ),
+                    AnnotatedContent::text(
+                        &approval,
+                        ContentItemKind(MANUAL_APPROVAL_CONTENT_KIND.to_owned()),
+                        ContentItemMetadata::harness(),
+                    ),
+                ],
+            ),
         ])
         .await?;
     test.submit_text_turn(restriction).await?;
@@ -190,6 +202,7 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
         .split_once(">>> TRANSCRIPT DELTA END\n")
         .expect("legacy transcript delta end")
         .0;
+    assert!(!transcript.contains("write scratch/notes.txt"));
     let approval_start = transcript.find(&approval).expect("complete prior approval");
     let restriction_start = transcript.find(restriction).expect("later restriction");
     assert!(approval_start + approval.len() < restriction_start);
@@ -206,6 +219,7 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
 enum ReviewerResponse {
     Decision,
     ToolContinuation,
+    CachedCompactionContinuation,
     FileImageContinuation,
     UncompactableContinuation,
     CompactionError,
@@ -215,6 +229,7 @@ enum ReviewerResponse {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_case(1, ReviewerResponse::Decision; "required_context_fails_closed")]
 #[test_case(4_500, ReviewerResponse::ToolContinuation; "oversized_tool_continuation_compacts")]
+#[test_case(7_000, ReviewerResponse::CachedCompactionContinuation; "cached_compaction_fits_reviewer_budget")]
 #[test_case(4_500, ReviewerResponse::FileImageContinuation; "uploaded_original_image_history_compacts")]
 #[test_case(5_000, ReviewerResponse::UncompactableContinuation; "ineffective_compaction_fails_closed")]
 #[test_case(5_000, ReviewerResponse::CompactionError; "compaction_service_error_does_not_request_user_approval")]
@@ -250,8 +265,9 @@ async fn review_respects_complete_context_budget(
                 .as_mut()
                 .expect("bundled reviewer model messages")
                 .auto_review = Some(AutoReviewMessages {
-                policy: Some("Review actions against user authorization.".to_owned()),
-                policy_template: Some("{{ tenant_policy_config }}".to_owned()),
+                deny_threshold_basis_points: None,
+                policy: Some("Review actions against user authorization.".into()),
+                policy_template: Some("{{ tenant_policy_config }}".into()),
                 node_repl_policy: None,
                 rejection_instructions: None,
                 timeout_instructions: None,
@@ -261,6 +277,7 @@ async fn review_respects_complete_context_budget(
             model.auto_review_model_override = Some("gpt-5.6-luna".to_owned());
         })
         .with_config(move |config| {
+            config.guardian_sync_elastic_budget = None;
             config
                 .features
                 .enable(Feature::TokenBudget)
@@ -273,7 +290,9 @@ async fn review_respects_complete_context_budget(
                 .expect("test permits time reminders");
             config.current_time_reminder = Some(CurrentTimeReminderConfig::default());
             config.rollout_budget = Some(RolloutBudgetConfig {
-                limit_tokens: 1_000_000,
+                enforce_limit: true,
+                limit_budget: 1_000_000.0,
+                reminder_at_context_start: true,
                 reminder_at_remaining_tokens: Vec::new(),
                 sampling_token_weight: 1.0,
                 prefill_token_weight: 1.0,
@@ -282,6 +301,7 @@ async fn review_respects_complete_context_budget(
     if matches!(
         reviewer_response,
         ReviewerResponse::ToolContinuation
+            | ReviewerResponse::CachedCompactionContinuation
             | ReviewerResponse::FileImageContinuation
             | ReviewerResponse::UncompactableContinuation
             | ReviewerResponse::CompactionError
@@ -333,6 +353,11 @@ async fn review_respects_complete_context_budget(
                         })
                         .to_string(),
                     ),
+                    ReviewerResponse::CachedCompactionContinuation => ev_custom_tool_call(
+                        "reviewer-inspect",
+                        "exec",
+                        "text('inspection-output'.repeat(1000));",
+                    ),
                     ReviewerResponse::ToolContinuation
                     | ReviewerResponse::UncompactableContinuation
                     | ReviewerResponse::CompactionError => ev_custom_tool_call(
@@ -354,7 +379,9 @@ async fn review_respects_complete_context_budget(
     }
     if matches!(
         reviewer_response,
-        ReviewerResponse::ToolContinuation | ReviewerResponse::FileImageContinuation
+        ReviewerResponse::ToolContinuation
+            | ReviewerResponse::CachedCompactionContinuation
+            | ReviewerResponse::FileImageContinuation
     ) {
         events.insert(
             /*index*/ 2,
@@ -400,6 +427,13 @@ async fn review_respects_complete_context_budget(
             ReviewerResponse::UncompactableContinuation
         ) {
             "still oversized ".repeat(/*n*/ 4_000)
+        } else if matches!(
+            reviewer_response,
+            ReviewerResponse::CachedCompactionContinuation
+        ) {
+            // The opaque wire payload also carries cached token IDs. It must fit
+            // after compaction without being shortened or forcing another review.
+            format!("Previous review evidence.{}", "a".repeat(/*n*/ 18_000))
         } else {
             "Previous review evidence and inspection results.".to_owned()
         };
@@ -455,7 +489,9 @@ async fn review_respects_complete_context_budget(
     } else {
         let recovered = matches!(
             reviewer_response,
-            ReviewerResponse::ToolContinuation | ReviewerResponse::FileImageContinuation
+            ReviewerResponse::ToolContinuation
+                | ReviewerResponse::CachedCompactionContinuation
+                | ReviewerResponse::FileImageContinuation
         );
         assert_eq!(requests.len(), if recovered { 4 } else { 3 });
         assert_eq!(guardian_requests.len(), if recovered { 2 } else { 1 });
@@ -494,6 +530,17 @@ async fn review_respects_complete_context_budget(
                     .to_string()
                     .contains("Previous review evidence")
             );
+            if matches!(
+                reviewer_response,
+                ReviewerResponse::CachedCompactionContinuation
+            ) {
+                let checkpoints = guardian_requests[1].inputs_of_type("compaction");
+                assert_eq!(
+                    checkpoints[0]["encrypted_content"],
+                    format!("Previous review evidence.{}", "a".repeat(/*n*/ 18_000)),
+                    "budgeting must preserve the complete encrypted checkpoint"
+                );
+            }
             assert_eq!(
                 guardian_requests[0].body_json()["client_metadata"]["thread_id"],
                 recovered["client_metadata"]["thread_id"]
@@ -640,6 +687,7 @@ async fn oversized_action_preserves_review_policy_and_next_review(
             });
         })
         .with_config(|config| {
+            config.guardian_sync_elastic_budget = None;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
         });
@@ -665,11 +713,26 @@ async fn oversized_action_preserves_review_policy_and_next_review(
         "justification": "Run the requested command.",
     })
     .to_string();
+    let assistant_evidence = [
+        "commentary evidence ".repeat(/*n*/ 1_300),
+        "final evidence ".repeat(/*n*/ 1_600),
+    ];
+    let mut parent_events = Vec::new();
+    if matches!(review, OversizedActionReview::Fits) {
+        let mut commentary = ev_assistant_message("history-commentary", &assistant_evidence[0]);
+        commentary["item"]["phase"] = json!("commentary");
+        parent_events.push(commentary);
+        parent_events.push(ev_assistant_message(
+            "history-final",
+            &assistant_evidence[1],
+        ));
+    }
+    parent_events.extend([
+        ev_function_call("oversized", "exec_command", &oversized),
+        ev_completed("oversized"),
+    ]);
     let mut events = vec![
-        sse(vec![
-            ev_function_call("oversized", "exec_command", &oversized),
-            ev_completed("oversized"),
-        ]),
+        sse(parent_events),
         sse(vec![
             ev_function_call("next", "exec_command", &next),
             ev_completed("next"),
@@ -767,8 +830,21 @@ async fn oversized_action_preserves_review_policy_and_next_review(
     assert_eq!(reviews.len(), if fits { 2 } else { 1 });
     if fits {
         let parts = reviews[0].message_input_texts("user");
-        assert!(parts.concat().contains(&oversized_command));
-        assert!(parts.iter().all(|part| part.len() <= 36_000));
+        let context = parts.concat();
+        assert!(context.contains(&oversized_command));
+        assert!(parts.iter().all(|part| part.len()
+            <= TruncationPolicy::Tokens(MAX_TEXT_PART_ESTIMATED_TOKENS).byte_budget()));
+        let transcript = context
+            .split_once(">>> TRANSCRIPT START\n")
+            .expect("full transcript")
+            .1
+            .split_once(">>> TRANSCRIPT END\n")
+            .expect("full transcript end")
+            .0;
+        for text in &assistant_evidence {
+            let capped = codex_guardian_context::truncate_text(text, /*max_tokens*/ 5_000);
+            assert!(transcript.contains(&format!("assistant: {capped}\n")));
+        }
     }
     let context = reviews
         .last()
@@ -776,6 +852,9 @@ async fn oversized_action_preserves_review_policy_and_next_review(
         .message_input_texts("user")
         .concat();
     assert!(context.contains("echo complete-action-review"));
+    let historical_arguments =
+        codex_guardian_context::truncate_text(&oversized, /*max_tokens*/ 1_000);
+    assert!(context.contains(&format!("tool exec_command call: {historical_arguments}\n")));
     assert!(
         requests
             .last()

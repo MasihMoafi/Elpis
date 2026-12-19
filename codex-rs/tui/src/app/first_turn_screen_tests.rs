@@ -7,7 +7,7 @@ use super::*;
 use crate::app::tests::make_test_app_with_channels;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ServerNotification;
-use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnItemsView;
 use codex_app_server_protocol::TurnStartedNotification;
@@ -58,7 +58,7 @@ async fn queued_follow_up_during_the_first_turn_leaves_the_header_and_messages_o
                     "Project-local config is disabled until the project is trusted.".into(),
                 ])),
             );
-            app.chat_widget.open_warnings(&app.transcript_cells);
+            app.open_warnings();
         }
         draw(&mut app, &mut tui, size)?;
         if warning_open {
@@ -77,6 +77,7 @@ async fn queued_follow_up_during_the_first_turn_leaves_the_header_and_messages_o
                 thread_id: thread_id.to_string(),
                 turn: Turn {
                     id: "turn-1".into(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items_view: TurnItemsView::Full,
                     items: Vec::new(),
@@ -90,11 +91,10 @@ async fn queued_follow_up_during_the_first_turn_leaves_the_header_and_messages_o
             /*replay_kind*/ None,
         );
         app.chat_widget.handle_server_notification(
-            ServerNotification::ItemCompleted(ItemCompletedNotification {
-                thread_id: thread_id.to_string(),
-                turn_id: "turn-1".into(),
-                completed_at_ms: 0,
-                item: ThreadItem::UserMessage {
+            ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+                thread_id.to_string(),
+                "turn-1".into(),
+                ThreadItemPayload::UserMessage {
                     id: "user-1".into(),
                     client_id: None,
                     content: vec![UserInput::Text {
@@ -102,7 +102,9 @@ async fn queued_follow_up_during_the_first_turn_leaves_the_header_and_messages_o
                         text_elements: Vec::new(),
                     }],
                 },
-            }),
+                /*started_at_ms*/ None,
+                /*completed_at_ms*/ 0,
+            )),
             /*replay_kind*/ None,
         );
         drain_history(&mut app, &mut tui, &mut events);
@@ -110,7 +112,9 @@ async fn queued_follow_up_during_the_first_turn_leaves_the_header_and_messages_o
 
         // A follow-up typed while the turn runs waits in the queue.
         app.keymap.composer.queue = vec![crate::key_hint::plain(KeyCode::Tab)];
-        app.chat_widget
+        app.thread_views
+            .current_mut()
+            .chat_widget
             .apply_keymap_update(Default::default(), &app.keymap);
         app.chat_widget
             .apply_external_edit("is concurrency covered in this course?".into());
@@ -158,7 +162,7 @@ async fn startup_warning_keeps_the_ledger_on_screen() -> Result<()> {
             "Project-local config is disabled until the project is trusted.".into(),
         ])),
     );
-    app.chat_widget.open_warnings(&app.transcript_cells);
+    app.open_warnings();
 
     let screen = draw(&mut app, &mut tui, size)?;
 

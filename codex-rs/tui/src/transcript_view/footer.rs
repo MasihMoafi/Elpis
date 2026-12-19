@@ -14,6 +14,15 @@ use crossterm::event::KeyCode;
 use unicode_width::UnicodeWidthStr;
 
 impl TranscriptView {
+    fn markdown_mark_hint(&self) -> Option<String> {
+        let label = self.block_hint()?;
+        let mark = self
+            .disclosure
+            .keymap
+            .primary_hint(crate::keymap::KeymapContext::Pager, "mark_markdown")?;
+        Some(format!("{} mark {label}", mark.display_label()))
+    }
+
     pub(crate) fn footer_with_navigation(
         &self,
         width: u16,
@@ -48,7 +57,116 @@ impl TranscriptView {
                     },
                 ]
                 .into(),
-                cursor_column: self.selection.is_none().then_some(cursor),
+                cursor_column: Some(cursor),
+                is_interactive: true,
+            });
+        }
+        if !self.select_mode.is_some_and(|mode| mode.yank.is_some())
+            && let Some(footer) = self.dot_footer(width)
+        {
+            return Some(footer);
+        }
+
+        if let Some(mode) = self.select_mode {
+            let hints = if self.is_yanking_history() {
+                [
+                    "Loading older lines to copy · esc cancel",
+                    "Loading… · esc cancel",
+                    "esc cancel",
+                    "esc",
+                ]
+                .map(str::to_owned)
+            } else if mode.yank == Some(super::select_mode::PendingYank::Motion) {
+                [
+                    "y copy line · h/l/w/b/e/0/$ copy text · j/k/g/G copy lines · esc cancel",
+                    "y copy line · w/b/e/0/$ copy text · j/k copy lines · esc cancel",
+                    "y copy line · esc cancel",
+                    "esc cancel",
+                ]
+                .map(str::to_owned)
+            } else if let Some(hints) = self.block_mark_hints() {
+                hints
+            } else if let Some(mark) = self.table_mark() {
+                let (full, short, minimal) =
+                    if mark.kind == super::select_mode::table::TableMarkKind::Text {
+                        (
+                            "arrows/hjkl move in cell · o swap · y copy · v/esc clear",
+                            "arrows move · y copy · esc clear",
+                            "y copy · esc clear",
+                        )
+                    } else {
+                        (
+                            concat!(
+                                "arrows/hjkl extend cells · tab expand to table",
+                                " · v mark text · o swap · y copy · esc clear"
+                            ),
+                            "arrows extend · v mark text · y copy",
+                            "v mark text · y copy",
+                        )
+                    };
+                [full, short, minimal, "esc clear"].map(str::to_owned)
+            } else if self.select_cursor_link().is_some() {
+                let mark = self.markdown_mark_hint().filter(|mark| {
+                    mark.width() + " · enter open link".width() <= usize::from(width)
+                });
+                let (extra, compact) = match mark {
+                    Some(mark) => (format!(" · {mark}"), format!("{mark} · enter open link")),
+                    None => (String::new(), "enter open link · q close".to_owned()),
+                };
+                [
+                    format!(
+                        "arrows/hjkl move · v mark text · V mark lines{extra} · / find · enter open link · q close"
+                    ),
+                    format!("arrows/hjkl move · v mark{extra} · enter open link · q close"),
+                    compact,
+                    "enter open link".to_owned(),
+                ]
+            } else if !has_selected_text && let Some(mark) = self.markdown_mark_hint() {
+                [
+                    format!(
+                        "arrows/hjkl move · v mark text · V mark lines · {mark} · / find · q close"
+                    ),
+                    format!("arrows move · {mark} · v mark text"),
+                    format!("{mark} · q close"),
+                    mark,
+                ]
+            } else if has_selected_text {
+                let copy = crate::key_hint::ctrl(KeyCode::Char('c')).display_label();
+                let lines = if self.can_yank_lines() {
+                    " · Y copy lines"
+                } else {
+                    ""
+                };
+                [
+                    format!(
+                        "arrows/hjkl/w/b/e/shift+arrows move · home/end/0/$/g/G/⌃home/⌃end ends · pgup/pgdn/⌃b/⌃f/⌃u/⌃d page · v/space/V mark · o swap · / find · y/{copy} copy{lines} · enter copy & latest · esc clear · q close"
+                    ),
+                    format!(
+                        "arrows/hjkl move · o swap · y/{copy} copy{lines} · enter copy & latest · esc clear · q close"
+                    ),
+                    format!("y/{copy} copy{lines} · enter copy & latest · esc clear"),
+                    format!("y copy{lines} · q close"),
+                ]
+            } else {
+                let line = if self.can_yank_lines() { "Y/yy" } else { "yy" };
+                [
+                    format!(
+                        "arrows/hjkl/w/b/e move · home/end/0/$/g/G/⌃home/⌃end ends · pgup/pgdn/⌃b/⌃f/⌃u/⌃d page · v/space/V/shift+arrows mark · {line} copy line · / find · n/N next · enter/q/esc close"
+                    ),
+                    format!(
+                        "arrows/hjkl/w/b/e move · 0/$/g/G ends · v/space/V mark · {line} copy line · / find · enter/q/esc close"
+                    ),
+                    format!("arrows/hjkl move · v/V mark · {line} copy line · / find · q close"),
+                    "v mark · enter/q close".to_owned(),
+                ]
+            };
+            return Some(TranscriptFooter {
+                text: first_fitting_line(
+                    hints.iter().map(String::as_str).map(navigation_line),
+                    width,
+                )
+                .into(),
+                cursor_column: None,
                 is_interactive: true,
             });
         }
@@ -241,8 +359,24 @@ pub(super) fn navigation_line(navigation: &str) -> Line<'static> {
         }
         let action = [
             " copy & follow",
+            " copy & latest",
+            " copy line",
+            " copy lines",
+            " copy text",
+            " open link",
             " clear selection",
             " copy+↓",
+            " extend cells",
+            " extend",
+            " expand",
+            " shrink",
+            " move in cell",
+            " move",
+            " ends",
+            " page",
+            " mark",
+            " find",
+            " swap",
             " previous",
             " accept",
             " cancel",
@@ -261,6 +395,11 @@ pub(super) fn navigation_line(navigation: &str) -> Line<'static> {
         if let Some(action) = action {
             spans.extend(key_label_spans(&hint[..hint.len() - action.len()]));
             spans.push(action.dim());
+        } else if let Some(at) = hint.rfind(" mark ").or_else(|| hint.rfind(" expand to ")) {
+            // The Markdown target can be several words (e.g. "list item").
+            let (key, action) = hint.split_at(at);
+            spans.extend(key_label_spans(key));
+            spans.push(action.to_owned().dim());
         } else if hint == "esc" {
             spans.extend(key_label_spans(hint));
         } else {

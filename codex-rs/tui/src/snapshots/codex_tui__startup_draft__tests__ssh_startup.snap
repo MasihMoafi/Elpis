@@ -1,0 +1,31 @@
+---
+source: tui/src/startup_draft_tests.rs
+expression: "frames.join(\"\\n---\\n\").replace(crate::version::CODEX_CLI_VERSION, \"<VERSION>\")"
+---
+prefer_inline_screen=false, owned=true
+
+  >_ Elpis (v<VERSION>)
+     loading
+
+
+
+
+
+
+
+
+
+
+› Ask Elpis to do anything
+
+  ? for shortcuts
+---
+prefer_inline_screen=true, owned=false
+
+  >_ Elpis (v<VERSION>)
+     loading
+
+
+› Ask Elpis to do anything
+
+  ? for shortcuts

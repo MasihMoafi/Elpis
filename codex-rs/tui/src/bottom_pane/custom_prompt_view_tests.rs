@@ -150,7 +150,7 @@ fn vim_prompt_hint_tracks_escape_behavior() {
         );
         let mut buf = Buffer::empty(area);
         view.render(area, &mut buf);
-        buf[(67, 4)].style().fg
+        buf[(72, 4)].style().fg
     };
 
     let mut hints = vec![rendered_hint(&view, /*width*/ 80)];
@@ -177,7 +177,8 @@ fn vim_insert_cursor_tracks_mode_and_normal_mode_commands() {
         codex_config::types::KeybindingSpec("f2".to_string()),
     ));
     let mut keymap = RuntimeKeymap::from_config(&config).expect("valid editor remap");
-    keymap.vim_normal.delete_char = vec![key_hint::plain(KeyCode::F(3))];
+    std::sync::Arc::make_mut(&mut keymap.vim_normal).delete_char =
+        vec![key_hint::plain(KeyCode::F(3))];
     view.set_keymap_bindings(&keymap);
     view.handle_key_event(KeyEvent::from(KeyCode::F(2)));
     assert_eq!(view.textarea.cursor(), "rename".len() - 1);

@@ -1,6 +1,7 @@
 pub use crate::runtime_ownership::SetupRuntime;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -252,20 +253,8 @@ pub fn run_setup_refresh(
             deny_read_paths: Some(deny_read_paths),
             ..SetupRootOverrides::default()
         },
+        &[],
         /*offline_proxy_settings_override*/ None,
-        current_setup_runtime(),
-    )
-}
-
-pub(crate) fn run_setup_refresh_with_overrides_and_proxy_settings(
-    request: SandboxSetupRequest<'_>,
-    overrides: SetupRootOverrides,
-    offline_proxy_settings: &OfflineProxySettings,
-) -> Result<()> {
-    run_setup_refresh_inner(
-        request,
-        overrides,
-        Some(offline_proxy_settings),
         current_setup_runtime(),
     )
 }
@@ -292,7 +281,7 @@ pub fn run_setup_refresh_with_extra_read_roots(
         setup_refresh_deny_read_paths(permission_profile, workspace_roots, command_cwd)?;
     let runtime = current_setup_runtime();
     let mut read_roots = gather_read_roots(command_cwd, &permissions, env_map, codex_home, runtime);
-    read_roots.extend(extra_read_roots);
+    read_roots.extend_from_slice(&extra_read_roots);
     run_setup_refresh_inner(
         SandboxSetupRequest {
             permissions: &permissions,
@@ -308,6 +297,7 @@ pub fn run_setup_refresh_with_extra_read_roots(
             deny_read_paths: Some(deny_read_paths),
             deny_write_paths: None,
         },
+        &extra_read_roots,
         /*offline_proxy_settings_override*/ None,
         runtime,
     )
@@ -332,9 +322,10 @@ fn setup_refresh_deny_read_paths(
         .map_err(|err| anyhow!(err))
 }
 
-fn run_setup_refresh_inner(
+pub(crate) fn run_setup_refresh_inner(
     request: SandboxSetupRequest<'_>,
     overrides: SetupRootOverrides,
+    requested_read_roots: &[PathBuf],
     offline_proxy_settings_override: Option<&OfflineProxySettings>,
     runtime: SetupRuntime,
 ) -> Result<()> {
@@ -342,6 +333,25 @@ fn run_setup_refresh_inner(
         .permissions
         .validate_elevated_filesystem_policy(request.command_cwd)?;
     let (read_roots, write_roots) = build_payload_roots(&request, &overrides, runtime);
+    // The background helper may still be busy with another command. Only defer
+    // implicit defaults. Partition after filtering so exclusions still apply.
+    let mut requested: HashSet<_> = request
+        .permissions
+        .readable_roots_for_cwd(request.command_cwd, request.env_map)
+        .iter()
+        .chain(requested_read_roots)
+        .map(|root| canonical_path_key(root))
+        .collect();
+    requested.insert(canonical_path_key(request.command_cwd));
+    let requested_profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .filter(|path| requested.contains(&canonical_path_key(path)));
+    let (launch_reads, read_roots): (Vec<_>, Vec<_>) = read_roots.into_iter().partition(|root| {
+        requested_profile
+            .as_deref()
+            .is_some_and(|profile| root.parent() == Some(profile))
+            || requested.contains(&canonical_path_key(root))
+    });
     let deny_read_paths = build_payload_deny_read_paths(overrides.deny_read_paths);
     let deny_write_paths = build_payload_deny_write_paths(&request, overrides.deny_write_paths);
     let offline_proxy_settings =
@@ -371,7 +381,18 @@ fn run_setup_refresh_inner(
     let b64 = BASE64_STANDARD.encode(json);
     run_setup_singleflight(b64.clone(), || {
         run_setup_refresh_payload(&b64, request.codex_home)
-    })
+    })?;
+    if !launch_reads.is_empty() {
+        let mut log = crate::logging::log_writer(&sandbox_dir(request.codex_home))
+            .ok_or_else(|| anyhow!("open daily sandbox log"))?;
+        // Preserve best-effort grants for paths the current user cannot modify.
+        crate::setup_provisioning::grant_read_acls(
+            &launch_reads,
+            &mut log,
+            /*fail_on_error*/ false,
+        )?;
+    }
+    Ok(())
 }
 
 fn run_setup_refresh_payload(b64: &str, codex_home: &Path) -> Result<()> {
@@ -602,7 +623,7 @@ fn gather_full_read_roots_for_permissions(
             .map(PathBuf::from),
     );
     if let Ok(up) = std::env::var("USERPROFILE") {
-        roots.extend(profile_read_roots(Path::new(&up)));
+        roots.push(PathBuf::from(up));
     }
     roots.push(command_cwd.to_path_buf());
     roots.extend(
@@ -613,7 +634,7 @@ fn gather_full_read_roots_for_permissions(
     );
     roots.extend(
         permissions
-            .readable_roots_for_cwd(command_cwd)
+            .readable_roots_for_cwd(command_cwd, env_map)
             .into_iter()
             .filter(|root| root.parent().is_some() || !command_cwd.starts_with(root)),
     );
@@ -645,7 +666,7 @@ pub(crate) fn gather_read_roots(
                 .map(PathBuf::from),
         );
     }
-    roots.extend(permissions.readable_roots_for_cwd(command_cwd));
+    roots.extend(permissions.readable_roots_for_cwd(command_cwd, env_map));
     canonical_existing(&roots)
 }
 
@@ -697,10 +718,7 @@ pub(crate) fn effective_write_roots_for_permissions(
     } else {
         gather_write_roots_for_permissions(permissions, command_cwd, env_map)
     };
-    let write_roots = expand_user_profile_root(write_roots);
-    let write_roots = filter_user_profile_root(write_roots);
-    let write_roots = filter_user_profile_root_exclusions(write_roots);
-    let write_roots = filter_ssh_config_dependency_roots(write_roots);
+    let write_roots = resolve_profile_roots(write_roots);
     filter_sensitive_write_roots(write_roots, codex_home)
 }
 
@@ -1302,11 +1320,11 @@ pub(crate) fn build_payload_roots(
             runtime,
         )
     };
-    read_roots = expand_user_profile_root(read_roots);
-    read_roots = filter_user_profile_root(read_roots);
-    read_roots = filter_user_profile_root_exclusions(read_roots);
-    read_roots = filter_ssh_config_dependency_roots(read_roots);
-    let write_root_set: HashSet<PathBuf> = write_roots.iter().cloned().collect();
+    read_roots = resolve_profile_roots(read_roots);
+    let write_root_set: HashSet<_> = write_roots
+        .iter()
+        .map(|root| canonicalize_path(root))
+        .collect();
     let deny_read_keys: Vec<String> = overrides
         .deny_read_paths
         .as_deref()
@@ -1315,7 +1333,7 @@ pub(crate) fn build_payload_roots(
         .map(|path| canonical_path_key(path))
         .collect();
     read_roots.retain(|root| {
-        if write_root_set.contains(root) {
+        if !write_root_set.is_empty() && write_root_set.contains(&canonicalize_path(root)) {
             return false;
         }
         if deny_read_keys.is_empty() {
@@ -1353,102 +1371,59 @@ fn build_payload_deny_read_paths(explicit_deny_read_paths: Option<Vec<PathBuf>>)
     explicit_deny_read_paths.unwrap_or_default()
 }
 
-fn expand_user_profile_root(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+fn resolve_profile_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
     let Ok(user_profile) = std::env::var("USERPROFILE") else {
         return roots;
     };
-    expand_user_profile_root_for(roots, Path::new(&user_profile))
+    resolve_profile_roots_for(roots, Path::new(&user_profile))
 }
 
 fn expand_user_profile_root_for(roots: Vec<PathBuf>, user_profile: &Path) -> Vec<PathBuf> {
-    let user_profile_key = canonical_path_key(user_profile);
-    let mut expanded = Vec::new();
+    let mut by_path = BTreeMap::new();
     for root in roots {
-        if canonical_path_key(&root) == user_profile_key {
-            expanded.extend(profile_read_roots(user_profile));
-        } else {
-            expanded.push(root);
+        by_path.entry(canonical_path_key(&root)).or_insert(root);
+    }
+    if by_path.remove(&canonical_path_key(user_profile)).is_some() {
+        // Keep the profile spelling so launch setup can recognize expanded children.
+        for child in profile_read_roots(user_profile) {
+            by_path.insert(canonical_path_key(&child), child);
         }
     }
-
-    expanded.sort_by_key(|root| canonical_path_key(root));
-    expanded.dedup_by(|a, b| canonical_path_key(a.as_path()) == canonical_path_key(b.as_path()));
-    expanded
+    by_path.into_values().collect()
 }
 
-fn filter_user_profile_root(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
-    let Ok(user_profile) = std::env::var("USERPROFILE") else {
-        return roots;
-    };
-    let user_profile_key = canonical_path_key(Path::new(&user_profile));
-    roots.retain(|root| canonical_path_key(root) != user_profile_key);
-    roots
-}
-
-fn filter_user_profile_root_exclusions(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
-    let Ok(user_profile) = std::env::var("USERPROFILE") else {
-        return roots;
-    };
-    let user_profile = Path::new(&user_profile);
-    roots.retain(|root| !is_user_profile_root_exclusion(root, user_profile));
-    roots
-}
-
-fn is_user_profile_root_exclusion(root: &Path, user_profile: &Path) -> bool {
-    let root_key = canonical_path_key(root);
-    let profile_key = canonical_path_key(user_profile);
-    let profile_prefix = format!("{}/", profile_key.trim_end_matches('/'));
-    let Some(relative_key) = root_key.strip_prefix(&profile_prefix) else {
-        return false;
-    };
-    let Some(child_name) = relative_key
-        .split('/')
-        .next()
-        .filter(|name| !name.is_empty())
-    else {
-        return false;
-    };
-
-    USERPROFILE_ROOT_EXCLUSIONS
+fn resolve_profile_roots_for(roots: Vec<PathBuf>, user_profile: &Path) -> Vec<PathBuf> {
+    let expanded = expand_user_profile_root_for(roots, user_profile);
+    // Resolve aliases again when enforcing exclusions, including junctions
+    // discovered while enumerating the profile.
+    let dependencies = ssh_config_dependency_paths(user_profile);
+    let user_profile_key = canonical_path_key(user_profile);
+    let profile_prefix = format!("{}/", user_profile_key.trim_end_matches('/'));
+    let mut excluded = USERPROFILE_ROOT_EXCLUSIONS
         .iter()
-        .any(|excluded| child_name.eq_ignore_ascii_case(excluded))
+        .map(|name| name.to_ascii_lowercase())
+        .collect::<HashSet<_>>();
+    for path in dependencies {
+        if let Some(child) = profile_child(&canonical_path_key(&path), &profile_prefix) {
+            excluded.insert(child.to_string());
+        }
+    }
+    expanded
+        .into_iter()
+        .filter(|root| {
+            let key = canonical_path_key(root);
+            key != user_profile_key
+                && profile_child(&key, &profile_prefix)
+                    .is_none_or(|child| !excluded.contains(child))
+        })
+        .collect()
 }
 
-fn filter_ssh_config_dependency_roots(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
-    let Ok(user_profile) = std::env::var("USERPROFILE") else {
-        return roots;
-    };
-    let user_profile = Path::new(&user_profile);
-    let dependency_paths = ssh_config_dependency_paths(user_profile);
-    roots.retain(|root| !is_ssh_config_dependency_root(root, user_profile, &dependency_paths));
-    roots
-}
-
-fn is_ssh_config_dependency_root(
-    root: &Path,
-    user_profile: &Path,
-    dependency_paths: &[PathBuf],
-) -> bool {
-    let Some(child_name) = user_profile_child_name(root, user_profile) else {
-        return false;
-    };
-
-    dependency_paths.iter().any(|path| {
-        user_profile_child_name(path, user_profile)
-            .is_some_and(|dependency_child| child_name.eq_ignore_ascii_case(&dependency_child))
-    })
-}
-
-fn user_profile_child_name(path: &Path, user_profile: &Path) -> Option<String> {
-    let root_key = canonical_path_key(path);
-    let profile_key = canonical_path_key(user_profile);
-    let profile_prefix = format!("{}/", profile_key.trim_end_matches('/'));
-    let relative_key = root_key.strip_prefix(&profile_prefix)?;
-    relative_key
+fn profile_child<'a>(key: &'a str, profile_prefix: &str) -> Option<&'a str> {
+    key.strip_prefix(profile_prefix)?
         .split('/')
         .next()
         .filter(|name| !name.is_empty())
-        .map(str::to_string)
 }
 
 fn filter_sensitive_write_roots(mut roots: Vec<PathBuf>, codex_home: &Path) -> Vec<PathBuf> {
@@ -1482,7 +1457,6 @@ mod tests {
     use super::WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY;
     use super::build_payload_roots;
     use super::find_setup_exe_for_current_exe;
-    use super::gather_full_read_roots_for_permissions;
     use super::gather_read_roots;
     use super::loopback_proxy_port_from_url;
     use super::offline_proxy_settings_from_env;
@@ -2261,7 +2235,7 @@ mod tests {
     }
 
     #[test]
-    fn is_user_profile_root_exclusion_blocks_configured_children() {
+    fn profile_roots_exclude_sensitive_children() {
         let tmp = TempDir::new().expect("tempdir");
         let user_profile = tmp.path().join("user-profile");
         let documents = user_profile.join("Documents");
@@ -2275,30 +2249,21 @@ mod tests {
         fs::create_dir_all(&tsh_child).expect("create tsh child");
         fs::create_dir_all(&other_root).expect("create other root");
 
-        assert!(!super::is_user_profile_root_exclusion(
-            &documents,
-            &user_profile
-        ));
-        assert!(!super::is_user_profile_root_exclusion(
-            &app_data,
-            &user_profile
-        ));
-        assert!(super::is_user_profile_root_exclusion(
-            &ssh_child,
-            &user_profile
-        ));
-        assert!(super::is_user_profile_root_exclusion(
-            &tsh_child,
-            &user_profile
-        ));
-        assert!(!super::is_user_profile_root_exclusion(
-            &other_root,
-            &user_profile
-        ));
+        let roots = super::resolve_profile_roots_for(
+            vec![
+                documents.clone(),
+                app_data.clone(),
+                ssh_child,
+                tsh_child,
+                other_root.clone(),
+            ],
+            &user_profile,
+        );
+        assert_eq!(vec![other_root, app_data, documents], roots);
     }
 
     #[test]
-    fn is_ssh_config_dependency_root_blocks_config_dependencies() {
+    fn profile_roots_exclude_ssh_config_dependencies() {
         let tmp = TempDir::new().expect("tempdir");
         let user_profile = tmp.path().join("user-profile");
         let documents = user_profile.join("Documents");
@@ -2319,49 +2284,50 @@ mod tests {
         fs::write(key_dir.join("id_ed25519"), "").expect("write key");
         fs::write(include_dir.join("config"), "User git\n").expect("write included config");
 
-        let dependency_paths = super::ssh_config_dependency_paths(&user_profile);
+        let alias = tmp.path().join("alias");
+        let junction = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&alias)
+            .arg(&key_dir)
+            .output()
+            .expect("create junction");
+        assert!(junction.status.success(), "mklink failed: {junction:?}");
 
-        assert!(!super::is_ssh_config_dependency_root(
-            &documents,
+        let roots = super::resolve_profile_roots_for(
+            vec![
+                user_profile.clone(),
+                key_dir.join("id_ed25519"),
+                include_dir,
+                alias,
+                other_root.clone(),
+            ],
             &user_profile,
-            &dependency_paths
-        ));
-        assert!(super::is_ssh_config_dependency_root(
-            &key_dir,
-            &user_profile,
-            &dependency_paths
-        ));
-        assert!(super::is_ssh_config_dependency_root(
-            &include_dir.join("config"),
-            &user_profile,
-            &dependency_paths
-        ));
-        assert!(!super::is_ssh_config_dependency_root(
-            &other_root,
-            &user_profile,
-            &dependency_paths
-        ));
+        );
+        assert_eq!(vec![other_root, documents], roots);
     }
 
     #[test]
-    fn expand_user_profile_root_for_replaces_profile_root_with_children() {
+    fn profile_roots_keep_the_expanded_child_spelling() {
         let tmp = TempDir::new().expect("tempdir");
         let user_profile = tmp.path().join("user-profile");
         let documents = user_profile.join("Documents");
-        let excluded = user_profile.join(".local");
+        let local = user_profile.join(".local");
         let other_root = tmp.path().join("other-root");
         fs::create_dir_all(&documents).expect("create documents");
-        fs::create_dir_all(&excluded).expect("create excluded dir");
+        fs::create_dir_all(&local).expect("create local dir");
         fs::create_dir_all(&other_root).expect("create other root");
 
-        let roots = super::expand_user_profile_root_for(
-            vec![user_profile.clone(), other_root.clone()],
+        let alias = user_profile.join("DOCUMENTS");
+        let roots = super::resolve_profile_roots_for(
+            vec![
+                alias,
+                user_profile.clone(),
+                documents.clone(),
+                other_root.clone(),
+            ],
             &user_profile,
         );
-        let actual: HashSet<PathBuf> = roots.into_iter().collect();
-        let expected: HashSet<PathBuf> = [documents, excluded, other_root].into_iter().collect();
-
-        assert_eq!(expected, actual);
+        assert_eq!(vec![other_root, local, documents], roots);
     }
 
     #[test]
@@ -2373,11 +2339,7 @@ mod tests {
         fs::create_dir_all(&codex_home).expect("create codex home");
         fs::create_dir_all(&documents).expect("create documents");
 
-        let mut roots =
-            super::expand_user_profile_root_for(vec![user_profile.clone()], &user_profile);
-        let user_profile_key = super::canonical_path_key(&user_profile);
-        roots.retain(|root| super::canonical_path_key(root) != user_profile_key);
-        roots.retain(|root| !super::is_user_profile_root_exclusion(root, &user_profile));
+        let roots = super::resolve_profile_roots_for(vec![user_profile.clone()], &user_profile);
         let roots = super::filter_sensitive_write_roots(roots, &codex_home);
 
         assert_eq!(vec![documents], roots);
@@ -2718,23 +2680,43 @@ mod tests {
     }
 
     #[test]
-    fn full_read_roots_preserve_legacy_platform_defaults() {
+    fn full_read_keeps_platform_and_explicit_paths_without_granting_the_drive() {
         let tmp = TempDir::new().expect("tempdir");
         let codex_home = tmp.path().join("codex-home");
         let command_cwd = tmp.path().join("workspace");
         fs::create_dir_all(&command_cwd).expect("create workspace");
-        let permission_profile = PermissionProfile::read_only();
+        let kernel = tmp.path().join("kernel");
+        fs::create_dir(&kernel).expect("create private runtime");
+        let temp = tmp.path().join("workload-temp");
+        fs::create_dir(&temp).expect("create workload temp");
+        let env = HashMap::from([("TEMP".into(), temp.to_string_lossy().into_owned())]);
+        let mut policy = FileSystemSandboxPolicy::read_only();
+        policy.entries.push(FileSystemSandboxEntry::new(
+            AbsolutePathBuf::from_absolute_path(&kernel).unwrap().into(),
+            FileSystemAccessMode::Read,
+        ));
+        policy.entries.push(FileSystemSandboxEntry::new(
+            FileSystemPath::Special {
+                value: FileSystemSpecialPath::Tmpdir,
+            },
+            FileSystemAccessMode::Read,
+        ));
+        let permission_profile =
+            PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted);
         let workspace_roots = workspace_roots_for(command_cwd.as_path());
         let permissions = permissions_for(&permission_profile, workspace_roots.as_slice());
 
-        let roots = gather_full_read_roots_for_permissions(
+        let roots = gather_read_roots(
             &command_cwd,
             &permissions,
-            &HashMap::new(),
+            &env,
             &codex_home,
             super::SetupRuntime::Legacy,
         );
 
+        assert!(roots.contains(&dunce::canonicalize(kernel).expect("canonical runtime")));
+        assert!(roots.contains(&dunce::canonicalize(temp).expect("canonical workload temp")));
+        assert!(roots.iter().all(|path| path.parent().is_some()));
         assert!(
             canonical_windows_platform_default_roots()
                 .into_iter()

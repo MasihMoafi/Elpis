@@ -15,13 +15,21 @@ use super::UnifiedExecContext;
 use super::UnifiedExecError;
 use super::UnifiedExecProcess;
 use super::UnifiedExecProcessManager;
+use super::process_manager::ExecMode;
 use super::trace_id;
 use crate::tools::context::ExecCommandToolOutput;
 
 pub(super) struct Completion<'a> {
     pub timeout: Duration,
     pub timed_out: bool,
-    pub process: &'a OnceLock<Arc<UnifiedExecProcess>>,
+    process: &'a OnceLock<Arc<UnifiedExecProcess>>,
+}
+
+impl Completion<'_> {
+    pub(super) fn publish_process(&self, process: &Arc<UnifiedExecProcess>) {
+        let _ = self.process.set(Arc::clone(process));
+        process.mark_managed();
+    }
 }
 
 impl UnifiedExecProcessManager {
@@ -70,8 +78,8 @@ impl UnifiedExecProcessManager {
                 process: &process,
             };
             let result = {
-                let mut execution =
-                    Box::pin(manager.exec_command_inner(request, &context, Some(&mut completion)));
+                let mode = ExecMode::OneShot(&mut completion);
+                let mut execution = Box::pin(manager.exec_command_inner(request, &context, mode));
                 tokio::select! {
                     biased;
                     _ = context.cancellation_token.cancelled() => {
@@ -81,6 +89,8 @@ impl UnifiedExecProcessManager {
                             {
                                 process.fail_and_terminate(err.to_string());
                             }
+                            // An exited remote shell can still have open output pipes.
+                            process.cancellation_token().cancel();
                             let _ = execution.await;
                         } else {
                             drop(execution);
@@ -121,3 +131,7 @@ impl UnifiedExecProcessManager {
         result
     }
 }
+
+#[cfg(test)]
+#[path = "oneshot_tests.rs"]
+mod tests;

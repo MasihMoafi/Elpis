@@ -1,12 +1,15 @@
+use codex_extension_api::CodeModeCellTiming;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
 
 use crate::tools::context::ToolCallOrigin;
 use codex_code_mode::CellId;
 use codex_code_mode::CodeModeNestedToolCall;
 use codex_code_mode::CodeModeSessionDelegate;
+use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::NotificationFuture;
 use codex_code_mode::ToolInvocationFuture;
 use codex_history::CodexHarnessMetadata;
@@ -14,8 +17,8 @@ use codex_history::ResponseItemEnvelope;
 use codex_protocol::ThreadId;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseItem;
+use codex_tool_call_id::ToolCallId;
 use codex_utils_output_truncation::with_serialization_allowance;
-use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -47,7 +50,80 @@ pub(super) struct CodeModeCellDelegate {
     pub(super) step_context: Arc<StepContext>,
 }
 
+// A terminal wait can receive its result after cell_closed. Keep the yield alive
+// until both the dispatch gate and any in-flight observers have released it.
+pub(super) struct YieldedCell {
+    session: Weak<Session>,
+    call_id: String,
+    cell_id: CellId,
+    pub(super) collected: AtomicBool,
+}
+
+impl YieldedCell {
+    fn report(&self, timing: CodeModeCellTiming) {
+        if let Some(session) = self.session.upgrade() {
+            for observer in session.services.extensions.tool_lifecycle_contributors() {
+                observer.on_code_mode_cell_timing(
+                    &session.thread_id.to_string(),
+                    &self.call_id,
+                    self.cell_id.as_str(),
+                    timing,
+                );
+            }
+        }
+    }
+}
+
+impl Drop for YieldedCell {
+    fn drop(&mut self) {
+        if !*self.collected.get_mut() {
+            self.report(CodeModeCellTiming::CellUnavailable);
+        }
+    }
+}
+
+#[must_use = "dropping the guard closes cell dispatch"]
+/// Owns dispatch until the first response hands a yielded cell to its gate.
+pub(super) struct StartingCell<'a> {
+    broker: &'a CodeModeDispatchBroker,
+    cell_id: &'a CellId,
+    handed_off: bool,
+}
+
+impl StartingCell<'_> {
+    pub(super) fn record_yield(mut self, session: &Arc<Session>, call_id: &str) {
+        let cell = Arc::new(YieldedCell {
+            session: Arc::downgrade(session),
+            call_id: call_id.into(),
+            cell_id: self.cell_id.clone(),
+            collected: AtomicBool::new(false),
+        });
+        cell.report(CodeModeCellTiming::ExecYielded);
+        // If closure won, dropping the local guard balances the buffered yield.
+        let mut gates = self
+            .broker
+            .dispatch_gates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(gate) = gates.get_mut(self.cell_id)
+            && *gate.ready.borrow()
+        {
+            gate.yielded = Some(cell);
+            self.handed_off = true;
+        }
+    }
+}
+
+impl Drop for StartingCell<'_> {
+    fn drop(&mut self) {
+        if !self.handed_off {
+            self.broker.close_cell(self.cell_id);
+        }
+    }
+}
+
 struct CellDispatchGate {
+    yielded: Option<Arc<YieldedCell>>,
     ready: watch::Sender<bool>,
     // Callbacks may create the gate before exec attaches its origin. None means
     // no origin is attached; Some retains the original item and window across
@@ -67,26 +143,29 @@ impl CodeModeDispatchBroker {
         }
     }
 
-    pub(super) fn mark_cell_ready_for_dispatch(
-        &self,
-        cell_id: &CellId,
+    pub(super) fn mark_cell_ready_for_dispatch<'a>(
+        &'a self,
+        cell_id: &'a CellId,
         originating_call: Option<ToolCallOrigin>,
-    ) {
-        let ready = {
-            let mut dispatch_gates = self
-                .dispatch_gates
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let gate = dispatch_gates
-                .entry(cell_id.clone())
-                .or_insert_with(|| CellDispatchGate {
-                    ready: watch::channel(false).0,
-                    originating_call: None,
-                });
-            gate.originating_call = originating_call;
-            gate.ready.clone()
-        };
-        ready.send_replace(true);
+    ) -> StartingCell<'a> {
+        let mut dispatch_gates = self
+            .dispatch_gates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let gate = dispatch_gates
+            .entry(cell_id.clone())
+            .or_insert_with(|| CellDispatchGate {
+                ready: watch::channel(false).0,
+                yielded: None,
+                originating_call: None,
+            });
+        gate.originating_call = originating_call;
+        gate.ready.send_replace(true);
+        StartingCell {
+            broker: self,
+            cell_id,
+            handed_off: false,
+        }
     }
 
     pub(super) fn cell_originating_call(&self, cell_id: &CellId) -> Option<ToolCallOrigin> {
@@ -97,13 +176,24 @@ impl CodeModeDispatchBroker {
             .and_then(|gate| gate.originating_call.clone())
     }
 
+    pub(super) fn yielded_cell(&self, cell_id: &CellId) -> Option<Arc<YieldedCell>> {
+        self.dispatch_gates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(cell_id)?
+            .yielded
+            .clone()
+    }
+
     pub(super) fn close_cell(&self, cell_id: &CellId) {
         let mut dispatch_gates = self
             .dispatch_gates
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        dispatch_gates.remove(cell_id);
+        let gate = dispatch_gates.remove(cell_id);
         self.executed_tool_calls.finish_cell_recording(cell_id);
+        drop(dispatch_gates);
+        drop(gate);
     }
 
     pub(super) fn active_cell_ids(&self) -> Vec<CellId> {
@@ -260,6 +350,7 @@ fn dispatch_gate(
         .entry(cell_id.clone())
         .or_insert_with(|| CellDispatchGate {
             ready: watch::channel(false).0,
+            yielded: None,
             originating_call: None,
         })
         .ready
@@ -274,7 +365,12 @@ fn remove_dispatch_gate(
         Ok(dispatch_gates) => dispatch_gates,
         Err(poisoned) => poisoned.into_inner(),
     };
-    dispatch_gates.remove(cell_id);
+    if dispatch_gates
+        .get(cell_id)
+        .is_some_and(|gate| !*gate.ready.borrow())
+    {
+        dispatch_gates.remove(cell_id);
+    }
 }
 
 async fn wait_until_cell_ready_for_dispatch(
@@ -320,7 +416,7 @@ impl CodeModeSessionDelegate for CodeModeCellDelegate {
         cancellation_token: CancellationToken,
     ) -> ToolInvocationFuture<'a> {
         Box::pin(async move {
-            let call_id = format!("{PUBLIC_TOOL_NAME}-{}", uuid::Uuid::new_v4());
+            let call_id = ToolCallId::from(format!("{PUBLIC_TOOL_NAME}-{}", uuid::Uuid::new_v4()));
             call_trace::received(
                 self.broker.thread_id,
                 &invocation.tool_name,
@@ -412,7 +508,7 @@ enum DispatchMessage {
         step_context: Weak<StepContext>,
         dispatch_trace: Box<NestedToolDispatchTrace>,
         cancellation_token: CancellationToken,
-        response_tx: oneshot::Sender<Result<JsonValue, String>>,
+        response_tx: oneshot::Sender<Result<CodeModeToolResult, String>>,
     },
     Notify {
         call_id: String,
@@ -446,9 +542,10 @@ impl CoreTurnHost {
         &self,
         invocation: CodeModeNestedToolCall,
         step_context: Arc<StepContext>,
-        call_id: String,
+        call_id: ToolCallId,
         cancellation_token: CancellationToken,
-    ) -> impl std::future::Future<Output = Result<JsonValue, String>> + Send + 'static {
+    ) -> impl std::future::Future<Output = Result<CodeModeToolResult, String>> + Send + 'static
+    {
         let invocation = submit_nested_tool(
             Arc::clone(&self.session),
             step_context,

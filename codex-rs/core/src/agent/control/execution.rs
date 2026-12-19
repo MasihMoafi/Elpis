@@ -40,8 +40,12 @@ impl LocalAgentControl {
         if !is_execution_limited(multi_agent_version, session_source) {
             return Ok(());
         }
-        let max_threads = self.runtime.agent_capacity().unwrap_or(usize::MAX);
         let limiter = &self.runtime.agent_execution_limiter;
+        let max_threads = self
+            .runtime
+            .subagent_limit_override()
+            .or_else(|| limiter.configured_limit())
+            .unwrap_or(usize::MAX);
         if limiter.active.load(Ordering::Acquire) < max_threads {
             Ok(())
         } else {
@@ -72,10 +76,7 @@ impl LocalAgentRuntime {
     }
 
     pub(crate) fn agent_capacity(&self) -> Option<usize> {
-        self.agent_execution_limiter
-            .max_threads
-            .get()
-            .map(|limit| limit.load(Ordering::Acquire))
+        self.agent_execution_limiter.configured_limit()
     }
 }
 
@@ -83,6 +84,12 @@ impl AgentExecutionLimiter {
     pub(super) fn initialize(&self, max_threads: usize) {
         self.max_threads
             .get_or_init(|| AtomicUsize::new(max_threads));
+    }
+
+    pub(super) fn configured_limit(&self) -> Option<usize> {
+        self.max_threads
+            .get()
+            .map(|limit| limit.load(Ordering::Acquire))
     }
 
     fn guard(self: Arc<Self>) -> AgentExecutionGuard {
@@ -95,8 +102,7 @@ fn is_execution_limited(
     multi_agent_version: MultiAgentVersion,
     session_source: &SessionSource,
 ) -> bool {
-    multi_agent_version == MultiAgentVersion::V2
-        && matches!(session_source, SessionSource::SubAgent(_))
+    multi_agent_version.uses_v2_runtime() && matches!(session_source, SessionSource::SubAgent(_))
 }
 
 #[cfg(test)]

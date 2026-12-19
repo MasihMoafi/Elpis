@@ -25,7 +25,7 @@ use ratatui::buffer::Buffer;
 
 pub(in crate::app) fn user_cell(message: &str) -> Arc<dyn HistoryCell> {
     Arc::new(UserHistoryCell {
-        spoken: false,
+        presentation: Default::default(),
         message: message.to_string(),
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
@@ -34,7 +34,11 @@ pub(in crate::app) fn user_cell(message: &str) -> Arc<dyn HistoryCell> {
 }
 
 pub(in crate::app) fn attach_thread(app: &mut App, thread_id: ThreadId) {
-    app.chat_widget.handle_thread_session(ThreadSessionState {
+    app.configure_test_session(ThreadSessionState {
+        read_only_history: false,
+        thread_settings_confirmed: true,
+        confirmed_permissions: None,
+        default_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
         thread_id,
@@ -48,7 +52,7 @@ pub(in crate::app) fn attach_thread(app: &mut App, thread_id: ThreadId) {
         approvals_reviewer: ApprovalsReviewer::User,
         permission_profile: PermissionProfile::read_only(),
         active_permission_profile: None,
-        cwd: test_path_buf("/tmp/project").abs(),
+        cwd: test_path_buf("/tmp/project").abs().into(),
         runtime_workspace_roots: Vec::new(),
         instruction_source_paths: Vec::new(),
         reasoning_effort: None,
@@ -83,6 +87,7 @@ async fn external_writer_escape_returns_to_command_center_without_editing() -> R
         (false, false, true),
     ] {
         let mut app = crate::app::test_support::make_test_app().await;
+        crate::app::test_support::use_modal_agents_overview(&mut app);
         attach_thread(&mut app, ThreadId::new());
         app.transcript_cells = vec![user_cell("First prompt"), user_cell("Second prompt")];
         app.app_server_target = AppServerTarget::Remote {
@@ -100,8 +105,7 @@ async fn external_writer_escape_returns_to_command_center_without_editing() -> R
             app.open_transcript_overlay(&mut tui);
         }
         if scrolled {
-            app.transcript_view
-                .jump_to_entry(&app.transcript_cells, /*index*/ 0);
+            app.jump_to_transcript_entry(/*index*/ 0);
         }
 
         app.handle_tui_event(
@@ -121,7 +125,7 @@ async fn external_writer_escape_returns_to_command_center_without_editing() -> R
             (false, false, String::new()),
         );
         if offline {
-            assert!(app.agents_overview.request_id.is_none());
+            assert!(app.agents_overview.active_refresh.is_none());
             assert!(app.reconnect.presentation == reconnect::ReconnectPresentation::Overview);
             insta::assert_snapshot!(
                 "external_writer_escape_offline_command_center",
@@ -167,14 +171,10 @@ async fn list_spacing_completion_preserves_the_scrolled_reader() -> Result<()> {
         /*x*/ 0, /*y*/ 0, /*width*/ 26, /*height*/ 1,
     );
     let mut before = Buffer::empty(area);
-    app.transcript_view
-        .jump_to_entry(&app.transcript_cells, /*index*/ 0);
-    app.transcript_view
-        .render(area, &mut before, &app.transcript_cells);
-    app.transcript_view
-        .scroll(&app.transcript_cells, /*rows*/ 3);
-    app.transcript_view
-        .render(area, &mut before, &app.transcript_cells);
+    app.jump_to_transcript_entry(/*index*/ 0);
+    app.render_transcript(area, &mut before);
+    app.scroll_transcript(/*rows*/ 3);
+    app.render_transcript(area, &mut before);
     assert!(buffer_text(&before).contains("• c"));
     app.handle_consolidate_agent_message(
         &mut tui,
@@ -182,17 +182,18 @@ async fn list_spacing_completion_preserves_the_scrolled_reader() -> Result<()> {
             "- First item wraps onto a second row\n- b\n- c".into(),
             &app.config.cwd,
         ),
+        /*emitted_cells*/ 1,
         ConsolidationScrollbackReflow::Required,
         /*deferred_history_cell*/ None,
     )?;
     let mut after = Buffer::empty(area);
-    app.transcript_view
-        .render(area, &mut after, &app.transcript_cells);
-    assert_eq!(after, before);
-    app.transcript_view.jump_to_latest();
-    app.transcript_view
-        .render(area, &mut after, &app.transcript_cells);
-    assert_eq!(after, before);
+    let thread_view = app.thread_views.current_mut();
+    thread_view.render_transcript(area, &mut after);
+    assert_eq!(buffer_text(&after), buffer_text(&before));
+    thread_view.transcript_view.jump_to_latest();
+
+    thread_view.render_transcript(area, &mut after);
+    assert_eq!(buffer_text(&after), buffer_text(&before));
     Ok(())
 }
 
@@ -218,8 +219,7 @@ async fn older_page_loading_uses_the_status_row_without_moving_content_or_cursor
         tui.terminal.resize(size)?;
         app.transcript_view.history = TranscriptHistoryState::Partial;
         app.render_owned_transcript(&mut tui, size)?;
-        app.transcript_view
-            .scroll(&app.transcript_cells, /*rows*/ -3);
+        app.scroll_transcript(/*rows*/ -3);
         let bottom = app.render_owned_transcript(&mut tui, size)?;
         let cursor = tui.terminal.last_known_cursor_pos;
         let before =
@@ -328,6 +328,103 @@ async fn recap_spacing_belongs_to_the_transcript_tail() -> Result<()> {
 }
 
 #[tokio::test]
+async fn shortcut_action_list_leaves_room_for_the_owned_transcript() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.transcript_cells
+        .push(Arc::new(crate::history_cell::PlainHistoryCell::new(vec![
+            "Conversation remains visible".into(),
+        ])));
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let size = Size::new(/*width*/ 60, /*height*/ 24);
+    tui.terminal.resize(size)?;
+
+    app.chat_widget.handle_key_event(KeyCode::Char('?').into());
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    let screen = buffer_text(buffer);
+    let visible_lines = screen
+        .lines()
+        .filter(|row| {
+            row.contains("Conversation remains visible")
+                || row.contains("Keyboard shortcuts")
+                || row.contains("resize to see all")
+                || row.contains("/keymap customize")
+                || row.contains("Ask Codex")
+                || row.contains("esc close")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!(visible_lines, @"
+    Conversation remains visible
+      Keyboard shortcuts
+      … resize to see all
+      /keymap customize
+    › Ask Codex to do anything
+      ? / esc close
+    ");
+
+    assert!(app.chat_widget.handle_shortcut_guide_event(
+        &TuiEvent::Key(KeyCode::Tab.into()),
+        /*guide_owns_input*/ true,
+    ));
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    let screen = buffer_text(buffer);
+    assert!(screen.contains("Conversation remains visible"));
+    assert!(screen.contains("Keyboard unavailable"));
+
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn shortcut_keyboard_fits_in_owned_transcript_at_80x24() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.chat_widget.handle_key_event(KeyCode::Char('?').into());
+    assert!(app.chat_widget.handle_shortcut_guide_event(
+        &TuiEvent::Key(KeyCode::Tab.into()),
+        /*guide_owns_input*/ true,
+    ));
+
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let size = Size::new(/*width*/ 80, /*height*/ 24);
+    tui.terminal.resize(size)?;
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    insta::assert_snapshot!(
+        "shortcut_keyboard_owned_transcript",
+        normalize_snapshot_paths(buffer_text(buffer))
+    );
+
+    app.transcript_cells.push(user_cell("needle"));
+    app.transcript_view.begin_search();
+    app.transcript_view.paste_search("needle");
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!(app.transcript_view.is_search_editing());
+    assert!(!app.shortcut_guide_owns_input(&tui));
+
+    let thread_view = app.thread_views.current_mut();
+    thread_view
+        .transcript_view
+        .handle_key(KeyCode::Enter.into(), &thread_view.transcript_cells);
+    assert!(!app.transcript_view.is_search_editing());
+    assert!(app.transcript_view.has_active_interaction());
+    assert!(!app.shortcut_guide_owns_input(&tui));
+
+    let thread_view = app.thread_views.current_mut();
+    thread_view
+        .transcript_view
+        .handle_key(KeyCode::Esc.into(), &thread_view.transcript_cells);
+    assert!(app.shortcut_guide_owns_input(&tui));
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn owned_transcript_reserves_a_row_above_the_composer() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     attach_thread(&mut app, ThreadId::new());
@@ -356,15 +453,17 @@ async fn owned_transcript_reserves_a_row_above_the_composer() -> Result<()> {
         app.chat_widget.apply_external_edit(draft.to_string());
         if label == "Detailed" {
             app.transcript_cells = vec![Arc::new(crate::history_cell::new_view_image_tool_call(
+                "detail-image".to_string(),
                 codex_utils_path_uri::LegacyAppPathString::from_string("assets/detail-image.png"),
             ))];
             app.open_transcript_overlay(&mut tui);
             assert!(app.overlay.is_none() && app.transcript_view.is_detailed());
         }
         if label == "Reading" {
-            app.transcript_view.handle_key(
+            let thread_view = app.thread_views.current_mut();
+            thread_view.transcript_view.handle_key(
                 KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
-                &app.transcript_cells,
+                &thread_view.transcript_cells,
             );
         }
         let bottom = app.render_owned_transcript(&mut tui, size)?;
@@ -399,8 +498,10 @@ async fn owned_transcript_reserves_a_row_above_the_composer() -> Result<()> {
         }
         let rendered = normalize_snapshot_paths(buffer_text(buffer));
         snapshots.push(format!("{label}\n{rendered}"));
+        let thread_view = app.thread_views.current_mut();
         assert!(
-            app.transcript_view
+            thread_view
+                .transcript_view
                 .handle_mouse(
                     crossterm::event::MouseEvent {
                         kind: crossterm::event::MouseEventKind::Down(
@@ -410,7 +511,7 @@ async fn owned_transcript_reserves_a_row_above_the_composer() -> Result<()> {
                         row: gap.y,
                         modifiers: KeyModifiers::NONE,
                     },
-                    &app.transcript_cells,
+                    &thread_view.transcript_cells,
                 )
                 .is_none()
         );
@@ -443,8 +544,7 @@ async fn owned_drag_stops_when_focus_or_input_ownership_is_lost() -> Result<()> 
         app.transcript_view = Default::default();
         app.overlay = None;
         app.render_owned_transcript(&mut tui, size)?;
-        app.transcript_view
-            .scroll(&app.transcript_cells, /*rows*/ -12);
+        app.scroll_transcript(/*rows*/ -12);
         app.render_owned_transcript(&mut tui, size)?;
         for (kind, row) in [
             (MouseEventKind::Down(MouseButton::Left), 2),
@@ -461,8 +561,8 @@ async fn owned_drag_stops_when_focus_or_input_ownership_is_lost() -> Result<()> 
                 }),
             )?;
         }
-        assert!(app.transcript_view.tick_selection(&app.transcript_cells));
-        let selected = app.transcript_view.selected_text(&app.transcript_cells);
+        assert!(app.tick_transcript_selection());
+        let selected = app.selected_transcript_text();
         let event = match owner {
             "focus" => TuiEvent::FocusLost,
             "resume" => TuiEvent::Resume,
@@ -487,14 +587,8 @@ async fn owned_drag_stops_when_focus_or_input_ownership_is_lost() -> Result<()> 
             app.handle_owned_transcript_event(&mut tui, &mut app_server, &event)?;
         }
         assert_eq!(app.chat_widget.capture_thread_input_state(), draft);
-        assert!(
-            !app.transcript_view.tick_selection(&app.transcript_cells),
-            "{owner}"
-        );
-        assert_eq!(
-            app.transcript_view.selected_text(&app.transcript_cells),
-            selected
-        );
+        assert!(!app.tick_transcript_selection(), "{owner}");
+        assert_eq!(app.selected_transcript_text(), selected);
     }
     tui.set_owned_screen(/*owned*/ false)?;
     app_server.shutdown().await?;
@@ -505,6 +599,8 @@ async fn owned_drag_stops_when_focus_or_input_ownership_is_lost() -> Result<()> 
 async fn owned_details_keep_the_composer_cursor_and_screen() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     attach_thread(&mut app, ThreadId::new());
+    app.chat_widget
+        .set_status_line(Some("gpt-test default · /tmp/project".into()));
     app.transcript_cells = vec![user_cell("First prompt"), user_cell("Second prompt")];
     app.chat_widget
         .apply_external_edit("preserved draft".to_string());
@@ -538,6 +634,175 @@ async fn owned_details_keep_the_composer_cursor_and_screen() -> Result<()> {
     assert!(rendered.contains("First prompt"));
     assert!(rendered.contains("Second prompt"));
     assert!(rendered.contains("preserved draft"));
+    app.thread_views
+        .current_mut()
+        .transcript_cells
+        .push(Arc::new(history_cell::AgentMarkdownCell::new(
+            "For the complete instructions see the [manual](https://example.com/docs).".into(),
+            app.config.cwd.as_path(),
+        )));
+    let area = Rect::new(
+        /*x*/ 5, /*y*/ 2, /*width*/ 26, /*height*/ 14,
+    );
+    let outer = Size::new(/*width*/ 36, /*height*/ 18);
+    tui.screen_size_for_event(&TuiEvent::Resize(outer))?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("preview.png");
+    image::RgbaImage::from_pixel(8, 16, image::Rgba([80, 30, 20, 255])).save(&path)?;
+    let protocol = crate::pets::ImageProtocol::KittyLocalFile;
+    let image = crate::transcript_image::PreparedImage::load_for_cells(
+        &crate::transcript_image::local::ImageFile::at(&path).unwrap(),
+        area.width.saturating_sub(2),
+        protocol,
+        crate::transcript_image::PreviewKind::Inspected,
+        /*cell_size*/ None,
+    )
+    .unwrap()
+    .image;
+    let neighbor = Rect::new(/*x*/ 4, /*y*/ 9, image.columns, image.rows);
+    let presented = |tui: &tui::Tui| {
+        tui.retained_images
+            .iter()
+            .map(|placement| {
+                assert!(placement.file.as_ref().unwrap().path().exists());
+                placement.area
+            })
+            .collect::<Vec<_>>()
+    };
+    let frames = tui.frame_requester();
+    let mut painted = Default::default();
+    tui.draw(outer.height, |frame| {
+        // Paint the side margins before the conversation and the rows below it afterward.
+        let viewport = frame.area();
+        for pos in viewport.positions().filter(|pos| pos.y < area.bottom()) {
+            frame.buffer[pos].set_char('·');
+        }
+        let prepared = app.prepare_conversation(viewport, Some(area), &frames);
+        painted = app.paint_conversation(frame, &prepared);
+        for pos in viewport.positions().filter(|pos| pos.y >= area.bottom()) {
+            frame.buffer[pos].set_char('·');
+        }
+        frame
+            .image_placements
+            .push(crate::transcript_image::ImagePlacement {
+                image,
+                area: neighbor,
+                first_row: 0,
+                file: None,
+                terminal_id: None,
+            });
+    })?;
+    app.finish_conversation(&mut tui, painted)?;
+    assert_eq!(presented(&tui), [neighbor]);
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    let screen = crate::terminal_hyperlinks::strip_osc8(&buffer_text(buffer));
+    let caret = tui.terminal.last_known_cursor_pos;
+    assert!(area.contains(caret));
+    assert_eq!(buffer[(caret.x - 1, caret.y)].symbol(), "t");
+    let (column, row) = screen
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let prefix = line.split_once("manual")?.0;
+            Some((prefix.chars().count() as u16, row as u16))
+        })
+        .expect("visible wrapped link");
+    assert_eq!(
+        app.transcript_view.link_at(column, row).as_deref(),
+        Some("https://example.com/docs")
+    );
+    assert_eq!(app.transcript_view.link_at(area.x - 1, row), None);
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    app.local_settings.tui.copy_on_select = CopyOnSelect::Never;
+    for (kind, x) in [
+        (Down(Left), column),
+        (Drag(Left), column + 6),
+        (Up(Left), column + 6),
+    ] {
+        app.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Mouse(MouseEvent {
+                kind,
+                column: x,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }),
+        )
+        .await?;
+        assert_eq!(presented(&tui), [neighbor], "after {kind:?}");
+    }
+    assert_eq!(app.selected_transcript_text().as_deref(), Some("manual"));
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Esc.into()))
+        .await?;
+    assert_eq!(presented(&tui), [neighbor]);
+    assert_eq!(
+        app.transcript_view.link_at(column, row).as_deref(),
+        Some("https://example.com/docs")
+    );
+    let guard = Arc::new(crate::copy_input_guard::CopyInputGuard(
+        app.app_event_tx.clone(),
+    ));
+    app.handle_event(
+        &mut tui,
+        &mut server,
+        AppEvent::SelectTranscriptCopy { guard },
+    )
+    .await?;
+    assert_eq!(presented(&tui), [neighbor]);
+    assert_eq!(
+        app.transcript_view.link_at(column, row).as_deref(),
+        Some("https://example.com/docs")
+    );
+    assert_eq!(tui.terminal.last_known_cursor_pos, caret);
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    for pos in Rect::from(outer)
+        .positions()
+        .filter(|pos| !area.contains(*pos))
+    {
+        assert_eq!(buffer[pos].symbol(), "·");
+    }
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Esc.into()))
+        .await?;
+    app.chat_widget
+        .set_pet_image_support_for_tests(crate::pets::PetImageSupport::Supported(protocol));
+    app.transcript_cells
+        .push(Arc::new(history_cell::new_image_generation_call(
+            "image-call".to_string(),
+            "completed",
+            Some("Preview".to_string()),
+            Some(AbsolutePathBuf::try_from(path)?),
+        )));
+    app.bind_test_backend(server.backend_id());
+    app.backend_registry.connect(&server);
+    let mut requests = crate::tui::test_support::record_frame_requests(&mut tui);
+    loop {
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
+            .await?;
+        if tui.retained_images.len() > 1 {
+            break;
+        }
+        requests.recv().await.unwrap();
+    }
+    let images = presented(&tui);
+    assert_eq!(images.len(), 2);
+    assert_eq!(images[0], neighbor);
+    assert_eq!(area.intersection(images[1]), images[1]);
+    app.chat_widget.open_feature_enable_prompt(Feature::Collab);
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
+        .await?;
+    assert!(presented(&tui).is_empty());
+    app.transcript_cells.pop();
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Esc.into()))
+        .await?;
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
+        .await?;
+    assert_eq!(presented(&tui), [neighbor]);
+    server.shutdown().await?;
+    insta::assert_snapshot!(
+        "conversation_in_offset_rect",
+        normalize_snapshot_paths(screen)
+    );
     assert!(app.handle_owned_backtrack_event(
         &mut tui,
         &TuiEvent::Key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL)),
@@ -549,6 +814,93 @@ async fn owned_details_keep_the_composer_cursor_and_screen() -> Result<()> {
             app.chat_widget.composer_text_with_pending()
         ),
         (false, true, "preserved draft".to_string()),
+    );
+    // A replacement conversation starts at full width and drops the previous pane's image.
+    let init = app.chatwidget_init_for_forked_or_resumed_thread(
+        &mut tui,
+        app.config.clone(),
+        /*initial_user_message*/ None,
+    );
+    app.replace_chat_widget(ChatWidget::new_with_app_event(init));
+    assert_eq!(
+        app.render_owned_transcript(&mut tui, outer)?.width,
+        outer.width
+    );
+    assert!(presented(&tui).is_empty());
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn owned_transcript_keeps_text_out_of_the_pet_columns() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    app.transcript_cells = vec![Arc::new(crate::history_cell::PlainHistoryCell::new(vec![
+        "x".repeat(/*n*/ 150).into(),
+    ]))];
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let size = Size::new(/*width*/ 80, /*height*/ 24);
+    app.render_owned_transcript(&mut tui, size)?;
+    app.chat_widget
+        .set_pet_image_support_for_tests(crate::pets::PetImageSupport::Supported(
+            crate::pets::ImageProtocol::Kitty,
+        ));
+    app.chat_widget
+        .install_test_ambient_pet_for_tests(/*animations_enabled*/ false);
+    let width = app.chat_widget.history_wrap_width(size.width);
+    assert!(width < size.width);
+    let bottom = app.render_owned_transcript(&mut tui, size)?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    assert!(buffer_text(buffer).contains(&"x".repeat(/*n*/ 60)));
+    for y in 0..bottom.y {
+        for x in width..size.width {
+            assert_eq!(buffer[(x, y)].symbol(), " ");
+        }
+    }
+    let text = buffer_text(buffer);
+    tui.terminal.virtual_image_base = Some(0x80_0000);
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    assert_eq!(buffer_text(buffer), text);
+    let reserved = buffer
+        .content
+        .chunks(usize::from(size.width))
+        .map(|row| {
+            row[usize::from(width)..]
+                .iter()
+                .map(|cell| {
+                    if cell.diff_option == ratatui::buffer::CellDiffOption::Skip {
+                        '█'
+                    } else {
+                        ' '
+                    }
+                })
+                .collect::<String>()
+        })
+        .filter(|row| row.contains('█'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!("virtual_pet_columns", reserved);
+    // The fork progress frame paints text without a subsequent pet image pass.
+    app.chat_widget.fork_in_progress = true;
+    app.render_chat_widget_frame(&mut tui, Size::new(/*width*/ 28, size.height))?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    let visible: String = buffer
+        .content
+        .iter()
+        .filter(|cell| cell.diff_option != ratatui::buffer::CellDiffOption::Skip)
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+    assert!(visible.contains("Forking conversation…"));
+    app.chat_widget.fork_in_progress = false;
+    app.chat_widget.disable_ambient_pet_for_session();
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    assert!(
+        buffer
+            .content
+            .iter()
+            .all(|cell| cell.diff_option != ratatui::buffer::CellDiffOption::Skip)
     );
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
@@ -571,6 +923,7 @@ async fn owned_details_escape_interrupts_work_without_starting_backtrack() -> Re
             thread_id: thread_id.to_string(),
             turn: codex_app_server_protocol::Turn {
                 id: "active-turn".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: Vec::new(),
@@ -819,9 +1172,10 @@ async fn owned_search_and_selection_consume_input_before_composer_and_backtrack(
     }
     let copy_key = KeyEvent::new(KeyCode::Insert, KeyModifiers::CONTROL);
     assert!(app.transcript_view.owns_interaction_key(copy_key));
-    let copy = app
+    let thread_view = app.thread_views.current_mut();
+    let copy = thread_view
         .transcript_view
-        .handle_key(copy_key, &app.transcript_cells);
+        .handle_key(copy_key, &thread_view.transcript_cells);
     assert!(matches!(copy, Some(ViewAction::Copy(text)) if !text.is_empty()));
     assert!(app.handle_owned_transcript_event(&mut tui, &mut app_server, &escape)?);
     assert!(!app.backtrack.overlay_preview_active);
@@ -840,16 +1194,281 @@ async fn owned_search_and_selection_consume_input_before_composer_and_backtrack(
 }
 
 #[tokio::test]
-async fn inline_transcript_search_draws_and_escape_precedes_backtrack() -> Result<()> {
+async fn keyboard_select_mode_preserves_the_draft_and_absorbs_enter_repeat() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.transcript_cells = vec![user_cell("select this transcript")];
+    app.chat_widget
+        .apply_external_edit("composer draft".to_string());
+    app.keymap.app.find_transcript = vec![crate::key_hint::KeyBinding::from_event(
+        KeyCode::Char('v').into(),
+    )];
+    app.keymap.pager.find = vec![crate::key_hint::KeyBinding::from_event(
+        KeyCode::Enter.into(),
+    )];
+    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    app.render_owned_transcript(&mut tui, Size::new(/*width*/ 80, /*height*/ 24))?;
+
+    for key in [
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+        KeyCode::Char('[').into(),
+    ] {
+        app.handle_tui_event(&mut tui, &mut app_server, TuiEvent::Key(key))
+            .await?;
+    }
+    assert!(app.transcript_view.is_select_mode());
+
+    app.handle_tui_event(
+        &mut tui,
+        &mut app_server,
+        TuiEvent::Key(KeyCode::Char('v').into()),
+    )
+    .await?;
+    assert!(app.transcript_view.is_select_mode());
+    assert!(!app.transcript_view.is_search_editing());
+    for event in [
+        TuiEvent::Paste("ignored".to_string()),
+        TuiEvent::Key(KeyCode::Esc.into()),
+    ] {
+        app.handle_tui_event(&mut tui, &mut app_server, event)
+            .await?;
+    }
+    assert!(app.transcript_view.is_select_mode());
+    assert!(app.backtrack.select_exit_key.is_none());
+
+    for (kind, exit_guard) in [
+        (KeyEventKind::Press, true),
+        (KeyEventKind::Repeat, false),
+        (KeyEventKind::Release, false),
+    ] {
+        app.handle_tui_event(
+            &mut tui,
+            &mut app_server,
+            TuiEvent::Key(KeyEvent::new_with_kind(
+                KeyCode::Enter,
+                KeyModifiers::NONE,
+                kind,
+            )),
+        )
+        .await?;
+        assert_eq!(app.backtrack.select_exit_key.is_some(), exit_guard);
+    }
+    assert!(!app.transcript_view.is_select_mode());
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "composer draft"
+    );
+
+    tui.set_owned_screen(/*owned*/ false)?;
+    app_server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn inline_select_mode_routes_find_and_returns_to_the_preserved_draft() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     attach_thread(&mut app, ThreadId::new());
     app.transcript_cells = vec![user_cell("needle in history")];
+    app.chat_widget
+        .apply_external_edit("preserved inline draft".to_string());
+    app.keymap = RuntimeKeymap::from_config(&serde_json::from_value(serde_json::json!({
+        "global": {"find_transcript": "f4"},
+        "pager": {"scroll_down": "f4"}
+    }))?)
+    .expect("pager motion takes precedence in select mode");
+    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.open_transcript_overlay(&mut tui);
+
+    for key in [
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+        KeyCode::Char('[').into(),
+    ] {
+        app.handle_tui_event(&mut tui, &mut app_server, TuiEvent::Key(key))
+            .await?;
+    }
+    app.handle_tui_event(
+        &mut tui,
+        &mut app_server,
+        TuiEvent::Key(KeyCode::F(4).into()),
+    )
+    .await?;
+    assert!(matches!(
+        &app.overlay,
+        Some(Overlay::Transcript(overlay))
+            if overlay.is_select_mode() && !overlay.is_search_editing()
+    ));
+    app.handle_tui_event(
+        &mut tui,
+        &mut app_server,
+        TuiEvent::Key(KeyCode::F(3).into()),
+    )
+    .await?;
+    assert!(matches!(
+        &app.overlay,
+        Some(Overlay::Transcript(overlay)) if overlay.is_search_editing()
+    ));
+
+    for key in [KeyCode::Esc, KeyCode::Char('q')] {
+        app.handle_tui_event(&mut tui, &mut app_server, TuiEvent::Key(key.into()))
+            .await?;
+    }
+    assert!(app.overlay.is_none());
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "preserved inline draft"
+    );
+
+    app_server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn inline_transcript_scroll_burst_moves_once_per_input_on_the_next_frame() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.transcript_cells = vec![
+        user_cell("Show the log"),
+        Arc::new(history_cell::PlainHistoryCell::new(
+            (1..=40).map(|i| format!("line {i}").into()).collect(),
+        )),
+    ];
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.open_transcript_overlay(&mut tui);
+    app.handle_backtrack_overlay_event(&mut tui, &mut server, TuiEvent::Draw)
+        .await?;
+    let initial = row_containing(&tui, "line 30");
+    for event in [
+        // Already at the bottom, so this tick must not cancel a later upward tick.
+        mouse(
+            MouseEventKind::ScrollDown,
+            /*column*/ 1,
+            /*row*/ 1,
+        ),
+        TuiEvent::Key(KeyCode::Up.into()),
+        TuiEvent::Key(KeyEvent::new_with_kind(
+            KeyCode::Up,
+            KeyModifiers::NONE,
+            KeyEventKind::Repeat,
+        )),
+        mouse(MouseEventKind::ScrollUp, /*column*/ 1, /*row*/ 1),
+    ] {
+        app.handle_backtrack_overlay_event(&mut tui, &mut server, event)
+            .await?;
+        assert_eq!(row_containing(&tui, "line 30"), initial);
+    }
+    app.handle_backtrack_overlay_event(&mut tui, &mut server, TuiEvent::Draw)
+        .await?;
+    assert_eq!(row_containing(&tui, "line 30"), initial + 3);
+
+    // Leaving prompt browsing restores a taller footer before the next frame.
+    let last_row = row_containing(&tui, "line 37");
+    for event in [
+        TuiEvent::Key(KeyCode::Esc.into()),
+        TuiEvent::Draw,
+        TuiEvent::Key(KeyCode::Esc.into()),
+        TuiEvent::Key(KeyCode::PageUp.into()),
+        TuiEvent::Draw,
+    ] {
+        app.handle_backtrack_overlay_event(&mut tui, &mut server, event)
+            .await?;
+    }
+    // The previous page ends immediately above the 18 rows that were visible.
+    assert_eq!(row_containing(&tui, "line 19"), last_row);
+
+    // Both jumps restore the latest reply, with a different header or footer height.
+    for (start, restore) in [(KeyCode::Home, KeyCode::End), (KeyCode::Esc, KeyCode::Esc)] {
+        for event in [
+            TuiEvent::Key(KeyCode::End.into()),
+            TuiEvent::Draw,
+            TuiEvent::Key(start.into()),
+            TuiEvent::Draw,
+            TuiEvent::Key(restore.into()),
+            TuiEvent::Key(KeyCode::Up.into()),
+            TuiEvent::Draw,
+        ] {
+            app.handle_backtrack_overlay_event(&mut tui, &mut server, event)
+                .await?;
+        }
+        assert_eq!(row_containing(&tui, "line 30"), initial + 1);
+    }
+
+    // Dismissing Find restores the shorter browsing footer even while following.
+    for event in [
+        TuiEvent::Key(KeyCode::Esc.into()),
+        TuiEvent::Key(KeyCode::End.into()),
+        TuiEvent::Key(KeyCode::Char('/').into()),
+        TuiEvent::Draw,
+        TuiEvent::Key(KeyCode::Esc.into()),
+        TuiEvent::Key(KeyCode::Up.into()),
+        TuiEvent::Draw,
+    ] {
+        app.handle_backtrack_overlay_event(&mut tui, &mut server, event)
+            .await?;
+    }
+    assert_eq!(row_containing(&tui, "line 30"), initial + 4);
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn inline_scroll_reversal_resumes_following_across_a_prompt_boundary() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.transcript_cells = vec![Arc::new(history_cell::PlainHistoryCell::new(
+        (1..=18).map(|i| format!("line {i}").into()).collect(),
+    ))];
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.open_transcript_overlay(&mut tui);
+    app.handle_backtrack_overlay_event(&mut tui, &mut server, TuiEvent::Draw)
+        .await?;
+    let Some(Overlay::Transcript(overlay)) = &mut app.overlay else {
+        panic!("expected an open transcript");
+    };
+    overlay.prepend(vec![user_cell("Show the log")]);
+    for event in [
+        TuiEvent::Key(KeyCode::Up.into()),
+        TuiEvent::Key(KeyCode::Up.into()),
+        TuiEvent::Key(KeyCode::Down.into()),
+        TuiEvent::Draw,
+    ] {
+        app.handle_backtrack_overlay_event(&mut tui, &mut server, event)
+            .await?;
+    }
+    let Some(Overlay::Transcript(overlay)) = &app.overlay else {
+        panic!("expected an open transcript");
+    };
+    assert!(overlay.is_scrolled_to_bottom());
+
+    // The backend can shrink before the resize notification reaches the event loop.
+    let size = tui.terminal.size()?;
+    tui.terminal
+        .set_screen_size_for_test(Size::new(size.width, size.height - 4));
+    for event in [TuiEvent::Key(KeyCode::Up.into()), TuiEvent::Draw] {
+        app.handle_tui_event(&mut tui, &mut server, event).await?;
+    }
+    assert_eq!(row_containing(&tui, "line 17"), size.height - 9);
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn inline_transcript_search_draws_and_escape_precedes_backtrack() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.transcript_cells = vec![user_cell("older NEEDLE"), user_cell("newer needle")];
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     app.open_transcript_overlay(&mut tui);
     for event in [
         TuiEvent::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)),
         TuiEvent::Paste("needle".to_string()),
+        TuiEvent::Draw,
+        TuiEvent::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)),
         TuiEvent::Draw,
     ] {
         app.handle_backtrack_overlay_event(&mut tui, &mut app_server, event)
@@ -871,6 +1490,38 @@ async fn inline_transcript_search_draws_and_escape_precedes_backtrack() -> Resul
     assert!(
         matches!(&app.overlay, Some(Overlay::Transcript(overlay)) if overlay.has_active_interaction() && !overlay.is_search_editing())
     );
+    // Completing a later split answer must preserve the older, non-default hit.
+    app.insert_history_cell(
+        &mut tui,
+        Box::new(history_cell::AgentMessageCell::new(
+            vec!["Introduction".into()],
+            /*is_first_line*/ true,
+        )),
+    );
+    app.insert_history_cell(
+        &mut tui,
+        Box::new(history_cell::new_warning_event("Diagnostic".into())),
+    );
+    app.handle_consolidate_agent_message(
+        &mut tui,
+        history_cell::AgentMarkdownCell::new("Introduction and conclusion".into(), &app.config.cwd),
+        /*emitted_cells*/ 2,
+        ConsolidationScrollbackReflow::IfResizeReflowRan,
+        Some(Box::new(history_cell::AgentMessageCell::new(
+            vec!["and conclusion".into()],
+            /*is_first_line*/ false,
+        ))),
+    )?;
+    app.handle_backtrack_overlay_event(&mut tui, &mut app_server, TuiEvent::Draw)
+        .await?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    let highlighted = buffer
+        .content()
+        .iter()
+        .filter(|cell| cell.modifier.contains(ratatui::style::Modifier::REVERSED))
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert_eq!(highlighted, "NEEDLE");
     assert!(!app.backtrack.overlay_preview_active);
     app.handle_backtrack_overlay_event(
         &mut tui,
@@ -905,6 +1556,7 @@ async fn find_owns_editor_chords_without_changing_the_composer_draft() -> Result
     .expect("independent query bindings");
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
+    tokio::time::pause();
     for owned in [true, false] {
         tui.set_owned_screen(owned)?;
         if !owned {
@@ -940,6 +1592,7 @@ async fn find_owns_editor_chords_without_changing_the_composer_draft() -> Result
                 );
             }
             if app.key_chord_matcher.is_pending() {
+                tokio::time::advance(crate::keymap::CHORD_REVEAL_DELAY).await;
                 app.handle_tui_event(&mut tui, &mut app_server, TuiEvent::Draw)
                     .await?;
                 let rendered = buffer_text(
@@ -950,18 +1603,17 @@ async fn find_owns_editor_chords_without_changing_the_composer_draft() -> Result
                     .lines()
                     .nth(usize::from(cursor.y))
                     .expect("visible query caret");
-                assert_eq!(query_row.trim(), "Find: alpha betax");
-                assert!(rendered.contains("h move line start"));
-                insta::assert_snapshot!(
-                    "owned_find_pending_chord_footer",
-                    rendered
-                        .lines()
-                        .skip(usize::from(cursor.y))
-                        .take(/*n*/ 2)
-                        .map(str::trim)
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                let hud = tui.shortcut_hud_area.expect("visible editor completions");
+                assert!(cursor.x < hud.x);
+                assert_eq!(
+                    query_row
+                        .chars()
+                        .take(usize::from(hud.x))
+                        .collect::<String>()
+                        .trim(),
+                    "Find: alpha betax"
                 );
+                assert!(rendered.contains("h · Move Line Start"), "{rendered}");
             }
         }
         app.handle_tui_event(&mut tui, &mut app_server, TuiEvent::Draw)
@@ -1147,6 +1799,7 @@ async fn offline_backtrack_keeps_the_preview_and_draft_without_reverting() -> Re
 async fn slash_picker_overlays_history_without_moving_the_transcript_or_composer() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     attach_thread(&mut app, ThreadId::new());
+    app.chat_widget.set_model("gpt-test");
     app.chat_widget
         .set_status_line(Some("gpt-test default · /tmp/project".into()));
     app.local_settings.tui.animations = false;
@@ -1160,7 +1813,7 @@ async fn slash_picker_overlays_history_without_moving_the_transcript_or_composer
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ true)?;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
-    for (width, height) in [(80, 14), (32, 14), (80, 7), (80, 5)] {
+    for (width, height) in [(80, 14), (32, 14), (32, 7), (80, 7), (80, 5)] {
         let size = Size::new(width, height);
         tui.terminal.resize(size)?;
         app.chat_widget.apply_external_edit(String::new());
@@ -1186,8 +1839,7 @@ async fn slash_picker_overlays_history_without_moving_the_transcript_or_composer
         app.chat_widget
             .handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         app.render_owned_transcript(&mut tui, size)?;
-        app.transcript_view
-            .scroll(&app.transcript_cells, /*rows*/ -3);
+        app.scroll_transcript(/*rows*/ -3);
         let bottom = app.render_owned_transcript(&mut tui, size)?;
         let cursor = tui.terminal.last_known_cursor_pos;
         let before =
@@ -1208,6 +1860,10 @@ async fn slash_picker_overlays_history_without_moving_the_transcript_or_composer
                 .lines()
                 .position(|line| line.contains("› /model"))
                 .expect("available rows show command matches");
+            assert!(
+                open_text.lines().nth(menu_y).unwrap().contains("gpt-test"),
+                "{open_text}"
+            );
             let prefix_len = menu_y * usize::from(width);
             assert_eq!(
                 &open.content()[..prefix_len],
@@ -1332,6 +1988,7 @@ mod browsing;
 #[tokio::test]
 async fn find_refreshes_live_details_before_searching_the_first_query() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
+    app.local_settings.tui.collapse_turn_details = false;
     crate::chatwidget::tests::helpers::set_active_cell(
         &mut app.chat_widget,
         Box::new(crate::exec_cell::new_active_exec_command(
@@ -1353,6 +2010,33 @@ async fn find_refreshes_live_details_before_searching_the_first_query() -> Resul
         ))
         .contains("needle")
     );
+    app.local_settings.tui.collapse_turn_details = true;
+    app.render_owned_transcript(&mut tui, Size::new(80, 24))?;
+    let summary = buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
+        &tui.terminal,
+    ));
+    assert!(
+        summary.contains("Running")
+            && summary.contains("printf visible")
+            && !summary.contains("needle"),
+        "{summary}"
+    );
+    crate::app::test_support::enable_side_retention(&mut app)?;
+    app.handle_tui_event(
+        &mut tui,
+        &mut app_server,
+        TuiEvent::Key(KeyCode::F(4).into()),
+    )
+    .await?;
+    assert!(app.transcript_view.is_activity_focused());
+    for key in [
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+        KeyCode::Char('c').into(),
+    ] {
+        app.handle_tui_event(&mut tui, &mut app_server, TuiEvent::Key(key))
+            .await?;
+    }
+    assert!(!app.transcript_view.is_activity_focused());
     for event in [
         TuiEvent::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)),
         TuiEvent::Paste("needle".into()),
@@ -1388,7 +2072,7 @@ async fn find_refreshes_live_details_before_searching_the_first_query() -> Resul
     Ok(())
 }
 
-fn mouse(kind: MouseEventKind, column: u16, row: u16) -> TuiEvent {
+pub(in crate::app) fn mouse(kind: MouseEventKind, column: u16, row: u16) -> TuiEvent {
     TuiEvent::Mouse(MouseEvent {
         kind,
         column,
@@ -1403,6 +2087,67 @@ fn row_containing(tui: &tui::Tui, text: &str) -> u16 {
         .lines()
         .position(|row| row.contains(text))
         .unwrap() as u16
+}
+
+#[tokio::test]
+async fn chat_scroll_keys_move_one_wrapped_row_and_preserve_the_draft() -> Result<()> {
+    use crossterm::event::KeyEventKind::Press;
+    use crossterm::event::KeyEventKind::Release;
+    use crossterm::event::KeyEventKind::Repeat;
+
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let size = Size::new(/*width*/ 80, /*height*/ 24);
+    let mut tui = crate::tui::test_support::make_test_tui_with_size(size)?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    app.local_settings.transcript_mode = tui.transcript_mode();
+    attach_thread(&mut app, ThreadId::new());
+    let config = serde_json::from_value(serde_json::json!({
+        "chat": { "scroll_up": "ctrl-y", "scroll_down": "ctrl-e" },
+        "editor": { "yank": "f12", "move_line_end": "end" }
+    }))?;
+    app.keymap = RuntimeKeymap::from_config(&config).expect("valid chat scroll shortcuts");
+    app.local_settings.tui.keymap = config.clone();
+    app.thread_views
+        .current_mut()
+        .chat_widget
+        .apply_keymap_update(config, &app.keymap);
+    app.chat_widget.apply_external_edit("draft".to_string());
+    // One logical line. Two words cannot fit together in the 80-column viewport.
+    let paragraph = (1..=40)
+        .map(|word| format!("word{word:02}-{word:040}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    app.transcript_cells = vec![Arc::new(crate::history_cell::PlainHistoryCell::new(vec![
+        paragraph.into(),
+    ]))];
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Left.into()))
+        .await?;
+    app.render_owned_transcript(&mut tui, size)?;
+    let cursor = tui.terminal.last_known_cursor_pos;
+    let initial_row = row_containing(&tui, "word35");
+    for (key, kind, offset) in [
+        ('y', Press, 1),
+        ('y', Repeat, 2),
+        ('y', Release, 2),
+        ('e', Press, 1),
+        ('e', Repeat, 0),
+        ('e', Repeat, 0),
+    ] {
+        let event = KeyEvent::new_with_kind(KeyCode::Char(key), KeyModifiers::CONTROL, kind);
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(event))
+            .await?;
+        app.render_owned_transcript(&mut tui, size)?;
+        assert_eq!(
+            row_containing(&tui, "word35"),
+            initial_row + offset,
+            "{event:?}"
+        );
+        assert_eq!(app.transcript_view.is_following(), offset == 0);
+        assert_eq!(app.chat_widget.composer_text_with_pending(), "draft");
+        assert_eq!(tui.terminal.last_known_cursor_pos, cursor);
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -1435,6 +2180,7 @@ async fn fullscreen_composer_mouse_copy_and_input_ownership() -> Result<()> {
             row: 0,
             modifiers: KeyModifiers::NONE,
         },
+        ClipboardPasteContext::Composer,
     );
     assert!(!tui.clipboard.is_busy());
     app.render_owned_transcript(&mut tui, size)?;
@@ -1555,11 +2301,31 @@ async fn fullscreen_composer_mouse_copy_and_input_ownership() -> Result<()> {
         assert!(!app.handle_composer_copy_event(&mut tui, event, |_, _| unreachable!()));
     }
 
+    // The selection hint can move the draft by one row.
+    app.render_owned_transcript(&mut tui, size)?;
+    let y = row_containing(&tui, "hellox world");
     // A fresh composer click takes ownership away from the transcript selection.
     app.handle_owned_transcript_event(&mut tui, &mut server, &mouse(Down(Left), x, y))?;
     assert!(!app.transcript_view.has_active_interaction());
+    for kind in [Drag(Left), Up(Left)] {
+        app.handle_owned_transcript_event(&mut tui, &mut server, &mouse(kind, x + 5, y))?;
+    }
+    assert!(app.chat_widget.side_draft().1.edit_target().replaces_text());
+    crate::app::test_support::enable_side_retention(&mut app)?;
+    app.sidebar_mut()
+        .show(sidebar::SidebarContent::Chooser, sidebar::PaneFocus::Main);
+    let only = KeyEvent::from(KeyCode::Char('o'));
+    let leader = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    for key in [leader, only, only] {
+        Box::pin(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(key))).await?;
+    }
+    app.chat_widget.flush_pending_composer_input();
+    assert!(app.sidebar_is_hidden());
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "hellox world");
     app.chat_widget.apply_external_edit("/".into());
     assert!(!app.chat_widget.no_modal_or_popup_active());
+    app.render_owned_transcript(&mut tui, size)?;
+    let y = tui.terminal.last_known_cursor_pos.y;
     assert!(app.handle_owned_transcript_event(&mut tui, &mut server, &mouse(Down(Left), x, y))?);
     app.handle_owned_transcript_event(&mut tui, &mut server, &mouse(Drag(Left), x + 1, y))?;
     assert!(app.chat_widget.no_modal_or_popup_active());
@@ -1572,6 +2338,34 @@ async fn fullscreen_composer_mouse_copy_and_input_ownership() -> Result<()> {
         );
     }
     assert!(!app.handle_owned_transcript_event(&mut tui, &mut server, &mouse(Down(Left), x, y))?);
+    server.shutdown().await?;
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn user_turn_redraw_handles_terminal_shrink_without_resize_event() -> Result<()> {
+    let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.local_settings.tui.animations = false;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let backend_size = tui.terminal.size()?;
+    tui.terminal
+        .resize(Size::new(backend_size.width, backend_size.height + 13))?;
+
+    app.chat_widget
+        .apply_external_edit("resize regression".into());
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    let turn = std::iter::from_fn(|| ops.try_recv().ok())
+        .find(|op| matches!(op, AppCommand::UserTurn { .. }))
+        .expect("Enter submits a user turn");
+    Box::pin(app.handle_event(&mut tui, &mut server, AppEvent::CodexOp(turn))).await?;
+
+    assert_eq!(tui.terminal.last_known_screen_size, backend_size);
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    assert_eq!(buffer.area, Rect::from(backend_size));
     server.shutdown().await?;
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
@@ -1600,7 +2394,7 @@ async fn inline_confirmation_preserves_compact_viewport_without_replaying_histor
     app.chat_widget.handle_key_event(KeyCode::Esc.into());
     app.render_chat_widget_frame(&mut tui, size)?;
     assert!(tui.terminal.viewport_area.height < size.height);
-    assert!(app.last_rendered_history_tail.is_none());
+    assert!(!app.has_emitted_history_lines);
     assert!(
         buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
             &tui.terminal
@@ -1705,6 +2499,133 @@ async fn fullscreen_composer_scrolls_without_moving_caret_or_transcript() -> Res
 }
 
 #[tokio::test]
+async fn composer_thumbnails_follow_draft_deletion_and_resize() -> Result<()> {
+    use crate::custom_terminal::test_support::last_rendered_buffer;
+    use crate::pets::ImageProtocol;
+    use crate::pets::PetImageSupport;
+    use crate::pets::PetImageUnsupportedReason;
+
+    let dir = tempfile::tempdir()?;
+    let banner = dir.path().join("banner.png");
+    let portrait = dir.path().join("portrait.png");
+    let red = image::Rgba([255, 0, 0, 255]);
+    image::RgbaImage::from_pixel(/*width*/ 400, /*height*/ 1, red).save(&banner)?;
+    // The replacement JPEG needs 36 MiB of RGB pixels at full resolution.
+    let replacement = dir.path().join("photo.jpg");
+    image::RgbImage::from_pixel(4096, 3072, image::Rgb([64; 3])).save(&replacement)?;
+
+    for owned in [false, true] {
+        image::RgbaImage::new(/*width*/ 4, /*height*/ 400).save(&portrait)?;
+        let mut app = crate::app::test_support::make_test_app().await;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        tui.set_owned_screen(owned)?;
+        app.chat_widget
+            .set_pet_image_support_for_tests(PetImageSupport::Supported(ImageProtocol::Kitty));
+        app.chat_widget
+            .attach_images([portrait.clone()], ClipboardPasteContext::Composer);
+        app.chat_widget.handle_key_event(KeyCode::Home.into());
+        app.chat_widget
+            .attach_images([banner.clone()], ClipboardPasteContext::Composer);
+        app.chat_widget.handle_key_event(KeyCode::End.into());
+        app.chat_widget
+            .attach_images([banner.clone()], ClipboardPasteContext::Composer);
+
+        let narrow = Size::new(/*width*/ 20, /*height*/ 24);
+        let mut frames = crate::tui::test_support::record_frame_requests(&mut tui);
+        app.render_chat_widget_frame(&mut tui, narrow)?;
+        while tui.retained_images.len() < 2 {
+            frames.recv().await.unwrap();
+            app.render_chat_widget_frame(&mut tui, narrow)?;
+        }
+        let placements = &tui.retained_images;
+        assert_eq!(placements.len(), 2);
+        let pixels = &placements[0].image.pixels;
+        // The whole panorama fits in a single pixel row inside the outlined tile.
+        assert_eq!(
+            pixels.pixels().filter(|pixel| **pixel == red).count(),
+            (pixels.width() - 2) as usize
+        );
+        let clear = &placements[1].image.pixels;
+        assert_eq!(
+            clear.get_pixel(clear.width() / 2, clear.height() / 2),
+            clear.get_pixel(/*x*/ 1, /*y*/ 1)
+        );
+        assert_ne!(
+            clear.get_pixel(/*x*/ 0, /*y*/ 0),
+            clear.get_pixel(/*x*/ 1, /*y*/ 1)
+        );
+
+        let buffer = last_rendered_buffer(&tui.terminal);
+        assert!(buffer_text(buffer).contains("+1"));
+        if owned {
+            // The terminal paints graphics after its text buffer. Mark their footprints
+            // for this snapshot of the strip and the first editable line.
+            let mut strip = buffer.clone();
+            for placement in placements {
+                for position in placement.area.positions() {
+                    strip[position].set_symbol("░");
+                }
+            }
+            let snapshot = buffer_text(&strip)
+                .lines()
+                .skip(usize::from(placements[0].area.y - strip.area.y))
+                .take(6)
+                .collect::<Vec<_>>()
+                .join("\n");
+            insta::assert_snapshot!("composer_thumbnail_strip", snapshot);
+        }
+
+        let wide = Size::new(/*width*/ 60, /*height*/ 24);
+        app.render_chat_widget_frame(&mut tui, wide)?;
+        assert_eq!(tui.retained_images.len(), 3);
+        let portrait_image = tui.retained_images[1].image.clone();
+        app.chat_widget.handle_key_event(KeyCode::Home.into());
+        app.chat_widget.handle_key_event(KeyCode::Delete.into());
+        app.render_chat_widget_frame(&mut tui, wide)?;
+        assert_eq!(tui.retained_images.len(), 2);
+        assert_eq!(tui.retained_images[0].image.pixels, portrait_image.pixels);
+        // A draft submits the current file, even if it was replaced since attachment.
+        std::fs::copy(&replacement, &portrait)?;
+        app.render_chat_widget_frame(&mut tui, wide)?;
+        assert_eq!(tui.retained_images.len(), 1);
+        while tui.retained_images.len() < 2 {
+            frames.recv().await.unwrap();
+            app.render_chat_widget_frame(&mut tui, wide)?;
+        }
+        let updated = &tui.retained_images[0].image.pixels;
+        assert_eq!(
+            *updated.get_pixel(updated.width() / 2, updated.height() / 2),
+            image::Rgba([64, 64, 64, 255])
+        );
+        // A cached tile still observes the independent encoded-file limit.
+        std::fs::File::options()
+            .write(true)
+            .open(&portrait)?
+            .set_len(32 * 1024 * 1024 + 1)?;
+        assert!(crate::transcript_image::local::ImageFile::at(&portrait).is_none());
+        app.render_chat_widget_frame(&mut tui, wide)?;
+        assert_eq!(tui.retained_images.len(), 1);
+        // Both insufficient height and an unsupported terminal leave the references editable.
+        for (height, support) in [
+            (5, PetImageSupport::Supported(ImageProtocol::Kitty)),
+            (
+                24,
+                PetImageSupport::Unsupported(PetImageUnsupportedReason::Terminal),
+            ),
+        ] {
+            app.chat_widget.set_pet_image_support_for_tests(support);
+            app.render_chat_widget_frame(&mut tui, Size::new(wide.width, height))?;
+            assert!(tui.retained_images.is_empty());
+            assert!(
+                buffer_text(last_rendered_buffer(&tui.terminal)).contains("[Image #1][Image #2]")
+            );
+        }
+        tui.set_owned_screen(/*owned*/ false)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -1753,6 +2674,221 @@ async fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() -> Res
         "fullscreen_prompt_remote_images",
         normalize_snapshot_paths(frames.join("\n\n"))
     );
+
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn clickable_transcript_foreground_follows_mouse_motion() -> Result<()> {
+    use ratatui::style::Stylize;
+
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let size = tui.terminal.size()?;
+    app.transcript_cells = vec![
+        user_cell("See https://prompt.example/ for context."),
+        Arc::new(history_cell::AgentMarkdownCell::new(
+            "Plain text. [guide](https://example.com/docs) [日本語](https://example.com/ja).\n\n| Item |\n| --- |\n| [Table guide](https://example.com/table) |".into(),
+            app.config.cwd.as_path(),
+        )),
+        Arc::new(history_cell::empty_mcp_output()),
+    ];
+    app.insert_history_cell(
+        &mut tui,
+        Box::new(history_cell::new_warning_event("Example warning".into())),
+    );
+    let mut status = HyperlinkLine::default();
+    status.push_span("PR #42".underlined(), Some("https://example.com/pull/42"));
+    app.chat_widget.set_status_line(Some(status.into()));
+    app.chat_widget
+        .apply_external_edit("https://draft.example/".into());
+    crate::chatwidget::tests::helpers::set_active_cell(
+        &mut app.chat_widget,
+        Box::new(crate::exec_cell::new_active_exec_command(
+            "hover".into(),
+            vec!["printf sample".into()],
+            Vec::new(),
+            codex_app_server_protocol::CommandExecutionSource::Agent,
+            /*interaction_input*/ None,
+            /*animations_enabled*/ false,
+        )),
+    );
+
+    let render = |app: &mut App, tui: &mut tui::Tui| -> Result<Buffer> {
+        crate::terminal_palette::with_test_default_colors(/*colors*/ None, || {
+            app.render_owned_transcript(tui, size)
+        })?;
+        Ok(tui.terminal.previous_buffer().clone())
+    };
+    let rest = render(&mut app, &mut tui)?;
+    let text = crate::terminal_hyperlinks::strip_osc8(&buffer_text(&rest));
+    let position = |label| {
+        text.lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let (prefix, _) = line.split_once(label)?;
+                Some(ratatui::layout::Position::new(
+                    prefix.chars().count() as u16,
+                    row as u16,
+                ))
+            })
+            .unwrap_or_else(|| panic!("Missing {label} in {text}"))
+    };
+    let plain = position("Plain text");
+    let draft = position("https://draft.example/");
+    let move_to = |point: ratatui::layout::Position, modifiers| {
+        TuiEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: point.x,
+            row: point.y,
+            modifiers,
+        })
+    };
+    app.handle_tui_event(&mut tui, &mut server, move_to(draft, KeyModifiers::NONE))
+        .await?;
+    assert_eq!(render(&mut app, &mut tui)?[draft], rest[draft]);
+
+    let mut styles = Vec::new();
+    let mut redraws = crate::tui::test_support::record_frame_requests(&mut tui);
+    for (label, columns, modifiers) in [
+        ("https://prompt.example/", 1, KeyModifiers::NONE),
+        ("guide", 1, KeyModifiers::NONE),
+        ("日本語", 6, KeyModifiers::NONE),
+        ("Table guide", 1, KeyModifiers::NONE),
+        ("MCP docs", 1, KeyModifiers::NONE),
+        ("Running", 1, KeyModifiers::NONE),
+        ("1 warning", 1, KeyModifiers::NONE),
+        ("1 warning", 1, KeyModifiers::CONTROL),
+        ("PR #42", 1, KeyModifiers::NONE),
+    ] {
+        let start = position(if label == "日本語" { "日" } else { label });
+        let area = Rect::new(start.x, start.y, columns, /*height*/ 1);
+        // KeyModifiers displays Control differently across platforms.
+        let name = if modifiers == KeyModifiers::CONTROL {
+            format!("{label} (Ctrl)")
+        } else {
+            label.to_string()
+        };
+        for pointer in area.positions() {
+            while redraws.try_recv().is_ok() {}
+            app.handle_tui_event(&mut tui, &mut server, move_to(pointer, modifiers))
+                .await?;
+            assert!(redraws.try_recv().is_ok(), "enter {name} at {pointer:?}");
+            let hover = render(&mut app, &mut tui)?;
+            assert_eq!(hover[plain], rest[plain]);
+            for target in area.positions() {
+                assert_ne!(hover[target].fg, rest[target].fg, "{name} at {pointer:?}");
+                let mut hovered_cell = hover[target].clone();
+                hovered_cell.fg = rest[target].fg;
+                assert_eq!(hovered_cell, rest[target]);
+            }
+            if pointer == start {
+                styles.push(format!(
+                    "{name}: {:?} → {:?}",
+                    rest[start].fg, hover[start].fg
+                ));
+            }
+
+            app.handle_tui_event(&mut tui, &mut server, move_to(plain, KeyModifiers::NONE))
+                .await?;
+            let leave = render(&mut app, &mut tui)?;
+            for target in area.positions() {
+                assert_eq!(leave[target], rest[target]);
+            }
+        }
+    }
+    insta::assert_snapshot!(styles.join("\n"));
+    server.shutdown().await?;
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn footer_selection_defers_warning_clicks_and_preserves_the_draft() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    app.local_settings.tui.copy_on_select = CopyOnSelect::Never;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let size = tui.terminal.size()?;
+    app.chat_widget
+        .apply_external_edit("draft stays here".into());
+    let url = "https://docs.example.invalid/troubleshooting/mcp/oauth/sign-in/this-is-a-long-reference-for-terminal-copy";
+    let padding = "\n".repeat(8);
+    let message = format!("Example warning\n{url}\nNext line{padding}Last line");
+    app.insert_history_cell(&mut tui, Box::new(history_cell::new_warning_event(message)));
+    app.render_owned_transcript(&mut tui, size)?;
+    let draft = app.chat_widget.capture_thread_input_state();
+    let cursor = tui.terminal.last_known_cursor_pos;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    let badge = buffer
+        .area
+        .positions()
+        .find(|position| buffer[*position].symbol() == "⚠")
+        .unwrap();
+    for event in [
+        mouse(Down(Left), badge.x, badge.y),
+        mouse(Drag(Left), badge.x + 11, badge.y),
+        mouse(Up(Left), badge.x + 11, badge.y),
+    ] {
+        assert!(app.handle_rendered_selection_event(&mut tui, &event)?);
+        assert!(!app.chat_widget.keymap_contexts().is_warnings());
+    }
+    app.render_owned_transcript(&mut tui, size)?;
+    assert_eq!(
+        (
+            app.chat_widget.capture_thread_input_state(),
+            tui.terminal.last_known_cursor_pos
+        ),
+        (draft, cursor)
+    );
+    {
+        let mut selection = app.chat_widget.rendered_selection.borrow_mut();
+        let crate::rendered_selection::RenderedSelection { view, cells, .. } = &mut *selection;
+        assert!(view.selected_text(cells).unwrap().contains("warning"));
+    }
+    insta::assert_snapshot!(
+        "fullscreen_footer_selection",
+        normalize_snapshot_paths(buffer_text(
+            crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal)
+        ))
+    );
+    assert!(app.handle_rendered_selection_event(
+        &mut tui,
+        &TuiEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+    )?);
+    // Dismissal consumes the first Escape, and a stationary click still opens the warning viewer.
+    for event in [
+        mouse(Down(Left), badge.x + 2, badge.y),
+        mouse(Up(Left), badge.x + 2, badge.y),
+    ] {
+        assert!(app.handle_rendered_selection_event(&mut tui, &event)?);
+    }
+    assert!(app.chat_widget.keymap_contexts().is_warnings());
+    app.render_owned_transcript(&mut tui, size)?;
+    let body = app.chat_widget.rendered_selection.borrow().areas[0];
+    assert!(
+        !app.handle_rendered_selection_event(&mut tui, &mouse(Down(Left), body.x, body.y - 1))?
+    );
+    let end_row = row_containing(&tui, "Next line");
+    for event in [
+        mouse(Down(Left), body.x, body.y + 1),
+        mouse(Drag(Left), body.x + 4, end_row),
+        mouse(Up(Left), body.x + 4, end_row),
+    ] {
+        assert!(app.handle_rendered_selection_event(&mut tui, &event)?);
+    }
+    let mut selection = app.chat_widget.rendered_selection.borrow_mut();
+    let crate::rendered_selection::RenderedSelection { view, cells, .. } = &mut *selection;
+    assert_eq!(view.selected_text(cells), Some(format!("{url}\nNext")));
+    drop(selection);
+    let page = KeyCode::PageDown.into();
+    assert!(!app.handle_rendered_selection_event(&mut tui, &TuiEvent::Key(page))?);
+    app.chat_widget.handle_key_event(page);
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!((body.y..body.bottom()).contains(&row_containing(&tui, "Last line")));
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }
@@ -1850,13 +2986,12 @@ async fn diff_result_closes_with_escape_and_the_existing_pager_key() -> Result<(
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     for key in [KeyCode::Esc, KeyCode::Char('q')] {
-        let cwd = app.chat_widget.config_ref().cwd.to_path_buf();
-        app.handle_event(
-            &mut tui,
-            &mut server,
-            AppEvent::DiffResult(cwd, "+example".into()),
-        )
-        .await?;
+        let event = AppEvent::DiffResult {
+            thread_id: app.chat_widget.thread_id(),
+            cwd: app.chat_widget.session_cwd().clone(),
+            text: "+example".into(),
+        };
+        app.handle_event(&mut tui, &mut server, event).await?;
         assert!(matches!(app.overlay, Some(Overlay::Static(_))));
         app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(key.into()))
             .await?;

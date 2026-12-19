@@ -10,12 +10,15 @@ use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadItemsListResponse;
 use codex_app_server_protocol::ThreadListResponse;
 use codex_app_server_protocol::ThreadReadResponse;
+use codex_app_server_protocol::ThreadRegisterResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadTurnsListResponse;
+use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::UserInput;
 use codex_state::SqliteConfig;
 use codex_utils_absolute_path::test_support::PathExt;
@@ -112,9 +115,9 @@ fn assert_imported_history(thread: &Thread) {
         thread
             .turns
             .iter()
-            .flat_map(|turn| &turn.items)
+            .flat_map(Turn::item_payloads)
             .any(|item| {
-                matches!(item, ThreadItem::UserMessage { content, .. }
+                matches!(item, ThreadItemPayload::UserMessage { content, .. }
                 if content.contains(&UserInput::Text {
                     text: USER_MESSAGE.to_string(),
                     text_elements: Vec::new(),
@@ -125,9 +128,9 @@ fn assert_imported_history(thread: &Thread) {
         thread
             .turns
             .iter()
-            .flat_map(|turn| &turn.items)
+            .flat_map(Turn::item_payloads)
             .any(|item| {
-                matches!(item, ThreadItem::AgentMessage { text, .. } if text == ASSISTANT_MESSAGE)
+                matches!(item, ThreadItemPayload::AgentMessage { text, .. } if text == ASSISTANT_MESSAGE)
             })
     );
 }
@@ -168,7 +171,7 @@ async fn thread_register_copied_codex_rollout_lists_reads_resumes_and_forks_idem
             let register_id = mcp
                 .send_raw_request("thread/register", Some(json!({"path": registration_path})))
                 .await?;
-            let registered: ThreadReadResponse =
+            let registered: ThreadRegisterResponse =
                 timeout(READ_TIMEOUT, mcp.read_response(register_id)).await??;
             assert_eq!(registered.thread.id, thread_id);
             assert_eq!(registered.thread.session_id, thread_id);
@@ -192,12 +195,12 @@ async fn thread_register_copied_codex_rollout_lists_reads_resumes_and_forks_idem
                 let turns: ThreadTurnsListResponse =
                     timeout(READ_TIMEOUT, mcp.read_response(turns_id)).await??;
                 assert_eq!(turns.data.len(), 1);
-                assert_eq!(turns.data[0].id, "imported-turn");
+                assert_eq!(turns.data[0].turn.id, "imported-turn");
                 assert_eq!(turns.next_cursor, None);
                 let items_id = mcp
                     .send_raw_request(
                         "thread/items/list",
-                        Some(json!({"threadId": thread_id, "turnId": turns.data[0].id})),
+                        Some(json!({"threadId": thread_id, "turnId": turns.data[0].turn.id})),
                     )
                     .await?;
                 let items: ThreadItemsListResponse =
@@ -211,9 +214,12 @@ async fn thread_register_copied_codex_rollout_lists_reads_resumes_and_forks_idem
                         .all(|entry| entry.turn_id == "imported-turn")
                 );
                 let mut paged_thread = registered.thread.clone();
-                paged_thread.turns = turns.data;
-                paged_thread.turns[0].items =
-                    items.data.into_iter().map(|entry| entry.item).collect();
+                paged_thread.turns = turns.data.into_iter().map(|entry| entry.turn).collect();
+                paged_thread.turns[0].items = items
+                    .data
+                    .into_iter()
+                    .map(ThreadItem::try_from)
+                    .collect::<Result<Vec<_>, _>>()?;
                 assert_imported_history(&paged_thread);
             }
             let read_id = mcp

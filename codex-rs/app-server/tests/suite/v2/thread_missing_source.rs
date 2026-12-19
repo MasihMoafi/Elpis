@@ -5,12 +5,13 @@ use app_test_support::create_mock_responses_server_repeating_assistant;
 use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SortDirection;
-use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadItemsListParams;
 use codex_app_server_protocol::ThreadItemsListResponse;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadResumeParams;
+use codex_protocol::ContextWindowId;
 use codex_protocol::ThreadId;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
@@ -48,6 +49,7 @@ async fn create_thread(
     let live = LiveThread::create(
         store.clone(),
         CreateThreadParams {
+            attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
             session_id: id.into(),
@@ -64,8 +66,10 @@ async fn create_thread(
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Paginated,
             history_base: None,
+            last_inherited_turn_id: None,
+            inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
-            initial_window_id: Uuid::now_v7().to_string(),
+            initial_window_id: ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
             metadata: ThreadPersistenceMetadata {
                 cwd: Some(home.to_path_buf()),
@@ -81,6 +85,7 @@ async fn create_thread(
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
                 turn_attribution: None,
                 turn_id: "turn-1".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 trace_id: None,
                 started_at: Some(10),
@@ -88,6 +93,7 @@ async fn create_thread(
                 collaboration_mode_kind: Default::default(),
             })),
             RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+                content_token_count: None,
                 thread_id: id,
                 turn_id: "turn-1".to_string(),
                 item: TurnItem::UserMessage(UserMessageItem {
@@ -121,6 +127,8 @@ async fn read(mcp: &mut TestAppServer, id: ThreadId) -> Result<ThreadReadRespons
 async fn items_request(mcp: &mut TestAppServer, id: ThreadId) -> Result<i64> {
     mcp.send_thread_items_list_request(ThreadItemsListParams {
         thread_id: id.to_string(),
+        defer_images: false,
+        defer_output: None,
         turn_id: None,
         cursor: None,
         limit: Some(20),
@@ -204,7 +212,7 @@ async fn missing_source_is_read_only_and_only_retained_projection_is_available()
     let items: ThreadItemsListResponse = timeout(TIMEOUT, mcp.read_response(item_id)).await??;
     assert!(items.earliest_history_missing);
     assert!(items.data.iter().any(
-        |entry| matches!(&entry.item, ThreadItem::UserMessage { id, content, .. }
+        |entry| matches!(&entry.item.payload, ThreadItemPayload::UserMessage { id, content, .. }
             if id == "retained-user" && content.iter().any(|item| matches!(item,
                 codex_app_server_protocol::UserInput::Text { text, .. } if text == "A retained fixture message")))
     ));

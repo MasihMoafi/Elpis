@@ -97,9 +97,8 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
 {
     let temp_dir = tempfile::tempdir()?;
     let codex_home = temp_dir.path().join("codex-home");
-    let project_root = temp_dir
-        .path()
-        .join("project as a trusted project in sibling");
+    let project_root =
+        dunce::canonicalize(temp_dir.path())?.join("Project as a trusted project in sibling");
     let project_cwd = project_root.join("nested");
     std::fs::create_dir_all(&codex_home)?;
     std::fs::create_dir_all(&project_cwd)?;
@@ -143,6 +142,15 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
                 .contains("directory path is not valid UTF-8")
         );
     }
+    assert_eq!(
+        read_trust(&project_root, ProjectTrustHost::Local).await?,
+        Some(RemoteProjectTrust {
+            trust_level: None,
+            cwd: project_root.clone(),
+            trust_target: project_root.clone(),
+            trust_key: project_trust_key(&project_root),
+        })
+    );
     let relative_cwd = pathdiff::diff_paths(&project_cwd, std::env::current_dir()?)
         .ok_or_else(|| color_eyre::eyre::eyre!("failed to calculate relative project path"))?;
 
@@ -152,6 +160,7 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
             trust_level: None,
             cwd: project_cwd.clone(),
             trust_target: PathBuf::from(project_trust_key(&project_root)),
+            trust_key: project_trust_key(&project_root),
         })
     );
     assert_eq!(
@@ -191,6 +200,7 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
             trust_level: Some(TrustLevel::Untrusted),
             cwd: project_cwd.clone(),
             trust_target: project_cwd.clone(),
+            trust_key: project_cwd.to_string_lossy().into_owned(),
         })
     );
 
@@ -277,6 +287,7 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
             trust_level: Some(TrustLevel::Untrusted),
             cwd: canonical_project_cwd.clone(),
             trust_target: PathBuf::from(project_trust_key(&project_root)),
+            trust_key: project_trust_key(&project_root),
         })
     );
     write_trusted_project(app_server.request_handle(), &project_root).await?;
@@ -342,6 +353,7 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
                 trust_level: Some(TrustLevel::Untrusted),
                 cwd: canonical_project_cwd.clone(),
                 trust_target: PathBuf::from(project_trust_key(&project_root)),
+                trust_key: project_trust_key(&project_root),
             })
         );
     }

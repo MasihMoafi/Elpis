@@ -1,25 +1,50 @@
 use super::*;
+use crate::transcript_mode::TranscriptMode;
 use pretty_assertions::assert_eq;
 
 #[test]
 fn policy_preserves_explicit_modes_and_terminal_ownership() {
-    use VscodeDetection::Other;
-    use VscodeDetection::Unknown;
-    use VscodeDetection::VsCode;
-    for (platform_default, ssh, wsl, vscode, expected) in [
-        (true, false, false, Other, [false, true, true]),
-        (false, false, false, Other, [false, true, false]),
-        (true, true, false, Other, [false, false, false]),
-        (true, false, false, VsCode, [false, false, false]),
-        (true, false, true, Unknown, [false, true, false]),
-        (true, false, true, Other, [false, true, true]),
+    use PasteOwner::Application;
+    use PasteOwner::Unknown;
+
+    const SSH_UNAVAILABLE: &str = "Unavailable over SSH; use your terminal's paste command";
+    const VSCODE_UNAVAILABLE: &str = "VS Code handles pasting; use its terminal paste command";
+    const WSL_AUTO_UNAVAILABLE: &str =
+        "Auto cannot identify this WSL terminal; use On or your terminal's paste command";
+    const INLINE_UNAVAILABLE: &str =
+        "Unavailable in inline mode; use your terminal's paste command";
+    let on = if cfg!(target_os = "android") {
+        Err("Unavailable on Android")
+    } else {
+        Ok(true)
+    };
+    for (platform_default, ssh, wsl, owner, on_status, auto_status) in [
+        (true, false, false, Application, on, Ok(true)),
+        (false, false, false, Application, on, Ok(false)),
+        (
+            true,
+            true,
+            false,
+            Application,
+            Err(SSH_UNAVAILABLE),
+            Err(SSH_UNAVAILABLE),
+        ),
+        (
+            true,
+            false,
+            false,
+            PasteOwner::Terminal(VSCODE_UNAVAILABLE),
+            Err(VSCODE_UNAVAILABLE),
+            Err(VSCODE_UNAVAILABLE),
+        ),
+        (true, false, true, Unknown, on, Err(WSL_AUTO_UNAVAILABLE)),
+        (true, false, true, Application, on, Ok(true)),
     ] {
         let env = PasteEnvironment {
-            primary: false,
             platform_default,
             ssh,
             wsl,
-            vscode,
+            owner,
         };
         assert_eq!(
             [
@@ -27,10 +52,22 @@ fn policy_preserves_explicit_modes_and_terminal_ownership() {
                 RightClickPaste::On,
                 RightClickPaste::Auto
             ]
-            .map(|mode| env.allows(mode)),
-            expected
+            .map(|mode| env.status(mode, TranscriptMode::Owned)),
+            [Ok(false), on_status, auto_status]
         );
     }
+
+    let env = PasteEnvironment {
+        platform_default: true,
+        ssh: false,
+        wsl: false,
+        owner: Application,
+    };
+    assert_eq!(
+        [RightClickPaste::Off, RightClickPaste::On]
+            .map(|mode| env.status(mode, TranscriptMode::Terminal)),
+        [Ok(false), Err(INLINE_UNAVAILABLE)]
+    );
 }
 
 #[tokio::test]
@@ -45,11 +82,17 @@ async fn pending_primary_paste_survives_release_but_not_other_input() {
         (MouseEventKind::ScrollDown, false),
     ] {
         app.pending_right_click_paste = Some(PendingPaste {
-            thread: None,
-            draft: (String::new(), 0),
+            target: (
+                None,
+                crate::bottom_pane::ClipboardPasteTarget::Draft(
+                    String::new(),
+                    crate::bottom_pane::TextArea::new().edit_target(),
+                ),
+            ),
             source: PasteSource::Primary,
-            by_key: false,
-            _request: Arc::new(()),
+            shortcut: None,
+            image_error: None,
+            request: Arc::new(()),
         });
         app.invalidate_right_click_paste(&TuiEvent::Mouse(MouseEvent {
             kind,
@@ -61,34 +104,90 @@ async fn pending_primary_paste_survives_release_but_not_other_input() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+#[tokio::test]
+async fn keyboard_guide_modifier_preserves_pending_right_click_paste() -> Result<()> {
+    use crate::clipboard_copy::CopyFormat;
+    use crate::clipboard_copy::CopyStatus;
+    use crossterm::event::ModifierKeyCode;
+
+    let mut app = crate::app::test_support::make_test_app().await;
+    app.local_settings.transcript_mode = TranscriptMode::Owned;
+    app.local_settings.tui.right_click_paste = RightClickPaste::On;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    for key in [KeyCode::Char('?'), KeyCode::Tab] {
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(key.into()))
+            .await?;
+    }
+    assert!(app.shortcut_guide_owns_input(&tui));
+    assert!(app.chat_widget.shortcut_guide_is_keyboard());
+
+    let frames = tui.frame_requester();
+    assert!(matches!(
+        tui.clipboard
+            .copy(Arc::from("pasted draft"), CopyFormat::Markdown, frames),
+        Ok(CopyStatus::Pending(_)),
+    ));
+    assert_eq!(
+        tui.clipboard.poll().map(|(_, result)| result),
+        Some(&Ok(CopyStatus::Confirmed)),
+    );
+    app.start_clipboard_text_paste(
+        &mut tui,
+        PasteSource::Clipboard,
+        /*shortcut*/ None,
+        /*image_error*/ None,
+    );
+    assert!(app.pending_right_click_paste.is_some());
+
+    let shift = KeyEvent::new(
+        KeyCode::Modifier(ModifierKeyCode::LeftShift),
+        KeyModifiers::SHIFT,
+    );
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(shift))
+        .await?;
+    assert!(app.pending_right_click_paste.is_some());
+    assert!(app.chat_widget.composer_is_empty());
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
+        .await?;
+    assert!(app.pending_right_click_paste.is_none());
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "pasted draft");
+    assert!(!app.chat_widget.shortcut_overlay_visible());
+    tui.set_owned_screen(/*owned*/ false)?;
+    server.shutdown().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn inline_key_paste_keeps_terminal_mouse_policy_and_rejects_stale_input() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     app.local_settings.tui.right_click_paste = RightClickPaste::Off;
     app.right_click_paste_environment = PasteEnvironment {
-        primary: false,
         platform_default: true,
         ssh: false,
         wsl: false,
-        vscode: VscodeDetection::Other,
+        owner: PasteOwner::Application,
     };
     assert!(!tui.is_owned_screen());
     assert!(
-        app.right_click_paste_target(&tui, PasteSource::Clipboard, true)
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, Some(KeyCode::Char('v')))
             .is_some()
     );
     assert!(
-        app.right_click_paste_target(&tui, PasteSource::Clipboard, false)
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, None)
             .is_none()
     );
     app.right_click_paste_environment.ssh = true;
     assert!(
-        app.right_click_paste_target(&tui, PasteSource::Clipboard, true)
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, Some(KeyCode::Char('v')))
             .is_none()
     );
     app.right_click_paste_environment.ssh = false;
     app.local_settings.tui.right_click_paste = RightClickPaste::On;
+    app.local_settings.transcript_mode = TranscriptMode::Owned;
     tui.set_owned_screen(true)?;
     app.chat_widget.apply_external_edit("replace me".into());
     app.chat_widget
@@ -97,21 +196,23 @@ async fn inline_key_paste_keeps_terminal_mouse_policy_and_rejects_stale_input() 
             crossterm::event::KeyModifiers::CONTROL,
         ));
     assert!(
-        app.right_click_paste_target(&tui, PasteSource::Clipboard, true)
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, Some(KeyCode::Char('v')))
             .is_some()
     );
     assert!(
-        app.right_click_paste_target(&tui, PasteSource::Clipboard, false)
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, None)
             .is_none()
     );
     tui.set_owned_screen(false)?;
 
     app.pending_right_click_paste = Some(PendingPaste {
-        thread: None,
-        draft: (String::new(), 0),
+        target: app
+            .right_click_paste_target(&tui, PasteSource::Clipboard, Some(KeyCode::Char('v')))
+            .expect("inline keyboard paste target"),
         source: PasteSource::Clipboard,
-        by_key: true,
-        _request: Arc::new(()),
+        shortcut: Some(KeyCode::Char('v')),
+        image_error: None,
+        request: Arc::new(()),
     });
     let key = crossterm::event::KeyEvent::new_with_kind(
         crossterm::event::KeyCode::Char('v'),

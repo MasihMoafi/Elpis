@@ -123,7 +123,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config
-          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
       - id: schema_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -136,6 +136,7 @@ jobs:
       - name: Regenerate protocol and configuration schemas from the candidate
         working-directory: codex-rs
         run: |
+          cargo metadata --format-version 1 >/dev/null
           export CODEX_APP_SERVER_SCHEMA_ROOT="$PWD/app-server-protocol/schema"
           for experimental in 0 1; do
             CODEX_APP_SERVER_SCHEMA_EXPERIMENTAL=$experimental cargo test --locked -p codex-app-server-protocol --lib schema_fixtures_tests::write_schema_fixtures_from_env -- --exact --ignored
@@ -179,7 +180,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config strace iproute2 tmux
-          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
       - name: Download and verify the pinned sandbox V8
         shell: bash
         env:
@@ -190,9 +191,9 @@ jobs:
           mkdir -p "$directory"
           archive=librusty_v8_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.a.gz
           binding=src_binding_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.rs
-          gh release download rusty-v8-v150.4.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
-          printf '%s  %s\n' a35c75d1f26e6a983885a45b33490a4ebe54f05050568b32b89cfb421b30b583 "$archive" \
-            7727826ae479bdb645e807239fb12d1f8e2e23de7a6cf16f5ee592690d1d8506 "$binding" > "$directory/SHA256SUMS"
+          gh release download rusty-v8-v152.2.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
+          printf '%s  %s\n' b3b490f2aa809eda7f6ac727f851fb00ce8355be72827577cfaac28c7137dbcd "$archive" \
+            3e4d5fecdbe0f98a6017e69d7ca82519a77fb032c5eb5e4cdbecdd3e2ec519d5 "$binding" > "$directory/SHA256SUMS"
           (cd "$directory" && sha256sum -c SHA256SUMS)
           echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"
@@ -244,10 +245,24 @@ jobs:
           CARGO_BUILD_JOBS: '4'
           CARGO_INCREMENTAL: '0'
         run: cargo test --profile dev-small --locked -p codex-app-server --test all -- auto_compaction_emits_started_and_completed_items
+      - name: Resolve the port against the pinned upstream lock
+        if: inputs.verification == 'check'
+        working-directory: codex-rs
+        run: cargo metadata --format-version 1 >/dev/null
+      - name: Return dependency changes for review
+        if: inputs.verification == 'check'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-engine-lock
+          path: codex-rs/Cargo.lock
+          retention-days: 2
       - name: Check core, UI, CLI and their tests
         if: inputs.verification == 'check'
         working-directory: codex-rs
-        run: cargo check --locked --tests -p codex-core -p codex-tui -p codex-cli -p codex-app-server
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+        run: cargo check --locked --profile dev-small --tests --message-format=short --keep-going -p codex-core -p codex-tui -p codex-cli -p codex-app-server
       - name: Verify new session histories and recovery after write failures
         if: inputs.verification == 'follow-check'
         working-directory: codex-rs
@@ -326,7 +341,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config strace iproute2 tmux ripgrep
-          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
           # This disposable runner must permit the namespaces that the sandbox tests create.
           # https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md
           if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
@@ -349,9 +364,9 @@ jobs:
           mkdir -p "$directory"
           archive=librusty_v8_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.a.gz
           binding=src_binding_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.rs
-          gh release download rusty-v8-v150.4.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
-          printf '%s  %s\n' a35c75d1f26e6a983885a45b33490a4ebe54f05050568b32b89cfb421b30b583 "$archive" \
-            7727826ae479bdb645e807239fb12d1f8e2e23de7a6cf16f5ee592690d1d8506 "$binding" > "$directory/SHA256SUMS"
+          gh release download rusty-v8-v152.2.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
+          printf '%s  %s\n' b3b490f2aa809eda7f6ac727f851fb00ce8355be72827577cfaac28c7137dbcd "$archive" \
+            3e4d5fecdbe0f98a6017e69d7ca82519a77fb032c5eb5e4cdbecdd3e2ec519d5 "$binding" > "$directory/SHA256SUMS"
           (cd "$directory" && sha256sum -c SHA256SUMS)
           echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"
@@ -632,7 +647,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config strace iproute2 tmux ripgrep
-          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
           # This disposable runner must permit the namespaces that the sandbox tests create.
           # https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md
           if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
@@ -653,9 +668,9 @@ jobs:
           mkdir -p "$directory"
           archive=librusty_v8_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.a.gz
           binding=src_binding_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.rs
-          gh release download rusty-v8-v150.4.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
-          printf '%s  %s\n' a35c75d1f26e6a983885a45b33490a4ebe54f05050568b32b89cfb421b30b583 "$archive" \
-            7727826ae479bdb645e807239fb12d1f8e2e23de7a6cf16f5ee592690d1d8506 "$binding" > "$directory/SHA256SUMS"
+          gh release download rusty-v8-v152.2.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
+          printf '%s  %s\n' b3b490f2aa809eda7f6ac727f851fb00ce8355be72827577cfaac28c7137dbcd "$archive" \
+            3e4d5fecdbe0f98a6017e69d7ca82519a77fb032c5eb5e4cdbecdd3e2ec519d5 "$binding" > "$directory/SHA256SUMS"
           (cd "$directory" && sha256sum -c SHA256SUMS)
           echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"

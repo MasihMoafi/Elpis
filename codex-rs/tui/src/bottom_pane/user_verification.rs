@@ -36,6 +36,7 @@ pub(crate) struct UserVerificationRequest {
     pub description: String,
     pub thread_label: Option<String>,
     pub server_name: String,
+    pub environment_id: Option<String>,
     pub request_id: RequestId,
 }
 
@@ -229,6 +230,12 @@ impl BottomPaneView for UserVerificationView {
     fn terminal_title_requires_action(&self) -> bool {
         !self.is_complete()
     }
+
+    fn program_status_blocked_kind(
+        &self,
+    ) -> Option<crate::terminal_program_status::ProgramStatusKind> {
+        (!self.is_complete()).then_some(crate::terminal_program_status::ProgramStatusKind::Auth)
+    }
 }
 
 impl Renderable for UserVerificationView {
@@ -290,7 +297,14 @@ fn request_details(request: &UserVerificationRequest) -> Box<dyn Renderable> {
         lines.push(Line::from(""));
     }
     lines.extend([
-        Line::from(vec!["Server: ".into(), request.server_name.clone().bold()]),
+        Line::from(vec![
+            "Server: ".into(),
+            crate::app_server_approval_conversions::mcp_server_label(
+                &request.server_name,
+                request.environment_id.as_deref(),
+            )
+            .bold(),
+        ]),
         Line::from(""),
         Line::from(request.description.clone()),
     ]);
@@ -340,6 +354,7 @@ impl super::BottomPane {
         let app_event_tx = self.app_event_tx.clone();
         let server_name = request.server_name.clone();
         let request_id = request.request_id.clone();
+        let prompt_cancelled = tokio_util::sync::CancellationToken::new();
         let view = UserVerificationView::new(
             request,
             self.app_event_tx.clone(),
@@ -348,17 +363,22 @@ impl super::BottomPane {
             Box::new(move |decision| match decision {
                 UserVerificationDecision::Verify => {
                     app_event_tx.send(crate::app_event::AppEvent::UserVerificationApproved {
+                        prompt_cancelled: prompt_cancelled.clone(),
                         thread_id,
                         server_name: server_name.clone(),
                         request_id: request_id.clone(),
                     });
                 }
-                UserVerificationDecision::Cancel => app_event_tx.resolve_user_verification(
-                    thread_id,
-                    server_name.clone(),
-                    request_id.clone(),
-                    crate::app_command::UserVerificationResponse::Cancel,
-                ),
+                UserVerificationDecision::Cancel => {
+                    // A signing result can already be waiting on the other event queue.
+                    prompt_cancelled.cancel();
+                    app_event_tx.resolve_user_verification(
+                        thread_id,
+                        server_name.clone(),
+                        request_id.clone(),
+                        crate::app_command::UserVerificationResponse::Cancel,
+                    );
+                }
             }),
         );
         self.pause_status_timer_for_modal();

@@ -15,6 +15,7 @@ use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
@@ -151,6 +152,7 @@ async fn file_system_operations_can_reject_symlinks_in_any_path_component(
     symlink(&real, &directory_link)?;
     let file_link = tmp_path.join("file-link");
     symlink(&existing, &file_link)?;
+    assert!(codex_exec_server::BoundOutput::open(&directory_link.join("existing.txt")).is_err());
 
     let no_follow_read = ReadFileOptions {
         follow_symlinks: false,
@@ -310,7 +312,23 @@ async fn file_system_no_follow_metadata_preserves_linux_birthtime(
         Ok(created) => Some(i64::try_from(
             created.duration_since(UNIX_EPOCH)?.as_millis(),
         )?),
-        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => None,
+        // On musl, std may lack birth times even when the kernel provides one.
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+            use rustix::fs::AtFlags;
+            use rustix::fs::CWD;
+            use rustix::fs::StatxFlags;
+            use rustix::fs::statx;
+            use rustix::io::Errno;
+
+            match statx(CWD, &file, AtFlags::empty(), StatxFlags::BTIME) {
+                Ok(stat) if stat.stx_mask & StatxFlags::BTIME.bits() != 0 => {
+                    let time = stat.stx_btime;
+                    Some(time.tv_sec * 1000 + i64::from(time.tv_nsec / 1_000_000))
+                }
+                Ok(_) | Err(Errno::NOSYS | Errno::PERM) => None,
+                Err(error) => return Err(error.into()),
+            }
+        }
         Err(error) => return Err(error.into()),
     };
 
@@ -448,7 +466,7 @@ async fn file_system_no_follow_operations_support_search_only_ancestors(
 #[test_case(FileSystemImplementation::Local ; "local")]
 #[test_case(FileSystemImplementation::Remote ; "remote")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn file_system_no_follow_write_rejects_fifo_without_blocking(
+async fn file_system_writes_reject_fifo_without_blocking(
     implementation: FileSystemImplementation,
 ) -> Result<()> {
     let context = create_file_system_context(implementation).await?;
@@ -459,20 +477,54 @@ async fn file_system_no_follow_write_rejects_fifo_without_blocking(
         return Err(std::io::Error::last_os_error().into());
     }
 
-    let result = timeout(
-        Duration::from_secs(1),
-        context.file_system.write_file(
-            &PathUri::from_host_native_path(&fifo)?,
+    let source = tmp.path().join("source");
+    std::fs::write(&source, "must not be copied")?;
+    let source = PathUri::from_host_native_path(source)?;
+    let destination = PathUri::from_host_native_path(&fifo)?;
+    let open_reader = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+    };
+    let fs = context.file_system;
+    let write = |options| {
+        fs.write_file(
+            &destination,
             b"must not be written".to_vec(),
-            WriteFileOptions {
-                follow_symlinks: false,
-            },
+            options,
             /*sandbox*/ None,
+        )
+    };
+    let copy = fs.copy(
+        &source,
+        &destination,
+        CopyOptions { recursive: false },
+        /*sandbox*/ None,
+    );
+    for (name, mut operation) in [
+        (
+            "no-follow write",
+            write(WriteFileOptions {
+                follow_symlinks: false,
+            }),
         ),
-    )
-    .await
-    .context("strict FIFO write must not block")?;
-    assert!(result.is_err());
+        ("write", write(WriteFileOptions::default())),
+        ("copy", copy),
+    ] {
+        let Ok(result) = timeout(Duration::from_secs(1), &mut operation).await else {
+            // Release a blocked open so runtime shutdown can finish on regression.
+            let _reader = open_reader()?;
+            let _ = operation.await;
+            anyhow::bail!("{name} waited for a FIFO reader");
+        };
+        assert!(result.is_err(), "{name} should reject a FIFO");
+    }
+    let _reader = open_reader()?;
+    let error = write(WriteFileOptions::default())
+        .await
+        .expect_err("write should reject a FIFO with a reader");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     assert!(fifo.symlink_metadata()?.file_type().is_fifo());
     Ok(())
 }
@@ -529,6 +581,105 @@ async fn file_system_sandboxed_canonicalize_resolves_directory_symlink(
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandboxed_file_system_helper_resolves_relative_tmpdir_from_executor_cwd() -> Result<()> {
+    let workspace = TempDir::new()?;
+    let workspace_path = workspace.path().canonicalize()?;
+    let executor_cwd = workspace_path.join("executor");
+    // Both interpretations must exist so an unrelated setup failure cannot hide a bad deny.
+    let root_relative = TempDir::new()?;
+    let relative_tmpdir = root_relative.path().strip_prefix("/")?;
+    let tmpdir = executor_cwd.join(relative_tmpdir);
+    std::fs::create_dir_all(&tmpdir)?;
+    let inside = tmpdir.join("inside");
+    let outside = executor_cwd.join("outside");
+    std::fs::write(&inside, b"inside")?;
+    std::fs::write(&outside, b"outside")?;
+
+    // The test binary normally puts its dispatch alias inside TMPDIR, which we deny below.
+    let helper_paths = crate::common::exec_server::test_codex_helper_paths()?;
+    let linux_sandbox = workspace_path.join(codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0);
+    symlink(&helper_paths.codex_exe, &linux_sandbox)?;
+    let mut command = tokio::process::Command::new(helper_paths.codex_exe);
+    command
+        .args(["exec-server", "--listen", "ws://127.0.0.1:0"])
+        .current_dir(&executor_cwd)
+        .env("CODEX_EXEC_SERVER_TEST_LINUX_SANDBOX_EXE", linux_sandbox)
+        .env("TMPDIR", relative_tmpdir);
+    let server = crate::common::exec_server::ExecServerHarness::start(command).await?;
+    let environment = Environment::create_for_tests(Some(server.websocket_url().to_string()))?;
+    let fs = environment.get_filesystem();
+    let info = environment.info().await?;
+    assert_eq!(
+        info.temporary_directories,
+        Some(vec![PathUri::from_host_native_path(&tmpdir)?])
+    );
+    let cwd = PathUri::from_host_native_path(&workspace_path)?;
+    let sandbox = |entries| {
+        let policy = FileSystemSandboxPolicy::restricted(entries);
+        let mut sandbox = FileSystemSandboxContext::from_permission_profile(
+            PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted),
+            cwd.clone(),
+        );
+        sandbox.temporary_directories = info.temporary_directories.clone();
+        sandbox
+    };
+    let read = async |path: &Path, sandbox: &FileSystemSandboxContext| {
+        fs.read_file(
+            &PathUri::from_host_native_path(path)?,
+            Default::default(),
+            Some(sandbox),
+        )
+        .await
+    };
+    let tmp = FileSystemPath::Special {
+        value: FileSystemSpecialPath::Tmpdir,
+    };
+    let deny = sandbox(vec![
+        FileSystemSandboxEntry::new(cwd.clone().into(), FileSystemAccessMode::Read),
+        FileSystemSandboxEntry::new(tmp.clone(), FileSystemAccessMode::Deny),
+    ]);
+    assert_eq!(read(&outside, &deny).await?, b"outside");
+    assert_sandbox_denied(&read(&inside, &deny).await.expect_err("denied :tmpdir"));
+
+    // Moving the executor cwd changes the advertised path. Never apply a stale rule.
+    let moved = workspace_path.join("moved");
+    std::fs::rename(&executor_cwd, &moved)?;
+    let moved_inside = moved.join(relative_tmpdir).join("inside");
+    let error = read(&moved_inside, &deny).await.expect_err("stale :tmpdir");
+    assert!(
+        error
+            .to_string()
+            .contains("temporary directories do not match the executor"),
+        "{error}"
+    );
+
+    // A write with no :tmpdir rule still uses the helper's original scratch directory.
+    fs.create_directory(
+        &cwd.join("created")?,
+        CreateDirectoryOptions {
+            recursive: false,
+            follow_symlinks: true,
+        },
+        Some(&workspace_write_sandbox(workspace_path.clone())),
+    )
+    .await?;
+
+    let mut grant = sandbox(vec![FileSystemSandboxEntry::new(
+        tmp,
+        FileSystemAccessMode::Read,
+    )]);
+    grant.temporary_directories = environment.force_info().await?.temporary_directories;
+    assert_eq!(read(&moved_inside, &grant).await?, b"inside");
+    assert_sandbox_denied(
+        &read(&moved.join("outside"), &grant)
+            .await
+            .expect_err("outside :tmpdir"),
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sandboxed_file_system_helper_finds_bwrap_on_preserved_path() -> Result<()> {
     let tmp = TempDir::new()?;
     let fake_bin_dir = tmp.path().join("bin");
@@ -545,7 +696,7 @@ async fn sandboxed_file_system_helper_finds_bwrap_on_preserved_path() -> Result<
     let workspace = tmp.path().join("workspace");
     std::fs::create_dir_all(&workspace)?;
     let file_path = workspace.join("created.txt");
-    let sandbox = workspace_write_sandbox(workspace);
+    let sandbox = workspace_write_sandbox(workspace.clone());
 
     file_system
         .write_file(
@@ -566,6 +717,19 @@ async fn sandboxed_file_system_helper_finds_bwrap_on_preserved_path() -> Result<
         "expected fs helper sandbox path to invoke PATH bwrap with --argv0, got: {log}"
     );
 
+    // Fake Bubblewrap installs no mounts. Only the first read should try verification.
+    let sandbox = read_only_sandbox(workspace);
+    let path = PathUri::from_host_native_path(&file_path)?;
+    for _ in 0..2 {
+        assert_eq!(
+            file_system
+                .read_file(&path, Default::default(), Some(&sandbox))
+                .await?,
+            b"written through fs helper"
+        );
+    }
+    let launches = std::fs::read_to_string(bwrap_log)?;
+    assert_eq!(launches.lines().count() - log.lines().count(), 3);
     Ok(())
 }
 

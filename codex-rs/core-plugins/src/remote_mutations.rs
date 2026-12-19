@@ -12,7 +12,9 @@ use crate::remote::RemoteInstalledPluginBundleSyncError;
 use crate::remote::RemotePluginCacheMutationGuard;
 use crate::remote::RemotePluginCatalogError;
 use crate::remote::RemotePluginDetail;
+use crate::remote::RemotePluginScope;
 use crate::remote_bundle;
+use crate::remote_bundle::PluginArchiveVerification;
 use crate::remote_bundle::RemotePluginBundleInstallError;
 use codex_app_server_protocol::PluginAuthPolicy;
 use codex_app_server_protocol::PluginAvailability;
@@ -36,6 +38,7 @@ pub struct RemotePluginInstallRequest {
 #[must_use]
 pub struct RemotePluginInstallOutcome {
     pub installed: PluginInstallOutcome,
+    pub archive_verification: PluginArchiveVerification,
     pub detail: RemotePluginDetail,
     pub app_ids_needing_auth: Option<Vec<String>>,
     _cache_mutation: RemotePluginCacheMutationGuard,
@@ -52,6 +55,8 @@ pub struct RemotePluginUninstallOutcome {
 #[error("{kind}")]
 pub struct RemotePluginOperationError {
     pub plugin_id: Option<PluginId>,
+    /// Only the resolved catalog response supplies a trustworthy install scope.
+    pub plugin_scope: Option<RemotePluginScope>,
     #[source]
     pub kind: Box<RemotePluginOperationErrorKind>,
 }
@@ -63,8 +68,12 @@ pub enum RemotePluginOperationErrorKind {
         context: &'static str,
         source: RemotePluginCatalogError,
     },
-    #[error("install remote plugin bundle: {0}")]
-    Bundle(#[source] RemotePluginBundleInstallError),
+    #[error("install remote plugin bundle: {source}")]
+    Bundle {
+        catalog_plugin_id: String,
+        #[source]
+        source: RemotePluginBundleInstallError,
+    },
     #[error("{context}: {source}")]
     Sync {
         context: &'static str,
@@ -92,6 +101,7 @@ impl PluginsManager {
         use RemotePluginOperationErrorKind as Error;
         let unresolved = |kind| RemotePluginOperationError {
             plugin_id: None,
+            plugin_scope: None,
             kind: Box::new(kind),
         };
         let RemotePluginInstallRequest {
@@ -106,7 +116,9 @@ impl PluginsManager {
         }
         remote::validate_remote_plugin_id(&remote_plugin_id)
             .map_err(|err| unresolved(Error::InvalidRequest(err.message)))?;
-        let service = config.remote_plugin_service_config();
+        let service = self
+            .remote_plugin_service_config(config)
+            .for_current_account();
         let detail = remote::fetch_remote_plugin_detail_with_download_urls(
             &service,
             auth,
@@ -128,6 +140,7 @@ impl PluginsManager {
         })?;
         let resolved = |kind| RemotePluginOperationError {
             plugin_id: Some(plugin_id.clone()),
+            plugin_scope: Some(detail.scope),
             kind: Box::new(kind),
         };
         if detail.summary.availability == PluginAvailability::DisabledByAdmin {
@@ -136,16 +149,28 @@ impl PluginsManager {
         if detail.summary.install_policy == PluginInstallPolicy::NotAvailable {
             return Err(resolved(Error::NotAvailable(remote_plugin_id)));
         }
+        let bundle_error = |source: RemotePluginBundleInstallError| {
+            if let Some(reason) = source.download_failure_reason() {
+                detail
+                    .archive_download
+                    .record_download_failure(detail.scope.telemetry_label(), reason);
+            }
+            resolved(Error::Bundle {
+                catalog_plugin_id: detail.summary.remote_plugin_id.clone(),
+                source,
+            })
+        };
         let bundle = remote_bundle::validate_remote_plugin_bundle(
             &remote_plugin_id,
             &detail.marketplace_name,
+            detail.scope,
             &detail.summary.name,
             detail.release_version.as_deref(),
-            detail.bundle_download_url.as_deref(),
+            &detail.archive_download,
             detail.app_manifest.clone(),
         )
-        .map_err(|err| resolved(Error::Bundle(err)))?;
-        let _sync_guard = self
+        .map_err(bundle_error)?;
+        let writer = self
             .acquire_remote_installed_plugin_sync_guard()
             .await
             .map_err(|source| {
@@ -160,13 +185,12 @@ impl PluginsManager {
             &detail.summary.name,
         );
         // Materialize first: a failed download must never leave a backend installation behind.
-        let installed = remote_bundle::download_and_install_remote_plugin_bundle(
-            &service,
-            self.codex_home.clone(),
-            bundle,
-        )
-        .await
-        .map_err(|err| resolved(Error::Bundle(err)))?;
+        let (installed, archive_verification) =
+            remote_bundle::download_and_install_remote_plugin_bundle(
+                &service, auth, &writer, bundle,
+            )
+            .await
+            .map_err(bundle_error)?;
         let install_result = if let Some(install_attempt_id) = install_attempt_id.as_deref() {
             remote::install_remote_plugin_with_install_attempt_id(
                 &service,
@@ -197,6 +221,7 @@ impl PluginsManager {
             on_effective_plugins_changed,
         );
         Ok(RemotePluginInstallOutcome {
+            archive_verification,
             installed: PluginInstallOutcome {
                 plugin_id: installed.plugin_id,
                 plugin_version: installed.plugin_version,
@@ -223,6 +248,7 @@ impl PluginsManager {
         use RemotePluginOperationErrorKind as Error;
         let unresolved = |kind| RemotePluginOperationError {
             plugin_id: None,
+            plugin_scope: None,
             kind: Box::new(kind),
         };
         if !config.plugins_enabled {
@@ -232,7 +258,7 @@ impl PluginsManager {
         }
         remote::validate_remote_plugin_id(remote_plugin_id)
             .map_err(|err| unresolved(Error::InvalidRequest(err.message)))?;
-        let service = config.remote_plugin_service_config();
+        let service = self.remote_plugin_service_config(config);
         let target =
             remote::resolve_remote_plugin_uninstall_target(&service, auth, remote_plugin_id)
                 .await
@@ -254,9 +280,10 @@ impl PluginsManager {
         let plugin_id = target.plugin_id.clone();
         let resolved = |kind| RemotePluginOperationError {
             plugin_id: Some(plugin_id.clone()),
+            plugin_scope: None,
             kind: Box::new(kind),
         };
-        let _sync_guard = self
+        let writer = self
             .acquire_remote_installed_plugin_sync_guard()
             .await
             .map_err(|source| {
@@ -271,9 +298,7 @@ impl PluginsManager {
             &plugin_id.plugin_name,
         );
         let cache_removal_error =
-            match remote::uninstall_remote_plugin(&service, auth, self.codex_home.clone(), target)
-                .await
-            {
+            match remote::uninstall_remote_plugin(&service, auth, target, &writer).await {
                 Ok(()) => None,
                 Err(err @ RemotePluginCatalogError::CacheRemove(_)) => Some(err),
                 Err(source) => {

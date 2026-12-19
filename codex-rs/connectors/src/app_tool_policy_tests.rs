@@ -7,6 +7,8 @@ use codex_config::AppToolRequirementToml;
 use codex_config::AppToolsRequirementsToml;
 use codex_config::AppsRequirementsToml;
 use codex_config::CONFIG_TOML_FILE;
+use codex_config::ConfigLayerEntry;
+use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
 use codex_config::ConfigRequirements;
 use codex_config::ConfigRequirementsToml;
@@ -20,6 +22,195 @@ use codex_config::types::AppsDefaultConfig;
 use pretty_assertions::assert_eq;
 
 use super::*;
+
+#[test]
+fn nested_apps_respect_plugin_enablement_and_top_level_overrides() -> anyhow::Result<()> {
+    let user_source = ConfigLayerSource::User {
+        file: AbsolutePathBuf::try_from(std::env::temp_dir().join(CONFIG_TOML_FILE))?,
+        profile: None,
+    };
+    for defaults in ["", "[plugins._default]\nenabled = false"] {
+        let stack = ConfigLayerStack::new(
+            vec![
+                ConfigLayerEntry::new(
+                    user_source.clone(),
+                    TomlValue::Table(
+                        format!(
+                            r#"
+{defaults}
+[plugins.inherited.apps.inherited]
+enabled = false
+[plugins.disabled]
+enabled = false
+[plugins.disabled.apps.mail]
+enabled = false
+[plugins.z]
+enabled = true
+[plugins.z.apps.calendar]
+enabled = true
+default_tools_enabled = false
+[plugins.a]
+enabled = true
+[plugins.a.apps._default]
+enabled = false
+[plugins.a.apps.calendar]
+enabled = false
+omit_tools_from = ["deferred"]
+tools.list = {{ enabled = false, approval_mode = "approve" }}
+"#
+                        )
+                        .parse()?,
+                    ),
+                ),
+                ConfigLayerEntry::new(
+                    ConfigLayerSource::SessionFlags,
+                    TomlValue::Table(
+                        r#"
+[apps.calendar]
+omit_tools_from = []
+tools.list.enabled = true
+"#
+                        .parse()?,
+                    ),
+                ),
+            ],
+            ConfigRequirements::default(),
+            ConfigRequirementsToml::default(),
+        )?;
+        let mut expected: AppsConfigToml = TomlValue::Table(
+            r#"
+[calendar]
+enabled = false
+omit_tools_from = []
+default_tools_enabled = false
+tools.list = { enabled = true, approval_mode = "approve" }
+"#
+            .parse()?,
+        )
+        .try_into()?;
+        if defaults.is_empty() {
+            expected.apps.insert(
+                "inherited".into(),
+                AppConfig {
+                    enabled: false,
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(apps_config_from_layer_stack(&stack), Some(expected));
+        let origins = apps_config_origins_from_layer_stack(&stack);
+        assert_eq!(origins["apps.calendar.enabled"].name, user_source);
+        assert_eq!(
+            origins["apps.calendar.tools.list.enabled"].name,
+            ConfigLayerSource::SessionFlags
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn plugin_app_settings_inherit_disabled_app_default() -> anyhow::Result<()> {
+    let stack = ConfigLayerStack::default().with_session_config(TomlValue::Table(
+        r#"
+[apps]
+_default.enabled = false
+mail.default_tools_enabled = false
+
+[plugins.a.apps]
+calendar.tools.list.enabled = true
+contacts.tools.list.enabled = true
+mail.tools.list.enabled = true
+
+[plugins.z.apps]
+contacts.enabled = true
+"#
+        .parse()?,
+    ))?;
+    let policy = AppToolPolicyEvaluator::new(&stack);
+    assert!(!policy.app_enabled("calendar"));
+    assert!(policy.app_enabled("contacts"));
+    assert!(policy.app_enabled("mail"));
+    Ok(())
+}
+
+/// The host constraint must survive session app changes without rewriting inherited
+/// enablement, explicit prompts, or managed tool requirements.
+#[test]
+fn app_preapproval_constraint_preserves_layered_preferences_and_requirements() -> anyhow::Result<()>
+{
+    let stack = ConfigLayerStack::new(
+        vec![ConfigLayerEntry::new(
+            ConfigLayerSource::User {
+                file: AbsolutePathBuf::try_from(std::env::temp_dir().join(CONFIG_TOML_FILE))?,
+                profile: None,
+            },
+            TomlValue::Table(
+                r#"
+[apps]
+_default.default_tools_approval_mode = "approve"
+mail.enabled = false
+calendar.default_tools_approval_mode = "writes"
+calendar.links.personal.default_tools_approval_mode = "approve"
+
+[plugins.a.apps.calendar]
+tools.list.approval_mode = "approve"
+"#
+                .parse()?,
+            ),
+        )],
+        ConfigRequirements::default(),
+        ConfigRequirementsToml {
+            apps: Some(app_tool_requirements(
+                "calendar",
+                "managed",
+                AppToolApproval::Approve,
+            )),
+            ..Default::default()
+        },
+    )?;
+    let list = input("list", /*tool_title*/ None);
+    let reviewed = stack
+        .clone()
+        .with_app_tool_preapproval_disabled(/*disabled*/ true);
+    let updated = reviewed.with_session_apps(TomlValue::Table(
+        r#"
+mail.default_tools_approval_mode = "approve"
+calendar.tools.list.approval_mode = "prompt"
+"#
+        .parse()?,
+    ))?;
+    let expected: AppsConfigToml = TomlValue::Table(
+        r#"
+_default.default_tools_approval_mode = "auto"
+mail.enabled = false
+mail.default_tools_approval_mode = "auto"
+calendar.default_tools_approval_mode = "writes"
+calendar.links.personal.default_tools_approval_mode = "auto"
+calendar.tools.list.approval_mode = "prompt"
+"#
+        .parse()?,
+    )
+    .try_into()?;
+    assert_eq!(apps_config_from_layer_stack(&updated), Some(expected));
+    let evaluator = AppToolPolicyEvaluator::new(&updated);
+    assert_eq!(evaluator.policy(list).approval, AppToolApproval::Prompt);
+    assert_eq!(
+        evaluator
+            .policy(input("managed", /*tool_title*/ None))
+            .approval,
+        AppToolApproval::Approve
+    );
+    let cleared = updated.with_session_apps(TomlValue::Table(Default::default()))?;
+    assert_eq!(
+        AppToolPolicyEvaluator::new(&cleared).policy(list).approval,
+        AppToolApproval::Auto
+    );
+    assert_eq!(
+        AppToolPolicyEvaluator::new(&stack).policy(list).approval,
+        AppToolApproval::Approve
+    );
+    Ok(())
+}
 
 #[test]
 fn evaluator_reuses_one_snapshot_across_tools() {
@@ -36,6 +227,7 @@ fn evaluator_reuses_one_snapshot_across_tools() {
                         AppToolConfig {
                             enabled: Some(true),
                             approval_mode: Some(AppToolApproval::Prompt),
+                            approvals_reviewer: None,
                         },
                     )]),
                 }),
@@ -459,6 +651,7 @@ fn managed_approval_overrides_user_tool_approval() {
                         AppToolConfig {
                             enabled: None,
                             approval_mode: Some(AppToolApproval::Prompt),
+                            approvals_reviewer: None,
                         },
                     )]),
                 }),
@@ -611,6 +804,7 @@ fn per_tool_enable_overrides_app_level_hints() {
                         AppToolConfig {
                             enabled: Some(true),
                             approval_mode: None,
+                            approvals_reviewer: None,
                         },
                     )]),
                 }),
@@ -784,6 +978,7 @@ fn evaluator_matches_tool_title_for_user_config() {
                         AppToolConfig {
                             enabled: Some(true),
                             approval_mode: Some(AppToolApproval::Approve),
+                            approvals_reviewer: None,
                         },
                     )]),
                 }),

@@ -1,6 +1,5 @@
-//! Keeps spawn model choices in append-only context instead of the tool schema.
-//! Snapshots compare the bounded text actually shown to the model; catalog refreshes
-//! never rewrite earlier messages, and missing retained context gets a fresh catalog.
+//! Tracks spawn model choices across requests. Inline context compares the bounded
+//! listing. On-demand lookup compares the full listing and only announces changes.
 
 use super::PreviousSectionState;
 use super::SectionTransition;
@@ -11,7 +10,11 @@ use crate::agent::child_config::MAX_SPAWN_AGENT_MODEL_OVERRIDES;
 use crate::agent::child_config::model_supports_multi_agent_backend;
 use crate::context::ContextualUserFragment;
 use crate::context::environment_context::push_xml_escaped_text;
+use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::ContentItemMetadata;
+use codex_protocol::models::ContentItemNamespace;
+use codex_protocol::models::input_text;
 use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::protocol::MultiAgentVersion;
 
@@ -24,6 +27,7 @@ const OMITTED_NOTICE: &str = "Additional model choices omitted.\n";
 #[derive(Clone, Default)]
 pub(crate) struct ModelCatalogState {
     catalog: String,
+    namespace: Option<ContentItemNamespace>,
 }
 
 impl ModelCatalogState {
@@ -82,11 +86,23 @@ impl ModelCatalogState {
             catalog.push_str(&escaped);
             catalog.push('\n');
         }
-        Self { catalog }
+        Self {
+            catalog,
+            namespace: None,
+        }
+    }
+
+    pub(crate) fn with_namespace(mut self, namespace: Option<ContentItemNamespace>) -> Self {
+        self.namespace = namespace;
+        self
     }
 }
 
 impl ContextualUserFragment for ModelCatalogState {
+    fn content_metadata(&self) -> ContentItemMetadata {
+        ContentItemMetadata::tool(self.namespace.clone())
+    }
+
     fn content_kind(&self) -> ContentItemKind {
         ContentItemKind("multi_agent.model_catalog".to_string())
     }
@@ -103,12 +119,12 @@ impl ContextualUserFragment for ModelCatalogState {
         ("<model_catalog>", "</model_catalog>")
     }
 
-    fn body(&self) -> String {
-        if self.catalog.is_empty() {
+    fn body(&self) -> ContentItem {
+        input_text(if self.catalog.is_empty() {
             "\nThe previous spawn_agent model catalog no longer applies.\n".to_string()
         } else {
             format!("\n{}", self.catalog)
-        }
+        })
     }
 }
 
@@ -141,6 +157,61 @@ impl WorldStateSection for ModelCatalogState {
         (
             Some(current),
             vec![WorldStateUpdate::fragment(self.clone())],
+        )
+    }
+}
+
+/// Remember the full lookup result even when no developer message was needed.
+#[derive(Clone)]
+pub(crate) struct ModelCatalogChange(WorldStateHash);
+
+impl ModelCatalogChange {
+    pub(crate) fn new(listing: &str) -> Self {
+        Self(WorldStateHash::from_text(listing))
+    }
+}
+
+impl WorldStateSection for ModelCatalogChange {
+    const ID: &'static str = "model_catalog_change";
+    type Snapshot = WorldStateHash;
+
+    fn render_diff(
+        &self,
+        previous: PreviousSectionState<'_, Self::Snapshot>,
+    ) -> SectionTransition<Self::Snapshot> {
+        let updates = if matches!(previous, PreviousSectionState::Known(old) if old != &self.0) {
+            vec![WorldStateUpdate::fragment(self.clone())]
+        } else {
+            Vec::new()
+        };
+        (Some(self.0.clone()), updates)
+    }
+}
+
+impl ContextualUserFragment for ModelCatalogChange {
+    fn content_metadata(&self) -> ContentItemMetadata {
+        ContentItemMetadata::tool(Some(ContentItemNamespace::Functions))
+    }
+
+    fn content_kind(&self) -> ContentItemKind {
+        ContentItemKind("multi_agent.model_catalog_change".into())
+    }
+
+    fn role(&self) -> &'static str {
+        "developer"
+    }
+
+    fn markers(&self) -> (&'static str, &'static str) {
+        Self::type_markers()
+    }
+
+    fn type_markers() -> (&'static str, &'static str) {
+        ("<model_catalog_change>", "</model_catalog_change>")
+    }
+
+    fn body(&self) -> ContentItem {
+        input_text(
+            "The subagent model catalog changed. Earlier listings are stale. Call list_agent_models for current choices before selecting an override.",
         )
     }
 }

@@ -42,6 +42,7 @@ pub(crate) struct SpawnChildRequest<'a> {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub arg0: Option<&'a str>,
+    pub attached_fds: Vec<i32>,
     pub cwd: AbsolutePathBuf,
     pub network_sandbox_policy: NetworkSandboxPolicy,
     pub network: Option<&'a NetworkProxy>,
@@ -54,6 +55,7 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
         program,
         args,
         arg0,
+        attached_fds,
         cwd,
         network_sandbox_policy,
         network,
@@ -63,8 +65,16 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
 
     env.retain(|name, _| !is_non_inheritable_env_var(name));
 
+    // Both command arguments and environment variables can contain credentials.
     trace!(
-        "spawn_child_async: {program:?} {args:?} {arg0:?} {cwd:?} {network_sandbox_policy:?} {stdio_policy:?} {env:?}"
+        ?program,
+        ?cwd,
+        ?network_sandbox_policy,
+        ?stdio_policy,
+        arg_count = args.len(),
+        has_arg0_override = arg0.is_some(),
+        env_count = env.len(),
+        "spawn_child_async"
     );
 
     let mut cmd = match stdio_policy {
@@ -74,17 +84,20 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
         StdioPolicy::Inherit => Command::new(&program),
     };
     #[cfg(unix)]
-    cmd.arg0(arg0.map_or_else(|| program.to_string_lossy().to_string(), String::from));
+    if let Some(arg0) = arg0 {
+        cmd.arg0(arg0);
+    }
+    #[cfg(unix)]
+    codex_utils_pty::attach_fds(cmd.as_std_mut(), &attached_fds);
+    #[cfg(not(unix))]
+    let _ = attached_fds;
     cmd.args(args);
     cmd.current_dir(cwd);
     if let Some(network) = network {
-        network.apply_to_env(&mut env);
+        network
+            .apply_to_env(&mut env)
+            .map_err(std::io::Error::other)?;
     }
-    // macOS fd cleanup must keep the shell escalation socket.
-    #[cfg(target_os = "macos")]
-    let inherited_fd = env
-        .get(codex_shell_escalation::ESCALATE_SOCKET_ENV_VAR)
-        .and_then(|fd| fd.parse().ok());
     cmd.env_clear();
     cmd.envs(env);
 
@@ -113,9 +126,9 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
                 // current parent dies."
                 codex_utils_pty::process_group::set_parent_death_signal(parent_pid)?;
             }
-            // macOS cannot receive the fd with close-on-exec set atomically.
+            // Close descriptors accidentally inherited by the child.
             #[cfg(target_os = "macos")]
-            codex_utils_pty::pty::close_inherited_fds_except(inherited_fd.as_slice());
+            codex_utils_pty::pty::close_inherited_fds_except(&[]);
             Ok(())
         });
     }
@@ -140,3 +153,7 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
 
     cmd.kill_on_drop(true).spawn()
 }
+
+#[cfg(test)]
+#[path = "spawn_tests.rs"]
+mod tests;

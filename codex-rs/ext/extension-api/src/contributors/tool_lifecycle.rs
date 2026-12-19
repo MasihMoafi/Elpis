@@ -60,11 +60,28 @@ pub enum McpToolSource {
     Other,
 }
 
+/// In-memory attribution for the inputs that prompted a tool call. `Voice`
+/// identifies the media attachment attested by the embedding host, not the
+/// thread's currently active connection or a client-selected logical session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum NativeRealtimeOrigin {
+    Typed,
+    Voice {
+        media_call_id: String,
+    },
+    #[default]
+    Ambiguous,
+}
+
 /// Read-only metadata and provenance captured from the MCP call that will execute.
 #[derive(Clone, Debug)]
 pub struct McpToolContext {
     tool: crate::McpToolInfo,
     source: McpToolSource,
+    server_origin: Option<String>,
+    native_realtime_origin: Option<(String, NativeRealtimeOrigin)>,
+    /// Package ID of the plugin that registered this call's MCP server.
+    pub plugin_id: Option<String>,
 }
 
 impl McpToolContext {
@@ -77,7 +94,7 @@ impl McpToolContext {
         configured_server: Option<&McpServerConfig>,
     ) -> Self {
         let tool = call.tool_info().clone();
-        let registration = call.config().mcp_server_catalog.server(call.server_name());
+        let registration = call.config().mcp_server_catalog.server(call.server_key());
         let source = if tool.connector_id.is_some() && call.is_host_owned_apps() {
             McpToolSource::Connector
         } else if call.is_selected_plugin_server() {
@@ -100,12 +117,40 @@ impl McpToolContext {
             McpToolSource::Other
         };
 
-        Self { tool, source }
+        Self {
+            tool,
+            source,
+            server_origin: call.server_origin().map(str::to_owned),
+            native_realtime_origin: None,
+            plugin_id: call.plugin_id().map(str::to_owned),
+        }
+    }
+
+    /// Supplies the host's snapshot for the model step that issued the call.
+    pub fn with_native_realtime_origin(
+        mut self,
+        call_id: &str,
+        origin: NativeRealtimeOrigin,
+    ) -> Self {
+        self.native_realtime_origin = Some((call_id.to_owned(), origin));
+        self
+    }
+
+    /// Returns the invocation ID and input origin, as captured by the execution host.
+    pub fn native_realtime_origin(&self) -> Option<(&str, &NativeRealtimeOrigin)> {
+        self.native_realtime_origin
+            .as_ref()
+            .map(|(call_id, origin)| (call_id.as_str(), origin))
     }
 
     /// Returns frozen metadata for the exact model-visible MCP tool being executed.
     pub fn tool_info(&self) -> &crate::McpToolInfo {
         &self.tool
+    }
+
+    /// Returns the origin of the executable call's server connection.
+    pub fn server_origin(&self) -> Option<&str> {
+        self.server_origin.as_deref()
     }
 
     /// Returns the registration source captured with the executable call.
@@ -116,6 +161,14 @@ impl McpToolContext {
 
 /// Input supplied when the host starts executing one tool call.
 pub struct ToolStartInput<'a> {
+    /// Model that issued this call or its enclosing code cell, preserved across yields and waits.
+    pub sampling_model: &'a str,
+    /// Final serving assessment for the unchanged action, including its code cell's value.
+    /// When present, replaces asynchronous scoring; it does not grant execution permission.
+    pub serving_assessment: Option<bool>,
+    /// Existing serving review flag for this action or its enclosing code cell, in shadow mode.
+    /// Absence means no flag was reported, not that the action was scored as low risk.
+    pub guardian_probe: Option<bool>,
     /// Store scoped to the host session runtime.
     pub session_store: &'a ExtensionData,
     /// Store scoped to this thread runtime.
@@ -225,6 +278,18 @@ pub enum ToolTimingBoundary {
     /// Duration reported by the code-mode host for its exec or wait operation.
     /// Measures the remote operation rather than the enclosing local dispatch.
     HostOperation,
+}
+
+/// Lifecycle of work that continues after a code-mode `exec` yields.
+#[derive(Clone, Copy, Debug)]
+pub enum CodeModeCellTiming {
+    ExecYielded,
+    WaitFinished {
+        /// Time the finished result was buffered before this wait retrieved it.
+        result_buffered_for: std::time::Duration,
+    },
+    /// The runtime reported that the cell is missing or closed; its completion time is unknown.
+    CellUnavailable,
 }
 
 /// A measured tool interval. Handler observations also cover cancellation;

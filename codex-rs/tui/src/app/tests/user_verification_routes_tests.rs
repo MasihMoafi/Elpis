@@ -1,10 +1,14 @@
 use super::*;
 use pretty_assertions::assert_eq;
 
-fn user_verification_server_request(thread_id: ThreadId, request_id: i64) -> ServerRequest {
+pub(super) fn user_verification_server_request(
+    thread_id: ThreadId,
+    request_id: i64,
+) -> ServerRequest {
     ServerRequest::McpServerElicitationRequest {
         request_id: AppServerRequestId::Integer(request_id),
         params: McpServerElicitationRequestParams {
+            environment_id: None,
             thread_id: thread_id.to_string(),
             turn_id: Some("turn-verification".to_string()),
             server_name: "deployments".to_string(),
@@ -40,13 +44,18 @@ async fn inactive_thread_user_verification_replays_queued_request_once() -> Resu
     let primary_thread_id = ThreadId::new();
     let side_thread_id = ThreadId::new();
     let thread_id = ThreadId::new();
-    let request = user_verification_server_request(thread_id, /*request_id*/ 11);
+    let mut request = user_verification_server_request(thread_id, /*request_id*/ 11);
+    let ServerRequest::McpServerElicitationRequest { params, .. } = &mut request else {
+        panic!("expected MCP elicitation request");
+    };
+    params.environment_id = Some("env-b".to_string());
 
-    app.primary_thread_id = Some(primary_thread_id);
-    app.active_thread_id = Some(side_thread_id);
-    app.side_threads
+    app.bind_task_root(primary_thread_id);
+    app.bind_thread_view(Some(side_thread_id));
+    app.threads
+        .side_threads
         .insert(side_thread_id, SideThreadState::new(primary_thread_id));
-    app.agent_navigation.upsert(
+    app.agents_mut().upsert(
         thread_id,
         Some("Verifier".to_string()),
         Some("worker".to_string()),
@@ -61,8 +70,8 @@ async fn inactive_thread_user_verification_replays_queued_request_once() -> Resu
         vec![(thread_id, request)]
     );
 
-    app.side_threads.remove(&side_thread_id);
-    app.active_thread_id = Some(primary_thread_id);
+    app.threads.side_threads.remove(&side_thread_id);
+    app.bind_thread_view(Some(primary_thread_id));
     app.surface_pending_inactive_thread_interactive_requests()
         .await?;
     app.surface_pending_inactive_thread_interactive_requests()
@@ -95,7 +104,7 @@ async fn inactive_thread_user_verification_replays_queued_request_once() -> Resu
 
 #[tokio::test]
 async fn side_toggle_surfaces_pending_verification_from_an_inactive_thread() -> Result<()> {
-    Box::pin(async {
+    let check_return = async |hide: bool| -> Result<()> {
         let (mut app, _events, _ops) = make_test_app_with_channels().await;
         let mut app_server =
             crate::start_embedded_app_server_for_picker(app.chat_widget.config_ref()).await?;
@@ -105,9 +114,10 @@ async fn side_toggle_surfaces_pending_verification_from_an_inactive_thread() -> 
             .await?;
 
         let side_thread_id = ThreadId::new();
-        app.side_threads
+        app.threads
+            .side_threads
             .insert(side_thread_id, SideThreadState::new(primary_thread_id));
-        app.thread_event_channels.insert(
+        app.threads.thread_event_channels.insert(
             side_thread_id,
             ThreadEventChannel::new_with_session(
                 /*capacity*/ 4,
@@ -116,12 +126,14 @@ async fn side_toggle_surfaces_pending_verification_from_an_inactive_thread() -> 
             ),
         );
         let mut tui = crate::tui::test_support::make_test_tui()?;
+        enable_side_retention(&mut app)?;
+        tui.set_owned_screen(/*owned*/ true)?;
         app.select_agent_thread(&mut tui, &mut app_server, side_thread_id)
             .await?;
-        assert_eq!(app.active_thread_id, Some(side_thread_id));
+        assert_eq!(app.active_thread_id(), Some(side_thread_id));
 
         let agent_thread_id = ThreadId::new();
-        app.agent_navigation.upsert(
+        app.agents_mut().upsert(
             agent_thread_id,
             Some("Verifier".to_string()),
             Some("worker".to_string()),
@@ -134,17 +146,26 @@ async fn side_toggle_surfaces_pending_verification_from_an_inactive_thread() -> 
         .await?;
         assert!(!app.chat_widget.has_active_view());
 
-        app.toggle_side_conversation(&mut tui, &mut app_server)
-            .await?;
-        assert_eq!(app.active_thread_id, Some(primary_thread_id));
-        assert!(app.chat_widget.has_active_view());
+        if hide {
+            app.hide_focused_side_pane(&mut tui, &mut app_server)
+                .await?;
+        } else {
+            app.toggle_side_conversation(&mut tui, &mut app_server)
+                .await?;
+        }
+        assert_eq!(app.active_thread_id(), Some(primary_thread_id));
+        assert!(
+            app.chat_widget.has_active_view(),
+            "missing verification prompt after return (hide={hide})"
+        );
         assert!(
             render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("Approve deployment?")
         );
         app_server.shutdown().await?;
         Ok(())
-    })
-    .await
+    };
+    Box::pin(check_return(/*hide*/ false)).await?;
+    Box::pin(check_return(/*hide*/ true)).await
 }
 
 #[tokio::test]
@@ -155,24 +176,29 @@ async fn discarding_side_cancels_verification_and_ignores_late_proof() -> Result
     let primary_thread_id = ThreadId::new();
     let side_thread_id = ThreadId::new();
     let request = user_verification_server_request(side_thread_id, /*request_id*/ 19);
-    app.active_thread_id = Some(primary_thread_id);
-    app.side_threads
+    app.bind_thread_view(Some(primary_thread_id));
+    app.threads
+        .side_threads
         .insert(side_thread_id, SideThreadState::new(primary_thread_id));
-    app.thread_event_channels
+    app.threads
+        .thread_event_channels
         .insert(side_thread_id, ThreadEventChannel::new(/*capacity*/ 4));
-    app.pending_app_server_requests
+    app.threads
+        .pending_app_server_requests
         .note_server_request(&request);
     let attempt = app
+        .threads
         .pending_app_server_requests
         .user_verification
-        .begin("deployments", request.id())
+        .begin(&side_thread_id.to_string(), "deployments", request.id())
         .expect("pending side-thread verification");
 
     app.discard_side_thread_in_background(&mut app_server, side_thread_id)
         .await;
     assert!(attempt.cancelled.is_cancelled());
     assert!(
-        !app.pending_app_server_requests
+        !app.threads
+            .pending_app_server_requests
             .contains_server_request(&request)
     );
 
@@ -201,8 +227,8 @@ async fn inactive_thread_user_verification_preserves_foreground_stream() -> Resu
     let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let foreground_thread_id = ThreadId::new();
     let thread_id = ThreadId::new();
-    app.primary_thread_id = Some(foreground_thread_id);
-    app.active_thread_id = Some(foreground_thread_id);
+    app.bind_task_root(foreground_thread_id);
+    app.bind_thread_view(Some(foreground_thread_id));
     app.chat_widget.handle_thread_session(test_thread_session(
         foreground_thread_id,
         test_path_buf("/tmp/project"),
@@ -239,19 +265,23 @@ async fn inactive_thread_user_verification_preserves_foreground_stream() -> Resu
         /*replay_kind*/ None,
     );
     app.chat_widget.handle_server_notification(
-        ServerNotification::ItemCompleted(codex_app_server_protocol::ItemCompletedNotification {
-            thread_id: foreground_thread_id.to_string(),
-            turn_id: "turn-foreground".to_string(),
-            completed_at_ms: 0,
-            item: ThreadItem::AgentMessage {
-                id: "message-foreground".to_string(),
-                text: "The foreground answer continues.".to_string(),
-                phase: None,
-                memory_citation: None,
-                delivery: None,
-                questions: None,
-            },
-        }),
+        ServerNotification::ItemCompleted(
+            codex_app_server_protocol::ItemCompletedNotification::new(
+                foreground_thread_id.to_string(),
+                "turn-foreground".to_string(),
+                ThreadItemPayload::AgentMessage {
+                    moderation: None,
+                    id: "message-foreground".to_string(),
+                    text: "The foreground answer continues.".to_string(),
+                    phase: None,
+                    memory_citation: None,
+                    delivery: None,
+                    questions: None,
+                },
+                /*started_at_ms*/ None,
+                /*completed_at_ms*/ 0,
+            ),
+        ),
         /*replay_kind*/ None,
     );
 
@@ -264,15 +294,18 @@ async fn inactive_thread_user_verification_preserves_foreground_stream() -> Resu
                 thread_id,
                 server_name,
                 request_id,
+                ..
             } => approved.push((thread_id, server_name, request_id)),
             AppEvent::InsertHistoryCell(cell) => app.insert_history_cell(&mut tui, cell),
             AppEvent::ConsolidateAgentMessage {
+                emitted_cells,
                 source,
                 copy_source,
                 cwd,
                 inline_visualization_context,
                 scrollback_reflow,
                 deferred_history_cell,
+                ..
             } => {
                 completed_messages.push(source.clone());
                 app.handle_consolidate_agent_message(
@@ -283,6 +316,7 @@ async fn inactive_thread_user_verification_preserves_foreground_stream() -> Resu
                         inline_visualization_context,
                     )
                     .with_copy_source(copy_source),
+                    emitted_cells,
                     scrollback_reflow,
                     deferred_history_cell,
                 )?;

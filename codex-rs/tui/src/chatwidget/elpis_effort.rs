@@ -63,7 +63,7 @@ impl ChatWidget {
                                 name: Self::reasoning_effort_label(&choice.effort),
                                 is_current: current,
                                 actions: vec![
-                                    self.session_model_action(choice.model, Some(choice.effort)),
+                                    self.select_session_model_action(choice.model, Some(choice.effort)),
                                 ],
                                 dismiss_on_select: true,
                                 ..Default::default()
@@ -94,7 +94,7 @@ impl ChatWidget {
             .map(|choice| SelectionItem {
                 name: capitalized(&choice.name),
                 is_current: choice.model == model,
-                actions: vec![self.session_model_action(choice.model, Some(choice.effort))],
+                actions: vec![self.select_session_model_action(choice.model, Some(choice.effort))],
                 dismiss_on_select: true,
                 ..Default::default()
             })
@@ -161,7 +161,7 @@ impl ChatWidget {
                     let id = format!("{family}-{level}");
                     let preset = self
                         .model_catalog
-                        .models
+                        .models()
                         .iter()
                         .find(|preset| preset.model == id)?;
                     Some(EffortChoice {
@@ -201,7 +201,7 @@ impl ChatWidget {
         self.provider_presets
             .get(&self.config.model_provider_id)
             .and_then(|presets| presets.iter().find(|p| p.model == model))
-            .or_else(|| self.model_catalog.models.iter().find(|p| p.model == model))
+            .or_else(|| self.model_catalog.models().iter().find(|p| p.model == model))
             .cloned()
     }
 

@@ -26,10 +26,12 @@ use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
+use codex_protocol::request_permissions::RequestPermissionsEvent;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
+use core_test_support::AnswerPrompt;
 use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -249,7 +251,7 @@ async fn wait_for_exec_approval_or_completion(
 async fn expect_request_permissions_event(
     test: &TestCodex,
     expected_call_id: &str,
-) -> RequestPermissionProfile {
+) -> RequestPermissionsEvent {
     let event = wait_for_event(&test.codex, |event| {
         matches!(
             event,
@@ -261,7 +263,7 @@ async fn expect_request_permissions_event(
     match event {
         EventMsg::RequestPermissions(request) => {
             assert_eq!(request.call_id, expected_call_id);
-            request.permissions
+            request
         }
         EventMsg::TurnComplete(_) => panic!("expected request_permissions before completion"),
         other => panic!("unexpected event: {other:?}"),
@@ -1314,20 +1316,20 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Resul
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions.clone(),
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
 
     if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
@@ -1432,20 +1434,20 @@ async fn request_permissions_preapprove_explicit_exec_permissions_outside_on_req
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions,
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
 
     if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
@@ -1476,6 +1478,105 @@ async fn request_permissions_preapprove_explicit_exec_permissions_outside_on_req
         "sticky-explicit-grant-ok"
     );
 
+    Ok(())
+}
+
+#[test_case(PermissionGrantScope::Turn; "turn_grant")]
+#[test_case(PermissionGrantScope::Session; "session_grant")]
+#[tokio::test]
+async fn granular_write_grant_still_requires_dangerous_command_approval(
+    scope: PermissionGrantScope,
+) -> Result<()> {
+    skip_if_target_windows!(Ok(()), "uses a POSIX deletion command");
+    let harness = TestCodexHarness::with_auto_env_builder(test_codex().with_config(|config| {
+        config.permissions.approval_policy =
+            Constrained::allow_any(AskForApproval::Granular(GranularApprovalConfig {
+                sandbox_approval: false,
+                rules: false,
+                skill_approval: false,
+                request_permissions: true,
+                mcp_elicitations: true,
+            }));
+        config
+            .permissions
+            .set_permission_profile(CorePermissionProfile::read_only())
+            .unwrap();
+        config.approvals_reviewer = ApprovalsReviewer::User;
+        config
+            .features
+            .enable(Feature::RequestPermissionsTool)
+            .unwrap();
+    }))
+    .await?;
+    let test = harness.test();
+    harness
+        .write_file("recordings/recording.mp4", "recording")
+        .await?;
+    let recording = harness.path("recordings/recording.mp4");
+    let permissions = requested_directory_write_permissions(&harness.path("recordings"));
+    let command = format!("rm -f {recording:?}");
+    let _permissions_mock = mount_sse_once(
+        harness.server(),
+        sse(vec![
+            ev_response_created("resp-grant"),
+            request_permissions_tool_event("grant", "Delete the recording", &permissions)?,
+            ev_completed("resp-grant"),
+        ]),
+    )
+    .await;
+    let _command_mock = mount_sse_once(
+        harness.server(),
+        sse(vec![
+            ev_response_created("resp-delete"),
+            exec_command_event("delete", &command)?,
+            ev_completed("resp-delete"),
+        ]),
+    )
+    .await;
+    let result_mock = mount_sse_once(
+        harness.server(),
+        sse(vec![
+            ev_assistant_message("done", "done"),
+            ev_completed("resp-done"),
+        ]),
+    )
+    .await;
+
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Delete the recording".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let request = expect_request_permissions_event(test, "grant").await;
+    assert_eq!(request.permissions, permissions);
+    test.codex
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
+                permissions: request.permissions.clone(),
+                scope,
+                strict_auto_review: false,
+            },
+        )
+        .await?;
+    let approval = expect_exec_approval(test, &command).await;
+    assert!(
+        harness.path_exists("recordings/recording.mp4").await?,
+        "the write grant must not approve deletion"
+    );
+    assert_eq!(approval.proposed_execpolicy_amendment, None);
+    test.codex
+        .submit(Op::ExecApproval {
+            id: approval.effective_approval_id(),
+            turn_id: None,
+            decision: ReviewDecision::Approved,
+        })
+        .await?;
+    wait_for_completion(test).await;
+    let result = parse_result(&result_mock.single_request().function_call_output("delete"));
+    assert_eq!(result.exit_code, Some(0), "{}", result.stdout);
+    assert!(!harness.path_exists("recordings/recording.mp4").await?);
     Ok(())
 }
 
@@ -1548,20 +1649,20 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls_without_in
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions.clone(),
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
 
     if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
@@ -1683,17 +1784,17 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
     )
     .await?;
 
-    let initial_request = expect_request_permissions_event(&test, "permissions-call").await;
-    assert_eq!(initial_request, normalized_requested_permissions);
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
+    assert_eq!(request.permissions, normalized_requested_permissions);
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: granted_permissions.clone(),
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
 
     let approval = expect_exec_approval(&test, &command).await;
@@ -1811,20 +1912,20 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions,
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
     wait_for_completion(&test).await;
 
@@ -1932,20 +2033,20 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions,
                 scope: PermissionGrantScope::Session,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
     wait_for_completion(&test).await;
 
@@ -2131,15 +2232,10 @@ async fn denied_child_permissions_require_fresh_approval(
             text_elements: Vec::new(),
         }]))
         .await?;
-    assert_eq!(
-        expect_request_permissions_event(test, PERMISSIONS_CALL_ID).await,
-        requested_permissions
-    );
+    let request = expect_request_permissions_event(test, PERMISSIONS_CALL_ID).await;
+    assert_eq!(request.permissions, requested_permissions);
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: PERMISSIONS_CALL_ID.to_string(),
-            response: approved_response.clone(),
-        })
+        .answer_permissions(&request, approved_response.clone())
         .await?;
 
     if scope == PermissionGrantScope::Session {

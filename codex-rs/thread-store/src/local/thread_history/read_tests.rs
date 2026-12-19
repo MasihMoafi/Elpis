@@ -29,7 +29,344 @@ use crate::SearchThreadOccurrencesParams;
 use crate::SortDirection;
 use crate::StoredTurnError;
 use crate::StoredTurnStatus;
+use crate::ThreadHistoryHead;
 use crate::local::test_support::test_config;
+use crate::local::thread_history_materialization::materialize_to_sqlite;
+
+async fn assert_history_head_matches_pages(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> ThreadHistoryHead {
+    let history_head = crate::ThreadStore::read_history_head(store, thread_id)
+        .await
+        .expect("read history head");
+    let expected = crate::store::default_read_history_head(store, thread_id)
+        .await
+        .expect("read descending history pages");
+    assert_eq!(history_head, expected);
+    history_head
+}
+
+#[tokio::test]
+async fn read_history_head_tracks_turn_and_item_cursors_independently() {
+    let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    materialize_to_sqlite(&store, thread_id, &rollout_path(home.path(), thread_id))
+        .await
+        .expect("project empty rollout");
+    let empty = assert_history_head_matches_pages(&store, thread_id).await;
+    assert_eq!(empty.turns_backwards_cursor, None);
+    assert_eq!(empty.items_backwards_cursor, None);
+    assert_eq!(empty.items_revision, None);
+
+    let db = history_db(&store).await;
+    for (turn_id, ordinal) in [("first", 1), ("latest", 4)] {
+        insert_turn(
+            db,
+            thread_id,
+            turn_id,
+            ordinal,
+            "completed",
+            /*error_json*/ None,
+            /*first_user_item_id*/ None,
+            /*final_agent_item_id*/ None,
+        )
+        .await;
+    }
+    let turns_only = assert_history_head_matches_pages(&store, thread_id).await;
+    assert!(turns_only.turns_backwards_cursor.is_some());
+    assert_eq!(turns_only.items_backwards_cursor, None);
+
+    insert_item(db, thread_id, "first", "a", /*rollout_ordinal*/ 2).await;
+    insert_item(db, thread_id, "first", "b", /*rollout_ordinal*/ 3).await;
+    let latest = assert_history_head_matches_pages(&store, thread_id).await;
+    assert_eq!(
+        latest.turns_backwards_cursor,
+        turns_only.turns_backwards_cursor
+    );
+    assert!(latest.items_backwards_cursor.is_some());
+    assert!(latest.items_revision.is_some());
+
+    // An older writer can advance the checkpoint without updating its revision.
+    sqlx::query(
+        "UPDATE thread_history_projection_state SET items_revision_byte_offset = 0 WHERE thread_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    let stale = assert_history_head_matches_pages(&store, thread_id).await;
+    assert_eq!(
+        stale,
+        ThreadHistoryHead {
+            items_revision: None,
+            ..latest
+        }
+    );
+}
+
+#[tokio::test]
+async fn read_history_head_includes_inherited_history() {
+    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let parent = ThreadId::default();
+    let path = rollout_path(home.path(), parent);
+    write_rollout_with_end(
+        &path, parent, /*history_base*/ None, /*next_ordinal*/ 4,
+    );
+    write_rollout(
+        &rollout_path(home.path(), child),
+        child,
+        Some(history_position(
+            &path, parent, /*end_ordinal_exclusive*/ 3,
+        )),
+    );
+    let db = history_db(&store).await;
+    insert_turn(
+        db,
+        parent,
+        "inherited",
+        /*rollout_ordinal*/ 1,
+        "completed",
+        /*error_json*/ None,
+        /*first_user_item_id*/ None,
+        /*final_agent_item_id*/ None,
+    )
+    .await;
+    insert_item(
+        db,
+        parent,
+        "inherited",
+        "visible",
+        /*rollout_ordinal*/ 2,
+    )
+    .await;
+    insert_item(
+        db,
+        parent,
+        "inherited",
+        "excluded",
+        /*rollout_ordinal*/ 3,
+    )
+    .await;
+
+    let history_head = assert_history_head_matches_pages(&store, child).await;
+    assert!(history_head.turns_backwards_cursor.is_some());
+    assert!(history_head.items_backwards_cursor.is_some());
+    assert_eq!(history_head.items_revision, None);
+
+    insert_turn(
+        db,
+        child,
+        "child",
+        /*rollout_ordinal*/ 4,
+        "inProgress",
+        /*error_json*/ None,
+        /*first_user_item_id*/ None,
+        /*final_agent_item_id*/ None,
+    )
+    .await;
+    let split = assert_history_head_matches_pages(&store, child).await;
+    assert_ne!(
+        split.turns_backwards_cursor,
+        history_head.turns_backwards_cursor
+    );
+    assert_eq!(
+        split.items_backwards_cursor,
+        history_head.items_backwards_cursor
+    );
+    assert_eq!(split.items_revision, None);
+}
+
+#[tokio::test]
+async fn newest_indexed_pages_do_not_read_unused_ancestors() {
+    let (home, store, child_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let parent_id = ThreadId::default();
+    let parent_path = rollout_path(home.path(), parent_id);
+    write_rollout_with_end(
+        &parent_path,
+        parent_id,
+        /*history_base*/ None,
+        /*next_ordinal*/ 5,
+    );
+    write_rollout_with_end(
+        &rollout_path(home.path(), child_id),
+        child_id,
+        Some(history_position(
+            &parent_path,
+            parent_id,
+            /*end_ordinal_exclusive*/ 4,
+        )),
+        /*next_ordinal*/ 8,
+    );
+    let db = history_db(&store).await;
+    for (turn_id, item_id, ordinal) in [("one", "a", 5), ("two", "b", 7), ("three", "c", 9)] {
+        insert_turn(
+            db,
+            child_id,
+            turn_id,
+            ordinal,
+            "completed",
+            /*error_json*/ None,
+            Some(item_id),
+            /*final_agent_item_id*/ None,
+        )
+        .await;
+        insert_item(db, child_id, turn_id, item_id, ordinal + 1).await;
+    }
+    let turns = turn_params(
+        child_id,
+        /*cursor*/ None,
+        /*page_size*/ 2,
+        SortDirection::Desc,
+        StoredTurnItemsView::Summary,
+    );
+    let items = item_params(
+        child_id,
+        /*turn_id*/ None,
+        /*cursor*/ None,
+        /*page_size*/ 2,
+        SortDirection::Desc,
+    );
+    let expected_turns = store.list_turns(turns.clone()).await.unwrap();
+    let mut expected_items = store.list_items(items.clone()).await.unwrap();
+    assert!(!expected_items.earliest_history_missing);
+
+    // A corrupt but unused parent must not break the newest page or be treated as deleted.
+    fs::write(&parent_path, b"corrupt header\n").unwrap();
+    assert_eq!(
+        serde_json::to_value(store.list_turns(turns.clone()).await.unwrap()).unwrap(),
+        serde_json::to_value(&expected_turns).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(store.list_items(items.clone()).await.unwrap()).unwrap(),
+        serde_json::to_value(&expected_items).unwrap()
+    );
+    // At exactly the local row count the pager must check for another row. A corrupt
+    // ancestor must fail here, while a deleted one ends the surviving range.
+    let boundary = turn_params(
+        child_id,
+        /*cursor*/ None,
+        /*page_size*/ 3,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    assert!(store.list_turns(boundary.clone()).await.is_err());
+    fs::remove_file(parent_path).unwrap();
+    assert_eq!(
+        serde_json::to_value(store.list_turns(turns).await.unwrap()).unwrap(),
+        serde_json::to_value(expected_turns).unwrap()
+    );
+    expected_items.earliest_history_missing = true;
+    assert_eq!(
+        serde_json::to_value(store.list_items(items).await.unwrap()).unwrap(),
+        serde_json::to_value(expected_items).unwrap()
+    );
+    let remaining = store.list_turns(boundary).await.unwrap();
+    assert_eq!(turn_ids(&remaining), ["three", "two", "one"]);
+    assert!(remaining.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn descending_pages_stop_in_the_parent_even_when_resuming_there() {
+    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let root = ThreadId::default();
+    let parent = ThreadId::default();
+    let root_path = rollout_path(home.path(), root);
+    let parent_path = rollout_path(home.path(), parent);
+    write_rollout_with_end(
+        &root_path, root, /*history_base*/ None, /*next_ordinal*/ 4,
+    );
+    write_rollout_with_end(
+        &parent_path,
+        parent,
+        Some(history_position(
+            &root_path, root, /*end_ordinal_exclusive*/ 3,
+        )),
+        /*next_ordinal*/ 12,
+    );
+    write_rollout_with_end(
+        &rollout_path(home.path(), child),
+        child,
+        Some(history_position(
+            &parent_path,
+            parent,
+            /*end_ordinal_exclusive*/ 13,
+        )),
+        /*next_ordinal*/ 4,
+    );
+    let db = history_db(&store).await;
+    for (id, turn_id, ordinal) in [
+        (root, "child", 1),
+        (parent, "oldest", 4),
+        (parent, "older", 5),
+        (parent, "child", 7),
+        (parent, "middle", 9),
+        (parent, "newest", 11),
+        (child, "child", 14),
+    ] {
+        insert_turn(
+            db,
+            id,
+            turn_id,
+            ordinal,
+            if id == child {
+                "interrupted"
+            } else {
+                "completed"
+            },
+            /*error_json*/ None,
+            (id == root).then_some("item-1"),
+            /*final_agent_item_id*/ None,
+        )
+        .await;
+        insert_item(db, id, turn_id, &format!("item-{ordinal}"), ordinal + 1).await;
+    }
+
+    let mut turns = turn_params(
+        child,
+        /*cursor*/ None,
+        /*page_size*/ 2,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    // The leaf and parent fill the page, but only the grandparent has the original summary.
+    let summary = store
+        .list_turns(ListTurnsParams {
+            items_view: StoredTurnItemsView::Summary,
+            page_size: 1,
+            ..turns.clone()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        summary.turns[0].items,
+        [expected_item("child", "item-1", /*rollout_ordinal*/ 2)]
+    );
+
+    fs::remove_file(root_path).unwrap();
+    let first = store.list_turns(turns.clone()).await.unwrap();
+    assert_eq!(turn_ids(&first), ["child", "newest"]);
+    turns.cursor = Some(first.next_cursor.unwrap());
+    let second = store.list_turns(turns).await.unwrap();
+    // The cursor skipped the leaf, but its copy of "child" must still shadow the parent's.
+    assert_eq!(turn_ids(&second), ["middle", "older"]);
+    assert!(second.next_cursor.is_some());
+
+    let mut items = item_params(
+        child,
+        /*turn_id*/ None,
+        /*cursor*/ None,
+        /*page_size*/ 2,
+        SortDirection::Desc,
+    );
+    let first = store.list_items(items.clone()).await.unwrap();
+    assert_eq!(item_ids(&first), ["item-14", "item-11"]);
+    assert!(first.earliest_history_missing);
+    items.position = Some(ListItemsPosition::Cursor(first.next_cursor.unwrap()));
+    let second = store.list_items(items).await.unwrap();
+    assert_eq!(item_ids(&second), ["item-9", "item-7"]);
+    assert!(second.earliest_history_missing);
+    assert!(second.next_cursor.is_some());
+}
 
 #[tokio::test]
 async fn list_turns_pages_projected_rows_and_applies_item_views() {
@@ -336,7 +673,7 @@ async fn item_anchors_page_exclusively_while_the_turn_grows() {
 }
 
 #[tokio::test]
-async fn item_anchors_require_creation_order_without_an_update_watermark() {
+async fn item_anchors_require_creation_order_without_an_update_boundary() {
     let (_home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
     insert_item(
         history_db(&store).await,
@@ -346,9 +683,10 @@ async fn item_anchors_require_creation_order_without_an_update_watermark() {
         /*rollout_ordinal*/ 1,
     )
     .await;
-    for (sort_key, after_updated_at_ordinal) in [
-        (ItemSortKey::UpdatedAtOrdinal, None),
-        (ItemSortKey::CreatedAtOrdinal, Some(0)),
+    for (sort_key, after_updated_at_ordinal, before_updated_at_ordinal) in [
+        (ItemSortKey::UpdatedAtOrdinal, None, None),
+        (ItemSortKey::CreatedAtOrdinal, Some(0), None),
+        (ItemSortKey::CreatedAtOrdinal, None, Some(2)),
     ] {
         let params = ListItemsParams {
             position: Some(ListItemsPosition::ItemAnchor {
@@ -356,6 +694,7 @@ async fn item_anchors_require_creation_order_without_an_update_watermark() {
             }),
             sort_key,
             after_updated_at_ordinal,
+            before_updated_at_ordinal,
             ..item_params(
                 thread_id,
                 Some("turn"),
@@ -369,7 +708,7 @@ async fn item_anchors_require_creation_order_without_an_update_watermark() {
             .await
             .expect_err("invalid anchor paging mode");
         assert!(matches!(error, ThreadStoreError::InvalidRequest { message }
-            if message == "item anchors require creation-order paging without an update watermark"));
+            if message == "item anchors require creation-order paging without an update boundary"));
     }
 }
 
@@ -429,6 +768,7 @@ async fn timeline_interleaves_items_and_restores_page_boundary_session_state() {
             RealtimeItem {
                 id: "voice-1:started".to_string(),
                 realtime_session_id: "voice-1".to_string(),
+                observed_at_ms: None,
                 content: RealtimeItemContent::RealtimeSessionStarted,
             },
         ),
@@ -437,6 +777,7 @@ async fn timeline_interleaves_items_and_restores_page_boundary_session_state() {
             RealtimeItem {
                 id: "voice-1:source:0".to_string(),
                 realtime_session_id: "voice-1".to_string(),
+                observed_at_ms: None,
                 content: RealtimeItemContent::TranscriptSegment {
                     role: RealtimeTranscriptRole::Assistant,
                     text: "Before the artifact".to_string(),
@@ -448,6 +789,7 @@ async fn timeline_interleaves_items_and_restores_page_boundary_session_state() {
             RealtimeItem {
                 id: "artifact".to_string(),
                 realtime_session_id: "voice-1".to_string(),
+                observed_at_ms: None,
                 content: RealtimeItemContent::BemItemPromoted {
                     turn_id: "turn-1".to_string(),
                     item_id: "middle".to_string(),
@@ -460,7 +802,9 @@ async fn timeline_interleaves_items_and_restores_page_boundary_session_state() {
             RealtimeItem {
                 id: "voice-1:closed".to_string(),
                 realtime_session_id: "voice-1".to_string(),
+                observed_at_ms: None,
                 content: RealtimeItemContent::RealtimeSessionClosed {
+                    final_frame_sequence: None,
                     outcome: RealtimeSessionOutcome::Ended,
                 },
             },
@@ -726,6 +1070,7 @@ async fn timeline_page_state_excludes_realtime_events_after_fork_cutoff() {
             RealtimeItem {
                 id: "voice:started".to_string(),
                 realtime_session_id: "voice".to_string(),
+                observed_at_ms: None,
                 content: RealtimeItemContent::RealtimeSessionStarted,
             },
         ),
@@ -734,7 +1079,9 @@ async fn timeline_page_state_excludes_realtime_events_after_fork_cutoff() {
             RealtimeItem {
                 id: "voice:closed".to_string(),
                 realtime_session_id: "voice".to_string(),
+                observed_at_ms: None,
                 content: RealtimeItemContent::RealtimeSessionClosed {
+                    final_frame_sequence: None,
                     outcome: RealtimeSessionOutcome::Ended,
                 },
             },
@@ -809,6 +1156,13 @@ async fn missing_source_recovers_only_selected_projected_items() {
     assert!(recovered.earliest_history_missing);
     assert_eq!(item_ids(&recovered), vec!["item-3", "item-2"]);
     let first_cursor = recovered.next_cursor.clone().expect("next page cursor");
+    assert!(
+        store
+            .list_items(item_params(thread_id, None, intact.next_cursor, 2, SortDirection::Desc))
+            .await
+            .is_err(),
+        "a cursor from the intact history cannot enter a recovered segment"
+    );
     let second_page = store
         .list_items(item_params(
             thread_id,
@@ -884,8 +1238,7 @@ async fn missing_source_recovers_only_selected_projected_items() {
 
 #[tokio::test]
 async fn list_items_reads_what_remains_when_an_earlier_rollout_is_gone() {
-    // His rust-obsidian chat (24 Oct): the chat's rollout continues one that was deleted. Its items
-    // still list, and every page says the earliest part is missing.
+    // Every page of the remaining history should identify the missing parent.
     let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
     write_rollout(
         rollout_path(home.path(), thread_id).as_path(),
@@ -990,6 +1343,25 @@ async fn list_items_filters_exclusive_update_ordinals_across_pages_and_turns() {
             .expect("creation-ordered filtered item page");
         assert_eq!(page.items, expected);
     }
+    for (sort_direction, expected) in [
+        (SortDirection::Asc, vec![item_2.clone(), item_3.clone()]),
+        (SortDirection::Desc, vec![item_3.clone(), item_2.clone()]),
+    ] {
+        let page = store
+            .list_items(ListItemsParams {
+                before_updated_at_ordinal: Some(4),
+                ..item_params(
+                    thread_id,
+                    /*turn_id*/ None,
+                    /*cursor*/ None,
+                    /*page_size*/ 2,
+                    sort_direction,
+                )
+            })
+            .await
+            .expect("creation-ordered before-filtered item page");
+        assert_eq!(page.items, expected);
+    }
 
     let first_page = store
         .list_items(updated_item_params(
@@ -1044,7 +1416,7 @@ async fn list_items_filters_exclusive_update_ordinals_across_pages_and_turns() {
         })
         .await
         .expect("descending update-ordered item page");
-    assert_eq!(descending_page.items, vec![item_1, item_3]);
+    assert_eq!(descending_page.items, vec![item_1, item_3.clone()]);
     let descending_next_page = store
         .list_items(ListItemsParams {
             position: descending_page.next_cursor.map(ListItemsPosition::Cursor),
@@ -1053,7 +1425,43 @@ async fn list_items_filters_exclusive_update_ordinals_across_pages_and_turns() {
         })
         .await
         .expect("next descending update-ordered item page");
-    assert_eq!(descending_next_page.items, vec![item_2]);
+    assert_eq!(descending_next_page.items, vec![item_2.clone()]);
+
+    let before_descending_page = store
+        .list_items(ListItemsParams {
+            after_updated_at_ordinal: None,
+            before_updated_at_ordinal: Some(4),
+            page_size: 1,
+            sort_direction: SortDirection::Desc,
+            ..updated_item_params(thread_id, /*after_updated_at_ordinal*/ 0)
+        })
+        .await
+        .expect("descending before-filtered item page");
+    assert_eq!(before_descending_page.items, vec![item_3.clone()]);
+    let before_descending_next_page = store
+        .list_items(ListItemsParams {
+            after_updated_at_ordinal: None,
+            before_updated_at_ordinal: Some(4),
+            position: before_descending_page
+                .next_cursor
+                .map(ListItemsPosition::Cursor),
+            page_size: 1,
+            sort_direction: SortDirection::Desc,
+            ..updated_item_params(thread_id, /*after_updated_at_ordinal*/ 0)
+        })
+        .await
+        .expect("next descending before-filtered item page");
+    assert_eq!(before_descending_next_page.items, vec![item_2]);
+    assert!(before_descending_next_page.next_cursor.is_none());
+
+    let error = store
+        .list_items(ListItemsParams {
+            before_updated_at_ordinal: Some(4),
+            ..updated_item_params(thread_id, /*after_updated_at_ordinal*/ 0)
+        })
+        .await
+        .expect_err("after and before update ordinals should be mutually exclusive");
+    assert!(matches!(error, ThreadStoreError::InvalidRequest { .. }));
 
     let error = store
         .list_items(ListItemsParams {
@@ -1075,16 +1483,28 @@ async fn list_items_filters_exclusive_update_ordinals_across_pages_and_turns() {
 async fn list_items_rejects_update_ordinals_outside_sqlite_integer_range() {
     let (_home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
 
-    for sort_key in [ItemSortKey::CreatedAtOrdinal, ItemSortKey::UpdatedAtOrdinal] {
-        let error = store
-            .list_items(ListItemsParams {
-                sort_key,
-                ..updated_item_params(thread_id, /*after_updated_at_ordinal*/ u64::MAX)
-            })
-            .await
-            .expect_err("out-of-range SQLite update ordinal should fail");
+    for (after_updated_at_ordinal, before_updated_at_ordinal) in
+        [(Some(u64::MAX), None), (None, Some(u64::MAX))]
+    {
+        for sort_key in [ItemSortKey::CreatedAtOrdinal, ItemSortKey::UpdatedAtOrdinal] {
+            let error = store
+                .list_items(ListItemsParams {
+                    sort_key,
+                    after_updated_at_ordinal,
+                    before_updated_at_ordinal,
+                    ..item_params(
+                        thread_id,
+                        /*turn_id*/ None,
+                        /*cursor*/ None,
+                        /*page_size*/ 2,
+                        SortDirection::Asc,
+                    )
+                })
+                .await
+                .expect_err("out-of-range SQLite update ordinal should fail");
 
-        assert!(matches!(error, ThreadStoreError::InvalidRequest { .. }));
+            assert!(matches!(error, ThreadStoreError::InvalidRequest { .. }));
+        }
     }
 }
 
@@ -1133,6 +1553,17 @@ async fn list_items_update_ordinals_use_selected_rollout_id() {
             "turn-1", "item-1", /*rollout_ordinal*/ 1
         )]
     );
+    let descending_page = store
+        .list_items(item_params(
+            thread_id,
+            /*turn_id*/ None,
+            /*cursor*/ None,
+            /*page_size*/ 1,
+            SortDirection::Desc,
+        ))
+        .await
+        .expect("creation-ordered selected rollout page");
+    assert_eq!(descending_page.items, page.items);
 }
 
 #[tokio::test]
@@ -1339,17 +1770,97 @@ async fn lineage_reads_page_across_parent_and_child_segments() {
         matches!(store.list_items(anchored).await, Err(ThreadStoreError::InvalidRequest { message }) if message == "cursor.itemId does not identify an item in the requested history scope")
     );
 
-    for sort_key in [ItemSortKey::CreatedAtOrdinal, ItemSortKey::UpdatedAtOrdinal] {
-        let error = store
-            .list_items(ListItemsParams {
-                sort_key,
-                ..updated_item_params(child_id, /*after_updated_at_ordinal*/ 0)
-            })
-            .await
-            .expect_err("incremental replay should reject forked lineages");
-        assert!(matches!(error, ThreadStoreError::InvalidRequest { .. }));
-    }
+    let inherited_lookup =
+        item_lookup_params(child_id, "root-1", &["root-agent", "root-user", "missing"]);
+    let inherited_lookup = store
+        .list_items(inherited_lookup)
+        .await
+        .expect("lookup inherited items");
+    assert_eq!(item_ids(&inherited_lookup), vec!["root-user", "root-agent"]);
 
+    let excluded_lookup = item_lookup_params(child_id, "excluded-root", &["excluded-item"]);
+    assert!(
+        store
+            .list_items(excluded_lookup)
+            .await
+            .expect("exclude source item after fork cutoff")
+            .items
+            .is_empty()
+    );
+
+    let mut creation_order_params =
+        updated_item_params(child_id, /*after_updated_at_ordinal*/ 0);
+    creation_order_params.page_size = 10;
+    creation_order_params.sort_key = ItemSortKey::CreatedAtOrdinal;
+    let creation_order_update_filter = store
+        .list_items(creation_order_params)
+        .await
+        .expect("creation-ordered lineage items with update filter");
+    assert_eq!(
+        item_ids(&creation_order_update_filter),
+        vec!["root-user", "root-agent", "root-2-item", "child-item"]
+    );
+
+    let first_updated_page = store
+        .list_items(updated_item_params(
+            child_id, /*after_updated_at_ordinal*/ 0,
+        ))
+        .await
+        .expect("first update-ordered lineage page");
+    assert_eq!(
+        item_ids(&first_updated_page),
+        vec!["root-user", "root-agent"]
+    );
+    let mut second_updated_params =
+        updated_item_params(child_id, /*after_updated_at_ordinal*/ 0);
+    second_updated_params.position = Some(ListItemsPosition::Cursor(
+        first_updated_page
+            .next_cursor
+            .expect("first update-ordered page has a cursor"),
+    ));
+    let second_updated_page = store
+        .list_items(second_updated_params)
+        .await
+        .expect("second update-ordered lineage page");
+    assert_eq!(
+        item_ids(&second_updated_page),
+        vec!["root-2-item", "child-item"]
+    );
+    assert!(second_updated_page.next_cursor.is_none());
+
+    let mut backward_updated_params =
+        updated_item_params(child_id, /*after_updated_at_ordinal*/ 0);
+    backward_updated_params.after_updated_at_ordinal = None;
+    backward_updated_params.before_updated_at_ordinal = Some(9);
+    backward_updated_params.sort_direction = SortDirection::Desc;
+    let first_backward_updated_page = store
+        .list_items(backward_updated_params.clone())
+        .await
+        .expect("first backward update-ordered lineage page");
+    assert_eq!(
+        item_ids(&first_backward_updated_page),
+        vec!["child-item", "root-2-item"]
+    );
+    backward_updated_params.position = Some(ListItemsPosition::Cursor(
+        first_backward_updated_page
+            .next_cursor
+            .expect("first backward update-ordered page has a cursor"),
+    ));
+    let second_backward_updated_page = store
+        .list_items(backward_updated_params)
+        .await
+        .expect("second backward update-ordered lineage page");
+    assert_eq!(
+        item_ids(&second_backward_updated_page),
+        vec!["root-agent", "root-user"]
+    );
+    assert!(second_backward_updated_page.next_cursor.is_none());
+
+    // An older writer omitted the item type when it saved this inherited answer.
+    sqlx::query("UPDATE thread_items SET item_type = '' WHERE item_id = 'root-agent'")
+        .execute(db)
+        .await
+        .expect("set legacy item type");
     let first_occurrences = store
         .search_thread_occurrences(SearchThreadOccurrencesParams {
             thread_id: child_id,
@@ -1663,13 +2174,13 @@ async fn store_with_mode(history_mode: ThreadHistoryMode) -> (TempDir, LocalThre
     )
     .await
     .expect("state runtime");
-    let mut builder = codex_state::ThreadMetadataBuilder::new(
+    let builder = codex_state::ThreadMetadataBuilder::new(
         thread_id,
         rollout_path,
         Utc::now(),
         SessionSource::Cli,
-    );
-    builder.history_mode = history_mode;
+    )
+    .with_history_mode(history_mode);
     runtime
         .upsert_thread(&builder.build(config.default_model_provider_id.as_str()))
         .await
@@ -1697,7 +2208,7 @@ fn write_rollout_with_end(
     let mut lines = vec![RolloutLine {
         timestamp: "2026-07-16T00:00:00.000Z".to_string(),
         ordinal: Some(initial_ordinal),
-        item: RolloutItem::SessionMeta(SessionMetaLine {
+        item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
             meta: SessionMeta {
                 session_id: thread_id.into(),
                 id: thread_id,
@@ -1706,7 +2217,7 @@ fn write_rollout_with_end(
                 ..SessionMeta::default()
             },
             git: None,
-        }),
+        })),
     }];
     for offset in 1..next_ordinal {
         let ordinal = initial_ordinal
@@ -1858,6 +2369,7 @@ fn item_params(
     sort_direction: SortDirection,
 ) -> ListItemsParams {
     ListItemsParams {
+        item_ids: None,
         thread_id,
         turn_id: turn_id.map(str::to_owned),
         include_archived: false,
@@ -1866,6 +2378,7 @@ fn item_params(
         sort_direction,
         sort_key: ItemSortKey::CreatedAtOrdinal,
         after_updated_at_ordinal: None,
+        before_updated_at_ordinal: None,
     }
 }
 
@@ -1878,6 +2391,19 @@ fn updated_item_params(thread_id: ThreadId, after_updated_at_ordinal: u64) -> Li
             /*turn_id*/ None,
             /*cursor*/ None,
             /*page_size*/ 2,
+            SortDirection::Asc,
+        )
+    }
+}
+
+fn item_lookup_params(thread_id: ThreadId, turn_id: &str, item_ids: &[&str]) -> ListItemsParams {
+    ListItemsParams {
+        item_ids: Some(item_ids.iter().map(ToString::to_string).collect()),
+        ..item_params(
+            thread_id,
+            Some(turn_id),
+            /*cursor*/ None,
+            item_ids.len(),
             SortDirection::Asc,
         )
     }

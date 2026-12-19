@@ -1,3 +1,5 @@
+use codex_protocol::models::AudioReference;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -35,6 +37,7 @@ use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS;
 use codex_protocol::user_input::UserInput;
+use codex_queue_extension::EnqueueRequest;
 use codex_queue_extension::QueueServiceError;
 use codex_queue_extension::QueuedItemService;
 use codex_state::SqliteConfig;
@@ -168,18 +171,40 @@ if payload["prompt"] == "blocked":
     );
     std::fs::write(&script_path, script)
         .unwrap_or_else(|error| panic!("write queue hook script: {error}"));
+    let python = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "python3"
+    };
     let hooks = serde_json::json!({
         "hooks": {
             "UserPromptSubmit": [{
                 "hooks": [{
                     "type": "command",
-                    "command": format!("python3 {}", script_path.display()),
+                    "command": format!(r#"{python} "{}""#, script_path.display()),
                 }]
             }]
         }
     });
     std::fs::write(home.join("hooks.json"), hooks.to_string())
         .unwrap_or_else(|error| panic!("write queue hooks: {error}"));
+}
+
+async fn wait_for_hooked_turn(test: &TestCodex) {
+    core_test_support::wait_for_event(test.codex.as_ref(), |event| {
+        match event {
+            EventMsg::HookCompleted(hook) => {
+                eprintln!(
+                    "queue hook finished: {:?} {:?}",
+                    hook.run.status, hook.run.entries
+                );
+            }
+            EventMsg::Error(error) => panic!("queue turn failed: {}", error.message),
+            _ => eprintln!("queue turn event: {event}"),
+        }
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
 }
 
 async fn test_queue() -> anyhow::Result<(Arc<dyn QueueStore>, TempDir)> {
@@ -265,7 +290,10 @@ async fn drain_leaves_persisted_queued_message_for_a_later_start() -> anyhow::Re
         Arc::new(NoopExtensionEventSink),
     );
     let item = staged
-        .enqueue(thread_id, user_input("queued after drain"))
+        .enqueue_item(EnqueueRequest::new(
+            thread_id,
+            user_input("queued after drain"),
+        ))
         .await?;
     let service = QueuedItemService::new(
         Arc::clone(&queue),
@@ -293,12 +321,31 @@ async fn queued_input_and_unique_event_ids_round_trip() -> anyhow::Result<()> {
     let (queue, _home) = test_queue().await?;
     let sink = Arc::new(RecordingEventSink::default());
     let event_sink: Arc<dyn ExtensionEventSink> = sink.clone();
-    let service = QueuedItemService::new(queue, Weak::new(), event_sink);
+    let service = QueuedItemService::new(Arc::clone(&queue), Weak::new(), event_sink);
     let thread_id = ThreadId::new();
     let input = structured_user_input("structured message");
 
-    let first = service.enqueue(thread_id, input.clone()).await?;
-    let second = service.enqueue(thread_id, user_input("next")).await?;
+    let first = service
+        .enqueue_item(
+            EnqueueRequest::new(thread_id, input.clone())
+                .with_responses_metadata(Some(HashMap::from([(
+                    "client_type".to_string(),
+                    "ios_app".to_string(),
+                )])))
+                .with_client_turn_id("structured-turn"),
+        )
+        .await?;
+    // Old workers still read TurnInput directly from the stored payload.
+    let records = queue
+        .list_page(thread_id, /*offset*/ 0, /*limit*/ 1)
+        .await?;
+    assert_eq!(
+        input,
+        serde_json::from_str::<TurnInput>(&records[0].payload)?
+    );
+    let second = service
+        .enqueue_item(EnqueueRequest::new(thread_id, user_input("next")))
+        .await?;
     let TurnInput::UserInput {
         client_id: Some(generated_client_id),
         ..
@@ -315,6 +362,8 @@ async fn queued_input_and_unique_event_ids_round_trip() -> anyhow::Result<()> {
         service.list(thread_id).await?
     );
     assert_eq!(input, first.input);
+    assert_eq!(Some("structured-turn"), first.client_turn_id.as_deref());
+    assert_eq!(None, second.client_turn_id);
 
     {
         let events = sink
@@ -339,9 +388,18 @@ async fn editing_reordering_and_deleting_preserve_queue_identity() -> anyhow::Re
     let service = QueuedItemService::new(queue, Weak::new(), Arc::new(NoopExtensionEventSink));
     let thread_id = ThreadId::new();
     let first = service
-        .enqueue(thread_id, structured_user_input("first"))
+        .enqueue_item(
+            EnqueueRequest::new(thread_id, structured_user_input("first"))
+                .with_responses_metadata(Some(HashMap::from([(
+                    "client_type".to_string(),
+                    "desktop_app".to_string(),
+                )])))
+                .with_client_turn_id("first-turn"),
+        )
         .await?;
-    let second = service.enqueue(thread_id, user_input("second")).await?;
+    let second = service
+        .enqueue_item(EnqueueRequest::new(thread_id, user_input("second")))
+        .await?;
     let edited = service
         .update(thread_id, first.id.clone(), user_input("edited"))
         .await?
@@ -351,6 +409,23 @@ async fn editing_reordering_and_deleting_preserve_queue_identity() -> anyhow::Re
         anyhow::bail!("edited queue item does not contain user input");
     };
     assert_eq!(Some("stable-client-message"), client_id.as_deref());
+    assert_eq!(first.client_turn_id, edited.client_turn_id);
+    assert_eq!(
+        first.responsesapi_client_metadata,
+        edited.responsesapi_client_metadata
+    );
+    let mobile_metadata = HashMap::from([("client_type".to_string(), "ios_app".to_string())]);
+    let edited = service
+        .update_with_metadata(
+            thread_id,
+            first.id.clone(),
+            user_input("edited on phone"),
+            Some(mobile_metadata.clone()),
+        )
+        .await?
+        .context("queued item missing")?;
+    assert_eq!(Some(mobile_metadata), edited.responsesapi_client_metadata);
+    assert_eq!(first.client_turn_id, edited.client_turn_id);
     assert!(matches!(
         service.reorder(thread_id, vec![first.id.clone()]).await,
         Err(QueueServiceError::Storage(
@@ -378,9 +453,18 @@ async fn starting_a_selected_item_preserves_the_remaining_queue() -> anyhow::Res
     let thread_id = test.session_configured.thread_id;
     let queue = loaded_thread_queue(&test)?;
     let service = QueuedItemService::new(queue, Weak::new(), Arc::new(NoopExtensionEventSink));
-    let first = service.enqueue(thread_id, user_input("first")).await?;
+    let first = service
+        .enqueue_item(EnqueueRequest::new(thread_id, user_input("first")))
+        .await?;
     let second = service
-        .enqueue(thread_id, structured_user_input("second"))
+        .enqueue_item(
+            EnqueueRequest::new(thread_id, structured_user_input("second"))
+                .with_responses_metadata(Some(HashMap::from([(
+                    "client_type".to_string(),
+                    "ios_app".to_string(),
+                )])))
+                .with_client_turn_id("selected-client-turn"),
+        )
         .await?;
 
     let submission = service
@@ -391,11 +475,24 @@ async fn starting_a_selected_item_preserves_the_remaining_queue() -> anyhow::Res
         )
         .await?;
 
-    assert!(matches!(
-        submission,
-        StartIfIdleSubmission::Started { turn_id, .. } if !turn_id.is_empty()
-    ));
+    let StartIfIdleSubmission::Started { turn_id, .. } = submission else {
+        anyhow::bail!("selected queue item did not start");
+    };
+    assert!(!turn_id.is_empty());
     assert_eq!(vec![first], service.list(thread_id).await?);
+    let started = wait_for_event_match(test.codex.as_ref(), |event| match event {
+        EventMsg::TurnStarted(event) => Some(event.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(turn_id, started.turn_id);
+    assert_eq!(
+        Some("selected-client-turn"),
+        started
+            .turn_attribution
+            .as_ref()
+            .and_then(|attribution| attribution.client_turn_id.as_deref())
+    );
     wait_for_event_match(test.codex.as_ref(), |event| match event {
         EventMsg::TurnComplete(_) => Some(()),
         _ => None,
@@ -409,6 +506,13 @@ async fn starting_a_selected_item_preserves_the_remaining_queue() -> anyhow::Res
             .last()
             .map(String::as_str)
     );
+    let body = response.single_request().body_json();
+    let metadata: serde_json::Value = serde_json::from_str(
+        body["client_metadata"]["x-codex-turn-metadata"]
+            .as_str()
+            .context("missing turn metadata")?,
+    )?;
+    assert_eq!(metadata["client_type"], "ios_app");
     Ok(())
 }
 
@@ -434,7 +538,7 @@ async fn starting_a_selected_item_while_active_leaves_it_queued() -> anyhow::Res
         Arc::new(NoopExtensionEventSink),
     );
     let queued = service
-        .enqueue(thread_id, user_input("stay queued"))
+        .enqueue_item(EnqueueRequest::new(thread_id, user_input("stay queued")))
         .await?;
 
     let active_turn = test
@@ -491,7 +595,10 @@ async fn interrupted_turns_pause_queued_messages_but_failed_turns_drain_them() -
         Arc::new(NoopExtensionEventSink),
     );
     let queued = service
-        .enqueue(thread_id, user_input("continue after failure"))
+        .enqueue_item(EnqueueRequest::new(
+            thread_id,
+            user_input("continue after failure"),
+        ))
         .await?;
 
     emit_idle_with_cause(&service, thread_id, ThreadIdleCause::Interrupted).await;
@@ -538,13 +645,29 @@ async fn registered_queue_lifecycle_starts_messages_in_fifo_order() -> anyhow::R
         Arc::new(NoopExtensionEventSink),
     );
     for prompt in ["B", "C"] {
-        staging.enqueue(thread_id, user_input(prompt)).await?;
+        staging
+            .enqueue_item(
+                EnqueueRequest::new(thread_id, user_input(prompt)).with_client_turn_id(prompt),
+            )
+            .await?;
     }
     let queue = install_registered_queue(&test, installed.as_ref())?;
 
     tokio::time::timeout(Duration::from_secs(10), async {
         test.submit_text_turn("A").await?;
-        for _ in 0..2 {
+        for expected_id in ["B", "C"] {
+            let started = wait_for_event_match(test.codex.as_ref(), |event| match event {
+                EventMsg::TurnStarted(event) => Some(event.clone()),
+                _ => None,
+            })
+            .await;
+            assert_eq!(
+                Some(expected_id),
+                started
+                    .turn_attribution
+                    .as_ref()
+                    .and_then(|attribution| attribution.client_turn_id.as_deref())
+            );
             wait_for_event_match(test.codex.as_ref(), |event| {
                 matches!(event, EventMsg::TurnComplete(_)).then_some(())
             })
@@ -643,7 +766,10 @@ async fn externally_changed_queues_dispatch_independently_and_retry_failed_wakes
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(thread_id);
     let first = external_queue
-        .enqueue(thread_id, user_input("written by another process"))
+        .enqueue_item(EnqueueRequest::new(
+            thread_id,
+            user_input("written by another process"),
+        ))
         .await?;
     let updated = queue
         .update(
@@ -654,10 +780,10 @@ async fn externally_changed_queues_dispatch_independently_and_retry_failed_wakes
         .await?
         .context("external queue item disappeared")?;
     external_queue
-        .enqueue(
+        .enqueue_item(EnqueueRequest::new(
             independent_thread.thread_id,
             user_input("independent thread"),
-        )
+        ))
         .await?;
 
     advance_queue_poll().await;
@@ -685,7 +811,10 @@ async fn externally_changed_queues_dispatch_independently_and_retry_failed_wakes
     test.codex.shutdown_and_wait().await?;
     test.thread_manager.remove_thread(&thread_id).await;
     external_queue
-        .enqueue(thread_id, user_input("queued before ordinary resume"))
+        .enqueue_item(EnqueueRequest::new(
+            thread_id,
+            user_input("queued before ordinary resume"),
+        ))
         .await?;
     advance_queue_poll().await;
     let resumed = test
@@ -739,6 +868,7 @@ async fn rejected_queue_messages_are_consumed_without_retrying_or_blocking_follo
     let test = test_codex()
         .with_extensions(extensions)
         .with_pre_build_hook(write_rejecting_prompt_hook)
+        .with_windows_cmd_shell()
         .with_config(trust_discovered_hooks)
         .with_config(|config| config.include_environment_context = false)
         .build_with_auto_env(&server)
@@ -750,21 +880,19 @@ async fn rejected_queue_messages_are_consumed_without_retrying_or_blocking_follo
         Arc::new(NoopExtensionEventSink),
     );
     for prompt in ["blocked", "C"] {
-        staging.enqueue(thread_id, user_input(prompt)).await?;
+        staging
+            .enqueue_item(EnqueueRequest::new(thread_id, user_input(prompt)))
+            .await?;
     }
     let queue = install_registered_queue(&test, installed.as_ref())?;
 
-    tokio::time::timeout(Duration::from_secs(10), async {
-        test.submit_text_turn("A").await?;
-        for _ in 0..2 {
-            wait_for_event_match(test.codex.as_ref(), |event| {
-                matches!(event, EventMsg::TurnComplete(_)).then_some(())
-            })
-            .await;
-        }
-        anyhow::Ok(())
-    })
-    .await??;
+    // Each turn runs an external hook. Use the event waits' progress deadlines
+    // instead of sharing one wall-clock deadline across all three turns.
+    test.submit_text_turn("A").await?;
+    for _ in 0..2 {
+        wait_for_hooked_turn(&test).await;
+    }
+    wait_for_queue_empty(&queue, thread_id).await?;
 
     let prompts = responses
         .requests()
@@ -782,7 +910,6 @@ async fn rejected_queue_messages_are_consumed_without_retrying_or_blocking_follo
         vec!["A", "blocked", "C"],
         hook_log.lines().collect::<Vec<_>>()
     );
-    assert!(queue.list(thread_id).await?.is_empty());
     assert_eq!(2, responses.requests().len());
     Ok(())
 }
@@ -794,6 +921,7 @@ async fn explicitly_started_rejected_queue_messages_are_consumed() -> anyhow::Re
         responses::mount_sse_once(&server, responses::sse_completed("unexpected-turn")).await;
     let test = test_codex()
         .with_pre_build_hook(write_rejecting_prompt_hook)
+        .with_windows_cmd_shell()
         .with_config(trust_discovered_hooks)
         .with_config(|config| config.include_environment_context = false)
         .build_with_auto_env(&server)
@@ -805,7 +933,9 @@ async fn explicitly_started_rejected_queue_messages_are_consumed() -> anyhow::Re
         Arc::new(NoopExtensionEventSink),
     );
 
-    let rejected = queue.enqueue(thread_id, user_input("blocked")).await?;
+    let rejected = queue
+        .enqueue_item(EnqueueRequest::new(thread_id, user_input("blocked")))
+        .await?;
     let submission = tokio::time::timeout(
         Duration::from_secs(10),
         queue.start(test.codex.as_ref(), Some(rejected.id), /*trace*/ None),
@@ -813,10 +943,7 @@ async fn explicitly_started_rejected_queue_messages_are_consumed() -> anyhow::Re
     .await?
     .expect("explicitly started input should be submitted");
     assert!(matches!(submission, StartIfIdleSubmission::Started { .. }));
-    wait_for_event_match(test.codex.as_ref(), |event| {
-        matches!(event, EventMsg::TurnComplete(_)).then_some(())
-    })
-    .await;
+    wait_for_hooked_turn(&test).await;
     assert!(queue.list(thread_id).await?.is_empty());
     let hook_log = std::fs::read_to_string(test.codex_home_path().join("queue_prompt_hook.log"))?;
     assert_eq!(vec!["blocked"], hook_log.lines().collect::<Vec<_>>());
@@ -856,11 +983,15 @@ async fn local_attachments_are_snapshotted_before_enqueue_and_update() -> anyhow
             detail: Some(ImageDetail::Original),
         },
         UserInput::Audio {
-            audio_url: "data:audio/mpeg;base64,YXVkaW8=".to_string(),
+            audio: AudioReference::Inline {
+                audio_url: "data:audio/mpeg;base64,YXVkaW8=".to_string(),
+            },
         },
     );
 
-    let queued = service.enqueue(thread_id, queued_input).await?;
+    let queued = service
+        .enqueue_item(EnqueueRequest::new(thread_id, queued_input))
+        .await?;
     std::fs::remove_file(&image_path)?;
     std::fs::remove_file(&audio_path)?;
 
@@ -898,7 +1029,9 @@ async fn local_attachments_are_snapshotted_before_enqueue_and_update() -> anyhow
             detail: Some(ImageDetail::High),
         },
         UserInput::Audio {
-            audio_url: "data:audio/mp4;base64,ZWRpdGVkIGF1ZGlv".to_string(),
+            audio: AudioReference::Inline {
+                audio_url: "data:audio/mp4;base64,ZWRpdGVkIGF1ZGlv".to_string(),
+            },
         },
     );
 
@@ -928,7 +1061,9 @@ async fn invalid_local_attachments_do_not_mutate_queue() -> anyhow::Result<()> {
     let (queue, home) = test_queue().await?;
     let service = QueuedItemService::new(queue, Weak::new(), Arc::new(NoopExtensionEventSink));
     let thread_id = ThreadId::new();
-    let existing = service.enqueue(thread_id, user_input("existing")).await?;
+    let existing = service
+        .enqueue_item(EnqueueRequest::new(thread_id, user_input("existing")))
+        .await?;
     let missing_path = home.path().join("missing.png");
     let invalid_input = user_input_with_media(
         "invalid attachments",
@@ -937,13 +1072,15 @@ async fn invalid_local_attachments_do_not_mutate_queue() -> anyhow::Result<()> {
             detail: Some(ImageDetail::Original),
         },
         UserInput::Audio {
-            audio_url: "data:audio/mpeg;base64,YXVkaW8=".to_string(),
+            audio: AudioReference::Inline {
+                audio_url: "data:audio/mpeg;base64,YXVkaW8=".to_string(),
+            },
         },
     );
 
     assert!(matches!(
         service
-            .enqueue(thread_id, invalid_input.clone())
+            .enqueue_item(EnqueueRequest::new(thread_id, invalid_input.clone()))
             .await,
         Err(QueueServiceError::InvalidAttachment(error))
             if error.kind() == std::io::ErrorKind::NotFound
@@ -969,10 +1106,10 @@ async fn non_user_input_cannot_enter_the_user_message_queue() -> anyhow::Result<
     let (queue, _home) = test_queue().await?;
     let service = QueuedItemService::new(queue, Weak::new(), Arc::new(NoopExtensionEventSink));
     let error = service
-        .enqueue(
+        .enqueue_item(EnqueueRequest::new(
             ThreadId::new(),
             TurnInput::ResponseItem(ResponseItem::Other),
-        )
+        ))
         .await
         .expect_err("response item should not enter the user queue");
     assert!(matches!(error, QueueServiceError::InvalidInput));
@@ -984,7 +1121,9 @@ async fn queued_text_limit_is_enforced_across_all_input_items() -> anyhow::Resul
     let (queue, _home) = test_queue().await?;
     let service = QueuedItemService::new(queue, Weak::new(), Arc::new(NoopExtensionEventSink));
     let thread_id = ThreadId::new();
-    let existing = service.enqueue(thread_id, user_input("existing")).await?;
+    let existing = service
+        .enqueue_item(EnqueueRequest::new(thread_id, user_input("existing")))
+        .await?;
     let mut oversized = user_input(&"x".repeat(MAX_USER_INPUT_TEXT_CHARS / 2));
     if let TurnInput::UserInput { content, .. } = &mut oversized {
         content.push(UserInput::Text {
@@ -995,7 +1134,7 @@ async fn queued_text_limit_is_enforced_across_all_input_items() -> anyhow::Resul
 
     assert!(matches!(
         service
-            .enqueue(thread_id, oversized.clone())
+            .enqueue_item(EnqueueRequest::new(thread_id, oversized.clone()))
             .await,
         Err(QueueServiceError::InputTooLarge { actual_chars })
             if actual_chars == MAX_USER_INPUT_TEXT_CHARS + 1
@@ -1028,7 +1167,9 @@ async fn queued_text_limit_counts_characters_and_ignores_non_text_items() -> any
         });
     }
 
-    let queued = service.enqueue(ThreadId::new(), input.clone()).await?;
+    let queued = service
+        .enqueue_item(EnqueueRequest::new(ThreadId::new(), input.clone()))
+        .await?;
     assert_eq!(input, queued.input);
 
     Ok(())
@@ -1055,7 +1196,10 @@ async fn invalid_head_is_skipped_and_a_live_user_turn_is_accepted() -> anyhow::R
     );
 
     service
-        .enqueue(thread_id, structured_user_input("durable follow-up"))
+        .enqueue_item(EnqueueRequest::new(
+            thread_id,
+            structured_user_input("durable follow-up"),
+        ))
         .await?;
     emit_idle(&service, thread_id).await;
     let client_id = wait_for_event_match(test.codex.as_ref(), |event| match event {
@@ -1084,7 +1228,8 @@ async fn invalid_head_is_skipped_and_a_live_user_turn_is_accepted() -> anyhow::R
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resumed_idle_dispatches_input_without_a_loaded_manager() -> anyhow::Result<()> {
     let server = start_mock_server().await;
-    responses::mount_sse_once(&server, responses::sse_completed("resumed-turn")).await;
+    let response =
+        responses::mount_sse_once(&server, responses::sse_completed("resumed-turn")).await;
     let test = test_codex().build_with_auto_env(&server).await?;
     let thread_id = test.session_configured.thread_id;
     let queue = loaded_thread_queue(&test)?;
@@ -1093,7 +1238,13 @@ async fn resumed_idle_dispatches_input_without_a_loaded_manager() -> anyhow::Res
         Weak::new(),
         Arc::new(NoopExtensionEventSink),
     )
-    .enqueue(thread_id, user_input("queued while unloaded"))
+    .enqueue_item(
+        EnqueueRequest::new(thread_id, user_input("queued while unloaded"))
+            .with_responses_metadata(Some(HashMap::from([(
+                "client_type".to_string(),
+                "ios_app".to_string(),
+            )]))),
+    )
     .await?;
     let service = QueuedItemService::new(
         queue,
@@ -1102,5 +1253,17 @@ async fn resumed_idle_dispatches_input_without_a_loaded_manager() -> anyhow::Res
     );
     emit_idle(&service, thread_id).await;
     assert!(service.list(thread_id).await?.is_empty());
+    wait_for_event_match(test.codex.as_ref(), |event| match event {
+        EventMsg::TurnComplete(_) => Some(()),
+        _ => None,
+    })
+    .await;
+    let body = response.single_request().body_json();
+    let metadata: serde_json::Value = serde_json::from_str(
+        body["client_metadata"]["x-codex-turn-metadata"]
+            .as_str()
+            .context("missing turn metadata")?,
+    )?;
+    assert_eq!(metadata["client_type"], "ios_app");
     Ok(())
 }

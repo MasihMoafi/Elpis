@@ -2,8 +2,9 @@
 //! Durable ownership and attachments survive the bounded, process-local operation registry.
 //! Creation does not change the caller's cwd or grant filesystem permissions.
 
+use crate::app_server_session::SIDE_CHAT_SOURCE;
 use crate::legacy_core::config::Config;
-use crate::legacy_core::config::ConfigBuilder;
+use crate::worktree_startup::WorktreeSourceConfig;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::DynamicToolCallOutputContentItem;
@@ -15,6 +16,8 @@ use codex_app_server_protocol::ThreadAttachmentListParams;
 use codex_app_server_protocol::ThreadAttachmentListResponse;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
+use codex_app_server_protocol::ThreadSource;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_worktree::CreateWorktree;
 use codex_worktree::WorktreeManager;
 use codex_worktree::WorktreeSettings;
@@ -32,7 +35,8 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub(crate) struct ManagedWorktreeTools {
     manager: WorktreeManager,
-    source_config_builder: ConfigBuilder,
+    codex_home: AbsolutePathBuf,
+    source_config: WorktreeSourceConfig,
     operations: Arc<Mutex<HashMap<String, Operation>>>,
 }
 
@@ -64,7 +68,10 @@ struct ListArguments {
 }
 
 impl ManagedWorktreeTools {
-    pub(crate) async fn new(config: &Config) -> anyhow::Result<Self> {
+    pub(crate) async fn new(
+        config: &Config,
+        source_config: WorktreeSourceConfig,
+    ) -> anyhow::Result<Self> {
         anyhow::ensure!(
             !config.active_project.is_untrusted(),
             "Worktree tools require a trusted source project"
@@ -81,15 +88,10 @@ impl ManagedWorktreeTools {
                 &config.codex_home,
                 host.config_toml.desktop.as_ref(),
             )?),
-            source_config_builder: ConfigBuilder::default()
-                .codex_home(config.codex_home.to_path_buf()),
+            codex_home: config.codex_home.clone(),
+            source_config,
             operations: Arc::default(),
         })
-    }
-
-    pub(crate) fn with_source_config_builder(mut self, builder: ConfigBuilder) -> Self {
-        self.source_config_builder = builder;
-        self
     }
 
     pub(crate) async fn execute(
@@ -185,8 +187,13 @@ impl ManagedWorktreeTools {
                     })
                     .await
                     .map_err(|error| error.to_string())?;
-                if response.thread.ephemeral {
-                    return Err("Ephemeral side conversations cannot retain worktree attachments. Request a new worktree in the main conversation.".to_owned());
+                if response.thread.ephemeral
+                    || matches!(
+                        response.thread.thread_source.as_ref(),
+                        Some(ThreadSource::Feature(source)) if source == SIDE_CHAT_SOURCE
+                    )
+                {
+                    return Err("Side conversations cannot retain worktree attachments. Request a new worktree in the main conversation.".to_owned());
                 }
                 // Verify capability before allocating a checkout, including SQLite availability.
                 attachments(&handle, &thread_id, /*cursor*/ None).await?;
@@ -205,14 +212,13 @@ impl ManagedWorktreeTools {
                     );
                 }
                 let source_cwd = PathBuf::from(environments[0].cwd.as_str());
-                let source = self
-                    .source_config_builder
+                if self
+                    .source_config
                     .clone()
-                    .fallback_cwd(Some(source_cwd.clone()))
-                    .build()
+                    .source_is_untrusted(&self.codex_home, &source_cwd)
                     .await
-                    .map_err(|error| error.to_string())?;
-                if source.active_project.is_untrusted() {
+                    .map_err(|error| error.to_string())?
+                {
                     return Err("Source project is explicitly untrusted".to_owned());
                 }
                 let mut operations = self.operations.lock().await;

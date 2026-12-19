@@ -6,9 +6,9 @@ kept here and in the root [NOTICE](../NOTICE).
 
 | | |
 | --- | --- |
-| Upstream | `openai/codex` tag `rust-v0.162.0`, commit `c1382380de69521303b416720a52f42d51af6248` (tagged 2026-10-08) |
-| Unmodified copy | Elpis commit `8aa35e622`, local branch `vendor/codex-rust-v0.162.0` |
-| Integrated in | Elpis commit `9109c7980` (2026-10-09), which carried the Elpis features onto that tree |
+| Upstream | `openai/codex` tag `rust-v0.179.0`, commit `def35dcf1e9d26e96d542cbe87d9db15d088cb6b` (2026-12-17) |
+| Unmodified copy | Elpis commit `d1d9c128c` on `vendor/codex-rust-v0.179.0`. The `codex-rs` tree is `a943f28b15586d14e968eba70395ed22a67970a8`. |
+| Previous base | `rust-v0.162.0` vendored in `8aa35e622` and integrated in `9109c7980`. |
 | Earlier bases | `2e1607ee` (imported 2026-07-15 in `f37fc7742`), then rust-v0.158.0, v0.159.3 and v0.160.0 |
 
 A move to a newer release vendors it unmodified on its own branch, integrates it, and updates this table
@@ -22,7 +22,7 @@ A move to a newer release vendors it unmodified on its own branch, integrates it
   (`git ls-files codex-rs | rg -i elpis`).
 - Some edits to upstream files carry `// Elpis:` comments (185 files); most do not,
   so the diff below is the complete record.
-- The full Elpis delta is `git diff 8aa35e622 -- codex-rs`.
+- The full Elpis delta is `git diff d1d9c128c -- codex-rs`.
 
 ## Generated files
 

@@ -1,6 +1,8 @@
-//! Owns a spawned child until its initial input is accepted.
+//! Owns a provisional child until the spawn result can be returned without yielding.
+//! Graph publication stays owned through cancellation and settles before cleanup closes its edge.
 
 use super::AgentTreeMembership;
+use super::residency::V2ResidencySlot;
 use crate::thread_manager::ThreadManagerState;
 use crate::thread_manager::thread_store_error_kind;
 use codex_agent_graph_store::AgentGraphStoreError;
@@ -13,58 +15,70 @@ use std::sync::Arc;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
-pub(super) struct PendingSpawn {
+pub(in crate::agent) enum SpawnOwner {
+    Local(Option<V2ResidencySlot>),
+    Host,
+}
+
+pub(in crate::agent) struct PendingSpawn {
     state: Arc<ThreadManagerState>,
-    pending: Option<(ThreadId, AgentTreeMembership)>,
-    edge_write: Option<JoinHandle<CodexResult<()>>>,
+    pending: Option<(ThreadId, AgentTreeMembership, SpawnOwner)>,
+    edge_write: Option<JoinHandle<CodexResult<bool>>>,
+    close_spawn_edge: bool,
 }
 
 impl PendingSpawn {
-    pub(super) fn new(
+    pub(in crate::agent) fn new(
         state: Arc<ThreadManagerState>,
         child: ThreadId,
         membership: AgentTreeMembership,
+        owner: SpawnOwner,
     ) -> Self {
         Self {
             state,
-            pending: Some((child, membership)),
+            pending: Some((child, membership, owner)),
             edge_write: None,
+            close_spawn_edge: false,
         }
     }
 
-    pub(super) fn set_edge_write(&mut self, edge_write: JoinHandle<CodexResult<()>>) {
+    pub(super) fn set_edge_write(&mut self, edge_write: JoinHandle<CodexResult<bool>>) {
         self.edge_write = Some(edge_write);
     }
 
     pub(super) async fn wait_for_edge(&mut self) -> CodexResult<()> {
-        let mut result = Ok(());
-        if let Some(edge_write) = self.edge_write.as_mut() {
-            let joined = edge_write.await;
-            assert!(joined.is_ok(), "spawn edge write task should complete");
-            if let Ok(write) = joined {
-                result = write;
-            }
-        }
+        let Some(edge_write) = self.edge_write.as_mut() else {
+            return Ok(());
+        };
+        // Keep ownership while waiting, then clear the completed handle before returning errors.
+        let result = edge_write.await;
         self.edge_write = None;
-        result
+        // An error may follow a committed write; only an explicit skip rules it out.
+        self.close_spawn_edge = !matches!(&result, Ok(Ok(false)));
+        result??;
+        Ok(())
     }
 
-    pub(super) fn disarm(mut self) -> AgentTreeMembership {
-        let Some((_child, membership)) = self.pending.take() else {
+    pub(in crate::agent) fn disarm(mut self) -> AgentTreeMembership {
+        let Some((_child, membership, owner)) = self.pending.take() else {
             unreachable!("pending spawn must own agent-tree membership");
         };
+        if let SpawnOwner::Local(Some(slot)) = owner {
+            slot.commit();
+        }
         membership
     }
 }
 
 impl Drop for PendingSpawn {
     fn drop(&mut self) {
-        let Some((child, membership)) = self.pending.take() else {
+        let Some((child, membership, owner)) = self.pending.take() else {
             return;
         };
         let state = Arc::clone(&self.state);
         let teardown = membership.into_teardown_guard("child_spawn_cleanup", Some(child));
         let edge_write = self.edge_write.take();
+        let close_spawn_edge = self.close_spawn_edge;
         drop(tokio::spawn(async move {
             if let Some(thread) = state.remove_thread(&child).await {
                 if let Err(error) = thread.shutdown_and_wait().await {
@@ -86,10 +100,13 @@ impl Drop for PendingSpawn {
                 }
             }
             // A pending Open write must finish before cleanup writes Closed.
-            if let Some(edge_write) = edge_write {
-                let _ = edge_write.await;
-            }
-            if let Some(store) = state.agent_graph_store()
+            let close_spawn_edge = match edge_write {
+                Some(edge_write) => !matches!(edge_write.await, Ok(Ok(false))),
+                None => close_spawn_edge,
+            };
+            if matches!(owner, SpawnOwner::Local(_))
+                && close_spawn_edge
+                && let Some(store) = state.agent_graph_store()
                 && let Err(error) = store
                     .set_thread_spawn_edge_status(child, ThreadSpawnEdgeStatus::Closed)
                     .await
@@ -103,6 +120,8 @@ impl Drop for PendingSpawn {
                 teardown.record_shutdown_failure("close_spawn_edge", error_kind);
                 warn!("failed to close cancelled child spawn edge: {error}");
             }
+            // A cancelled child still occupies its slot until cleanup finishes.
+            drop(owner);
             teardown.complete();
         }));
     }

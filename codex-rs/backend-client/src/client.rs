@@ -1,29 +1,34 @@
 use crate::types::AccountsCheckResponse;
-use crate::types::CodeTaskDetailsResponse;
 use crate::types::CodexUserSettingsResponse;
 use crate::types::CodexWorkspaceMessagesResponse;
 use crate::types::ConfigBundleResponse;
-use crate::types::PaginatedListTaskListItem;
 use crate::types::RateLimitReachedKind as BackendRateLimitReachedKind;
 use crate::types::RateLimitStatusPayload;
 use crate::types::TokenUsageProfile;
-use crate::types::TurnAttemptsSiblingTurnsResponse;
 use anyhow::Result;
+use codex_api::AuthError;
 use codex_api::SharedAuthProvider;
+use codex_features::RuntimeAuthMode;
+use codex_http_client::CHATGPT_ACCOUNT_ID_HEADER;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientFactory;
+use codex_http_client::HttpError;
+use codex_http_client::HttpResponse;
 use codex_http_client::OutboundProxyPolicy;
 use codex_http_client::RequestBuilder;
 use codex_http_client::RouteAwareClientPool;
 use codex_http_client::RouteAwareRequestError;
 use codex_login::CodexAuth;
 use codex_login::default_client::get_codex_user_agent;
+use codex_model_provider::ClientAuth;
 use codex_protocol::account::PlanType as AccountPlanType;
 use codex_protocol::protocol::CreditsSnapshot;
 use codex_protocol::protocol::RateLimitReachedType;
 use codex_protocol::protocol::RateLimitSnapshot;
 use codex_protocol::protocol::RateLimitWindow;
 use codex_protocol::protocol::SpendControlLimitSnapshot;
+use codex_protocol::protocol::SpendControlUnit;
+use codex_runtime_agent_instance::RuntimeAuthManager;
 use http::Method;
 use http::StatusCode;
 use http::header::CACHE_CONTROL;
@@ -35,6 +40,7 @@ use http::header::USER_AGENT;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) mod analytics;
@@ -42,6 +48,7 @@ mod chatgpt_turn_cost;
 pub(crate) mod plan_history;
 pub(crate) mod profile;
 mod rate_limit_resets;
+pub(crate) mod statsig;
 pub(crate) mod task_usage;
 mod thread_usage;
 pub(crate) mod turn_usage;
@@ -60,6 +67,7 @@ pub enum RequestError {
         status: StatusCode,
         content_type: String,
         body: String,
+        identity_error_code: Option<String>,
     },
     Other(anyhow::Error),
 }
@@ -73,7 +81,13 @@ impl RequestError {
     }
 
     pub fn is_unauthorized(&self) -> bool {
-        self.status() == Some(StatusCode::UNAUTHORIZED)
+        matches!(self, Self::UnexpectedStatus { status, body, identity_error_code, .. }
+        if *status == StatusCode::UNAUTHORIZED
+            && !codex_protocol::error::is_runtime_auth_denial(
+            *status,
+            body,
+            identity_error_code.as_deref(),
+        ))
     }
 }
 
@@ -87,6 +101,7 @@ impl fmt::Display for RequestError {
                 status,
                 content_type,
                 body,
+                ..
             } => write!(
                 f,
                 "{method} {url} failed: {status}; content-type={content_type}; body={body}"
@@ -109,6 +124,15 @@ impl std::error::Error for RequestError {
 impl From<anyhow::Error> for RequestError {
     fn from(err: anyhow::Error) -> Self {
         Self::Other(err)
+    }
+}
+
+impl From<AuthError> for RequestError {
+    fn from(error: AuthError) -> Self {
+        match error {
+            AuthError::Policy(denied) => Self::Policy(denied),
+            other => Self::Other(other.into()),
+        }
     }
 }
 
@@ -160,18 +184,19 @@ impl PathStyle {
 pub struct Client {
     base_url: String,
     http: RouteAwareClientPool,
-    auth_provider: SharedAuthProvider,
+    auth: ClientAuth,
     user_agent: Option<HeaderValue>,
     chatgpt_account_id: Option<String>,
     chatgpt_account_is_fedramp: bool,
     path_style: PathStyle,
+    config_server_base_url: Option<String>,
 }
 
 impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client")
             .field("base_url", &self.base_url)
-            .field("auth_provider", &"<provider>")
+            .field("auth", &"<provider>")
             .field("user_agent", &self.user_agent)
             .field("chatgpt_account_id", &self.chatgpt_account_id)
             .field(
@@ -205,6 +230,22 @@ impl Client {
         Self::with_http(base_url.into(), http)
     }
 
+    pub fn for_config_endpoint(
+        base_url: impl Into<String>,
+        http_client_factory: HttpClientFactory,
+    ) -> Self {
+        let base_url = base_url.into();
+        let mut client = Self::with_http(
+            base_url.clone(),
+            RouteAwareClientPool::new_without_redirects_or_request_logging(
+                http_client_factory,
+                ClientRouteClass::Api,
+            ),
+        );
+        client.config_server_base_url = Some(base_url);
+        client
+    }
+
     fn with_http(mut base_url: String, http: RouteAwareClientPool) -> Self {
         // Normalize common ChatGPT hostnames to include /backend-api so we hit the WHAM paths.
         // Also trim trailing slashes for consistent URL building.
@@ -221,11 +262,12 @@ impl Client {
         Self {
             base_url,
             http,
-            auth_provider: codex_model_provider::unauthenticated_auth_provider(),
+            auth: ClientAuth::new(codex_model_provider::unauthenticated_auth_provider()),
             user_agent: None,
             chatgpt_account_id: None,
             chatgpt_account_is_fedramp: false,
             path_style,
+            config_server_base_url: None,
         }
     }
 
@@ -234,14 +276,79 @@ impl Client {
         auth: &CodexAuth,
         http_client_factory: HttpClientFactory,
     ) -> Self {
-        Self::new(base_url, http_client_factory)
-            .with_user_agent(get_codex_user_agent())
-            .with_auth_provider(codex_model_provider::auth_provider_from_auth(auth))
+        let mut client =
+            Self::new(base_url, http_client_factory).with_user_agent(get_codex_user_agent());
+        client.auth = ClientAuth::new(codex_model_provider::auth_provider_from_auth(auth));
+        client
     }
 
-    pub fn with_auth_provider(mut self, auth: SharedAuthProvider) -> Self {
-        self.auth_provider = auth;
-        self
+    /// Build a client using the captured credential and the request's organization/project headers.
+    pub async fn from_auth_with_runtime(
+        base_url: impl Into<String>,
+        auth: &CodexAuth,
+        http_client_factory: HttpClientFactory,
+        runtime: Option<&(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
+        headers: &HeaderMap,
+    ) -> Result<Self> {
+        let base_url = base_url.into();
+        let runtime = codex_model_provider::runtime_auth_for_url(runtime, &base_url)?;
+        Self::from_auth_with_selected_runtime(
+            base_url,
+            auth,
+            http_client_factory,
+            runtime,
+            headers,
+            Self::new,
+        )
+        .await
+    }
+
+    /// Build an authenticated client without following redirects.
+    pub async fn from_auth_with_runtime_without_redirects(
+        base_url: impl Into<String>,
+        auth: &CodexAuth,
+        http_client_factory: HttpClientFactory,
+        runtime: Option<&(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
+        headers: &HeaderMap,
+    ) -> Result<Self> {
+        let base_url = base_url.into();
+        let runtime = codex_model_provider::runtime_auth_for_url(runtime, &base_url)?;
+        Self::from_auth_with_selected_runtime(
+            base_url,
+            auth,
+            http_client_factory,
+            runtime,
+            headers,
+            Self::new_without_redirects,
+        )
+        .await
+    }
+
+    async fn from_auth_with_selected_runtime(
+        base_url: String,
+        auth: &CodexAuth,
+        http_client_factory: HttpClientFactory,
+        runtime: Option<&(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
+        headers: &HeaderMap,
+        new_client: fn(String, HttpClientFactory) -> Self,
+    ) -> Result<Self> {
+        let (auth, http_client_factory) =
+            ClientAuth::for_auth(auth, runtime, http_client_factory, headers).await?;
+        let mut client = new_client(base_url, http_client_factory);
+        client.auth = auth;
+        Ok(client.with_user_agent(get_codex_user_agent()))
+    }
+
+    /// Configure provider auth, returning an error for a runtime-bound client.
+    pub fn with_auth_provider(mut self, auth: SharedAuthProvider) -> Result<Self> {
+        self.auth.set_provider(auth)?;
+        Ok(self)
+    }
+
+    pub fn with_bearer_token(self, token: String) -> Result<Self> {
+        self.with_auth_provider(std::sync::Arc::new(
+            codex_model_provider::BearerAuthProvider::new(token),
+        ))
     }
 
     pub fn with_user_agent(mut self, ua: impl Into<String>) -> Self {
@@ -266,26 +373,33 @@ impl Client {
         self
     }
 
-    fn headers(&self) -> HeaderMap {
-        let mut h = HeaderMap::new();
+    async fn headers(&self) -> Result<HeaderMap, RequestError> {
+        self.headers_with(HeaderMap::new()).await
+    }
+
+    async fn headers_with(&self, mut h: HeaderMap) -> Result<HeaderMap, RequestError> {
         if let Some(ua) = &self.user_agent {
             h.insert(USER_AGENT, ua.clone());
         } else {
             h.insert(USER_AGENT, HeaderValue::from_static("codex-cli"));
         }
-        self.auth_provider.add_auth_headers(&mut h);
+
+        let selected = self.auth.resolve(&h).await?;
+        h = selected.auth.apply_auth_headers(h).await?;
         if let Some(acc) = &self.chatgpt_account_id
-            && let Ok(name) = HeaderName::from_bytes(b"ChatGPT-Account-Id")
             && let Ok(hv) = HeaderValue::from_str(acc)
         {
-            h.insert(name, hv);
+            h.insert(CHATGPT_ACCOUNT_ID_HEADER, hv);
         }
         if self.chatgpt_account_is_fedramp
             && let Ok(name) = HeaderName::from_bytes(b"X-OpenAI-Fedramp")
         {
             h.insert(name, HeaderValue::from_static("true"));
         }
-        h
+        selected
+            .validate_headers(&h)
+            .map_err(|error| RequestError::Other(error.into()))?;
+        Ok(h)
     }
 
     fn request(&self, method: Method, url: &str) -> RequestBuilder {
@@ -298,6 +412,7 @@ impl Client {
         method: &str,
         url: &str,
     ) -> Result<(String, String)> {
+        self.auth.validate_destination(&self.base_url, url)?;
         let res = req.send().await?;
         let status = res.status();
         let ct = res
@@ -319,6 +434,9 @@ impl Client {
         method: &str,
         url: &str,
     ) -> std::result::Result<(String, String), RequestError> {
+        self.auth
+            .validate_destination(&self.base_url, url)
+            .map_err(|error| RequestError::Other(error.into()))?;
         let res = req.send().await?;
         let status = res.status();
         let content_type = res
@@ -327,6 +445,11 @@ impl Client {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_string();
+        let identity_error_code =
+            codex_response_debug_context::extract_response_debug_context_from_headers(
+                res.codex_headers(),
+            )
+            .auth_error_code;
         let body = res.text().await?;
         if !status.is_success() {
             return Err(RequestError::UnexpectedStatus {
@@ -335,6 +458,7 @@ impl Client {
                 status,
                 content_type,
                 body,
+                identity_error_code,
             });
         }
         Ok((body, content_type))
@@ -344,7 +468,9 @@ impl Client {
         &self,
         url: &str,
     ) -> std::result::Result<(String, String), RequestError> {
-        let request = self.request(Method::GET, url).headers(self.headers());
+        let request = self
+            .request(Method::GET, url)
+            .headers(self.headers().await?);
         if !self.http.allows_system_proxy_fallback() {
             return self.exec_request_detailed(request, "GET", url).await;
         }
@@ -360,17 +486,27 @@ impl Client {
             Ok(Err(RequestError::Other(error)))
                 if error
                     .downcast_ref::<RouteAwareRequestError>()
-                    .is_some_and(|error| error.is_connect() || error.is_timeout()) => {}
-            Ok(Err(RequestError::UnexpectedStatus { status, .. }))
-                if status != StatusCode::UNAUTHORIZED
-                    && (status.is_server_error()
-                        || matches!(
-                            status,
-                            StatusCode::FORBIDDEN
-                                | StatusCode::NOT_FOUND
-                                | StatusCode::REQUEST_TIMEOUT
-                                | StatusCode::TOO_MANY_REQUESTS
-                        )) => {}
+                    .is_some_and(|error| {
+                        error.is_connect() || error.is_timeout() || error.is_request()
+                    }) => {}
+            // A direct edge rejection can be route-specific. A runtime denial is final.
+            Ok(Err(RequestError::UnexpectedStatus {
+                status,
+                ref body,
+                ref identity_error_code,
+                ..
+            })) if (status.is_server_error()
+                || matches!(
+                    status,
+                    StatusCode::FORBIDDEN
+                        | StatusCode::NOT_FOUND
+                        | StatusCode::REQUEST_TIMEOUT
+                        | StatusCode::TOO_MANY_REQUESTS
+                )) && !codex_protocol::error::is_runtime_auth_denial(
+                    status,
+                    body,
+                    identity_error_code.as_deref(),
+                ) => {}
             Err(_) => {}
             Ok(response) => return response,
         }
@@ -379,7 +515,7 @@ impl Client {
             .http
             .clone()
             .with_outbound_proxy_policy(OutboundProxyPolicy::RespectSystemProxy);
-        let request = http.get(url).headers(self.headers());
+        let request = http.get(url).headers(self.headers().await?);
         self.exec_request_detailed(request, "GET", url).await
     }
 
@@ -390,6 +526,42 @@ impl Client {
                 anyhow::bail!("Decode error for {url}: {e}; content-type={ct}; body={body}");
             }
         }
+    }
+
+    /// Submits a single clip as the dictation endpoint's multipart file field.
+    pub async fn transcribe_audio(&self, mime: &str, bytes: &[u8]) -> Result<String> {
+        let extension = match mime {
+            "audio/wav" => "wav",
+            "audio/mpeg" => "mp3",
+            "audio/mp4" => "m4a",
+            "audio/webm" => "webm",
+            "audio/ogg" => "ogg",
+            _ => anyhow::bail!("unsupported audio format"),
+        };
+        let url = format!("{}/transcribe", self.base_url);
+        self.auth.validate_destination(&self.base_url, &url)?;
+        let boundary = uuid::Uuid::new_v4();
+        let mut body = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{extension}\"\r\nContent-Type: {mime}\r\n\r\n").into_bytes();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let response = self
+            .request(Method::POST, &url)
+            .headers(self.headers().await?)
+            .header(
+                CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body)
+            .send()
+            .await?;
+        anyhow::ensure!(response.status().is_success(), "transcription failed");
+        #[derive(serde::Deserialize)]
+        struct Transcript {
+            text: String,
+        }
+        const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+        let body = codex_http_client::bounded_response_bytes(response, MAX_RESPONSE_BYTES).await?;
+        Ok(serde_json::from_slice::<Transcript>(&body)?.text)
     }
 
     pub async fn get_rate_limits(&self) -> Result<RateLimitSnapshot> {
@@ -403,6 +575,48 @@ impl Client {
 
     pub async fn get_rate_limits_many(&self) -> Result<Vec<RateLimitSnapshot>> {
         Ok(self.get_rate_limits_with_reset_credits().await?.rate_limits)
+    }
+
+    pub async fn get_voice_settings(
+        &self,
+        spoken_language: Option<&str>,
+    ) -> Result<crate::VoiceSettings> {
+        let mut query = vec![("voice_mode", "wingman")];
+        if let Some(language) = spoken_language {
+            query.push(("spoken_language", language));
+        }
+        let response = self
+            .voice_settings_request(Method::GET, "settings/voices", &query)
+            .await?;
+        Ok(response.json().await.map_err(HttpError::without_url)?)
+    }
+
+    pub async fn set_voice(&self, voice: &str) -> Result<()> {
+        self.voice_settings_request(
+            Method::PATCH,
+            "settings/account_user_setting",
+            &[("feature", "voice_name"), ("value", voice)],
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn voice_settings_request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<HttpResponse> {
+        let url = format!("{}/{path}", self.base_url);
+        let request = self
+            .request(method, &url)
+            .headers(self.headers().await?)
+            .query(query);
+        self.auth.validate_destination(&self.base_url, &url)?;
+        let response = request.send().await.map_err(HttpError::without_url)?;
+        let status = response.status();
+        anyhow::ensure!(status.is_success(), "HTTP {status}");
+        Ok(response)
     }
 
     pub async fn get_accounts_check(
@@ -419,7 +633,9 @@ impl Client {
 
     pub async fn get_token_usage_profile(&self) -> Result<TokenUsageProfile> {
         let url = self.token_usage_profile_url();
-        let req = self.request(Method::GET, &url).headers(self.headers());
+        let req = self
+            .request(Method::GET, &url)
+            .headers(self.headers().await?);
         let (body, ct) = self.exec_request(req, "GET", &url).await?;
         self.decode_json(&url, &ct, &body)
     }
@@ -438,103 +654,16 @@ impl Client {
         let url = self.send_add_credits_nudge_email_url();
         let req = self
             .request(Method::POST, &url)
-            .headers(self.headers())
+            .headers(self.headers().await?)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .json(&SendAddCreditsNudgeEmailRequest { credit_type });
         self.exec_request_detailed(req, "POST", &url).await?;
         Ok(())
     }
 
-    pub async fn list_tasks(
-        &self,
-        limit: Option<i32>,
-        task_filter: Option<&str>,
-        environment_id: Option<&str>,
-        cursor: Option<&str>,
-    ) -> Result<PaginatedListTaskListItem> {
-        let url = self.list_tasks_url(limit, task_filter, environment_id, cursor)?;
-        let req = self.request(Method::GET, &url).headers(self.headers());
-        let (body, ct) = self.exec_request(req, "GET", &url).await?;
-        self.decode_json::<PaginatedListTaskListItem>(&url, &ct, &body)
-    }
-
-    fn list_tasks_url(
-        &self,
-        limit: Option<i32>,
-        task_filter: Option<&str>,
-        environment_id: Option<&str>,
-        cursor: Option<&str>,
-    ) -> Result<String> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!("{}/api/codex/tasks/list", self.base_url),
-            PathStyle::ChatGptApi => format!("{}/wham/tasks/list", self.base_url),
-        };
-        if limit.is_none() && task_filter.is_none() && environment_id.is_none() && cursor.is_none()
-        {
-            return Ok(url);
-        }
-        let mut url = url::Url::parse(&url)?;
-        {
-            let mut query = url.query_pairs_mut();
-            if let Some(limit) = limit {
-                query.append_pair("limit", &limit.to_string());
-            }
-            if let Some(task_filter) = task_filter {
-                query.append_pair("task_filter", task_filter);
-            }
-            if let Some(cursor) = cursor {
-                query.append_pair("cursor", cursor);
-            }
-            if let Some(environment_id) = environment_id {
-                query.append_pair("environment_id", environment_id);
-            }
-        }
-        Ok(url.to_string())
-    }
-
-    pub async fn get_task_details(&self, task_id: &str) -> Result<CodeTaskDetailsResponse> {
-        let (parsed, _body, _ct) = self.get_task_details_with_body(task_id).await?;
-        Ok(parsed)
-    }
-
-    pub async fn get_task_details_with_body(
-        &self,
-        task_id: &str,
-    ) -> Result<(CodeTaskDetailsResponse, String, String)> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!("{}/api/codex/tasks/{}", self.base_url, task_id),
-            PathStyle::ChatGptApi => format!("{}/wham/tasks/{}", self.base_url, task_id),
-        };
-        let req = self.request(Method::GET, &url).headers(self.headers());
-        let (body, ct) = self.exec_request(req, "GET", &url).await?;
-        let parsed: CodeTaskDetailsResponse = self.decode_json(&url, &ct, &body)?;
-        Ok((parsed, body, ct))
-    }
-
-    pub async fn list_sibling_turns(
-        &self,
-        task_id: &str,
-        turn_id: &str,
-    ) -> Result<TurnAttemptsSiblingTurnsResponse> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!(
-                "{}/api/codex/tasks/{}/turns/{}/sibling_turns",
-                self.base_url, task_id, turn_id
-            ),
-            PathStyle::ChatGptApi => format!(
-                "{}/wham/tasks/{}/turns/{}/sibling_turns",
-                self.base_url, task_id, turn_id
-            ),
-        };
-        let req = self.request(Method::GET, &url).headers(self.headers());
-        let (body, ct) = self.exec_request(req, "GET", &url).await?;
-        self.decode_json::<TurnAttemptsSiblingTurnsResponse>(&url, &ct, &body)
-    }
-
-    /// Fetch the selected cloud-managed config bundle from codex-backend.
-    ///
     /// `GET /api/codex/config/bundle` (Codex API style) or
-    /// `GET /wham/config/bundle` (ChatGPT backend-api style).
+    /// `GET /wham/config/bundle` (ChatGPT backend-api style), or
+    /// `GET /codex/config/bundle` beneath a custom config server's base URL.
     pub async fn get_config_bundle(
         &self,
     ) -> std::result::Result<ConfigBundleResponse, RequestError> {
@@ -546,6 +675,10 @@ impl Client {
 
     /// Returns the normalized discovery endpoint used by this client.
     pub fn config_bundle_url(&self) -> String {
+        if let Some(base_url) = &self.config_server_base_url {
+            let base_url = base_url.strip_suffix('/').unwrap_or(base_url);
+            return format!("{base_url}/codex/config/bundle");
+        }
         match self.path_style {
             PathStyle::CodexApi => format!("{}/api/codex/config/bundle", self.base_url),
             PathStyle::ChatGptApi => format!("{}/wham/config/bundle", self.base_url),
@@ -562,7 +695,7 @@ impl Client {
         let url = self.user_settings_url();
         let req = self
             .request(Method::GET, &url)
-            .headers(self.headers())
+            .headers(self.headers().await?)
             .header(
                 CACHE_CONTROL,
                 HeaderValue::from_static("no-cache, no-store"),
@@ -578,45 +711,11 @@ impl Client {
         let url = self.workspace_messages_url();
         let req = self
             .request(Method::GET, &url)
-            .headers(self.headers())
+            .headers(self.headers().await?)
             .header(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         let (body, ct) = self.exec_request_detailed(req, "GET", &url).await?;
         self.decode_json::<CodexWorkspaceMessagesResponse>(&url, &ct, &body)
             .map_err(RequestError::from)
-    }
-
-    /// Create a new task (user turn) by POSTing to the appropriate backend path
-    /// based on `path_style`. Returns the created task id.
-    pub async fn create_task(&self, request_body: serde_json::Value) -> Result<String> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!("{}/api/codex/tasks", self.base_url),
-            PathStyle::ChatGptApi => format!("{}/wham/tasks", self.base_url),
-        };
-        let req = self
-            .request(Method::POST, &url)
-            .headers(self.headers())
-            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-            .json(&request_body);
-        let (body, ct) = self.exec_request(req, "POST", &url).await?;
-        // Extract id from JSON: prefer `task.id`; fallback to top-level `id` when present.
-        match serde_json::from_str::<serde_json::Value>(&body) {
-            Ok(v) => {
-                if let Some(id) = v
-                    .get("task")
-                    .and_then(|t| t.get("id"))
-                    .and_then(|s| s.as_str())
-                {
-                    Ok(id.to_string())
-                } else if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
-                    Ok(id.to_string())
-                } else {
-                    anyhow::bail!(
-                        "POST {url} succeeded but no task id found; content-type={ct}; body={body}"
-                    );
-                }
-            }
-            Err(e) => anyhow::bail!("Decode error for {url}: {e}; content-type={ct}; body={body}"),
-        }
     }
 
     // rate limit helpers
@@ -681,7 +780,7 @@ impl Client {
         let spend_control_reached = spend_control.as_ref().map(|details| details.reached);
         let individual_limit = spend_control
             .and_then(|details| details.individual_limit.flatten())
-            .map(|details| Self::map_individual_limit(*details));
+            .and_then(|details| Self::map_individual_limit(*details));
         RateLimitSnapshot {
             limit_id,
             limit_name,
@@ -775,13 +874,20 @@ impl Client {
 
     fn map_individual_limit(
         details: crate::types::SpendControlLimitDetails,
-    ) -> SpendControlLimitSnapshot {
-        SpendControlLimitSnapshot {
+    ) -> Option<SpendControlLimitSnapshot> {
+        let unit = match details.unit.as_deref() {
+            None | Some("credit") => SpendControlUnit::Credit,
+            Some("usd") => SpendControlUnit::Usd,
+            // Keep the rest of the account snapshot without mislabeling an unknown unit.
+            Some(_) => return None,
+        };
+        Some(SpendControlLimitSnapshot {
+            unit,
             limit: details.limit,
             used: details.used,
             remaining_percent: details.remaining_percent,
             resets_at: i64::from(details.reset_at),
-        }
+        })
     }
 
     fn map_plan_type(plan_type: crate::types::PlanType) -> AccountPlanType {
@@ -801,6 +907,9 @@ impl Client {
             }
             crate::types::PlanType::Business => AccountPlanType::Business,
             crate::types::PlanType::Ent26 => AccountPlanType::Ent26,
+            crate::types::PlanType::HcConsumption => AccountPlanType::HcConsumption,
+            crate::types::PlanType::Law => AccountPlanType::Law,
+            crate::types::PlanType::FinServ => AccountPlanType::FinServ,
             crate::types::PlanType::EnterpriseCbpAutomation => {
                 AccountPlanType::EnterpriseCbpAutomation
             }
@@ -811,6 +920,8 @@ impl Client {
             crate::types::PlanType::Edu | crate::types::PlanType::Education => AccountPlanType::Edu,
             crate::types::PlanType::EduPlus => AccountPlanType::EduPlus,
             crate::types::PlanType::EduPro => AccountPlanType::EduPro,
+            crate::types::PlanType::Sci => AccountPlanType::Sci,
+            crate::types::PlanType::SciPlus => AccountPlanType::SciPlus,
             crate::types::PlanType::Guest
             | crate::types::PlanType::FreeWorkspace
             | crate::types::PlanType::Quorum
@@ -871,6 +982,15 @@ mod tests {
         let ent26 = serde_json::from_str::<crate::types::PlanType>("\"ent26\"")
             .expect("ent26 backend plan should deserialize");
         assert_eq!(Client::map_plan_type(ent26), AccountPlanType::Ent26);
+        for (raw, expected) in [
+            ("hc_consumption", AccountPlanType::HcConsumption),
+            ("law", AccountPlanType::Law),
+            ("finserv", AccountPlanType::FinServ),
+        ] {
+            let plan = serde_json::from_value(serde_json::json!(raw))
+                .expect("backend plan should deserialize");
+            assert_eq!(Client::map_plan_type(plan), expected);
+        }
     }
 
     #[test]
@@ -918,6 +1038,7 @@ mod tests {
                     individual_limit: Some(Some(Box::new(
                         crate::types::SpendControlLimitDetails {
                             source: None,
+                            unit: Some("usd".to_string()),
                             limit: "25000".to_string(),
                             used: "8000".to_string(),
                             remaining: "17000".to_string(),
@@ -964,6 +1085,7 @@ mod tests {
         assert_eq!(
             snapshots[0].individual_limit,
             Some(SpendControlLimitSnapshot {
+                unit: SpendControlUnit::Usd,
                 limit: "25000".to_string(),
                 used: "8000".to_string(),
                 remaining_percent: 68,
@@ -1248,8 +1370,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn authenticated_user_settings_client_uses_active_workspace_headers() {
+    #[tokio::test]
+    async fn authenticated_user_settings_client_uses_active_workspace_headers() {
         let auth = CodexAuth::from_external_chatgpt_tokens(
             "e30.e30.c2ln",
             "workspace-123",
@@ -1261,7 +1383,7 @@ mod tests {
             &auth,
             HttpClientFactory::new(codex_http_client::OutboundProxyPolicy::ReqwestDefault),
         );
-        let headers = client.headers();
+        let headers = client.headers().await.unwrap();
 
         assert_eq!(
             [
@@ -1283,11 +1405,16 @@ mod tests {
                 HttpClientFactory::new(codex_http_client::OutboundProxyPolicy::ReqwestDefault),
                 ClientRouteClass::Api,
             ),
-            auth_provider: codex_model_provider::unauthenticated_auth_provider(),
+            auth: ClientAuth::new(codex_model_provider::unauthenticated_auth_provider()),
             user_agent: None,
             chatgpt_account_id: None,
             chatgpt_account_is_fedramp: false,
             path_style,
+            config_server_base_url: None,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "client/runtime_auth_tests.rs"]
+mod runtime_auth_tests;

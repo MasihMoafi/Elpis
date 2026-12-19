@@ -213,8 +213,8 @@ fn cleanup_failure_retains_policy_and_remains_best_effort() -> Result<()> {
     let mut expected = Vec::new();
     AuthStorageOriginator::from_client_name("codex_vscode").sync_scope(|| -> Result<()> {
         for (mode, mode_tag) in [
-            (OAuthCredentialsStoreMode::Auto, "auto"),
-            (OAuthCredentialsStoreMode::Keyring, "keyring"),
+            (EnabledStoreMode::Auto, "auto"),
+            (EnabledStoreMode::Keyring, "keyring"),
         ] {
             let store = MockKeyringStore::default();
             save_oauth_tokens_with_keyring_and_cleanup_file(
@@ -272,7 +272,7 @@ fn lock_errors_retain_typed_categories_through_wrappers() -> Result<()> {
                 };
                 let result: Result<Option<()>> = Err(error);
                 let mut observation = telemetry::policy(
-                    OAuthCredentialsStoreMode::Auto,
+                    EnabledStoreMode::Auto,
                     AuthKeyringBackendKind::Secrets,
                     Operation::Load,
                 );
@@ -420,10 +420,10 @@ async fn legacy_refresh_persistence_records_each_write_once() -> Result<()> {
             };
             assert_eq!(result.is_err(), fail_save);
             let mut expected = Vec::new();
-            for operation in if proactive {
-                vec!["load", "save", "refresh_persist"]
+            for operation in if !proactive && fail_save {
+                vec!["load"]
             } else {
-                vec!["save", "refresh_persist"]
+                vec!["load", "save", "refresh_persist"]
             } {
                 expected.push(expected_metric(
                     /*count*/ 1,
@@ -435,7 +435,7 @@ async fn legacy_refresh_persistence_records_each_write_once() -> Result<()> {
                         ("secure_outcome", "not_attempted"),
                         (
                             "outcome",
-                            if fail_save && operation != "load" {
+                            if fail_save && (!proactive || operation != "load") {
                                 "error"
                             } else {
                                 "success"

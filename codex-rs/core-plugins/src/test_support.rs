@@ -11,6 +11,7 @@ use crate::OPENAI_CURATED_MARKETPLACE_NAME;
 use crate::PluginsConfigInput;
 use crate::PluginsManager;
 use crate::http_client_selector::HttpClientSelector;
+use crate::remote::RemotePluginClientCache;
 use crate::remote::RemotePluginServiceConfig;
 use codex_config::LoaderOverrides;
 use codex_config::NoopThreadConfigLoader;
@@ -33,6 +34,7 @@ use codex_login::test_support::auth_manager_from_optional_auth;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::protocol::Product;
 use codex_protocol::protocol::SkillScope;
+use codex_runtime_agent_instance::RuntimeAuthSlot;
 use codex_skills::LoadedSkillRoot;
 use codex_skills::LoadedSkills;
 use codex_skills::SkillError;
@@ -52,6 +54,18 @@ use toml::Value;
 pub(crate) const TEST_CURATED_PLUGIN_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 pub(crate) const TEST_CURATED_PLUGIN_CACHE_VERSION: &str = "01234567";
 
+#[cfg(windows)]
+/// Model redirected directories without requiring Windows symlink privileges.
+pub(crate) fn create_directory_junction(target: &Path, alias: &Path) {
+    let output = codex_utils_process::background_command("cmd")
+        .args(["/D", "/C", "mklink", "/J"])
+        .arg(alias)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "mklink /J failed: {output:?}");
+}
+
 pub(crate) fn test_plugins_manager(codex_home: PathBuf) -> PluginsManager {
     PluginsManager::new(
         codex_home,
@@ -69,6 +83,7 @@ pub(crate) fn test_plugins_manager_with_options(
         codex_home,
         restriction_product,
         test_auth_manager(auth_mode),
+        RuntimeAuthSlot::default(),
         test_skill_root_loader(),
     )
 }
@@ -82,6 +97,7 @@ pub(crate) fn test_plugins_manager_with_auth_manager(
         codex_home,
         restriction_product,
         auth_manager,
+        RuntimeAuthSlot::default(),
         test_skill_root_loader(),
     )
 }
@@ -315,6 +331,13 @@ pub(crate) struct RecordingHttpClientSelector {
 }
 
 impl RecordingHttpClientSelector {
+    fn record_url(&self, url: &str) {
+        match self.selected_urls.lock() {
+            Ok(mut selected_urls) => selected_urls.push(url.to_string()),
+            Err(error) => panic!("selected URL recorder lock should not be poisoned: {error}"),
+        }
+    }
+
     pub(crate) fn new() -> (Arc<Self>, Arc<Mutex<Vec<String>>>) {
         let selected_urls = Arc::new(Mutex::new(Vec::new()));
         let delegate = RouteAwareClientPool::with_chatgpt_cloudflare_cookies(
@@ -332,12 +355,26 @@ impl RecordingHttpClientSelector {
 }
 
 impl HttpClientSelector for RecordingHttpClientSelector {
+    fn for_current_account(&self) -> Arc<dyn HttpClientSelector> {
+        Arc::new(Self {
+            selected_urls: Arc::clone(&self.selected_urls),
+            delegate: self.delegate.for_current_account(),
+        })
+    }
+
     fn request(&self, method: Method, url: &str) -> RequestBuilder {
-        match self.selected_urls.lock() {
-            Ok(mut selected_urls) => selected_urls.push(url.to_string()),
-            Err(error) => panic!("selected URL recorder lock should not be poisoned: {error}"),
-        }
+        self.record_url(url);
         self.delegate.request(method, url)
+    }
+
+    fn request_for_account(
+        &self,
+        method: Method,
+        url: &str,
+        binding: &codex_http_client::NetworkPolicy,
+    ) -> Option<RequestBuilder> {
+        self.record_url(url);
+        self.delegate.request_for_account(method, url, binding)
     }
     fn outbound_proxy_policy(&self) -> OutboundProxyPolicy {
         self.delegate.outbound_proxy_policy()
@@ -349,11 +386,12 @@ pub(crate) fn recording_remote_plugin_service_config(
 ) -> (RemotePluginServiceConfig, Arc<Mutex<Vec<String>>>) {
     let (http_clients, selected_urls) = RecordingHttpClientSelector::new();
     (
-        RemotePluginServiceConfig {
+        RemotePluginServiceConfig::with_cached_clients(
             chatgpt_base_url,
-            product_sku: crate::remote::CODEX_PRODUCT_SKU.to_string(),
-            http_clients,
-        },
+            /*product_sku*/ None,
+            /*runtime_auth*/ None,
+            &RemotePluginClientCache::for_test(test_http_client_factory(), http_clients),
+        ),
         selected_urls,
     )
 }
@@ -363,6 +401,25 @@ pub(crate) fn recorded_http_client_urls(selected_urls: &Mutex<Vec<String>>) -> V
         Ok(selected_urls) => selected_urls.clone(),
         Err(error) => panic!("selected URL recorder lock should not be poisoned: {error}"),
     }
+}
+
+pub(crate) fn isolated_loopback_bundle_test(test_name: &str) -> anyhow::Result<bool> {
+    const CHILD: &str = "CODEX_LOOPBACK_BUNDLE_TEST";
+    if std::env::var(CHILD).as_deref() == Ok(test_name) {
+        return Ok(true);
+    }
+    let output = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", test_name, "--nocapture"])
+        .env(CHILD, test_name)
+        .env("CODEX_TEST_ALLOW_HTTP_REMOTE_PLUGIN_BUNDLE_DOWNLOADS", "1")
+        .output()?;
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(false)
 }
 
 pub(crate) fn write_file(path: &Path, contents: &str) {
@@ -501,6 +558,11 @@ pub(crate) async fn load_plugins_config(codex_home: &Path, cwd: &Path) -> Plugin
         .to_string();
     PluginsConfigInput::new(
         config_layer_stack,
+        effective_config
+            .clone()
+            .try_into::<codex_config::config_toml::ConfigToml>()
+            .unwrap()
+            .plugins,
         model_provider_id,
         feature_enabled(&effective_config, "plugins", /*default_enabled*/ true),
         feature_enabled(

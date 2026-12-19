@@ -10,6 +10,7 @@ use bytes::Bytes;
 use codex_config::ScopedSkillsConfig;
 use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
+use test_case::test_case;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::sync::oneshot;
@@ -17,9 +18,11 @@ use tokio::task::JoinSet;
 use tokio_util::task::AbortOnDropHandle;
 
 use super::*;
+use crate::EnvironmentConnectionState;
 use crate::ExecServerRuntimeOptions;
 use crate::NoiseChannelIdentity;
 use crate::ProcessId;
+use crate::discover_v2::capability_locations::tests as location_fixtures;
 use crate::noise_relay::stream_handler::NoiseOutboundMessage;
 use crate::noise_relay::stream_handler::NoiseStreamConnection;
 use crate::noise_relay::stream_handler::NoiseStreamHandler;
@@ -88,6 +91,7 @@ impl NoiseRendezvousConnectProvider for Registry {
                     .map_err(|_| ExecServerError::Protocol("test lookup failed".to_owned()))?;
             }
             Ok(NoiseRendezvousConnectBundle {
+                http_headers: Default::default(),
                 websocket_url: target.url,
                 environment_id: "environment".to_owned(),
                 executor_registration_id: target.registration,
@@ -109,6 +113,7 @@ impl HarnessKeyValidator for Validator {
         &self,
         _: &NoiseChannelPublicKey,
         _: &str,
+        _: Option<uuid::Uuid>,
     ) -> Result<(), ExecServerError> {
         if let Some(handshake) = &self.handshake {
             self.started.notify_one();
@@ -132,7 +137,13 @@ impl NoiseStreamHandler for NotifyingProcessor {
         ConnectionProcessor::decode(payload)
     }
 
-    fn encode(message: Self::Outgoing) -> Result<NoiseOutboundMessage, ExecServerError> {
+    fn encode(mut message: Self::Outgoing) -> Result<NoiseOutboundMessage, ExecServerError> {
+        // Advertise the stable contract implemented by this test executor.
+        if let codex_exec_server_protocol::JSONRPCMessage::Response(response) = &mut message
+            && let Some(info) = response.result.get_mut("environmentInfo")
+        {
+            info["executorVersion"] = serde_json::json!("0.164.0");
+        }
         ConnectionProcessor::encode(message)
     }
 
@@ -197,7 +208,7 @@ impl Executor {
                         let validator = validator.clone();
                         connections.spawn(async move {
                             let socket = tokio_tungstenite::accept_async(socket).await.unwrap();
-                            run_multiplexed_environment(socket, processor, "environment".to_owned(), executor.registration, executor.identity, validator).await;
+                            run_multiplexed_environment(socket, processor, "environment".to_owned(), executor.registration, executor.identity, validator, /*admission*/ None).await;
                         });
                     }
                     _ = connections.join_next(), if !connections.is_empty() => {}
@@ -262,12 +273,25 @@ async fn refresh_cancels_old_recovery_and_connects_without_resuming_old_session(
     assert!(futures::poll!(refresh.as_mut()).is_pending());
     assert!(original.inner.retired.is_cancelled());
     assert!(original.is_disconnected());
+    let mut state = client.subscribe_connection_state();
+    assert_eq!(
+        *state.borrow_and_update(),
+        EnvironmentConnectionState::Disconnected
+    );
+    {
+        let mut connection = original.inner.connection.lock().unwrap();
+        connection.set_status(ConnectionStatus::Recovering);
+        connection.set_status(ConnectionStatus::Failed(
+            super::super::ConnectionFailure::Disconnected("late retired failure".to_owned()),
+        ));
+    }
+    assert!(!state.has_changed()?);
     assert_eq!(started.elapsed(), Duration::ZERO);
     refresh.await?;
     let replacement = client.get().await?;
     assert_ne!(original.session_id(), replacement.session_id());
     assert_eq!(
-        *client.environment_connection_state_tx.borrow(),
+        *client.subscribe_connection_state().borrow(),
         EnvironmentConnectionState::Connected
     );
     assert!(matches!(
@@ -278,6 +302,21 @@ async fn refresh_cancels_old_recovery_and_connects_without_resuming_old_session(
     let _ = blocked_recovery.send(());
     tokio::task::yield_now().await;
     assert!(Arc::ptr_eq(&client.get().await?.inner, &replacement.inner));
+    let mut state = client.subscribe_connection_state();
+    original
+        .inner
+        .connection
+        .lock()
+        .unwrap()
+        .set_status(ConnectionStatus::Failed(
+            super::super::ConnectionFailure::Disconnected("late old failure".to_owned()),
+        ));
+    assert!(!state.has_changed()?);
+    assert_eq!(
+        *state.borrow_and_update(),
+        EnvironmentConnectionState::Connected
+    );
+    assert!(matches!(client.readiness_result(), Some(Ok(()))));
     replacement.environment_status().await?;
     Ok(())
 }
@@ -285,14 +324,58 @@ async fn refresh_cancels_old_recovery_and_connects_without_resuming_old_session(
 #[tokio::test]
 async fn refresh_retires_a_still_connected_old_executor() -> Result<()> {
     let _clock = freeze_clock();
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().canonicalize()?;
+    for name in ["old", "new"] {
+        location_fixtures::write(
+            &root.join(name),
+            &format!("codex/skills/{name}/SKILL.md"),
+            &format!("---\nname: {name}\ndescription: {name} executor\n---\n"),
+        )?;
+    }
     let old = Executor::start(Validator::default()).await?;
     let new = Executor::start(Validator::default()).await?;
+    old.processor
+        .seed_capability_locations(location_fixtures::request(&root.join("old"))?)
+        .await?;
+    new.processor
+        .seed_capability_locations(location_fixtures::request(&root.join("new"))?)
+        .await?;
     let (client, registry) = old.client()?;
     let original = client.get().await?;
+    let environment = Arc::new(crate::Environment::remote_with_client(
+        client.clone(),
+        /*local_runtime_paths*/ None,
+        ScopedSkillsConfig::default(),
+    ));
+    let cache = crate::ExecutorCapabilityDiscoveryV2Cache::default();
+    let request = crate::DiscoverV2CapabilitiesRequest {
+        force_reload: false,
+        cwd: codex_utils_path_uri::PathUri::from_host_native_path(&root)?,
+        sandbox: None,
+    };
+    let inventory = cache
+        .discover("environment", &environment, request.clone())
+        .await
+        .map_err(anyhow::Error::msg)?;
+    assert!(inventory.skills.iter().any(|skill| skill.name == "old"));
+    environment.refresh_connection().await?;
+    let reused = cache
+        .discover("environment", &environment, request.clone())
+        .await
+        .map_err(anyhow::Error::msg)?;
+    assert!(Arc::ptr_eq(&inventory, &reused));
     *registry.target.lock().unwrap() = new.target.clone();
-    client.refresh_connection().await?;
+    environment.refresh_connection().await?;
     assert!(original.is_disconnected());
     assert_ne!(original.session_id(), client.get().await?.session_id());
+    let refreshed = cache
+        .discover("environment", &environment, request)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    assert!(!Arc::ptr_eq(&inventory, &refreshed));
+    assert!(refreshed.skills.iter().any(|skill| skill.name == "new"));
+    assert!(!refreshed.skills.iter().any(|skill| skill.name == "old"));
     Ok(())
 }
 
@@ -375,34 +458,30 @@ async fn registration_renewal_recovers_the_session_and_running_process() -> Resu
     );
     let original = client.get().await?;
     let session_id = original.session_id();
-    let process =
-        original
-            .start_process(
-                crate::protocol::ExecParams {
-                    metadata: Default::default(),
-                    process_id: ProcessId::from("renewed-process"),
-                    argv: vec![
-                        "/bin/sh".to_owned(),
-                        "-c".to_owned(),
-                        "IFS= read line; printf 'from-stdin:%s\\n' \"$line\"".to_owned(),
-                    ],
-                    cwd: codex_utils_path_uri::PathUri::from_host_native_path(
-                        std::env::current_dir()?,
-                    )?,
-                    shell_snapshot: None,
-                    env_policy: None,
-                    env: Default::default(),
-                    tty: false,
-                    pipe_stdin: true,
-                    arg0: None,
-                    sandbox: None,
-                    enforce_managed_network: false,
-                    managed_network: None,
-                    network_proxy: None,
-                },
-                /*network_policy_decider*/ None,
-            )
-            .await?;
+    assert_eq!(environment.executor_session_id().await?, session_id);
+    let mut params = crate::protocol::ExecParams {
+        metadata: Default::default(),
+        process_id: ProcessId::from("renewed-process"),
+        argv: vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "IFS= read line; printf 'from-stdin:%s\\n' \"$line\"".to_owned(),
+        ],
+        cwd: codex_utils_path_uri::PathUri::from_host_native_path(std::env::current_dir()?)?,
+        shell_snapshot: None,
+        env_policy: None,
+        env: Default::default(),
+        tty: false,
+        pipe_stdin: true,
+        arg0: None,
+        sandbox: None,
+        enforce_managed_network: false,
+        managed_network: None,
+        network_proxy: None,
+    };
+    let process = original
+        .start_process(params.clone(), crate::ExecStartOptions::default())
+        .await?;
     let mut events = process.subscribe_events();
     *registry.target.lock().unwrap() = renewed.target.clone();
     disconnect(&original).await;
@@ -412,7 +491,30 @@ async fn registration_renewal_recovers_the_session_and_running_process() -> Resu
         Some(old.target.registration.clone())
     );
     old.detached.notified().await;
+    // Stop a sibling that's waiting for this same handshake to launch.
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let sibling_id = ProcessId::from("cancelled-process");
+    params.process_id = sibling_id.clone();
+    let backend = environment.get_exec_backend();
+    let mut sibling = backend.start_with_options(
+        params,
+        crate::ExecStartOptions {
+            cancel_before_start: Some(cancellation.clone()),
+            ..Default::default()
+        },
+    );
+    assert!(futures::poll!(sibling.as_mut()).is_pending());
+    cancellation.cancel();
     validator.handshake.as_ref().unwrap().notify_one();
+    let sibling = sibling.await;
+    assert_eq!(
+        original
+            .write(&sibling_id, b"probe\n".to_vec(), "probe".to_owned())
+            .await?
+            .status,
+        crate::protocol::WriteStatus::UnknownProcess
+    );
+    assert!(matches!(sibling, Err(ExecServerError::StartCancelled)));
     original.inner.rpc_client().await?;
     assert_eq!(
         environment.cached_executor_registration_id(),
@@ -421,6 +523,7 @@ async fn registration_renewal_recovers_the_session_and_running_process() -> Resu
     let recovered = client.get().await?;
     assert!(Arc::ptr_eq(&original.inner, &recovered.inner));
     assert_eq!(recovered.session_id(), session_id);
+    assert_eq!(environment.executor_session_id().await?, session_id);
     assert_eq!(
         process.write(b"after-renewal\n".to_vec()).await?.status,
         crate::protocol::WriteStatus::Accepted
@@ -542,7 +645,14 @@ async fn refresh_cancels_a_stalled_initial_lookup() -> Result<()> {
     assert!(futures::poll!(initial.as_mut()).is_pending());
     *registry.target.lock().unwrap() = new.target.clone();
     client.refresh_connection().await?;
+    let mut state = client.subscribe_connection_state();
+    assert_eq!(
+        *state.borrow_and_update(),
+        EnvironmentConnectionState::Connected
+    );
+    // Finish the cancelled attempt only after its replacement has connected.
     assert!(initial.await.is_err());
+    assert!(!state.has_changed()?);
     let _ = release.send(());
     client.get().await?.environment_status().await?;
     Ok(())
@@ -567,7 +677,7 @@ async fn refresh_cancels_a_stalled_noise_handshake() -> Result<()> {
     validator.handshake.unwrap().notify_one();
     client.get().await?.environment_status().await?;
     assert_eq!(
-        *client.environment_connection_state_tx.borrow(),
+        *client.subscribe_connection_state().borrow(),
         EnvironmentConnectionState::Connected
     );
     Ok(())
@@ -607,8 +717,13 @@ async fn failed_replacement_connection_keeps_old_handles_retired_and_get_retries
         drop(unavailable.accept().await.unwrap());
     }));
     *registry.target.lock().unwrap() = target;
+    // The refresh now exhausts the transport retry window. Resume time to let it expire,
+    // then freeze it again for the following Noise handshake.
+    tokio::time::resume();
+    let refresh = client.refresh_connection().await;
+    tokio::time::pause();
     assert!(matches!(
-        client.refresh_connection().await,
+        refresh,
         Err(ExecServerError::ConnectionAttempt(_))
     ));
     assert!(original.inner.retired.is_cancelled());
@@ -621,7 +736,7 @@ async fn failed_replacement_connection_keeps_old_handles_retired_and_get_retries
         Err(ExecServerError::Disconnected(_))
     ));
     assert_eq!(
-        *client.environment_connection_state_tx.borrow(),
+        *client.subscribe_connection_state().borrow(),
         EnvironmentConnectionState::Disconnected
     );
 
@@ -631,7 +746,7 @@ async fn failed_replacement_connection_keeps_old_handles_retired_and_get_retries
     assert_ne!(original.session_id(), replacement.session_id());
     replacement.environment_status().await?;
     assert_eq!(
-        *client.environment_connection_state_tx.borrow(),
+        *client.subscribe_connection_state().borrow(),
         EnvironmentConnectionState::Connected
     );
     assert!(matches!(
@@ -653,7 +768,7 @@ async fn superseded_refresh_lookup_does_not_retire_a_newer_session() -> Result<(
     tokio::pin!(refreshing);
     assert!(futures::poll!(refreshing.as_mut()).is_pending());
     *registry.target.lock().unwrap() = new.target.clone();
-    original.inner.retire().await;
+    original.inner.retire(EXECUTOR_REPLACED).await;
     let replacement = client.get().await?;
     release.send(()).unwrap();
     refreshing.await?;
@@ -717,6 +832,135 @@ async fn provisioned_environment_waits_for_offline_executor_on_the_same_handle()
         environment.cached_executor_registration_id(),
         Some(executor.target.registration.clone())
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn retirement_closes_only_the_selected_environment_connection() -> Result<()> {
+    let _clock = freeze_clock();
+    let executor = Executor::start(Validator::default()).await?;
+    let (_, registry) = executor.client()?;
+    let (other, _) = executor.client()?;
+    let other = other.get().await?;
+    let manager = crate::EnvironmentManager::from_snapshot(
+        crate::environment_provider::EnvironmentProviderSnapshot {
+            environments: Vec::new(),
+            default: crate::environment_provider::EnvironmentDefault::Disabled,
+            include_local: false,
+        },
+        /*local_runtime_paths*/ None,
+        HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+    )?;
+    let environment = manager
+        .materialize_pending_noise_environment("environment".to_owned(), registry.clone())?;
+    manager.report_environment_provisioning_status(
+        "environment".to_owned(),
+        Ok(crate::EnvironmentReadyInfo::default()),
+        registry.clone(),
+    )?;
+    environment.info().await?;
+    let calls_before = registry.calls.load(Ordering::Relaxed);
+
+    tokio::try_join!(
+        environment.retire_connection(),
+        environment.retire_connection()
+    )?;
+    executor.detached.notified().await;
+
+    let state = environment.subscribe_connection_state().unwrap();
+    assert_eq!(*state.borrow(), EnvironmentConnectionState::Disconnected);
+    assert!(matches!(
+        environment.info().await,
+        Err(ExecServerError::Disconnected(_))
+    ));
+    assert!(matches!(
+        environment.refresh_connection().await,
+        Err(ExecServerError::Disconnected(_))
+    ));
+    assert_eq!(registry.calls.load(Ordering::Relaxed), calls_before);
+    other.environment_status().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn retirement_cancels_startup_and_explicit_refresh() -> Result<()> {
+    let _clock = freeze_clock();
+    let executor = Executor::start(Validator::default()).await?;
+    let (client, registry) = executor.client()?;
+    let startup_lookup = registry.block_next_lookup();
+    let startup = tokio::spawn({
+        let client = client.clone();
+        async move { client.wait_until_ready().await }
+    });
+    registry.lookup_started.notified().await;
+
+    let refresh_lookup = registry.block_next_lookup();
+    let refresh = tokio::spawn({
+        let client = client.clone();
+        async move { client.refresh_connection().await }
+    });
+    registry.lookup_started.notified().await;
+    client.retire_connection().await?;
+
+    assert!(matches!(
+        startup.await?,
+        Err(ExecServerError::Disconnected(_))
+    ));
+    assert!(matches!(
+        refresh.await?,
+        Err(ExecServerError::Disconnected(_))
+    ));
+    assert!(startup_lookup.send(()).is_err());
+    assert!(refresh_lookup.send(()).is_err());
+    assert!(client.startup_finished());
+    assert!(matches!(
+        client.get().await,
+        Err(ExecServerError::Disconnected(_))
+    ));
+    assert_eq!(registry.calls.load(Ordering::Relaxed), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_ready_preserves_mcp_inputs_and_refreshes_policy() -> Result<()> {
+    let executor = Executor::start(Validator::default()).await?;
+    let (_, registry) = executor.client()?;
+    let manager = crate::EnvironmentManager::default_for_tests();
+    let report_ready = || {
+        manager.report_environment_provisioning_status(
+            "environment".to_owned(),
+            Ok(crate::EnvironmentReadyInfo::default()),
+            registry.clone(),
+        )
+    };
+    let environment = report_ready()?.expect("provisioned environment");
+    let info = environment.info().await?;
+    let cwd = codex_utils_path_uri::PathUri::parse("file:///workspace")?;
+    let read = || {
+        environment.read_policy_inputs(
+            &cwd,
+            || Duration::from_secs(60),
+            /*max_age*/ None,
+            async {
+                let config = serde_json::from_value(serde_json::json!({
+                    "codexHomeDir": "file:///codex-home",
+                    "config": {"cloudInsertionIndex": 0, "layers": []},
+                    "requirements": {"cloudInsertionIndex": 0, "layers": []}
+                }))?;
+                Ok::<_, anyhow::Error>((config, info.clone()))
+            },
+        )
+    };
+    let initial = read().await?;
+    assert!(Arc::ptr_eq(&initial, &read().await?));
+
+    report_ready()?;
+    let mcp = environment
+        .cached_mcp_inputs(&cwd)
+        .expect("cached MCP inputs");
+    assert!(Arc::ptr_eq(&initial, &mcp));
+    let refreshed = read().await?;
+    assert!(!Arc::ptr_eq(&initial, &refreshed));
     Ok(())
 }
 
@@ -796,13 +1040,14 @@ struct ControlledRpc {
     responses: tokio::sync::mpsc::Sender<crate::connection::JsonRpcConnectionEvent>,
 }
 
-async fn controlled_rpc() -> Result<ControlledRpc> {
+fn controlled_connection() -> (
+    crate::connection::JsonRpcConnection,
+    tokio::sync::mpsc::Receiver<codex_exec_server_protocol::JSONRPCMessage>,
+    tokio::sync::mpsc::Sender<crate::connection::JsonRpcConnectionEvent>,
+) {
     use crate::connection::JsonRpcConnection;
-    use crate::connection::JsonRpcConnectionEvent;
     use crate::connection::JsonRpcTransport;
-    use codex_exec_server_protocol::JSONRPCMessage;
-    use codex_exec_server_protocol::JSONRPCResponse;
-    let (outgoing_tx, mut requests) = tokio::sync::mpsc::channel(/*buffer*/ 8);
+    let (outgoing_tx, requests) = tokio::sync::mpsc::channel(/*buffer*/ 8);
     let (responses, incoming_rx) = tokio::sync::mpsc::channel(/*buffer*/ 8);
     let connection = JsonRpcConnection {
         outgoing_tx,
@@ -811,6 +1056,14 @@ async fn controlled_rpc() -> Result<ControlledRpc> {
         task_handles: Vec::new(),
         transport: JsonRpcTransport::Plain,
     };
+    (connection, requests, responses)
+}
+
+async fn controlled_rpc() -> Result<ControlledRpc> {
+    use crate::connection::JsonRpcConnectionEvent;
+    use codex_exec_server_protocol::JSONRPCMessage;
+    use codex_exec_server_protocol::JSONRPCResponse;
+    let (connection, mut requests, responses) = controlled_connection();
     let connecting = ExecServerClient::connect(connection, /*options*/ Default::default());
     tokio::pin!(connecting);
     assert!(futures::poll!(connecting.as_mut()).is_pending());
@@ -835,6 +1088,133 @@ async fn controlled_rpc() -> Result<ControlledRpc> {
         requests,
         responses,
     })
+}
+
+#[derive(Clone, Copy)]
+enum BusyResume {
+    Detach,
+    StayAttached,
+    DisconnectDuringBackoff,
+}
+
+#[test_case(Some(1), Duration::from_secs(10), BusyResume::Detach; "reuses one transport across busy responses")]
+#[test_case(Some(1), Duration::from_millis(100), BusyResume::StayAttached; "hands back to recovery if backoff exceeds budget")]
+#[test_case(None, Duration::from_secs(10), BusyResume::StayAttached; "explicit resume does not wait on a live owner")]
+#[test_case(Some(1), Duration::from_secs(10), BusyResume::DisconnectDuringBackoff; "reconnects after one delay if the socket closes during backoff")]
+#[tokio::test(start_paused = true)]
+async fn busy_noise_resume(
+    mut retries: Option<u32>,
+    initialize_timeout: Duration,
+    scenario: BusyResume,
+) -> Result<()> {
+    use crate::client::NoiseInitializeContext;
+    use crate::client::recovery::reconnect_immediately;
+    use crate::connection::JsonRpcConnectionEvent;
+    use crate::rpc::RpcClient;
+    use codex_exec_server_protocol::JSONRPCError;
+    use codex_exec_server_protocol::JSONRPCMessage;
+    use codex_exec_server_protocol::JSONRPCResponse;
+    let original = controlled_rpc().await?;
+    let (connection, mut requests, responses) = controlled_connection();
+    let (rpc, _events) = RpcClient::new(connection);
+    let server = tokio::spawn(async move {
+        let mut ids = Vec::new();
+        let expected_requests = match scenario {
+            BusyResume::Detach => 3,
+            BusyResume::StayAttached | BusyResume::DisconnectDuringBackoff => 1,
+        };
+        for attempt in 0..expected_requests {
+            let Some(JSONRPCMessage::Request(request)) = requests.recv().await else {
+                anyhow::bail!("expected resume request on the same connection");
+            };
+            assert_eq!(request.method, "initialize");
+            assert_eq!(
+                request.params.unwrap()["resumeSessionId"],
+                "controlled-session"
+            );
+            assert!(!ids.contains(&request.id));
+            ids.push(request.id.clone());
+            let reply = if attempt < 2 {
+                JSONRPCMessage::Error(JSONRPCError {
+                    id: request.id,
+                    error: crate::rpc::session_already_attached("busy".to_owned()),
+                })
+            } else {
+                JSONRPCMessage::Response(JSONRPCResponse {
+                    id: request.id,
+                    result: serde_json::json!({"sessionId": "controlled-session"}),
+                })
+            };
+            responses
+                .send(JsonRpcConnectionEvent::message(reply))
+                .await?;
+        }
+        if matches!(scenario, BusyResume::DisconnectDuringBackoff) {
+            // Let the client receive the refusal and enter its backoff first.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            responses
+                .send(JsonRpcConnectionEvent::Disconnected { reason: None })
+                .await?;
+        }
+        anyhow::Ok((requests, responses))
+    });
+    let started = Instant::now();
+    let before = retries;
+    let result = original
+        .client
+        .initialize_rpc(
+            &rpc,
+            crate::client_api::ExecServerClientConnectOptions {
+                initialize_timeout,
+                resume_session_id: Some("controlled-session".to_owned()),
+                ..Default::default()
+            },
+            Some(NoiseInitializeContext {
+                executor_registration_id: "registration".to_owned(),
+                span: tracing::Span::none(),
+                timeout_for_error: initialize_timeout,
+            }),
+            retries.as_mut(),
+        )
+        .await;
+    // A missing retry should close the request stream instead of hanging the server.
+    drop(rpc);
+    let (mut requests, _responses) = server.await??;
+    match scenario {
+        BusyResume::DisconnectDuringBackoff => {
+            let error = result.expect_err("socket closed during the busy delay");
+            let before = before.expect("automatic resume has a retry counter");
+            let after = retries.expect("automatic resume has a retry counter");
+            assert_eq!(after, before + 1);
+            assert_eq!(
+                started.elapsed(),
+                registry_recovery_retry_delay("controlled-session", before)
+            );
+            assert!(reconnect_immediately(&error, before, after));
+            assert!(!reconnect_immediately(&error, before, before));
+        }
+        BusyResume::StayAttached => {
+            assert!(matches!(
+                result,
+                Err(ExecServerError::Server {
+                    code: crate::rpc::SESSION_ALREADY_ATTACHED_ERROR_CODE,
+                    ..
+                })
+            ));
+            assert_eq!(retries, before);
+        }
+        BusyResume::Detach => {
+            result?;
+            assert_eq!(retries, Some(3));
+            assert!(started.elapsed() >= Duration::from_secs(3));
+            assert!(matches!(
+                requests.try_recv(),
+                Ok(JSONRPCMessage::Notification(n)) if n.method == "initialized"
+            ));
+        }
+    }
+    assert!(requests.is_empty());
+    Ok(())
 }
 
 #[tokio::test]
@@ -879,7 +1259,7 @@ async fn retirement_rejects_pending_mutation_before_stream_cleanup() -> Result<(
         // Hold stream cleanup. Cover both a late response and one already queued
         // for the caller when retirement begins; closing the socket alone misses the latter.
         let streams = rpc.client.inner.http_body_streams_write_lock.lock().await;
-        let retirement = rpc.client.inner.retire();
+        let retirement = rpc.client.inner.retire(EXECUTOR_REPLACED);
         tokio::pin!(retirement);
         assert!(futures::poll!(retirement.as_mut()).is_pending());
         if !response_queued {
@@ -923,7 +1303,7 @@ async fn retirement_rejects_pending_process_start_before_stream_cleanup() -> Res
                 managed_network: None,
                 network_proxy: None,
             },
-            /*network_policy_decider*/ None,
+            crate::ExecStartOptions::default(),
         );
         tokio::pin!(call);
         assert!(futures::poll!(call.as_mut()).is_pending());
@@ -952,7 +1332,7 @@ async fn retirement_rejects_pending_process_start_before_stream_cleanup() -> Res
             .await?;
         }
         let streams = rpc.client.inner.http_body_streams_write_lock.lock().await;
-        let retirement = rpc.client.inner.retire();
+        let retirement = rpc.client.inner.retire(EXECUTOR_REPLACED);
         tokio::pin!(retirement);
         assert!(futures::poll!(retirement.as_mut()).is_pending());
         if !response_queued {
@@ -1019,5 +1399,82 @@ async fn application_policy_registry_denial_does_not_poison_later_noise_startup(
         codex_http_client::DestinationPolicy::Unrestricted,
     );
     client.get().await?;
+    Ok(())
+}
+
+/// A closed transport is recovery, even before the recovery task changes session status.
+#[tokio::test]
+async fn connection_watch_reports_recovery_before_recovery_task_runs() -> Result<()> {
+    let _clock = freeze_clock();
+    let executor = Executor::start(Validator::default()).await?;
+    let (client, registry) = executor.client()?;
+    let original = client.get().await?;
+    let mut state = client.subscribe_connection_state();
+    let release = registry.block_next_lookup();
+    // Closing does not yield, so publishing here precedes the RPC reader's recovery task.
+    disconnect(&original).await;
+    assert!(matches!(
+        original.inner.connection.lock().unwrap().status,
+        ConnectionStatus::Connected(_)
+    ));
+    original.attach_environment_connection_state(client.environment_connection_state_tx.clone());
+    assert_eq!(
+        *state.borrow_and_update(),
+        EnvironmentConnectionState::Recovering
+    );
+    assert!(client.fail_fast().get().await.is_err());
+
+    registry.lookup_started.notified().await;
+    executor.detached.notified().await;
+    assert_eq!(
+        *state.borrow_and_update(),
+        EnvironmentConnectionState::Recovering
+    );
+    let waiting = original.inner.rpc_client();
+    tokio::pin!(waiting);
+    assert!(futures::poll!(waiting.as_mut()).is_pending());
+    release.send(()).unwrap();
+    waiting.await?;
+    assert!(state.has_changed()?);
+    assert_eq!(
+        *state.borrow_and_update(),
+        EnvironmentConnectionState::Connected
+    );
+    assert!(!state.has_changed()?);
+    original.environment_status().await?;
+    Ok(())
+}
+
+/// Refresh announces retirement before asynchronous transport cleanup. A delayed
+/// callback from that transport must not leave the shared watch in Recovering.
+#[tokio::test]
+async fn late_recovery_callback_cannot_overwrite_retirement() -> Result<()> {
+    let _clock = freeze_clock();
+    let executor = Executor::start(Validator::default()).await?;
+    let (client, _registry) = executor.client()?;
+    let original = client.get().await?;
+    let mut state = client.subscribe_connection_state();
+    let rpc = {
+        let current = client.current_client.lock().unwrap();
+        let connection = current.as_ref().unwrap().inner.connection.lock().unwrap();
+        let ConnectionStatus::Connected(rpc) = &connection.status else {
+            panic!("expected connected session");
+        };
+        // Stop at refresh's retirement/publication boundary.
+        original.inner.retired.cancel();
+        client
+            .environment_connection_state_tx
+            .send_replace(EnvironmentConnectionState::Disconnected);
+        Arc::clone(rpc)
+    };
+    original
+        .inner
+        .request_recovery(rpc, "late old transport callback".to_owned());
+    original.inner.retire(EXECUTOR_REPLACED).await;
+    // A failed replacement adds no further wakeup in the base implementation.
+    assert_eq!(
+        *state.borrow_and_update(),
+        EnvironmentConnectionState::Disconnected
+    );
     Ok(())
 }

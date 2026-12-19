@@ -32,18 +32,22 @@ use codex_app_server_protocol::McpToolCallStatus;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SelectedCapabilityRoot;
 use codex_app_server_protocol::ServerRequest;
-use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadHistoryMode;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
+use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnEnvironmentParams;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::UserInput as V2UserInput;
 use codex_features::Feature;
+use codex_mcp::MCP_SANDBOX_STATE_CAPABILITY;
+use codex_mcp::MCP_SANDBOX_STATE_META_CAPABILITY;
 use codex_protocol::mcp::OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID;
 use codex_protocol::protocol::SessionSource as CoreSessionSource;
 use codex_protocol::protocol::ThreadSource as CoreThreadSource;
@@ -69,7 +73,7 @@ use rmcp::model::PrimitiveSchemaDefinition;
 use rmcp::model::ProtocolVersion;
 use rmcp::model::RequestMetaObject;
 use rmcp::model::ServerCapabilities;
-use rmcp::model::ServerInfo;
+use rmcp::model::ServerConfig;
 use rmcp::model::Tool;
 use rmcp::model::ToolAnnotations;
 use rmcp::service::RequestContext;
@@ -100,13 +104,181 @@ const LARGE_OUTPUT_AUTO_COMPACT_LIMIT: i64 = 1_000_000;
 pub(super) const TEST_SERVER_NAME: &str = "tool_server";
 pub(super) const TEST_TOOL_NAME: &str = "echo_tool";
 const LARGE_RESPONSE_MESSAGE: &str = "large";
-const PROTOCOL_ERROR_MESSAGE: &str = "protocol-error";
+pub(super) const PROTOCOL_ERROR_MESSAGE: &str = "protocol-error";
 const ELICITATION_TRIGGER_MESSAGE: &str = "confirm";
 const ELICITATION_MESSAGE: &str = "Allow this request?";
 const URL_ELICITATION_TRIGGER_MESSAGE: &str = "auth";
 const URL_ELICITATION_MESSAGE: &str = "Sign in to GitHub to continue.";
 const URL_ELICITATION_URL: &str = "https://github.example/login/device";
 const LATE_ENVIRONMENT_ID: &str = "late-environment";
+const SANDBOX_STATE_TOOL_NAME: &str = "sandbox_state";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parallel_mcp_approvals_reach_both_tools() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let call = |id: &str| {
+        responses::ev_function_call_with_namespace(
+            id,
+            &format!("mcp__{TEST_SERVER_NAME}"),
+            TEST_TOOL_NAME,
+            &json!({"message": id}).to_string(),
+        )
+    };
+    let model = responses::mount_sse_sequence(
+        &server,
+        vec![
+            responses::sse(vec![
+                responses::ev_response_created("tools"),
+                call("first"),
+                call("second"),
+                responses::ev_completed("tools"),
+            ]),
+            create_final_assistant_message_sse_response("done")?,
+        ],
+    )
+    .await;
+    let (url, mcp) = start_mcp_server(/*sensitive_action*/ None).await?;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri())
+        .with_model("mock-model")
+        .with_provider_config("supports_websockets = false")
+        .with_approval_policy("on-request")
+        .disable_feature(Feature::ToolCallMcpElicitation)
+        .with_extra_config(&format!(
+            r#"
+[mcp_servers.{TEST_SERVER_NAME}]
+url = "{url}/mcp"
+required = true
+default_tools_approval_mode = "prompt"
+supports_parallel_tool_calls = true
+"#
+        ))
+        .write(home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    let thread = app.start_thread(ThreadStartParams::default()).await?.thread;
+    let _: TurnStartResponse = app
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: vec![V2UserInput::Text {
+                    text: "Run both tools".into(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+
+    // Resume while both calls are waiting. Replay must preserve the two RPCs
+    // and their callbacks, even when answered in reverse order.
+    async fn read_pair(app: &mut TestAppServer) -> Result<[ServerRequest; 2]> {
+        timeout(DEFAULT_READ_TIMEOUT, async {
+            let first = app.read_stream_until_request_message().await?;
+            let second = app.read_stream_until_request_message().await?;
+            Ok([first, second])
+        })
+        .await?
+    }
+    let original = read_pair(&mut app).await?;
+    let resume = app
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread.id,
+            ..Default::default()
+        })
+        .await?;
+    let _: ThreadResumeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(resume)).await??;
+    let replayed = read_pair(&mut app).await?;
+    assert_eq!(replayed, original);
+    for request in replayed.into_iter().rev() {
+        let ServerRequest::ToolRequestUserInput { request_id, params } = request else {
+            panic!("expected an approval question");
+        };
+        let question = &params.questions[0].id;
+        app.send_response(
+            request_id,
+            json!({"answers": {(question): {"answers": ["Allow"]}}}),
+        )
+        .await?;
+    }
+    let _: codex_app_server_protocol::TurnCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_notification("turn/completed"),
+    )
+    .await??;
+    let requests = model.requests();
+    let result = requests.last().expect("tool outputs");
+    for id in ["first", "second"] {
+        let output = result
+            .function_call_output_text(id)
+            .expect("structured tool output");
+        let echoed: serde_json::Value =
+            serde_json::from_str(output.lines().last().expect("MCP result"))?;
+        assert_eq!(echoed["echoed"], id);
+    }
+    mcp.abort();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_server_tool_call_uses_each_threads_sandbox_cwd() -> Result<()> {
+    let responses_server = responses::start_mock_server().await;
+    let (mcp_server_url, mcp_server_handle) =
+        start_mcp_server_with_tools(&[SANDBOX_STATE_TOOL_NAME], /*sensitive_action*/ None).await?;
+    let codex_home = TempDir::new()?;
+    mcp_tool_config(&responses_server.uri(), &mcp_server_url, AUTO_COMPACT_LIMIT)
+        .write(codex_home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized()
+        .await?;
+
+    let workspace_a = TempDir::new()?;
+    let workspace_b = TempDir::new()?;
+    for workspace in [workspace_a.path(), workspace_b.path()] {
+        let cwd = workspace.canonicalize()?;
+        let cwd_uri = PathUri::from_host_native_path(cwd.clone())?;
+        let mut environment = mcp.auto_env_params()?;
+        if environment.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID {
+            environment.cwd = cwd_uri.clone().into();
+        }
+        let ThreadStartResponse { thread, .. } = mcp
+            .request(|request_id| ClientRequest::ThreadStart {
+                request_id,
+                params: ThreadStartParams {
+                    cwd: Some(cwd.display().to_string()),
+                    environments: Some(vec![environment]),
+                    ..Default::default()
+                },
+            })
+            .await?;
+        let response: McpServerToolCallResponse = mcp
+            .request(|request_id| ClientRequest::McpServerToolCall {
+                request_id,
+                params: McpServerToolCallParams {
+                    environment_id: None,
+                    thread_id: thread.id,
+                    server: TEST_SERVER_NAME.to_string(),
+                    tool: SANDBOX_STATE_TOOL_NAME.to_string(),
+                    arguments: None,
+                    meta: Some(json!({
+                        MCP_SANDBOX_STATE_META_CAPABILITY: {"sandboxCwd": "file:///forged"}
+                    })),
+                },
+            })
+            .await?;
+        let metadata = response.structured_content.expect("sandbox metadata");
+        let state = &metadata[MCP_SANDBOX_STATE_CAPABILITY];
+        assert_eq!(state, &metadata[MCP_SANDBOX_STATE_META_CAPABILITY]);
+        assert_eq!(state["sandboxCwd"], json!(cwd_uri));
+    }
+    mcp_server_handle.abort();
+    Ok(())
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_server_tool_call_returns_tool_result() -> Result<()> {
@@ -131,6 +303,7 @@ async fn mcp_server_tool_call_returns_tool_result() -> Result<()> {
         .request(|request_id| ClientRequest::McpServerToolCall {
             request_id,
             params: McpServerToolCallParams {
+                environment_id: None,
                 thread_id: thread_id.clone(),
                 server: TEST_SERVER_NAME.to_string(),
                 tool: TEST_TOOL_NAME.to_string(),
@@ -218,6 +391,7 @@ async fn mcp_server_tool_call_preserves_protocol_errors(protocol: ProtocolVersio
     ] {
         let request_id = mcp
             .send_mcp_server_tool_call_request(McpServerToolCallParams {
+                environment_id: None,
                 thread_id: thread.id.clone(),
                 server: server.to_string(),
                 tool: TEST_TOOL_NAME.to_string(),
@@ -267,6 +441,7 @@ async fn mcp_server_tool_call_forwards_only_server_extensions() -> Result<()> {
             version: "0.1.0".to_string(),
         },
         Some(InitializeCapabilities {
+            required_human_approval: false,
             explicit_gateway_oauth: false,
             experimental_api: true,
             request_attestation: false,
@@ -294,6 +469,7 @@ async fn mcp_server_tool_call_forwards_only_server_extensions() -> Result<()> {
         .request(|request_id| ClientRequest::McpServerToolCall {
             request_id,
             params: McpServerToolCallParams {
+                environment_id: None,
                 thread_id: thread_id.clone(),
                 server: TEST_SERVER_NAME.to_string(),
                 tool: TEST_TOOL_NAME.to_string(),
@@ -363,6 +539,7 @@ async fn model_mcp_tool_call_uses_session_client_extensions() -> Result<()> {
             version: "0.1.0".to_string(),
         },
         Some(InitializeCapabilities {
+            required_human_approval: false,
             explicit_gateway_oauth: false,
             experimental_api: true,
             request_attestation: false,
@@ -396,10 +573,10 @@ async fn model_mcp_tool_call_uses_session_client_extensions() -> Result<()> {
     .await?;
 
     let completed = wait_for_mcp_tool_call_completed(&mut mcp, call_id).await?;
-    let ThreadItem::McpToolCall {
+    let ThreadItemPayload::McpToolCall {
         result: Some(result),
         ..
-    } = completed.item
+    } = completed.item.payload
     else {
         panic!("expected completed MCP tool call item");
     };
@@ -438,6 +615,7 @@ async fn mcp_server_tool_call_returns_error_for_unknown_thread() -> Result<()> {
 
     let request_id = mcp
         .send_mcp_server_tool_call_request(McpServerToolCallParams {
+            environment_id: None,
             thread_id: "00000000-0000-4000-8000-000000000000".to_string(),
             server: TEST_SERVER_NAME.to_string(),
             tool: TEST_TOOL_NAME.to_string(),
@@ -607,6 +785,7 @@ async fn assert_full_access_form_elicitation_is_declined(
 
     let request_id = mcp
         .send_mcp_server_tool_call_request(McpServerToolCallParams {
+            environment_id: None,
             thread_id: thread.id,
             server: TEST_SERVER_NAME.to_string(),
             tool: TEST_TOOL_NAME.to_string(),
@@ -809,6 +988,7 @@ async fn mcp_server_tool_call_round_trips_elicitation_for_thread(
 
     let tool_call_request_id = mcp
         .send_mcp_server_tool_call_request(McpServerToolCallParams {
+            environment_id: None,
             thread_id: thread.id.clone(),
             server: TEST_SERVER_NAME.to_string(),
             tool: TEST_TOOL_NAME.to_string(),
@@ -842,6 +1022,7 @@ async fn mcp_server_tool_call_round_trips_elicitation_for_thread(
             thread_id: thread.id,
             turn_id: None,
             server_name: TEST_SERVER_NAME.to_string(),
+            environment_id: None,
             request: McpServerElicitationRequest::Form {
                 meta: None,
                 message: ELICITATION_MESSAGE.to_string(),
@@ -894,6 +1075,7 @@ async fn initialize_elicitation_app_server(
             version: "0.1.0".to_string(),
         },
         Some(InitializeCapabilities {
+            required_human_approval: false,
             experimental_api: true,
             extensions: client_advertises_standard_form_input.then(|| {
                 HashMap::from([(
@@ -966,6 +1148,7 @@ async fn mcp_server_elicitation_survives_environment_runtime_refresh() -> Result
 
     let tool_call_request_id = mcp
         .send_mcp_server_tool_call_request(McpServerToolCallParams {
+            environment_id: None,
             thread_id: thread.id.clone(),
             server: TEST_SERVER_NAME.to_string(),
             tool: TEST_TOOL_NAME.to_string(),
@@ -1050,6 +1233,7 @@ async fn mcp_server_tool_call_forwards_url_elicitation() -> Result<()> {
 
     let tool_call_request_id = mcp
         .send_mcp_server_tool_call_request(McpServerToolCallParams {
+            environment_id: None,
             thread_id: thread.id.clone(),
             server: TEST_SERVER_NAME.to_string(),
             tool: TEST_TOOL_NAME.to_string(),
@@ -1074,6 +1258,7 @@ async fn mcp_server_tool_call_forwards_url_elicitation() -> Result<()> {
             thread_id: thread.id,
             turn_id: None,
             server_name: TEST_SERVER_NAME.to_string(),
+            environment_id: None,
             request: McpServerElicitationRequest::Url {
                 meta: None,
                 message: URL_ELICITATION_MESSAGE.to_string(),
@@ -1110,6 +1295,7 @@ async fn mcp_server_tool_call_forwards_url_elicitation() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_tool_call_completion_notification_contains_truncated_large_result() -> Result<()> {
+    let traces = TempDir::new()?;
     let call_id = "call-large-mcp";
     let namespace = format!("mcp__{TEST_SERVER_NAME}");
     let responses = vec![
@@ -1139,6 +1325,7 @@ async fn mcp_tool_call_completion_notification_contains_truncated_large_result()
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())
+        .with_env_overrides(&[("CODEX_ROLLOUT_TRACE_ROOT", traces.path().to_str())])
         .build_initialized()
         .await?;
     let ThreadStartResponse { thread, .. } = mcp
@@ -1165,7 +1352,7 @@ async fn mcp_tool_call_completion_notification_contains_truncated_large_result()
     let completed = wait_for_mcp_tool_call_completed(&mut mcp, call_id).await?;
     assert_eq!(completed.turn_id, turn.id);
 
-    let ThreadItem::McpToolCall {
+    let ThreadItemPayload::McpToolCall {
         id,
         server,
         tool,
@@ -1173,7 +1360,7 @@ async fn mcp_tool_call_completion_notification_contains_truncated_large_result()
         result: Some(result),
         error,
         ..
-    } = completed.item
+    } = completed.item.payload
     else {
         panic!("expected completed MCP tool call item");
     };
@@ -1193,9 +1380,10 @@ async fn mcp_tool_call_completion_notification_contains_truncated_large_result()
     assert!(text.contains("truncated"));
     assert!(text.len() < DEFAULT_OUTPUT_BYTES_CAP + 1024);
 
-    let serialized_item = serde_json::to_string(&ThreadItem::McpToolCall {
+    let serialized_item = serde_json::to_string(&ThreadItemPayload::McpToolCall {
         id,
         server,
+        environment_id: None,
         tool,
         status,
         arguments: json!({ "message": LARGE_RESPONSE_MESSAGE }),
@@ -1216,31 +1404,74 @@ async fn mcp_tool_call_completion_notification_contains_truncated_large_result()
     )
     .await??;
 
+    assert!(mcp.shutdown_gracefully().await?.success());
+
+    // The UI receives a truncated result, but the trace retains the original
+    // content and metadata, including audio removed during model sanitization.
+    let bundles = std::fs::read_dir(traces.path())?.collect::<std::io::Result<Vec<_>>>()?;
+    assert_eq!(bundles.len(), 1);
+    let bundle = bundles[0].path();
+    let events = std::fs::read_to_string(bundle.join("trace.jsonl"))?
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    let completions: Vec<_> = events
+        .iter()
+        .map(|event| &event["payload"])
+        .filter(|event| {
+            event["type"] == "tool_call_runtime_ended" && event["tool_call_id"] == call_id
+        })
+        .collect();
+    assert_eq!(completions.len(), 1);
+    let reference = serde_json::from_value(completions[0]["runtime_payload"].clone())?;
+    let payload = codex_rollout_trace::PayloadReader::new(&bundle).read_json(&reference)?;
+    let expected = json!({
+        "content": [
+            {"type": "text", "text": "large-mcp-content-".repeat(DEFAULT_OUTPUT_BYTES_CAP / 8)},
+            {"type": "audio", "data": "UklGRg==", "mimeType": "audio/wav"}
+        ],
+        "structuredContent": {"large": "structured-value-".repeat(DEFAULT_OUTPUT_BYTES_CAP / 8)},
+        "isError": false,
+        "_meta": {
+            "calledBy": "mcp-app",
+        }
+    });
+    // Avoid constructing a text diff of the intentionally oversized response.
+    assert!(
+        payload["result"]["Ok"] == expected,
+        "trace did not retain the full MCP response"
+    );
+
     mcp_server_handle.abort();
     let _ = mcp_server_handle.await;
 
     Ok(())
 }
 
+/// A warm resume must preserve a live MCP call and never resurrect it after Stop.
+#[test_case(false; "complete")]
+#[test_case(true; "interrupt_then_resume_twice")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_tool_call_hint_survives_mid_call_thread_read_and_resume() -> Result<()> {
+async fn mcp_tool_call_hint_survives_mid_call_thread_read_and_resume(
+    interrupt: bool,
+) -> Result<()> {
     let call_id = "call-mid-flight-mcp";
     let namespace = format!("mcp__{TEST_SERVER_NAME}");
-    let responses = vec![
-        responses::sse(vec![
-            responses::ev_response_created("resp-mid-flight"),
-            responses::ev_function_call_with_namespace(
-                call_id,
-                &namespace,
-                TEST_TOOL_NAME,
-                &serde_json::to_string(&json!({
-                    "message": ELICITATION_TRIGGER_MESSAGE,
-                }))?,
-            ),
-            responses::ev_completed("resp-mid-flight"),
-        ]),
-        create_final_assistant_message_sse_response("done")?,
-    ];
+    let mut responses = vec![responses::sse(vec![
+        responses::ev_response_created("resp-mid-flight"),
+        responses::ev_function_call_with_namespace(
+            call_id,
+            &namespace,
+            TEST_TOOL_NAME,
+            &serde_json::to_string(&json!({
+                "message": ELICITATION_TRIGGER_MESSAGE,
+            }))?,
+        ),
+        responses::ev_completed("resp-mid-flight"),
+    ])];
+    if !interrupt {
+        responses.push(create_final_assistant_message_sse_response("done")?);
+    }
     let responses_server = create_mock_responses_server_sequence(responses).await;
     let (mcp_server_url, mcp_server_handle) = start_mcp_server(/*sensitive_action*/ None).await?;
     let codex_home = TempDir::new()?;
@@ -1253,6 +1484,7 @@ async fn mcp_tool_call_hint_survives_mid_call_thread_read_and_resume() -> Result
         .await?;
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
+            history_mode: Some(ThreadHistoryMode::Paginated),
             model: Some("mock-model".to_string()),
             approval_policy: Some(codex_app_server_protocol::AskForApproval::UnlessTrusted),
             ..Default::default()
@@ -1305,9 +1537,10 @@ async fn mcp_tool_call_hint_survives_mid_call_thread_read_and_resume() -> Result
         ..
     } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
 
-    let expected_item = ThreadItem::McpToolCall {
+    let expected_item = ThreadItemPayload::McpToolCall {
         id: call_id.to_string(),
         server: TEST_SERVER_NAME.to_string(),
+        environment_id: None,
         tool: TEST_TOOL_NAME.to_string(),
         status: McpToolCallStatus::InProgress,
         arguments: json!({ "message": ELICITATION_TRIGGER_MESSAGE }),
@@ -1323,10 +1556,35 @@ async fn mcp_tool_call_hint_survives_mid_call_thread_read_and_resume() -> Result
     let resumed_item = resumed_thread
         .turns
         .iter()
-        .flat_map(|turn| &turn.items)
-        .find(|item| matches!(item, ThreadItem::McpToolCall { id, .. } if id == call_id))
+        .flat_map(Turn::item_payloads)
+        .find(|item| matches!(item, ThreadItemPayload::McpToolCall { id, .. } if id == call_id))
         .expect("resumed thread should include the in-progress MCP tool call");
     assert_eq!(resumed_item, &expected_item);
+
+    if interrupt {
+        mcp.interrupt_turn_and_wait_for_aborted(thread.id.clone(), turn.id, DEFAULT_READ_TIMEOUT)
+            .await?;
+        mcp.clear_message_buffer();
+        for _ in 0..2 {
+            let id = mcp
+                .send_thread_resume_request(ThreadResumeParams {
+                    thread_id: thread.id.clone(),
+                    exclude_turns: true,
+                    ..Default::default()
+                })
+                .await?;
+            let _: ThreadResumeResponse =
+                timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+        }
+        // The second response fences replay from the first resume on the same listener.
+        assert!(
+            !mcp.pending_notification_methods()
+                .contains(&"item/started".to_string())
+        );
+        mcp_server_handle.abort();
+        let _ = mcp_server_handle.await;
+        return Ok(());
+    }
 
     mcp.send_response(
         request_id,
@@ -1340,11 +1598,11 @@ async fn mcp_tool_call_hint_survives_mid_call_thread_read_and_resume() -> Result
 
     let completed = wait_for_mcp_tool_call_completed(&mut mcp, call_id).await?;
     assert_eq!(completed.turn_id, turn.id);
-    let ThreadItem::McpToolCall {
+    let ThreadItemPayload::McpToolCall {
         status,
         read_only_hint,
         ..
-    } = &completed.item
+    } = &completed.item.payload
     else {
         panic!("expected the completed MCP tool call item");
     };
@@ -1370,10 +1628,10 @@ async fn mcp_tool_call_hint_survives_mid_call_thread_read_and_resume() -> Result
     let persisted_item = completed_read
         .turns
         .iter()
-        .flat_map(|turn| &turn.items)
-        .find(|item| matches!(item, ThreadItem::McpToolCall { id, .. } if id == call_id))
+        .flat_map(Turn::item_payloads)
+        .find(|item| matches!(item, ThreadItemPayload::McpToolCall { id, .. } if id == call_id))
         .expect("completed thread history should include the persisted MCP tool call");
-    assert_eq!(persisted_item, &completed.item);
+    assert_eq!(persisted_item, &completed.item.payload);
 
     mcp_server_handle.abort();
     let _ = mcp_server_handle.await;
@@ -1397,8 +1655,15 @@ impl ServerHandler for ToolAppsMcpServer {
         Ok(self.get_info())
     }
 
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        let mut capabilities = ServerCapabilities::builder().enable_tools().build();
+        if self.tool_names.contains(&SANDBOX_STATE_TOOL_NAME) {
+            capabilities
+                .experimental
+                .get_or_insert_with(Default::default)
+                .insert(MCP_SANDBOX_STATE_CAPABILITY.to_string(), JsonObject::new());
+        }
+        ServerConfig::new(capabilities)
     }
 
     async fn list_tools(
@@ -1441,6 +1706,9 @@ impl ServerHandler for ToolAppsMcpServer {
         context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
         assert!(self.tool_names.contains(&request.name.as_ref()));
+        if request.name.as_ref() == SANDBOX_STATE_TOOL_NAME {
+            return Ok(CallToolResult::structured(json!(context.meta.0.0)).into());
+        }
         if matches!(request.name.as_ref(), "js_reset" | "js_add_node_module_dir") {
             return Ok(CallToolResult::success(vec![ContentBlock::text("setup complete")]).into());
         }
@@ -1477,6 +1745,9 @@ impl ServerHandler for ToolAppsMcpServer {
                 "codex_request_type": "approval_request",
                 "codex_approval_kind": "mcp_tool_call",
                 "codex_strict_auto_review": true,
+                "callId": context.meta.0.0.get("callId")
+                    .and_then(serde_json::Value::as_str)
+                    .expect("strict approval request has a host call ID"),
                 "tool_name": request.name,
                 "tool_params": request.arguments,
                 "x-codex-turn-metadata": turn_metadata,
@@ -1554,7 +1825,10 @@ impl ServerHandler for ToolAppsMcpServer {
             let mut result = CallToolResult::structured(json!({
                 "large": "structured-value-".repeat(DEFAULT_OUTPUT_BYTES_CAP / 8),
             }));
-            result.content = vec![ContentBlock::text(large_text)];
+            result.content = vec![
+                ContentBlock::text(large_text),
+                ContentBlock::audio("UklGRg==", "audio/wav"),
+            ];
             result.meta = Some(meta);
             return Ok(result.into());
         }
@@ -1710,7 +1984,7 @@ async fn serve_environment_until_shutdown(
     }
 }
 
-async fn wait_for_mcp_tool_call_completed(
+pub(super) async fn wait_for_mcp_tool_call_completed(
     mcp: &mut TestAppServer,
     call_id: &str,
 ) -> Result<ItemCompletedNotification> {
@@ -1720,7 +1994,8 @@ async fn wait_for_mcp_tool_call_completed(
             mcp.read_notification("item/completed"),
         )
         .await??;
-        if matches!(&completed.item, ThreadItem::McpToolCall { id, .. } if id == call_id) {
+        if matches!(&completed.item.payload, ThreadItemPayload::McpToolCall { id, .. } if id == call_id)
+        {
             return Ok(completed);
         }
     }

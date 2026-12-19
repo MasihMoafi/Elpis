@@ -7,6 +7,7 @@ mod registry;
 mod release_version;
 mod request_dispatcher;
 mod session_registry;
+mod stdio_mux;
 mod transport;
 
 #[cfg(all(test, unix))]
@@ -19,6 +20,8 @@ pub use request_dispatcher::ConcurrentRequestLimit;
 pub use request_dispatcher::RequestDispatchMode;
 pub use transport::DEFAULT_LISTEN_URL;
 pub use transport::ExecServerListenUrlParseError;
+pub(crate) use transport::NoiseListenerControl;
+pub(crate) use transport::run_noise_websocket_listener;
 
 use crate::ExecServerRuntimeOptions;
 use crate::ExecServerTelemetry;

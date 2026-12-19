@@ -149,17 +149,17 @@ async fn live_review_prompt_item_is_not_rendered() {
 async fn live_app_server_review_prompt_item_is_not_rendered() {
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
 
-    let review_mode_item = AppServerThreadItem::EnteredReviewMode {
+    let review_mode_item = AppServerThreadItemPayload::EnteredReviewMode {
         id: "review-start".to_string(),
         review: "changes against 'main'".to_string(),
     };
     chat.handle_server_notification(
-        ServerNotification::ItemStarted(ItemStartedNotification {
-            thread_id: "thread-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            started_at_ms: 0,
-            item: review_mode_item.clone(),
-        }),
+        ServerNotification::ItemStarted(ItemStartedNotification::new(
+            "thread-1".to_string(),
+            "turn-1".to_string(),
+            review_mode_item.clone(),
+            /*started_at_ms*/ 0,
+        )),
         /*replay_kind*/ None,
     );
     let cells = drain_insert_history(&mut rx);
@@ -167,22 +167,22 @@ async fn live_app_server_review_prompt_item_is_not_rendered() {
     assert!(lines_to_single_string(&cells[0]).contains("Code review started"));
 
     chat.handle_server_notification(
-        ServerNotification::ItemCompleted(ItemCompletedNotification {
-            thread_id: "thread-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            completed_at_ms: 0,
-            item: review_mode_item,
-        }),
+        ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+            "thread-1".to_string(),
+            "turn-1".to_string(),
+            review_mode_item,
+            /*started_at_ms*/ None,
+            /*completed_at_ms*/ 0,
+        )),
         /*replay_kind*/ None,
     );
     assert!(drain_insert_history(&mut rx).is_empty());
 
     chat.handle_server_notification(
-        ServerNotification::ItemCompleted(ItemCompletedNotification {
-            thread_id: "thread-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            completed_at_ms: 0,
-            item: AppServerThreadItem::UserMessage {
+        ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+            "thread-1".to_string(),
+            "turn-1".to_string(),
+            AppServerThreadItemPayload::UserMessage {
                 id: "review-prompt".to_string(),
                 client_id: None,
                 content: vec![AppServerUserInput::Text {
@@ -190,7 +190,9 @@ async fn live_app_server_review_prompt_item_is_not_rendered() {
                     text_elements: Vec::new(),
                 }],
             },
-        }),
+            /*started_at_ms*/ None,
+            /*completed_at_ms*/ 0,
+        )),
         /*replay_kind*/ None,
     );
 
@@ -416,8 +418,11 @@ async fn restore_thread_input_state_restores_pending_steers_without_downgrading_
 
     chat.restore_thread_input_state(
         Some(ThreadInputState {
+            provider_error: None,
             pending_thread_settings: None,
             questions: None,
+            initial_user_message: None,
+            startup_submission: None,
             composer: None,
             safety_buffering_prompt: None,
             safety_buffering_source: UserMessageSource::Prompt,
@@ -429,6 +434,7 @@ async fn restore_thread_input_state_restores_pending_steers_without_downgrading_
             queued_user_messages,
             queued_user_message_history_records: VecDeque::new(),
             recovered_queue: false,
+            recovered_answers: false,
             reconnect_pending: false,
             user_turn_pending_start: false,
             pending_user_message_client_id: None,
@@ -436,9 +442,12 @@ async fn restore_thread_input_state_restores_pending_steers_without_downgrading_
             compact_after_interrupt: false,
             current_collaboration_mode: chat.current_collaboration_mode.clone(),
             active_collaboration_mask: chat.active_collaboration_mask.clone(),
+            effort_before_persistent: chat.effort_before_persistent.clone(),
             plan_mode_reasoning_effort: chat.config.plan_mode_reasoning_effort.clone(),
+            status_surface_overrides: StatusSurfaceOverrides::default(),
             task_running: false,
             agent_turn_running: false,
+            input_turn_id: None,
         }),
         ThreadInputStateRestoreMode {
             preserve_in_flight_turn: true,
@@ -466,7 +475,7 @@ async fn identical_steer_receipts_only_acknowledge_the_matching_submission() {
         (pending.client_id.as_str(), VecDeque::new()),
     ] {
         chat.handle_thread_item(
-            AppServerThreadItem::UserMessage {
+            AppServerThreadItemPayload::UserMessage {
                 id: client_id.to_string(),
                 client_id: Some(client_id.to_string()),
                 content: vec![UserInput::Text {
@@ -944,6 +953,43 @@ async fn esc_interrupt_sends_all_pending_steers_immediately_and_keeps_existing_d
 }
 
 #[tokio::test]
+async fn interrupted_steer_precedes_queued_follow_ups_after_parking() {
+    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let thread_id = ThreadId::new();
+    chat.thread_id = Some(thread_id);
+    handle_turn_started(&mut chat, "turn-1");
+    chat.input_queue.pending_steers.push_back(PendingSteer {
+        admitted_turn_id: Some("turn-1".into()),
+        ..pending_steer("retry the steer")
+    });
+    assert!(chat.queue_user_message("queued follow-up".into()));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    next_interrupt_op(&mut op_rx);
+
+    chat.park_view(crate::backend_id::BackendId::new().thread(thread_id));
+    handle_turn_interrupted(&mut chat, "turn-1");
+    assert_no_submit_op(&mut op_rx);
+    assert_eq!(
+        chat.queued_user_message_texts(),
+        ["retry the steer", "queued follow-up"]
+    );
+
+    chat.view_id().set_parked_key(/*key*/ None);
+    assert!(chat.maybe_send_next_queued_input());
+    let Op::UserTurn { items, .. } = next_submit_op(&mut op_rx) else {
+        unreachable!("expected the resumed editor to submit the steer");
+    };
+    assert_eq!(
+        items,
+        [UserInput::Text {
+            text: "retry the steer".into(),
+            text_elements: Vec::new(),
+        }]
+    );
+    assert_eq!(chat.queued_user_message_texts(), ["queued follow-up"]);
+}
+
+#[tokio::test]
 async fn esc_with_pending_steers_overrides_agent_command_interrupt_behavior() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
@@ -985,6 +1031,7 @@ async fn manual_interrupt_restores_pending_steer_mention_bindings_to_composer() 
         )],
         Vec::new(),
         mention_bindings.clone(),
+        crate::bottom_pane::CommandPrefixHandling::default(),
     );
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
@@ -1052,6 +1099,46 @@ queued draft"
 }
 
 #[tokio::test]
+async fn live_interruption_during_reconnect_leaves_outage_queue_intact() {
+    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "turn-1");
+    chat.input_queue.pending_steers.extend([
+        PendingSteer {
+            admitted_turn_id: Some("turn-1".into()),
+            ..pending_steer("interrupted steer")
+        },
+        PendingSteer {
+            admitted_turn_id: Some("other-turn".into()),
+            ..pending_steer("other steer")
+        },
+    ]);
+    chat.input_queue
+        .queued_user_messages
+        .push_back(UserMessage::from("outage follow-up").into());
+    chat.thread_stream_disconnected = true;
+    chat.apply_external_edit("keep this draft".into());
+    chat.input_queue.submit_pending_steers_after_interrupt = true;
+
+    handle_turn_interrupted(&mut chat, "turn-1");
+
+    insta::assert_snapshot!(chat.bottom_pane.composer_text(), @"
+    interrupted steer
+    keep this draft
+    ");
+    assert_eq!(chat.queued_user_message_texts(), ["outage follow-up"]);
+    assert_eq!(
+        chat.input_queue
+            .pending_steers
+            .iter()
+            .map(|steer| steer.user_message.text.as_str())
+            .collect::<Vec<_>>(),
+        ["other steer"],
+    );
+    assert_no_submit_op(&mut op_rx);
+}
+
+#[tokio::test]
 async fn ctrl_c_shutdown_works_with_caps_lock() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
@@ -1084,7 +1171,7 @@ async fn ctrl_c_cleared_prompt_is_recoverable_via_history() {
 
     chat.bottom_pane.insert_str("draft message ");
     chat.bottom_pane
-        .attach_image(PathBuf::from("/tmp/preview.png"));
+        .attach_images([PathBuf::from("/tmp/preview.png")]);
     let placeholder = "[Image #1]";
     assert!(
         chat.bottom_pane.composer_text().ends_with(placeholder),
@@ -1300,6 +1387,7 @@ async fn interrupted_turn_after_goal_budget_limited_uses_budget_message_snapshot
                 thread_id: "thread-1".to_string(),
                 turn: codex_app_server_protocol::Turn {
                     id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items_view: codex_app_server_protocol::TurnItemsView::Full,
                     items: Vec::new(),
@@ -1338,6 +1426,7 @@ async fn interrupted_turn_after_goal_budget_limited_uses_budget_message_snapshot
                 thread_id: "thread-1".to_string(),
                 turn: codex_app_server_protocol::Turn {
                     id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items_view: codex_app_server_protocol::TurnItemsView::Full,
                     items: Vec::new(),

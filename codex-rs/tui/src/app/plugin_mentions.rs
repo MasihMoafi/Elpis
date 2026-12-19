@@ -1,36 +1,57 @@
 //! Plugin mention capability enrichment for the TUI.
 //!
-//! Mention inventory comes from app-server `plugin/list`, matching the GUI
-//! client. The current API exposes plugin-level mention metadata there, but not
-//! effective per-session capability summaries.
+//! Mention inventory comes from app-server `plugin/installed` so loading
+//! mentions does not fetch the browsable plugin catalog. The API exposes
+//! plugin-level mention metadata, but not effective per-session capability summaries.
 
-use super::background_requests::request_plugin_list;
 use super::*;
 use codex_app_server_protocol::PluginAvailability;
-use codex_app_server_protocol::PluginListResponse;
+use codex_app_server_protocol::PluginInstalledParams;
+use codex_app_server_protocol::PluginInstalledResponse;
+use codex_app_server_protocol::PluginSource;
 use codex_app_server_protocol::PluginSummary;
+use codex_app_server_protocol::RequestId;
 use codex_plugin::PluginCapabilitySummary;
 
 pub(super) async fn fetch_plugin_mentions(
     request_handle: AppServerRequestHandle,
+    request_id: Uuid,
     cwd: PathBuf,
+    mode: crate::ThreadParamsMode,
 ) -> Result<Vec<PluginCapabilitySummary>> {
-    let response = request_plugin_list(request_handle, cwd).await?;
-    Ok(plugin_mentions_from_list_response(response))
+    let cwds = if mode == crate::ThreadParamsMode::Cloud {
+        None
+    } else {
+        let cwd =
+            AbsolutePathBuf::try_from(cwd).wrap_err("plugin installed cwd must be absolute")?;
+        Some(vec![cwd])
+    };
+    let request_id = RequestId::String(format!("plugin-installed-{request_id}"));
+    let response = request_handle
+        .request_typed(ClientRequest::PluginInstalled {
+            request_id,
+            params: PluginInstalledParams {
+                cwds,
+                install_suggestion_plugin_names: None,
+            },
+        })
+        .await
+        .wrap_err("plugin/installed failed in TUI")?;
+    Ok(plugin_mentions_from_installed_response(response, mode))
 }
 
-fn plugin_mentions_from_list_response(
-    response: PluginListResponse,
+fn plugin_mentions_from_installed_response(
+    response: PluginInstalledResponse,
+    mode: crate::ThreadParamsMode,
 ) -> Vec<PluginCapabilitySummary> {
     response
         .marketplaces
         .into_iter()
         .flat_map(|marketplace| {
             let marketplace_name = marketplace.name;
-            marketplace
-                .plugins
-                .into_iter()
-                .filter_map(move |plugin| plugin_mention_from_summary(&marketplace_name, plugin))
+            marketplace.plugins.into_iter().filter_map(move |plugin| {
+                plugin_mention_from_summary(&marketplace_name, plugin, mode)
+            })
         })
         .collect()
 }
@@ -42,15 +63,32 @@ fn plugin_is_eligible_for_mentions(plugin: &PluginSummary) -> bool {
 fn plugin_mention_from_summary(
     marketplace_name: &str,
     plugin: PluginSummary,
+    mode: crate::ThreadParamsMode,
 ) -> Option<PluginCapabilitySummary> {
     if !plugin_is_eligible_for_mentions(&plugin) {
         return None;
     }
 
+    let (config_name, namespace) = if mode == crate::ThreadParamsMode::Cloud {
+        if plugin.source != PluginSource::Remote || plugin.disabled_reason.is_some() {
+            return None;
+        }
+        (
+            plugin
+                .remote_plugin_id
+                .clone()
+                .filter(|id| !id.is_empty())?,
+            // Plugin names may contain dots, which delimit composer mentions.
+            plugin.name.replace('.', "-"),
+        )
+    } else {
+        (plugin.id.clone(), plugin.name.clone())
+    };
+
     Some(PluginCapabilitySummary {
-        config_name: plugin.id.clone(),
+        config_name,
         display_name: plugin_mention_display_name(&plugin),
-        plugin_namespace: Some(plugin.name.clone()),
+        plugin_namespace: Some(namespace),
         description: plugin_mention_description(marketplace_name, &plugin),
         has_skills: false,
         mcp_server_names: Vec::new(),
@@ -89,7 +127,6 @@ mod tests {
     use codex_app_server_protocol::PluginAuthPolicy;
     use codex_app_server_protocol::PluginAvailability;
     use codex_app_server_protocol::PluginInstallPolicy;
-    use codex_app_server_protocol::PluginListResponse;
     use codex_app_server_protocol::PluginMarketplaceEntry;
     use codex_app_server_protocol::PluginShareContext;
     use codex_app_server_protocol::PluginShareDiscoverability;
@@ -97,7 +134,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn plugin_mentions_use_plugin_list_summaries_and_gui_eligibility() {
+    fn plugin_mentions_use_installed_summaries_and_gui_eligibility() {
         let active = plugin_summary("active");
         let active_shared = shared_plugin_summary("active-shared");
         let mut disabled_by_admin = plugin_summary("disabled-by-admin");
@@ -107,7 +144,7 @@ mod tests {
         let mut uninstalled = plugin_summary("uninstalled");
         uninstalled.installed = false;
 
-        let response = PluginListResponse {
+        let response = PluginInstalledResponse {
             marketplaces: vec![PluginMarketplaceEntry {
                 name: "server-marketplace".to_string(),
                 path: None,
@@ -121,32 +158,38 @@ mod tests {
                 ],
             }],
             marketplace_load_errors: Vec::new(),
-            featured_plugin_ids: Vec::new(),
         };
 
         assert_eq!(
-            plugin_mentions_from_list_response(response),
-            vec![
-                PluginCapabilitySummary {
-                    config_name: "active@server-marketplace".to_string(),
-                    display_name: "active".to_string(),
-                    plugin_namespace: Some("active".to_string()),
-                    description: Some("server-marketplace".to_string()),
-                    has_skills: false,
-                    mcp_server_names: Vec::new(),
-                    app_connector_ids: Vec::new(),
-                },
-                PluginCapabilitySummary {
-                    config_name: "active-shared@server-marketplace".to_string(),
-                    display_name: "active-shared".to_string(),
-                    plugin_namespace: Some("active-shared".to_string()),
-                    description: Some("server-marketplace".to_string()),
-                    has_skills: false,
-                    mcp_server_names: Vec::new(),
-                    app_connector_ids: Vec::new(),
-                }
-            ]
+            plugin_mentions_from_installed_response(response, crate::ThreadParamsMode::Embedded),
+            ["active", "active-shared"].map(|name| PluginCapabilitySummary {
+                config_name: format!("{name}@server-marketplace"),
+                display_name: name.to_string(),
+                plugin_namespace: Some(name.to_string()),
+                description: Some("server-marketplace".to_string()),
+                has_skills: false,
+                mcp_server_names: Vec::new(),
+                app_connector_ids: Vec::new(),
+            })
         );
+    }
+
+    #[test]
+    fn cloud_mentions_bind_remote_ids_and_normalize_dotted_names() {
+        let mut plugin = plugin_summary("active");
+        plugin.name = "active.plugin".to_string();
+        let mode = crate::ThreadParamsMode::Cloud;
+        let mention = plugin_mention_from_summary("server-marketplace", plugin.clone(), mode)
+            .expect("installed account plugin should be mentionable");
+        assert_eq!(
+            (mention.config_name, mention.plugin_namespace),
+            (
+                "plugins~active".to_string(),
+                Some("active-plugin".to_string())
+            )
+        );
+        plugin.remote_plugin_id = None;
+        assert!(plugin_mention_from_summary("server-marketplace", plugin, mode).is_none());
     }
 
     fn shared_plugin_summary(name: &str) -> PluginSummary {

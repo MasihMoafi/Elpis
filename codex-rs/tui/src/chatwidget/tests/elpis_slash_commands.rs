@@ -154,7 +154,7 @@ fn elpis_commands_are_listed_in_their_v030_order_with_v030_descriptions() {
 }
 
 #[test]
-fn hand_selected_slash_command_set_adds_approved_review_and_worktree() {
+fn approved_slash_commands_and_feature_gated_entries_keep_their_order() {
     let mut expected = vec![
         "model",
         "effort",
@@ -186,6 +186,8 @@ fn hand_selected_slash_command_set_adds_approved_review_and_worktree() {
         "voice",
         "goal",
         "agent",
+        "persistent",
+        "dot",
         "copy",
         "diff",
         "usage",
@@ -211,6 +213,25 @@ fn hand_selected_slash_command_set_adds_approved_review_and_worktree() {
         expected,
         "Changing Masih's selected command set requires his explicit agreement",
     );
+}
+
+#[test]
+fn gated_commands_require_their_respective_capabilities() {
+    let disabled = BuiltinCommandFlags::default();
+    let enabled = BuiltinCommandFlags {
+        persistent_command_description: Some("enable persistent mode"),
+        dots_enabled: true,
+        worktrees_enabled: true,
+        ..disabled
+    };
+    for (name, command) in [
+        ("persistent", SlashCommand::Persistent),
+        ("dot", SlashCommand::Dot),
+        ("worktree", SlashCommand::Worktree),
+    ] {
+        assert_eq!(find_builtin_command(name, disabled), None);
+        assert_eq!(find_builtin_command(name, enabled), Some(command));
+    }
 }
 
 #[test]
@@ -514,6 +535,8 @@ fn commands_v030_removed_stay_hidden_and_other_unlisted_commands_leave_the_popup
     for (name, cmd) in [
         ("export", SlashCommand::Export),
         ("recap", SlashCommand::Recap),
+        ("presets", SlashCommand::Presets),
+        ("rc", SlashCommand::Rc),
         ("pwd", SlashCommand::Pwd),
     ] {
         assert!(!listed.contains(&name), "/{name} is listed");
@@ -595,19 +618,10 @@ fn selected_chat_commands_stay_listed_and_removed_commands_stay_unlisted() {
     assert_eq!(find_builtin_command("daybreak", flags), None);
 }
 
-fn usage_card(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> Option<String> {
-    std::iter::from_fn(|| rx.try_recv().ok()).find_map(|event| match event {
-        AppEvent::Elpis(ElpisAppEvent::OpenUsage(card)) => {
-            Some(lines_to_single_string(&card.display_lines(/*width*/ 120)))
-        }
-        _ => None,
-    })
-}
-
 #[tokio::test]
 async fn usage_opens_the_session_card_for_any_login() {
     for chatgpt in [false, true] {
-        let (mut chat, mut rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
+        let (mut chat, _rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
         chat.thread_id = Some(ThreadId::new());
         if chatgpt {
             set_chatgpt_auth(&mut chat);
@@ -615,10 +629,14 @@ async fn usage_opens_the_session_card_for_any_login() {
 
         chat.dispatch_command(SlashCommand::Usage);
 
-        let card = usage_card(&mut rx)
-            .unwrap_or_else(|| panic!("/usage opened no card (ChatGPT login: {chatgpt})"));
+        let popup = render_bottom_popup(&chat, /*width*/ 120);
+        assert!(popup.contains("/usage") && popup.contains("Session status"), "{popup}");
+        let card = chat
+            .active_status
+            .upgrade()
+            .unwrap_or_else(|| panic!("/usage opened no card (ChatGPT login: {chatgpt})"))
+            .copy_text();
         for row in [
-            "/usage",
             "Model:",
             "Model provider:",
             "Directory:",
@@ -638,15 +656,18 @@ async fn usage_opens_the_session_card_for_any_login() {
 
 #[tokio::test]
 async fn usage_account_is_upstreams_menu_and_bare_usage_is_not() {
-    let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    let (mut chat, _rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
     set_chatgpt_auth(&mut chat);
 
-    // Negative: bare `/usage` opens the card, not the account menu.
+    // Bare `/usage` opens the report. Escape returns to the composer.
     chat.dispatch_command(SlashCommand::Usage);
-    assert!(usage_card(&mut rx).is_some());
+    assert!(chat.active_status.upgrade().is_some());
+    chat.handle_key_event(KeyCode::Esc.into());
     assert!(chat.bottom_pane.no_modal_or_popup_active());
 
     chat.dispatch_command_with_args(SlashCommand::Usage, "account".to_string(), Vec::new());
     assert!(!chat.bottom_pane.no_modal_or_popup_active());
-    assert!(usage_card(&mut rx).is_none());
+    assert!(chat.active_status.upgrade().is_none());
+    let account = render_bottom_popup(&chat, /*width*/ 120);
+    assert!(account.contains("View analytics") && account.contains("Redeem reset"), "{account}");
 }

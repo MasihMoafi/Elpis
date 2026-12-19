@@ -1,4 +1,5 @@
 //! PID reservations serialize detached launches; process identities protect stale-record cleanup.
+//! PID probes explicitly unlock so concurrent forks cannot retain their transient reservations.
 
 #[path = "pid_identity.rs"]
 mod identity;
@@ -31,9 +32,11 @@ use crate::settings::DEFAULT_SHUTDOWN_GRACE_SECONDS;
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const STOP_FORCE_TIMEOUT: Duration = Duration::from_secs(10);
 const START_TIMEOUT: Duration = Duration::from_secs(10);
-const STDERR_LOG_TAIL_BYTES: u64 = 4096;
+const STDERR_LOG_TAIL_BYTES: usize = 4096;
+// The fatal header can precede a long cause chain or backtrace. Only display the usual tail.
+const STDERR_DIAGNOSTIC_BYTES: u64 = 64 * 1024;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 pub(crate) struct PidBackend {
     pub(super) feature_overrides: BTreeMap<String, bool>,
@@ -60,10 +63,14 @@ struct PidRecord {
 pub(crate) struct PidLogTail {
     pub(crate) path: PathBuf,
     pub(crate) contents: String,
+    pub(super) child_failure: &'static str,
 }
 
 impl PidLogTail {
     pub(crate) fn append_to_context(&self, context: &mut String) {
+        if self.contents.is_empty() {
+            return;
+        }
         context.push_str(&format!(
             "\n\nManaged app-server stderr ({}):",
             self.path.display()
@@ -93,6 +100,15 @@ impl PidBackend {
     pub(crate) async fn running_executable_identity(&self) -> Result<Option<ExecutableIdentity>> {
         match self.read_pid_file_state().await? {
             PidFileState::Running(record) if self.record_is_active(&record).await? => {
+                // Updaters can exec a different release without changing PID. Only the
+                // updater itself can reliably identify its executable after a handoff.
+                if matches!(self.command_kind, PidCommandKind::UpdateLoop { .. })
+                    && record.pid == std::process::id()
+                {
+                    return crate::managed_install::executable_identity(&std::env::current_exe()?)
+                        .await
+                        .map(Some);
+                }
                 Ok(record.executable_identity)
             }
             _ => Ok(None),
@@ -263,21 +279,31 @@ impl PidBackend {
         }
     }
 
+    async fn read_pid_contents(&self) -> Result<Option<String>> {
+        match fs::read_to_string(&self.pid_file).await {
+            Ok(contents) => Ok(Some(contents)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err)
+                .with_context(|| format!("failed to read pid file {}", self.pid_file.display())),
+        }
+    }
+
     async fn read_pid_file_state(&self) -> Result<PidFileState> {
-        let contents = match fs::read_to_string(&self.pid_file).await {
-            Ok(contents) => contents,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return if reservation_lock_is_active(&self.lock_file).await? {
-                    Ok(PidFileState::Starting)
-                } else {
-                    Ok(PidFileState::Missing)
-                };
+        let contents = match self.read_pid_contents().await? {
+            Some(contents) => contents,
+            None if reservation_lock_is_active(&self.lock_file).await? => {
+                return Ok(PidFileState::Starting);
             }
-            Err(err) => {
-                return Err(err).with_context(|| {
-                    format!("failed to read pid file {}", self.pid_file.display())
-                });
-            }
+            // Windows reserves a launch without creating a PID file. Publication
+            // may have finished before the lock probe. Reread after releasing it
+            // so another reader won't mistake the probe for a pending launch.
+            #[cfg(windows)]
+            None => match self.read_pid_contents().await? {
+                Some(contents) => contents,
+                None => return Ok(PidFileState::Missing),
+            },
+            #[cfg(not(windows))]
+            None => return Ok(PidFileState::Missing),
         };
         if contents.trim().is_empty() {
             match inspect_empty_pid_reservation(&self.pid_file, &self.lock_file).await? {
@@ -296,16 +322,8 @@ impl PidBackend {
     }
 
     async fn read_pid_file_state_with_lock_held(&self) -> Result<PidFileState> {
-        let contents = match fs::read_to_string(&self.pid_file).await {
-            Ok(contents) => contents,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(PidFileState::Missing);
-            }
-            Err(err) => {
-                return Err(err).with_context(|| {
-                    format!("failed to read pid file {}", self.pid_file.display())
-                });
-            }
+        let Some(contents) = self.read_pid_contents().await? else {
+            return Ok(PidFileState::Missing);
         };
         if contents.trim().is_empty() {
             let _ = fs::remove_file(&self.pid_file).await;
@@ -451,20 +469,23 @@ impl PidBackend {
     }
 }
 
+/// Wait for a published process to exit without modifying its PID reservation.
+pub(crate) async fn wait_for_process_exit(pid_file: &Path) {
+    loop {
+        // A missing or empty record can belong to a launch still publishing its PID.
+        if let Ok(contents) = fs::read(pid_file).await
+            && let Ok(record) = serde_json::from_slice::<PidRecord>(&contents)
+            && matches!(process_matches_record(&record).await, Ok(false))
+        {
+            return;
+        }
+        sleep(crate::START_POLL_INTERVAL).await;
+    }
+}
+
 pub(crate) async fn read_stderr_log_tail(pid_file: &Path) -> Result<Option<PidLogTail>> {
     let path = stderr_log_file_for_pid_file(pid_file);
-    let Some(contents) = read_log_tail(&path, STDERR_LOG_TAIL_BYTES).await? else {
-        return Ok(None);
-    };
-    Ok(Some(PidLogTail { path, contents }))
-}
-
-fn stderr_log_file_for_pid_file(pid_file: &Path) -> PathBuf {
-    pid_file.with_extension("stderr.log")
-}
-
-async fn read_log_tail(path: &Path, byte_limit: u64) -> Result<Option<String>> {
-    let mut file = match fs::File::open(path).await {
+    let mut file = match fs::File::open(&path).await {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => {
@@ -481,24 +502,35 @@ async fn read_log_tail(path: &Path, byte_limit: u64) -> Result<Option<String>> {
         return Ok(None);
     }
 
-    let start = len.saturating_sub(byte_limit);
+    let start = len.saturating_sub(STDERR_DIAGNOSTIC_BYTES);
     file.seek(SeekFrom::Start(start))
         .await
         .with_context(|| format!("failed to seek stderr log {}", path.display()))?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
+    file.take(STDERR_DIAGNOSTIC_BYTES)
+        .read_to_end(&mut bytes)
         .await
         .with_context(|| format!("failed to read stderr log {}", path.display()))?;
-    if start > 0
-        && let Some(newline_index) = bytes.iter().position(|byte| *byte == b'\n')
-    {
-        bytes.drain(..=newline_index);
-    }
-    let contents = String::from_utf8_lossy(&bytes).trim_end().to_string();
-    if contents.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(contents))
+    let complete_lines = |offset: usize| {
+        let tail = &bytes[offset..];
+        if (start > 0 || offset > 0)
+            && let Some(newline) = tail.iter().position(|byte| *byte == b'\n')
+        {
+            return &tail[newline + 1..];
+        }
+        tail
+    };
+    let diagnostic = complete_lines(0);
+    let tail = complete_lines(bytes.len().saturating_sub(STDERR_LOG_TAIL_BYTES));
+    Ok(Some(PidLogTail {
+        path,
+        contents: String::from_utf8_lossy(tail).trim_end().to_string(),
+        child_failure: crate::telemetry::child_failure(&String::from_utf8_lossy(diagnostic)),
+    }))
+}
+
+fn stderr_log_file_for_pid_file(pid_file: &Path) -> PathBuf {
+    pid_file.with_extension("stderr.log")
 }
 
 #[cfg(unix)]
@@ -680,7 +712,26 @@ async fn reservation_lock_is_active(path: &Path) -> Result<bool> {
                 .with_context(|| format!("failed to inspect pid lock file {}", path.display()));
         }
     };
-    Ok(!try_lock_file(&file)?)
+    probe_reservation_lock(file)
+}
+
+#[cfg(any(unix, windows))]
+fn probe_reservation_lock(file: fs::File) -> Result<bool> {
+    if !try_lock_file(&file)? {
+        return Ok(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+
+        // A concurrent fork can inherit this descriptor before it closes. Release the
+        // probe's lock explicitly so the child cannot look like a live reservation.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) } != 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("failed to unlock pid reservation probe");
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -707,9 +758,36 @@ async fn inspect_empty_pid_reservation(
             });
         }
     };
+    inspect_empty_pid_reservation_with_file(pid_path, file).await
+}
+
+#[cfg(unix)]
+struct EmptyPidProbeLock(fs::File);
+
+#[cfg(unix)]
+impl Drop for EmptyPidProbeLock {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+
+        // Closing alone leaves the lock held by any concurrent fork. Release it
+        // on every exit, including errors and cancellation while inspecting the PID.
+        if unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } != 0 {
+            let error = std::io::Error::last_os_error();
+            tracing::warn!(%error, "failed to unlock empty pid reservation probe");
+        }
+    }
+}
+
+#[cfg(any(unix, windows))]
+async fn inspect_empty_pid_reservation_with_file(
+    pid_path: &Path,
+    file: fs::File,
+) -> Result<EmptyPidReservation> {
     if !try_lock_file(&file)? {
         return Ok(EmptyPidReservation::Active);
     }
+    #[cfg(unix)]
+    let _probe_lock = EmptyPidProbeLock(file);
 
     let contents = match fs::read_to_string(pid_path).await {
         Ok(contents) => contents,
@@ -748,6 +826,7 @@ async fn read_process_start_time(pid: u32) -> Result<String> {
 async fn read_process_details(pid: u32) -> Result<(String, String)> {
     let output = Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "stat=", "-o", "lstart="])
+        .kill_on_drop(true)
         .output()
         .await
         .context("failed to invoke ps for pid-managed app server")?;

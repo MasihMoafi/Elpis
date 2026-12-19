@@ -6,13 +6,20 @@ use crate::agent::child_config::SpawnConfigOptions;
 use crate::agent::child_config::SpawnConfigVersion;
 use crate::agent::child_config::build_agent_resume_config;
 use crate::agent::child_config::prepare_agent_spawn_config;
+use crate::config::Constrained;
 use crate::session::session::SessionSettingsUpdate;
 use crate::session::step_settings::StepSettingsUpdate;
 use crate::session::tests::HeldStepTask;
 use crate::session::tests::make_session_and_context;
 use crate::session::thread_settings;
 use crate::state::TaskKind;
+use codex_config::ConfigLayerStack;
+use codex_config::ConfigRequirements;
+use codex_config::ConfigRequirementsWithSources;
+use codex_config::RequirementSource;
+use codex_config::Sourced;
 use codex_mcp::ElicitationReviewRequest;
+use codex_mcp::McpServerKey;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
@@ -93,7 +100,8 @@ async fn running_turn(
 
 fn profile_id(environments: &TurnEnvironmentSnapshot) -> Option<String> {
     environments
-        .primary()
+        .refresh_readiness()
+        .resolve_env(/*target*/ None)
         .expect("thread environment")
         .active_permission_profile()
         .map(|profile| profile.id)
@@ -103,7 +111,9 @@ fn profile_id(environments: &TurnEnvironmentSnapshot) -> Option<String> {
 fn empty_elicitation() -> ElicitationReviewRequest {
     ElicitationReviewRequest {
         server_name: "permission-test".to_string(),
+        server_key: McpServerKey::unscoped("permission-test"),
         request_id: rmcp::model::NumberOrString::Number(1),
+        traceparent: None,
         elicitation: codex_rmcp_client::Elicitation::Mcp(
             rmcp::model::ElicitRequestParams::FormElicitationParams {
                 meta: None,
@@ -117,7 +127,7 @@ fn empty_elicitation() -> ElicitationReviewRequest {
 }
 
 async fn elicitation_action(session: &Arc<Session>) -> Option<ElicitationAction> {
-    session.mark_mcp_runtime_dirty();
+    session.mark_mcp_runtime_dirty(crate::McpRefreshReason::ExplicitInvalidation);
     session.refresh_mcp_if_dirty().await;
     session
         .mcp_elicitation_reviewer()
@@ -142,10 +152,16 @@ async fn mid_turn_revocation_reaches_every_reader() {
         "Full Access approves the elicitation without review"
     );
 
-    thread_settings::update(&session, default_access())
+    session.state.lock().await.last_started_turn_id = Some(turn.sub_id.clone());
+    thread_settings::update(&session, default_access(), /*reply_requested*/ false)
         .await
         .expect("revocation accepted");
 
+    assert_eq!(
+        session.state.lock().await.last_started_turn_id.as_deref(),
+        Some(turn.sub_id.as_str()),
+        "revocation must preserve recovery for a registered task"
+    );
     assert!(!turn.has_current_full_access());
     assert_ne!(
         elicitation_action(&session).await,
@@ -170,12 +186,98 @@ async fn mid_turn_revocation_reaches_every_reader() {
     assert_eq!(
         (
             current.settings.approval_policy(),
-            profile_id(&current.environments)
+            profile_id(&current.environments),
+            profile_id(&current.inherited_environments),
         ),
         (
             AskForApproval::OnRequest,
-            Some(BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string())
+            Some(BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string()),
+            Some(BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string()),
         )
+    );
+    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn activation_rechecks_the_live_policy_after_a_managed_refresh() {
+    let (session, turn, _) = running_turn(default_access()).await;
+    thread_settings::update(&session, full_access(), /*reply_requested*/ false)
+        .await
+        .expect("grant accepted before refresh");
+    let sourced = ConfigRequirementsWithSources {
+        allowed_approval_policies: Some(Sourced::new(
+            vec![AskForApproval::OnRequest],
+            RequirementSource::Unknown,
+        )),
+        ..Default::default()
+    };
+    let expected_error = {
+        let mut state = session.state.lock().await;
+        let config = Arc::make_mut(&mut state.session_configuration.original_config_do_not_use);
+        config.config_layer_stack = ConfigLayerStack::new(
+            config
+                .config_layer_stack
+                .all_layers_low_to_high()
+                .cloned()
+                .collect(),
+            ConfigRequirements::try_from(sourced.clone()).expect("managed requirements"),
+            sourced.into_toml(),
+        )
+        .expect("refreshed requirements");
+        config
+            .config_layer_stack
+            .requirements()
+            .approval_policy
+            .can_set(&AskForApproval::Never)
+            .expect_err("the refreshed policy rejects the live grant")
+    };
+    let outcome = session
+        .apply_turn_settings(
+            &turn.sub_id,
+            TurnSettingsUpdate {
+                request_country: Some(codex_protocol::RequestCountry::UNKNOWN),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        TurnSettingsUpdateOutcome::Rejected {
+            reason: expected_error.to_string(),
+        }
+    );
+    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn rejected_grant_preserves_running_permissions_and_recovery() {
+    let (session, turn, step) = running_turn(default_access()).await;
+    {
+        let mut state = session.state.lock().await;
+        state.last_started_turn_id = Some(turn.sub_id.clone());
+        Arc::make_mut(&mut state.session_configuration.step_settings).approval_policy =
+            Constrained::allow_only(AskForApproval::OnRequest);
+    }
+    let before = session.thread_settings_snapshot().await;
+    assert!(
+        thread_settings::update(&session, full_access(), /*reply_requested*/ true)
+            .await
+            .is_err()
+    );
+    assert_eq!(session.thread_settings_snapshot().await, before);
+    assert_eq!(
+        session.state.lock().await.last_started_turn_id.as_deref(),
+        Some(turn.sub_id.as_str())
+    );
+    let current = session
+        .with_current_permissions(step)
+        .await
+        .expect("tool call step");
+    assert!(!turn.has_current_full_access());
+    assert_eq!(current.settings.approval_policy(), AskForApproval::OnRequest);
+    assert_eq!(
+        profile_id(&current.inherited_environments),
+        Some(BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string())
     );
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
 }
@@ -198,6 +300,7 @@ async fn child_configs(
             role_name: None,
             model: None,
             reasoning_effort: None,
+            service_tier: None,
         },
     )
     .await
@@ -248,7 +351,7 @@ async fn children_take_permissions_accepted_during_the_turn(grant: bool) {
     let expected = (accepted.approval_policy.expect("policy"), grant);
     let (session, _turn, step) = running_turn(start).await;
 
-    thread_settings::update(&session, accepted)
+    thread_settings::update(&session, accepted, /*reply_requested*/ false)
         .await
         .expect("update accepted");
 
@@ -271,7 +374,7 @@ async fn children_of_a_step_that_outlives_its_turn_take_the_thread_permissions(g
     let expected = (accepted.approval_policy.expect("policy"), grant);
     let (session, _turn, cell_step) = running_turn(start).await;
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
-    thread_settings::update(&session, accepted)
+    thread_settings::update(&session, accepted, /*reply_requested*/ false)
         .await
         .expect("update between turns accepted");
     start_next_turn(&session).await;
@@ -295,6 +398,7 @@ async fn accept_thread_reviewer(session: &Session, reviewer: ApprovalsReviewer) 
             approvals_reviewer: Some(reviewer),
             ..Default::default()
         },
+        /*reply_requested*/ false,
     )
     .await
     .expect("thread reviewer accepted");
@@ -316,7 +420,7 @@ async fn accept_live_reviewer(session: &Session, turn: &TurnContext, reviewer: A
 }
 
 /// Fails before the fix: the turn kept the Elpis reviewer in an overlay that every step
-/// reapplied over 0.162's later live reviewer update.
+/// reapplied over a later live reviewer update.
 #[test_case(false; "live update after thread update")]
 #[test_case(true; "thread update after live update")]
 #[tokio::test]
@@ -359,7 +463,7 @@ async fn the_reviewer_accepted_last_applies(thread_update_last: bool) {
 #[tokio::test]
 async fn a_step_that_outlives_its_turn_takes_the_thread_permissions() {
     let (session, _turn, cell_step) = running_turn(default_access()).await;
-    thread_settings::update(&session, full_access())
+    thread_settings::update(&session, full_access(), /*reply_requested*/ false)
         .await
         .expect("mid-turn grant accepted");
     let during_turn = session
@@ -373,7 +477,7 @@ async fn a_step_that_outlives_its_turn_takes_the_thread_permissions() {
     );
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
 
-    thread_settings::update(&session, default_access())
+    thread_settings::update(&session, default_access(), /*reply_requested*/ false)
         .await
         .expect("revocation between turns accepted");
     start_next_turn(&session).await;

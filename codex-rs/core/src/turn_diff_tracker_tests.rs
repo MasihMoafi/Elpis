@@ -47,10 +47,12 @@ async fn apply_verified_patch(root: &Path, patch: &str) -> AppliedPatchDelta {
 }
 
 fn tracker_with_root(root: &Path) -> TurnDiffTracker {
-    TurnDiffTracker::with_environment_display_roots([(
+    let mut tracker = TurnDiffTracker::with_file_edits();
+    tracker.update_environment_display_roots([(
         "".to_string(),
         PathUri::from_host_native_path(root).expect("absolute display root"),
-    )])
+    )]);
+    tracker
 }
 
 #[tokio::test]
@@ -85,6 +87,15 @@ index {ZERO_OID}..{right_oid}
 "#,
     );
     assert_eq!(tracker.get_unified_diff(), Some(expected));
+
+    let delete = apply_verified_patch(
+        dir.path(),
+        "*** Begin Patch\n*** Delete File: a.txt\n*** End Patch",
+    )
+    .await;
+    tracker.track_delta("", &delete);
+    assert_eq!(tracker.get_unified_diff(), None);
+    assert_eq!(tracker.file_edits(), None);
 }
 
 #[tokio::test]
@@ -100,6 +111,7 @@ async fn invalidated_tracker_suppresses_existing_diff() {
     tracker.track_delta("", &add);
 
     tracker.invalidate();
+    assert_eq!(tracker.file_edits(), None);
 
     assert_eq!(tracker.get_unified_diff(), None);
 }
@@ -113,18 +125,12 @@ async fn tracks_same_absolute_path_across_multiple_environments() {
     )
     .await;
 
-    let mut tracker = TurnDiffTracker::with_environment_display_roots([
-        (
-            "local".to_string(),
-            PathUri::from_host_native_path(dir.path()).expect("absolute local display root"),
-        ),
-        (
-            "remote".to_string(),
-            PathUri::from_host_native_path(dir.path()).expect("absolute remote display root"),
-        ),
-    ]);
-    tracker.track_delta("remote", &add);
+    let mut tracker = TurnDiffTracker::with_file_edits();
+    let root = PathUri::from_host_native_path(dir.path()).expect("absolute display root");
+    tracker.update_environment_display_roots([("local".to_string(), root.clone())]);
     tracker.track_delta("local", &add);
+    tracker.update_environment_display_roots([("remote".to_string(), root)]);
+    tracker.track_delta("remote", &add);
 
     let right_oid = git_blob_sha1_hex("content\n");
     let expected = format!(
@@ -145,11 +151,42 @@ index {ZERO_OID}..{right_oid}
 "#,
     );
     assert_eq!(tracker.get_unified_diff(), Some(expected));
+    assert_eq!(tracker.file_edits(), None);
+
+    let delete = apply_verified_patch(
+        dir.path(),
+        "*** Begin Patch\n*** Delete File: shared.txt\n*** End Patch",
+    )
+    .await;
+    tracker.track_delta("remote", &delete);
+    assert_eq!(tracker.rendered_diffs.len(), 1);
+    assert_eq!(tracker.file_edits(), None);
+}
+
+#[test]
+fn windows_case_aliases_render_once_in_display_order() {
+    let mut tracker = TurnDiffTracker::new();
+    let root = PathUri::parse("file:///C:/workspace").expect("valid Windows display root");
+    tracker.update_environment_display_roots([("windows".to_string(), root.clone())]);
+    let path = |name: &str| TrackedPath::new("windows", &root.join(name).expect("valid path"));
+    tracker.apply_delete(path("a.txt"), "before\n");
+    tracker.apply_add(path("A.txt"), "after\n", /*overwritten_content*/ None);
+    tracker.apply_add(path("B.txt"), "other\n", /*overwritten_content*/ None);
+    tracker.refresh_unified_diff();
+
+    let diff = tracker.get_unified_diff().expect("turn diff");
+    assert_eq!(
+        diff.lines()
+            .filter(|line| line.starts_with("diff --git "))
+            .collect::<Vec<_>>(),
+        ["diff --git a/A.txt b/A.txt", "diff --git a/B.txt b/B.txt"]
+    );
 }
 
 #[test]
 fn displays_foreign_paths_relative_to_their_environment_root() {
-    let tracker = TurnDiffTracker::with_environment_display_roots([(
+    let mut tracker = TurnDiffTracker::new();
+    tracker.update_environment_display_roots([(
         "windows".to_string(),
         PathUri::parse("file:///C:/workspace/project").expect("valid Windows display root"),
     )]);
@@ -231,6 +268,10 @@ async fn pure_rename_yields_no_diff() {
     tracker.track_delta("", &rename);
 
     assert_eq!(tracker.get_unified_diff(), None);
+    let edits = tracker.file_edits().expect("pure rename");
+    assert_eq!(edits.len(), 1);
+    assert_eq!((edits[0].added, edits[0].removed), (Some(0), Some(0)));
+    assert!(edits[0].renamed_to.is_some());
 }
 
 #[tokio::test]
@@ -505,9 +546,10 @@ fn large_rewrite_returns_promptly_and_preserves_exact_content() {
         "large rewrite took {:?}",
         started.elapsed(),
     );
+    assert_eq!(diff.counts, Some((48_000, 48_000)));
     let result = apply_git_patch(&ApplyGitRequest {
         cwd: dir.path().to_path_buf(),
-        diff,
+        diff: diff.text,
         revert: false,
         preflight: false,
     })

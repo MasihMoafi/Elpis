@@ -28,6 +28,9 @@ impl AsyncQuestions {
     }
 
     pub(super) fn select_option(&mut self, index: usize) {
+        if self.selected_option_index() != Some(index) {
+            self.option_viewport.get_mut().selected = None;
+        }
         self.save_current_draft();
         self.state.pending[self.state.current_idx]
             .options_state
@@ -83,43 +86,18 @@ impl AsyncQuestions {
         )
     }
 
-    pub(super) fn render_inline_options(&self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
+    pub(super) fn render_inline_options(
+        &self,
+        area: Rect,
+        buf: &mut ratatui::buffer::Buffer,
+        lines: &[Vec<HyperlinkLine>],
+    ) {
         use ratatui::text::Line;
         use ratatui::widgets::Widget;
 
         let input = self.other_input_area(area);
         let named_area = Rect::new(area.x, area.y, area.width, input.y.saturating_sub(area.y));
-        let mut rows = self.option_rows();
-        rows.pop();
-        let mut state = ScrollState::default();
-        while state.scroll_top + 1 < rows.len()
-            && measure_rows_height(&rows, &state, rows.len(), named_area.width) > named_area.height
-        {
-            state.scroll_top += 1;
-        }
-        if measure_rows_height(&rows, &state, rows.len(), named_area.width) <= named_area.height {
-            self.visible_options
-                .set((state.scroll_top, rows.len() - state.scroll_top));
-        }
-        crate::bottom_pane::request_user_input::render::render_rows_bottom_aligned(
-            named_area,
-            buf,
-            &rows,
-            &state,
-            rows.len(),
-            "",
-            |rect, i| {
-                self.pointer.rows.borrow_mut().push((
-                    rect,
-                    (
-                        self.state.pending[self.state.current_idx]
-                            .question_id
-                            .clone(),
-                        i,
-                    ),
-                ))
-            },
-        );
+        self.render_scrollable_options(named_area, buf, lines);
         let margin = Rect::new(
             area.x,
             input.y,
@@ -147,6 +125,10 @@ impl AsyncQuestions {
 }
 
 impl BottomPaneView for AsyncQuestions {
+    fn cancel_vim_count(&mut self) {
+        self.composer.cancel_vim_count();
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         if self.focus_is_notes() {
             self.composer.keymap_contexts().with(KeymapContext::Chat)
@@ -171,7 +153,8 @@ impl BottomPaneView for AsyncQuestions {
                     && self.current_answer().is_some_and(|a| a.question_id == id)
                     && index < self.options_len() =>
             {
-                self.select_option(index)
+                self.snooze_auto_resolution();
+                self.select_option(index);
             }
             Some(PointerAction::Up) => self.handle_key_event(KeyEvent::from(KeyCode::Up)),
             Some(PointerAction::Down) => self.handle_key_event(KeyEvent::from(KeyCode::Down)),
@@ -226,6 +209,9 @@ impl BottomPaneView for AsyncQuestions {
             }
             return;
         }
+        if self.page_content(key) {
+            return;
+        }
         if self.has_options() {
             // Default j/k start Other; explicit printable list remaps keep their meaning.
             let printable = matches!(key.code, KeyCode::Char(_))
@@ -238,7 +224,7 @@ impl BottomPaneView for AsyncQuestions {
                 && (!self.focus_is_notes() || matches!(key.code, KeyCode::Up | KeyCode::Down))
             {
                 let count = self.options_len();
-                let visible = self.visible_options.get().1.max(1);
+                let visible = self.option_viewport.borrow().visible.len().max(1);
                 let mut state = self.state.pending[self.state.current_idx].options_state;
                 match self.keymap.list.action_for(key) {
                     Some(ListAction::MoveUp) => state.move_up_wrap(count),

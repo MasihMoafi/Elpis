@@ -3,10 +3,9 @@ use std::sync::Weak;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+use codex_core::CodexThread;
 use codex_core::StartIfIdleSubmission;
 use codex_core::ThreadManager;
-use codex_core::TurnInput;
-use codex_core::TurnInputRequest;
 use codex_core::TurnStartOptions;
 use codex_extension_api::ThreadIdleCause;
 use codex_protocol::ThreadId;
@@ -19,7 +18,7 @@ use crate::analytics::GoalAnalytics;
 use crate::analytics::GoalEventAttribution;
 use crate::events::GoalEventEmitter;
 use crate::metrics::GoalMetrics;
-use crate::steering::continuation_steering_item;
+use crate::steering::continuation_request;
 use crate::steering::objective_updated_steering_item;
 use crate::tool::protocol_goal_from_state;
 use tokio::sync::Semaphore;
@@ -145,14 +144,19 @@ impl GoalRuntimeHandle {
         self.inner.root_accounting_state.clone()
     }
 
+    pub(crate) async fn live_thread(&self) -> Option<Arc<CodexThread>> {
+        self.inner
+            .thread_manager
+            .upgrade()?
+            .get_thread(self.thread_id())
+            .await
+            .ok()
+    }
+
     pub(crate) async fn clear_pending_turn_start_options(&self) {
-        let Some(thread_manager) = self.inner.thread_manager.upgrade() else {
-            return;
-        };
-        let Ok(thread) = thread_manager.get_thread(self.inner.thread_id).await else {
-            return;
-        };
-        thread.thread_extension_data().remove::<TurnStartOptions>();
+        if let Some(thread) = self.live_thread().await {
+            thread.thread_extension_data().remove::<TurnStartOptions>();
+        }
     }
 
     pub(crate) async fn goal_state_permit(&self) -> Result<SemaphorePermit<'_>, String> {
@@ -204,7 +208,10 @@ impl GoalRuntimeHandle {
             .as_ref()
             .is_some_and(|previous_goal| previous_goal.goal_id != goal.goal_id);
         if previous_goal.is_none() || replaced_existing_goal {
-            self.inner.metrics.record_created();
+            self.inner
+                .metrics
+                .record_external_created(&self.inner.thread_manager, self.inner.thread_id)
+                .await;
             self.inner
                 .analytics
                 .created(&goal, GoalEventAttribution::NoTurn);
@@ -283,11 +290,23 @@ impl GoalRuntimeHandle {
         // Hold this through accounting and the status update so external goal
         // mutations and idle continuation cannot interleave between them.
         let _goal_state_permit = self.goal_state_permit().await?;
-        let Some(turn_goal) = self
-            .inner
-            .accounting_state
-            .current_active_goal_for_turn(turn_id)
-        else {
+        let accounting = &self.inner.accounting_state;
+        let _turn_start_permit = if matches!(reason, ActiveGoalStopReason::EmptyResponse)
+            && accounting.interrupted_turn_id().as_deref() == Some(turn_id)
+        {
+            Some(
+                accounting
+                    .turn_start_permit()
+                    .await
+                    .map_err(|err| err.to_string())?,
+            )
+        } else {
+            None
+        };
+        let Some(turn_goal) = accounting.active_goal_for_turn(
+            turn_id,
+            matches!(reason, ActiveGoalStopReason::EmptyResponse),
+        ) else {
             return Ok(());
         };
         let recover_capacity = matches!(&reason, ActiveGoalStopReason::CapacityRejected)
@@ -311,9 +330,7 @@ impl GoalRuntimeHandle {
                 ("usage-limit", codex_state::ThreadGoalStatus::UsageLimited)
             }
             ActiveGoalStopReason::EmptyResponse => {
-                let Some(expected_goal_id) =
-                    self.inner.accounting_state.empty_response_goal(turn_id)
-                else {
+                let Some(expected_goal_id) = accounting.empty_response_goal(turn_id) else {
                     return Ok(());
                 };
                 if turn_goal.goal_id != expected_goal_id {
@@ -460,11 +477,7 @@ impl GoalRuntimeHandle {
             return Ok(());
         }
 
-        let Some(thread_manager) = self.inner.thread_manager.upgrade() else {
-            tracing::debug!("skipping goal continuation because thread manager is unavailable");
-            return Ok(());
-        };
-        let Ok(thread) = thread_manager.get_thread(self.inner.thread_id).await else {
+        let Some(thread) = self.live_thread().await else {
             tracing::debug!("skipping goal continuation because live thread is unavailable");
             return Ok(());
         };
@@ -501,19 +514,17 @@ impl GoalRuntimeHandle {
             .get::<TurnStartOptions>()
             .map(|options| options.as_ref().clone())
             .unwrap_or_default();
-        let item = continuation_steering_item(
+        let request = continuation_request(
             &protocol_goal_from_state(goal),
             thread.config().await.update_plan_enabled,
             interrupted_turn_id.as_deref(),
         );
 
         match thread
-            .start_turn_if_idle(
-                TurnInputRequest::new(TurnInput::ResponseItem(item)).on_start(TurnStartOptions {
-                    turn_trigger: Some("goal".to_string()),
-                    ..start_options
-                }),
-            )
+            .start_goal_turn_if_idle(request.on_start(TurnStartOptions {
+                turn_trigger: Some("goal".to_string()),
+                ..start_options
+            }))
             .await
         {
             Ok(StartIfIdleSubmission::Started { turn_id, .. }) => {
@@ -539,10 +550,11 @@ impl GoalRuntimeHandle {
             .inner
             .accounting_state
             .current_turn_id()
+            .or_else(|| self.inner.accounting_state.interrupted_turn_id())
             .is_some_and(|turn_id| {
                 self.inner
                     .accounting_state
-                    .current_active_goal_for_turn(turn_id.as_str())
+                    .active_goal_for_turn(turn_id.as_str(), /*include_interrupted*/ true)
                     .is_some()
             });
         if !current_turn_is_goal_active {

@@ -5,8 +5,8 @@
 //! and ensures they stay in sync.
 use std::str::FromStr;
 
-use codex_utils_fuzzy_match::fuzzy_match;
-
+use super::QueuedInputAction;
+use super::prompt_args::parse_slash_name;
 use crate::slash_command::SlashCommand;
 use crate::slash_command::built_in_slash_commands;
 
@@ -23,7 +23,21 @@ pub(crate) enum SlashCommandItem {
     ServiceTier(ServiceTierCommand),
 }
 
+pub(crate) const GOAL_CONTROLS: &[&str] = &["clear", "edit", "pause", "resume"];
+
 impl SlashCommandItem {
+    pub(crate) fn accepts_args(&self, args: &str, flags: BuiltinCommandFlags) -> bool {
+        if matches!(self, Self::Builtin(SlashCommand::Goal))
+            && flags.persistent_command_description.is_some()
+        {
+            return flags.goal_command_enabled
+                && GOAL_CONTROLS
+                    .iter()
+                    .any(|control| args.trim().eq_ignore_ascii_case(control));
+        }
+        self.supports_inline_args()
+    }
+
     pub(crate) fn command(&self) -> &str {
         match self {
             Self::Builtin(cmd) => cmd.command(),
@@ -34,13 +48,6 @@ impl SlashCommandItem {
     pub(crate) fn supports_inline_args(&self) -> bool {
         match self {
             Self::Builtin(cmd) => cmd.supports_inline_args(),
-            Self::ServiceTier(_) => false,
-        }
-    }
-
-    pub(crate) fn available_in_side_conversation(&self) -> bool {
-        match self {
-            Self::Builtin(cmd) => cmd.available_in_side_conversation(),
             Self::ServiceTier(_) => false,
         }
     }
@@ -61,6 +68,9 @@ pub(crate) struct BuiltinCommandFlags {
     pub(crate) service_tier_commands_enabled: bool,
     pub(crate) daybreak_command_description: Option<&'static str>,
     pub(crate) goal_command_enabled: bool,
+    pub(crate) persistent_command_description: Option<&'static str>,
+    pub(crate) pets_command_enabled: bool,
+    pub(crate) dots_enabled: bool,
     pub(crate) voice_command_enabled: bool,
     pub(crate) worktrees_enabled: bool,
     pub(crate) allow_elevate_sandbox: bool,
@@ -75,7 +85,16 @@ pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static st
         .filter(|(_, cmd)| flags.collaboration_modes_enabled || *cmd != SlashCommand::Plan)
         .filter(|(_, cmd)| flags.connectors_enabled || *cmd != SlashCommand::Apps)
         .filter(|(_, cmd)| flags.plugins_command_enabled || *cmd != SlashCommand::Plugins)
-        .filter(|(_, cmd)| flags.goal_command_enabled || *cmd != SlashCommand::Goal)
+        .filter(|(_, cmd)| {
+            flags.goal_command_enabled
+                || flags.persistent_command_description.is_some()
+                || *cmd != SlashCommand::Goal
+        })
+        .filter(|(_, cmd)| {
+            flags.persistent_command_description.is_some() || *cmd != SlashCommand::Persistent
+        })
+        .filter(|(_, cmd)| flags.pets_command_enabled || *cmd != SlashCommand::Pets)
+        .filter(|(_, cmd)| flags.dots_enabled || *cmd != SlashCommand::Dot)
         .filter(|(_, cmd)| flags.worktrees_enabled || *cmd != SlashCommand::Worktree)
         .filter(|(_, cmd)| flags.voice_command_enabled || *cmd != SlashCommand::Voice)
         .filter(|(_, cmd)| {
@@ -85,13 +104,20 @@ pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static st
         .collect()
 }
 
-pub(crate) fn commands_for_input(
+pub(crate) fn commands_for_popup(
     flags: BuiltinCommandFlags,
     service_tier_commands: &[ServiceTierCommand],
 ) -> Vec<SlashCommandItem> {
     let mut commands = Vec::new();
     let tiers_enabled = flags.service_tier_commands_enabled;
-    for (_, cmd) in builtins_for_input(flags) {
+    // Side conversations show unavailable commands without enabling dispatch.
+    for (_, cmd) in builtins_for_input(BuiltinCommandFlags {
+        side_conversation_active: false,
+        ..flags
+    }) {
+        if cmd.command().starts_with("debug") || cmd == SlashCommand::Apps {
+            continue;
+        }
         commands.push(SlashCommandItem::Builtin(cmd));
         if cmd == SlashCommand::Model && tiers_enabled {
             commands.extend(
@@ -103,9 +129,39 @@ pub(crate) fn commands_for_input(
         }
     }
     commands
-        .into_iter()
-        .filter(|cmd| !flags.side_conversation_active || cmd.available_in_side_conversation())
-        .collect()
+}
+
+/// Preserve the meaning of a command from the composer or a preset until delivery.
+pub(crate) fn queued_slash_action(text: &str, flags: BuiltinCommandFlags) -> QueuedInputAction {
+    if flags.persistent_command_description.is_some()
+        && let Some((name, args, _)) = parse_slash_name(text)
+        && let Some(cmd @ (SlashCommand::Goal | SlashCommand::Persistent)) =
+            find_builtin_command(name, flags)
+    {
+        if args.is_empty() {
+            return QueuedInputAction::PersistentCommand;
+        }
+        if !SlashCommandItem::Builtin(cmd).accepts_args(args, flags) {
+            return QueuedInputAction::Literal;
+        }
+    }
+    QueuedInputAction::ParseSlash
+}
+
+pub(crate) fn is_goal_prompt(text: &str) -> bool {
+    matches!(
+        parse_slash_name(text)
+            .and_then(|(name, _, _)| builtin_command_name(&name.to_ascii_lowercase())),
+        Some(SlashCommand::Goal | SlashCommand::Persistent)
+    )
+}
+
+pub(crate) fn builtin_command_name(name: &str) -> Option<SlashCommand> {
+    SlashCommand::from_str(name).ok().or_else(|| {
+        let repeated_os = name.strip_prefix('g')?.strip_suffix("al")?;
+        (!repeated_os.is_empty() && repeated_os.bytes().all(|byte| byte == b'o'))
+            .then_some(SlashCommand::Goal)
+    })
 }
 
 /// Find a single built-in command by a recognized name or alias, after applying feature gating.
@@ -113,11 +169,7 @@ pub(crate) fn commands_for_input(
 /// Side-conversation gating is intentionally enforced by dispatch rather than command lookup so
 /// a typed command can produce a specific unavailable message while the popup still hides it.
 pub(crate) fn find_builtin_command(name: &str, flags: BuiltinCommandFlags) -> Option<SlashCommand> {
-    let cmd = SlashCommand::from_str(name).ok().or_else(|| {
-        let repeated_os = name.strip_prefix('g')?.strip_suffix("al")?;
-        (!repeated_os.is_empty() && repeated_os.bytes().all(|byte| byte == b'o'))
-            .then_some(SlashCommand::Goal)
-    })?;
+    let cmd = builtin_command_name(name)?;
     // Elpis: commands kept out of the popup stay typeable, as in v0.3.0.
     if crate::chatwidget::elpis_commands::unlisted(cmd) {
         return Some(cmd);
@@ -158,17 +210,26 @@ pub(crate) fn has_slash_command_prefix(
     flags: BuiltinCommandFlags,
     service_tier_commands: &[ServiceTierCommand],
 ) -> bool {
-    // A side conversation can describe a known command as unavailable in the
-    // popup, even though dispatch must continue to reject it.
-    commands_for_input(
-        BuiltinCommandFlags {
-            side_conversation_active: false,
-            ..flags
-        },
-        service_tier_commands,
-    )
-    .into_iter()
-    .any(|command| fuzzy_match(command.command(), name).is_some())
+    let filter = name.to_lowercase();
+    commands_for_popup(flags, service_tier_commands)
+        .iter()
+        .any(|command| match_command_name(command.command(), &filter).is_some())
+}
+
+pub(super) enum CommandMatch {
+    Exact,
+    Prefix,
+}
+
+pub(super) fn match_command_name(command: &str, lowercase_filter: &str) -> Option<CommandMatch> {
+    let name = command.to_lowercase();
+    if name == lowercase_filter {
+        Some(CommandMatch::Exact)
+    } else if name.starts_with(lowercase_filter) {
+        Some(CommandMatch::Prefix)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +246,9 @@ mod tests {
             service_tier_commands_enabled: true,
             daybreak_command_description: Some(""),
             goal_command_enabled: true,
+            persistent_command_description: Some("enable persistent mode"),
+            pets_command_enabled: true,
+            dots_enabled: true,
             voice_command_enabled: true,
             worktrees_enabled: true,
             allow_elevate_sandbox: true,
@@ -270,7 +334,7 @@ mod tests {
             },
         ];
 
-        let items = commands_for_input(all_enabled_flags(), &commands);
+        let items = commands_for_popup(all_enabled_flags(), &commands);
         let model_idx = items
             .iter()
             .position(|item| matches!(item, SlashCommandItem::Builtin(SlashCommand::Model)))
@@ -292,7 +356,16 @@ mod tests {
     fn goal_command_is_hidden_when_disabled() {
         let mut flags = all_enabled_flags();
         flags.goal_command_enabled = false;
+        flags.persistent_command_description = None;
         assert_eq!(find_builtin_command("goal", flags), None);
+    }
+
+    #[test]
+    fn dot_command_requires_opt_in() {
+        let mut flags = BuiltinCommandFlags::default();
+        assert_eq!(find_builtin_command("dot", flags), None);
+        flags.dots_enabled = true;
+        assert_eq!(find_builtin_command("dot", flags), Some(SlashCommand::Dot));
     }
 
     #[test]
@@ -335,6 +408,8 @@ mod tests {
             // popup, and /context is the one Elpis command that works there.
             vec![
                 SlashCommand::Ide,
+                SlashCommand::Rename,
+                SlashCommand::Dot,
                 SlashCommand::Copy,
                 SlashCommand::Diff,
                 SlashCommand::Usage,

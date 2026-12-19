@@ -10,18 +10,23 @@ use codex_async_utils::THREAD_STACK_SIZE_BYTES;
 use codex_exec_server::CODEX_ARG0_EXEC_HELPER_ARG1;
 use codex_exec_server::CODEX_FS_HELPER_ARG1;
 use codex_install_context::InstallContext;
-use codex_sandboxing::landlock::CODEX_LINUX_SANDBOX_ARG0;
+use codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0;
 use codex_utils_home_dir::find_codex_home;
 #[cfg(target_os = "windows")]
 use codex_windows_sandbox::CODEX_WINDOWS_SANDBOX_ARG1;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use tempfile::TempDir;
+
+/// Pane-scoped credential. Only the interactive CLI may retain a private copy.
+pub const TERMINAL_RESUME_TOKEN_ENV: &str = "OSC7577_TOKEN";
+// Older draft terminals also pass a credential. Strip it, but never report with it.
+const LEGACY_RESUME_TOKEN_ENV: &str = "PROGRAM_RESUME_TOKEN";
 
 const APPLY_PATCH_ARG0: &str = "apply_patch";
 const MISSPELLED_APPLY_PATCH_ARG0: &str = "applypatch";
-#[cfg(unix)]
-const EXECVE_WRAPPER_ARG0: &str = "codex-execve-wrapper";
 const LOCK_FILENAME: &str = ".lock";
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -33,13 +38,16 @@ pub struct Arg0DispatchPaths {
     /// instead of the real Codex CLI.
     pub codex_self_exe: Option<PathBuf>,
     pub codex_linux_sandbox_exe: Option<PathBuf>,
+    /// Always absent; retained for clients that still pass the retired wrapper path.
     pub main_execve_wrapper_exe: Option<PathBuf>,
 }
 
 /// Keeps the per-session PATH entry alive and locked for the process lifetime.
 pub struct Arg0PathEntryGuard {
-    _temp_dir: TempDir,
+    // Fields drop in declaration order. Close the lock before removing its
+    // directory so NFS does not retain the open file as a `.nfs*` entry.
     _lock_file: File,
+    _temp_dir: TempDir,
     paths: Arg0DispatchPaths,
 }
 
@@ -58,6 +66,20 @@ impl Arg0PathEntryGuard {
 }
 
 pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
+    // Linux procfs retains the initial environment even after remove_var.
+    let keys = [TERMINAL_RESUME_TOKEN_ENV, LEGACY_RESUME_TOKEN_ENV];
+    #[cfg(target_os = "linux")]
+    if keys.iter().any(|key| std::env::var_os(key).is_some())
+        && let Err(err) = codex_process_hardening::disable_process_dumping()
+    {
+        eprintln!("Could not protect the terminal resume credential: {err}");
+        std::process::exit(1);
+    }
+    for key in keys {
+        // SAFETY: single-threaded startup, before even the Linux spawn helper.
+        unsafe { std::env::remove_var(key) };
+    }
+
     #[cfg(target_os = "linux")]
     codex_utils_pty::init_spawn_helper(std::env::args_os());
     // Determine if we were invoked via the special alias.
@@ -68,32 +90,19 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
         .and_then(|s| s.to_str())
         .unwrap_or("");
 
-    #[cfg(unix)]
-    if exe_name == EXECVE_WRAPPER_ARG0 {
-        let mut args = std::env::args();
-        let _ = args.next();
-        let file = match args.next() {
-            Some(file) => file,
-            None => std::process::exit(1),
-        };
-        let argv = args.collect::<Vec<_>>();
-
-        let runtime = match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
+    // Older system bwrap cannot override argv[0]. Network and mount
+    // verification options may precede the inner descriptor argument.
+    #[cfg(target_os = "linux")]
+    if Path::new(&argv0).parent() == Some(Path::new("/proc/self/fd")) {
+        let marker = format!("--inner-exe-fd={exe_name}");
+        if std::env::args_os()
+            .skip(1)
+            .take_while(|arg| arg != "--")
+            .any(|arg| arg == marker.as_str())
         {
-            Ok(runtime) => runtime,
-            Err(_) => std::process::exit(1),
-        };
-        let exit_code = runtime.block_on(
-            codex_shell_escalation::run_shell_escalation_execve_wrapper(file, argv),
-        );
-        match exit_code {
-            Ok(exit_code) => std::process::exit(exit_code),
-            Err(_) => std::process::exit(1),
+            codex_linux_sandbox::run_main();
         }
     }
-
     if exe_name == CODEX_LINUX_SANDBOX_ARG0 {
         // Safety: [`run_main`] never returns.
         codex_linux_sandbox::run_main();
@@ -227,6 +236,13 @@ where
     let path_entry_guard = arg0_dispatch();
     let current_exe = std::env::current_exe().ok();
 
+    #[cfg(target_os = "linux")]
+    if let Some(exe) = &current_exe {
+        let seal_bwrap = codex_linux_sandbox::prepare_bundled_bwrap(exe);
+        let alias = linux_sandbox_exe_path(path_entry_guard.as_ref(), /*current_exe*/ None);
+        codex_sandboxing::linux::register_self_helper(exe.clone(), alias, seal_bwrap);
+    }
+
     // Regular invocation. Run the async entry point on a thread with the same
     // stack budget as Tokio workers; `Runtime::block_on` otherwise runs the
     // top-level future on the caller's OS stack.
@@ -257,15 +273,13 @@ where
     Fut: Future<Output = anyhow::Result<()>>,
 {
     let paths = Arg0DispatchPaths {
+        main_execve_wrapper_exe: None,
         codex_self_exe: current_exe.clone(),
         codex_linux_sandbox_exe: if cfg!(target_os = "linux") {
             linux_sandbox_exe_path(path_entry_guard.as_ref(), current_exe)
         } else {
             None
         },
-        main_execve_wrapper_exe: path_entry_guard
-            .as_ref()
-            .and_then(|path_entry| path_entry.paths().main_execve_wrapper_exe.clone()),
     };
 
     let result = main_fn(paths).await;
@@ -302,7 +316,9 @@ const ILLEGAL_ENV_VAR_PREFIX: &str = "CODEX_";
 /// with names starting with `CODEX_`.
 fn load_dotenv() {
     if let Ok(codex_home) = find_codex_home()
-        && let Ok(iter) = dotenvy::from_path_iter(codex_home.join(".env"))
+        && let dotenv_path = codex_home.join(".env")
+        && dotenv_path.is_file()
+        && let Ok(iter) = dotenvy::from_path_iter(dotenv_path)
     {
         set_filtered(iter);
     }
@@ -313,8 +329,17 @@ fn set_filtered<I>(iter: I)
 where
     I: IntoIterator<Item = Result<(String, String), dotenvy::Error>>,
 {
-    for (key, value) in iter.into_iter().flatten() {
-        if !key.to_ascii_uppercase().starts_with(ILLEGAL_ENV_VAR_PREFIX) {
+    for result in iter {
+        let (key, value) = match result {
+            Ok(entry) => entry,
+            // read_line consumes invalid UTF-8 lines. Other read errors may repeat.
+            Err(dotenvy::Error::Io(err)) if err.kind() != std::io::ErrorKind::InvalidData => break,
+            Err(_) => continue,
+        };
+        if !key.to_ascii_uppercase().starts_with(ILLEGAL_ENV_VAR_PREFIX)
+            && !key.eq_ignore_ascii_case(TERMINAL_RESUME_TOKEN_ENV)
+            && !key.eq_ignore_ascii_case(LEGACY_RESUME_TOKEN_ENV)
+        {
             // It is safe to call set_var() because our process is
             // single-threaded at this point in its execution.
             unsafe { std::env::set_var(&key, &value) };
@@ -340,22 +365,36 @@ fn prepare_path_entry_for_codex_aliases(
 ) -> std::io::Result<(Arg0PathEntryGuard, OsString)> {
     let codex_home = find_codex_home()?;
     #[cfg(not(debug_assertions))]
-    {
-        // Guard against placing helpers in system temp directories outside debug builds.
-        let temp_root = std::env::temp_dir();
-        if codex_home.starts_with(&temp_root) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!(
-                    "Refusing to create helper binaries under temporary dir {temp_root:?} (codex_home: {codex_home:?})"
-                ),
-            ));
-        }
-    }
+    validate_codex_home_for_aliases(&codex_home, &std::env::temp_dir())?;
 
-    std::fs::create_dir_all(&codex_home)?;
-    // Use a CODEX_HOME-scoped temp root to avoid cluttering the top-level directory.
-    let temp_root = codex_home.join("tmp").join("arg0");
+    prepare_aliases_in_home(&codex_home, existing_path)
+}
+
+#[cfg(any(not(debug_assertions), test))]
+fn validate_codex_home_for_aliases(codex_home: &Path, temp_root: &Path) -> std::io::Result<()> {
+    if codex_home.starts_with(temp_root) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "Cannot create Codex helper binaries because CODEX_HOME resolves to {codex_home:?} under the system temporary directory {temp_root:?}. Set CODEX_HOME to an existing writable directory outside the system temporary directory."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+// The production entry point validates the home before reaching this filesystem seam.
+fn prepare_aliases_in_home(
+    codex_home: &Path,
+    existing_path: Option<OsString>,
+) -> std::io::Result<(Arg0PathEntryGuard, OsString)> {
+    std::fs::create_dir_all(codex_home)?;
+    // Windows and WSL can share CODEX_HOME without sharing a lock namespace.
+    // Keep each OS outside the legacy `tmp/arg0` root so older clients cannot
+    // delete these helpers while their owning process is still running.
+    let temp_root = codex_home
+        .join("tmp")
+        .join(format!("arg0-{}", std::env::consts::OS));
     std::fs::create_dir_all(&temp_root)?;
     #[cfg(unix)]
     {
@@ -389,8 +428,6 @@ fn prepare_path_entry_for_codex_aliases(
         MISSPELLED_APPLY_PATCH_ARG0,
         #[cfg(target_os = "linux")]
         CODEX_LINUX_SANDBOX_ARG0,
-        #[cfg(unix)]
-        EXECVE_WRAPPER_ARG0,
     ] {
         let exe = std::env::current_exe()?;
 
@@ -418,6 +455,7 @@ fn prepare_path_entry_for_codex_aliases(
     let updated_path_env_var = path_env_with_entry(path, existing_path);
 
     let paths = Arg0DispatchPaths {
+        main_execve_wrapper_exe: None,
         codex_self_exe: std::env::current_exe().ok(),
         codex_linux_sandbox_exe: {
             #[cfg(target_os = "linux")]
@@ -425,16 +463,6 @@ fn prepare_path_entry_for_codex_aliases(
                 Some(path.join(CODEX_LINUX_SANDBOX_ARG0))
             }
             #[cfg(not(target_os = "linux"))]
-            {
-                None
-            }
-        },
-        main_execve_wrapper_exe: {
-            #[cfg(unix)]
-            {
-                Some(path.join(EXECVE_WRAPPER_ARG0))
-            }
-            #[cfg(not(unix))]
             {
                 None
             }
@@ -493,33 +521,62 @@ fn janitor_cleanup(temp_root: &Path) -> std::io::Result<()> {
         Err(err) => return Err(err),
     };
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
+    let mut first_error = None;
+    for entry in entries {
+        let remove_stale_entry = || -> std::io::Result<()> {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                return Ok(());
+            }
+            let path = entry.path();
+            let Some(lock_file) = try_lock_dir(&path)? else {
+                return Ok(());
+            };
 
-        // Skip the directory if locking fails or the lock is currently held.
-        let Some(_lock_file) = try_lock_dir(&path)? else {
-            continue;
+            #[cfg(unix)]
+            {
+                // Rename while locked so initializers cannot publish at the old path,
+                // then close the lock before deletion to avoid NFS silly rename.
+                let retired_dir = TempDir::new_in(temp_root)?;
+                std::fs::rename(&path, retired_dir.path())?;
+                drop(lock_file);
+                retired_dir.close()
+            }
+            #[cfg(not(unix))]
+            {
+                // No initializer had this lock file open, and new sessions create
+                // their own directory. Close the handle so Windows can delete it.
+                drop(lock_file);
+                std::fs::remove_dir_all(path)
+            }
         };
 
-        match std::fs::remove_dir_all(&path) {
-            Ok(()) => {}
-            // Expected TOCTOU race: directory can disappear after read_dir/lock checks.
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err),
+        // Another process may have removed the entry after it was listed.
+        if let Err(err) = remove_stale_entry()
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            first_error.get_or_insert(err);
         }
     }
 
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 fn try_lock_dir(dir: &Path) -> std::io::Result<Option<File>> {
+    #[cfg(windows)]
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
     let lock_path = dir.join(LOCK_FILENAME);
-    let lock_file = match File::options().read(true).write(true).open(&lock_path) {
+    let mut options = File::options();
+    options.read(true).write(true);
+    // Opening exclusively also protects initializers before they acquire the lock.
+    #[cfg(windows)]
+    options.share_mode(/*val*/ 0);
+    let lock_file = match options.open(&lock_path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(windows)]
+        Err(err) if err.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => return Ok(None),
         Err(err) => return Err(err),
     };
 
@@ -531,15 +588,17 @@ fn try_lock_dir(dir: &Path) -> std::io::Result<Option<File>> {
 }
 
 #[cfg(test)]
+#[path = "janitor_tests.rs"]
+mod janitor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::Arg0DispatchPaths;
     use super::Arg0PathEntryGuard;
     use super::LOCK_FILENAME;
     use super::janitor_cleanup;
     use super::linux_sandbox_exe_path;
-    #[cfg(unix)]
     use super::run_main_with_arg0_guard;
-    #[cfg(unix)]
     use anyhow::ensure;
     use codex_install_context::CodexPackageLayout;
     use codex_install_context::InstallContext;
@@ -656,9 +715,9 @@ mod tests {
             temp_dir,
             lock_file,
             Arg0DispatchPaths {
+                main_execve_wrapper_exe: None,
                 codex_self_exe: Some(PathBuf::from("/usr/bin/codex")),
                 codex_linux_sandbox_exe: Some(alias_path.clone()),
-                main_execve_wrapper_exe: None,
             },
         );
 
@@ -689,6 +748,17 @@ mod tests {
             ],
         );
         Ok(())
+    }
+
+    #[test]
+    fn temporary_codex_home_warning_explains_how_to_fix_path() {
+        let error = super::validate_codex_home_for_aliases(
+            Path::new("/system-temp/codex"),
+            Path::new("/system-temp"),
+        )
+        .expect_err("temporary Codex home should be rejected");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        insta::assert_snapshot!(error.to_string(), @r#"Cannot create Codex helper binaries because CODEX_HOME resolves to "/system-temp/codex" under the system temporary directory "/system-temp". Set CODEX_HOME to an existing writable directory outside the system temporary directory."#);
     }
 
     #[test]
@@ -726,10 +796,10 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn run_main_with_arg0_guard_keeps_aliases_alive_until_main_returns() -> anyhow::Result<()> {
         let temp_dir = TempDir::new()?;
+        let temp_path = temp_dir.path().to_path_buf();
         let alias_path = temp_dir.path().join("codex-helper-alias");
         fs::write(&alias_path, b"")?;
         let lock_file = create_lock(temp_dir.path())?;
@@ -737,20 +807,16 @@ mod tests {
             temp_dir,
             lock_file,
             Arg0DispatchPaths {
+                main_execve_wrapper_exe: None,
                 codex_self_exe: Some(PathBuf::from("/usr/bin/codex")),
                 codex_linux_sandbox_exe: Some(alias_path.clone()),
-                main_execve_wrapper_exe: Some(alias_path),
             },
         );
 
         super::build_runtime()?.block_on(run_main_with_arg0_guard(
             /*path_entry_guard*/ Some(path_entry),
             Some(PathBuf::from("/usr/bin/codex")),
-            |paths| async move {
-                let alias_path = paths
-                    .codex_linux_sandbox_exe
-                    .or(paths.main_execve_wrapper_exe)
-                    .expect("unix dispatch should create at least one alias path");
+            |_paths| async move {
                 ensure!(
                     alias_path.exists(),
                     "alias path disappeared before main future was polled: {}",
@@ -766,7 +832,52 @@ mod tests {
                 );
                 Ok(())
             },
-        ))
+        ))?;
+        assert!(!temp_path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn helper_cleanup_is_isolated_from_other_platforms_and_legacy_clients() -> std::io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let temporary = home.path().join("tmp");
+        let own_root = temporary.join(format!("arg0-{}", std::env::consts::OS));
+        let foreign_os = if cfg!(windows) { "linux" } else { "windows" };
+        let foreign_root = temporary.join(format!("arg0-{foreign_os}"));
+        let legacy_root = temporary.join("arg0");
+        // Unlocked foreign directories model a live peer whose lock is invisible
+        // to this kernel. Only stale directories in our own namespace may go.
+        for root in [&own_root, &foreign_root, &legacy_root] {
+            let stale = root.join("codex-arg0-existing");
+            fs::create_dir_all(&stale)?;
+            create_lock(&stale)?;
+            fs::write(stale.join("helper"), b"keep foreign helpers")?;
+        }
+
+        let (guard, _) = super::prepare_aliases_in_home(home.path(), /*existing_path*/ None)?;
+        assert!(!own_root.join("codex-arg0-existing").exists());
+        assert_eq!(
+            [&foreign_root, &legacy_root]
+                .map(|root| fs::read(root.join("codex-arg0-existing/helper")))
+                .into_iter()
+                .collect::<std::io::Result<Vec<_>>>()?,
+            vec![b"keep foreign helpers".to_vec(); 2],
+        );
+
+        // Older versions clean only this root. Run that cleanup while a new
+        // helper is live, then confirm the advertised helper remains usable.
+        janitor_cleanup(&legacy_root)?;
+        let helper = guard._temp_dir.path().join(if cfg!(windows) {
+            "apply_patch.bat"
+        } else {
+            "apply_patch"
+        });
+        assert!(helper.is_file());
+        assert_eq!(
+            fs::read(foreign_root.join("codex-arg0-existing/helper"))?,
+            b"keep foreign helpers",
+        );
+        Ok(())
     }
 
     #[test]
@@ -804,7 +915,7 @@ mod tests {
 
         janitor_cleanup(root.path())?;
 
-        assert!(!dir.exists());
+        assert_eq!(fs::read_dir(root.path())?.count(), 0);
         Ok(())
     }
 }

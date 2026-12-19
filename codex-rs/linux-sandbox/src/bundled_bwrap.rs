@@ -1,9 +1,13 @@
 use std::ffi::CStr;
 use std::ffi::CString;
+use std::ffi::OsString;
 use std::fs::File;
+use std::io;
 use std::io::Read;
+use std::io::Seek;
 use std::os::fd::AsRawFd;
 use std::os::raw::c_char;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -12,8 +16,10 @@ use std::sync::OnceLock;
 use crate::bazel_bwrap;
 use crate::exec_util::argv_to_cstrings;
 use crate::exec_util::make_files_inheritable;
+use crate::proxy_lifecycle::move_fd_above_stdio;
 use codex_install_context::InstallContext;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use rustix::fs;
 use sha2::Digest as _;
 use sha2::Sha256;
 
@@ -25,15 +31,132 @@ pub(crate) struct BundledBwrapLauncher {
     program: AbsolutePathBuf,
 }
 
+/// Keep the installed bwrap open across an upgrade. On the first enabled launch,
+/// the initializer copies the retained file, seals the copy, and verifies its digest.
+pub fn prepare_bundled_bwrap(
+    exe: &Path,
+) -> impl FnMut() -> io::Result<Option<File>> + Send + use<> {
+    let source = running_installation_bwrap(exe)
+        .map(|program| -> io::Result<_> {
+            let file = File::options()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(program.as_path())?;
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::other("invalid bundled bubblewrap file"));
+            }
+            Ok((program, File::from(move_fd_above_stdio(file.into())?)))
+        })
+        .transpose();
+    move || {
+        let source = match &source {
+            Ok(Some(source)) => source,
+            Ok(None) => return Ok(None),
+            Err(err) => return Err(io::Error::new(err.kind(), err.to_string())),
+        };
+        let (program, file) = source;
+        seal_bundled_bwrap(file, program.as_path()).map(Some)
+    }
+}
+
+fn seal_bundled_bwrap(source: &File, path: &Path) -> io::Result<File> {
+    use rustix::fs::MemfdFlags;
+    use rustix::fs::SealFlags;
+    use rustix::fs::fcntl_add_seals;
+    use rustix::fs::memfd_create;
+
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+    let expected = expected_sha256().ok_or(io::ErrorKind::Unsupported)?;
+    let size = source.metadata()?.len();
+    if size > MAX_BYTES {
+        return Err(io::Error::other("bundled bwrap exceeds 8 MiB"));
+    }
+    // Check execution permission on the same inode whose bytes we are about to copy.
+    fs::accessat(
+        fs::CWD,
+        format!("/proc/self/fd/{}", source.as_raw_fd()),
+        fs::Access::EXEC_OK,
+        fs::AtFlags::EACCESS,
+    )?;
+    // The source may grow after the size check. Bound both reads to the inspected size.
+    let mut source = File::open(format!("/proc/self/fd/{}", source.as_raw_fd()))?.take(size);
+    let mut limit = libc::rlimit64 {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit64 writes the process limits to a valid output pointer.
+    let status = unsafe { libc::getrlimit64(libc::RLIMIT_FSIZE, &raw mut limit) };
+    if status == -1 || size > limit.rlim_cur {
+        // Treat the size limit as unsupported only after authenticating the bundle.
+        verify_digest(&mut source, Some(expected), path)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+        if source.limit() != 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let memfd_error = |err| match err {
+        rustix::io::Errno::NOSYS | rustix::io::Errno::ACCESS | rustix::io::Errno::PERM => {
+            io::Error::new(io::ErrorKind::Unsupported, err)
+        }
+        err => io::Error::from(err),
+    };
+    let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
+    let fd = match memfd_create("codex-bwrap", flags | MemfdFlags::EXEC) {
+        Err(rustix::io::Errno::INVAL) => memfd_create("codex-bwrap", flags),
+        result => result,
+    }
+    .map_err(memfd_error)?;
+    let mut image = File::from(fd);
+    io::copy(&mut source, &mut image)?;
+    let seals = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
+    fcntl_add_seals(&image, seals).map_err(memfd_error)?;
+    image.rewind()?;
+    verify_digest(&image, Some(expected), path)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    // Reopen read-only with an independent offset and release the writable handle.
+    let file = File::open(format!("/proc/self/fd/{}", image.as_raw_fd()))?;
+    Ok(File::from(move_fd_above_stdio(file.into())?))
+}
+
 pub(crate) fn launcher() -> Option<BundledBwrapLauncher> {
-    let current_exe = std::env::current_exe().ok()?;
-    find_for_install_context(InstallContext::current())
-        .or_else(|| find_legacy_for_exe(&current_exe))
-        .map(|program| BundledBwrapLauncher { program })
+    let program = running_installation_bwrap(&std::env::current_exe().ok()?)?;
+    Some(BundledBwrapLauncher { program })
+}
+
+fn running_installation_bwrap(exe: &Path) -> Option<AbsolutePathBuf> {
+    find_program(InstallContext::current(), exe, Path::new("."), |key| {
+        std::env::var_os(key)
+    })
+}
+
+/// Discover the bundled fallback for an explicit launcher and its environment.
+pub fn find_bundled_bwrap_for_exe(
+    exe: &Path,
+    command_cwd: &Path,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Option<AbsolutePathBuf> {
+    let exe = std::fs::canonicalize(exe).ok()?;
+    let context = InstallContext::from_exe(
+        /*is_macos*/ false,
+        Some(&exe),
+        /*method_override*/ None,
+    );
+    find_program(&context, &exe, command_cwd, env)
+}
+
+fn find_program(
+    context: &InstallContext,
+    exe: &Path,
+    cwd: &Path,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Option<AbsolutePathBuf> {
+    find_for_install_context(context)
+        .or_else(|| find_legacy_for_exe(exe, bazel_bwrap::candidate(cwd, env)))
 }
 
 impl BundledBwrapLauncher {
-    pub(crate) fn exec(&self, argv: Vec<String>, preserved_files: Vec<File>) -> ! {
+    pub(crate) fn exec(&self, argv: Vec<OsString>, preserved_files: Vec<File>) -> ! {
         let bwrap_file = File::open(self.program.as_path()).unwrap_or_else(|err| {
             panic!(
                 "failed to open bundled bubblewrap {}: {err}",
@@ -45,30 +168,30 @@ impl BundledBwrapLauncher {
             std::process::exit(crate::BUNDLED_BWRAP_DIGEST_VERIFICATION_FAILURE_EXIT_CODE);
         }
 
-        make_files_inheritable(&preserved_files);
-
-        let fd_path = format!("/proc/self/fd/{}", bwrap_file.as_raw_fd());
-        let program_cstring = CString::new(fd_path.as_str())
-            .unwrap_or_else(|err| panic!("invalid bundled bubblewrap fd path: {err}"));
-        let cstrings = argv_to_cstrings(&argv);
-        let mut argv_ptrs: Vec<*const c_char> = cstrings
-            .iter()
-            .map(CString::as_c_str)
-            .map(CStr::as_ptr)
-            .collect();
-        argv_ptrs.push(std::ptr::null());
-
-        // SAFETY: `program_cstring` and every entry in `argv_ptrs` are valid C
-        // strings for the duration of the call. On success `execv` does not return.
-        unsafe {
-            libc::execv(program_cstring.as_ptr(), argv_ptrs.as_ptr());
-        }
-        let err = std::io::Error::last_os_error();
-        panic!(
-            "failed to exec bundled bubblewrap {} via {fd_path}: {err}",
-            self.program.as_path().display()
-        );
+        exec_file(&bwrap_file, argv, preserved_files)
     }
+}
+
+pub(crate) fn exec_file(bwrap_file: &File, argv: Vec<OsString>, preserved_files: Vec<File>) -> ! {
+    make_files_inheritable(&preserved_files);
+    let fd_path = format!("/proc/self/fd/{}", bwrap_file.as_raw_fd());
+    let program_cstring = CString::new(fd_path.as_str())
+        .unwrap_or_else(|err| panic!("invalid bundled bubblewrap fd path: {err}"));
+    let cstrings = argv_to_cstrings(argv);
+    let mut argv_ptrs: Vec<*const c_char> = cstrings
+        .iter()
+        .map(CString::as_c_str)
+        .map(CStr::as_ptr)
+        .collect();
+    argv_ptrs.push(std::ptr::null());
+
+    // SAFETY: `program_cstring` and every entry in `argv_ptrs` are valid C
+    // strings for the duration of the call. On success `execv` does not return.
+    unsafe {
+        libc::execv(program_cstring.as_ptr(), argv_ptrs.as_ptr());
+    }
+    let err = std::io::Error::last_os_error();
+    panic!("failed to exec bundled bubblewrap via {fd_path}: {err}")
 }
 
 fn find_for_install_context(context: &InstallContext) -> Option<AbsolutePathBuf> {
@@ -77,8 +200,8 @@ fn find_for_install_context(context: &InstallContext) -> Option<AbsolutePathBuf>
         .filter(|path| is_executable_file(path))
 }
 
-fn find_legacy_for_exe(exe: &Path) -> Option<AbsolutePathBuf> {
-    legacy_candidates_for_exe(exe)
+fn find_legacy_for_exe(exe: &Path, bazel_candidate: Option<PathBuf>) -> Option<AbsolutePathBuf> {
+    legacy_candidates_for_exe(exe, bazel_candidate)
         .into_iter()
         .find(|candidate| is_executable_file(candidate))
         .map(|path| {
@@ -91,7 +214,7 @@ fn find_legacy_for_exe(exe: &Path) -> Option<AbsolutePathBuf> {
         })
 }
 
-fn legacy_candidates_for_exe(exe: &Path) -> Vec<PathBuf> {
+fn legacy_candidates_for_exe(exe: &Path, bazel_candidate: Option<PathBuf>) -> Vec<PathBuf> {
     let Some(exe_dir) = exe.parent() else {
         return Vec::new();
     };
@@ -102,7 +225,7 @@ fn legacy_candidates_for_exe(exe: &Path) -> Vec<PathBuf> {
         candidates.push(package_target_dir.join("codex-resources").join("bwrap"));
     }
     candidates.push(exe_dir.join("bwrap"));
-    if let Some(path) = bazel_bwrap::candidate() {
+    if let Some(path) = bazel_candidate {
         candidates.push(path);
     }
     candidates
@@ -125,14 +248,15 @@ fn expected_sha256() -> Option<[u8; 32]> {
     })
 }
 
-fn verify_digest(file: &File, expected: Option<[u8; 32]>, path: &Path) -> Result<(), String> {
+fn verify_digest(
+    mut file: impl Read,
+    expected: Option<[u8; 32]>,
+    path: &Path,
+) -> Result<(), String> {
     let Some(expected) = expected else {
         return Ok(());
     };
 
-    let mut file = file
-        .try_clone()
-        .map_err(|err| format!("failed to clone bundled bubblewrap fd: {err}"))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 8192];
     loop {
@@ -189,128 +313,5 @@ fn bytes_to_hex(bytes: &[u8; 32]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use codex_install_context::CodexPackageLayout;
-    use codex_install_context::InstallContext;
-    use codex_install_context::InstallMethod;
-    use pretty_assertions::assert_eq;
-    use std::fs;
-    use tempfile::NamedTempFile;
-    use tempfile::tempdir;
-
-    #[test]
-    fn finds_package_layout_bwrap_from_install_context() {
-        let temp_dir = tempdir().expect("temp dir");
-        let package_dir = temp_dir.path();
-        let bin_dir = package_dir.join("bin");
-        let resources_dir = package_dir.join("codex-resources");
-        let expected_bwrap = resources_dir.join("bwrap");
-        fs::create_dir_all(&bin_dir).expect("create bin dir");
-        write_executable(&expected_bwrap);
-
-        let context = InstallContext {
-            method: InstallMethod::Other,
-            package_layout: Some(CodexPackageLayout {
-                package_dir: AbsolutePathBuf::from_absolute_path(package_dir).expect("absolute"),
-                bin_dir: AbsolutePathBuf::from_absolute_path(&bin_dir).expect("absolute"),
-                resources_dir: Some(
-                    AbsolutePathBuf::from_absolute_path(&resources_dir).expect("absolute"),
-                ),
-                path_dir: None,
-            }),
-        };
-
-        assert_eq!(
-            find_for_install_context(&context),
-            Some(AbsolutePathBuf::from_absolute_path(&expected_bwrap).expect("absolute"))
-        );
-    }
-
-    #[test]
-    fn finds_legacy_standalone_bundled_bwrap_next_to_exe_resources() {
-        let temp_dir = tempdir().expect("temp dir");
-        let exe = temp_dir.path().join("codex");
-        let expected_bwrap = temp_dir.path().join("codex-resources").join("bwrap");
-        write_executable(&exe);
-        write_executable(&expected_bwrap);
-
-        assert_eq!(
-            find_legacy_for_exe(&exe),
-            Some(AbsolutePathBuf::from_absolute_path(&expected_bwrap).expect("absolute"))
-        );
-    }
-
-    #[test]
-    fn finds_npm_bundled_bwrap_next_to_target_vendor_dir() {
-        let temp_dir = tempdir().expect("temp dir");
-        let target_dir = temp_dir.path().join("vendor/x86_64-unknown-linux-musl");
-        let exe = target_dir.join("codex").join("codex");
-        let expected_bwrap = target_dir.join("codex-resources").join("bwrap");
-        write_executable(&exe);
-        write_executable(&expected_bwrap);
-
-        assert_eq!(
-            find_legacy_for_exe(&exe),
-            Some(AbsolutePathBuf::from_absolute_path(&expected_bwrap).expect("absolute"))
-        );
-    }
-
-    #[test]
-    fn finds_adjacent_dev_bwrap() {
-        let temp_dir = tempdir().expect("temp dir");
-        let exe = temp_dir.path().join("codex");
-        let expected_bwrap = temp_dir.path().join("bwrap");
-        write_executable(&exe);
-        write_executable(&expected_bwrap);
-
-        assert_eq!(
-            find_legacy_for_exe(&exe),
-            Some(AbsolutePathBuf::from_absolute_path(&expected_bwrap).expect("absolute"))
-        );
-    }
-
-    #[test]
-    fn digest_verification_skips_missing_expected_digest() {
-        let file = NamedTempFile::new().expect("temp file");
-        fs::write(file.path(), b"contents").expect("write file");
-
-        verify_digest(file.as_file(), /*expected*/ None, file.path())
-            .expect("missing digest should skip verification");
-    }
-
-    #[test]
-    fn digest_verification_accepts_matching_digest() {
-        let file = NamedTempFile::new().expect("temp file");
-        fs::write(file.path(), b"contents").expect("write file");
-        let expected: [u8; 32] = Sha256::digest(b"contents").into();
-
-        verify_digest(file.as_file(), Some(expected), file.path())
-            .expect("matching digest should verify");
-    }
-
-    #[test]
-    fn digest_verification_rejects_mismatched_digest() {
-        let file = NamedTempFile::new().expect("temp file");
-        fs::write(file.path(), b"contents").expect("write file");
-
-        let err = verify_digest(file.as_file(), Some([0xab; 32]), file.path())
-            .expect_err("mismatched digest should fail");
-        assert!(err.contains("bundled bubblewrap digest mismatch"));
-    }
-
-    #[test]
-    fn parses_sha256_hex_digest() {
-        assert_eq!(parse_sha256_hex(&"ab".repeat(32)), Ok([0xab; 32]));
-        assert_eq!(parse_sha256_hex(&"00".repeat(32)), Ok(NULL_SHA256_DIGEST));
-        assert!(parse_sha256_hex("ab").is_err());
-        assert!(parse_sha256_hex(&format!("{}xx", "00".repeat(31))).is_err());
-    }
-
-    fn write_executable(path: &Path) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("create parent dir");
-        }
-        codex_utils_cargo_bin::write_executable(path, "").expect("write executable");
-    }
-}
+#[path = "bundled_bwrap_tests.rs"]
+mod tests;

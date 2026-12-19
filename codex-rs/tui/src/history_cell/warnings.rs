@@ -11,6 +11,7 @@ use std::sync::Arc;
 pub(crate) enum WarningId {
     Message(String),
     McpServer(String),
+    StatuslineDiscovery(uuid::Uuid),
 }
 
 /// A retained diagnostic. Identity is independent of wrapping and duplicate delivery.
@@ -47,6 +48,7 @@ pub(crate) enum WarningKey<'a> {
 
 #[derive(Debug)]
 pub(crate) struct WarningHistoryCell {
+    pub(crate) server_version_notice: bool,
     pub(super) visible_in_transcript: bool,
     pub(super) key: String,
     pub(super) diagnostic: String,

@@ -1,4 +1,4 @@
-//! Foreground updates honor app-server consent and never claim unconfirmed installation.
+//! Foreground updates honor explicit metrics exporters and never claim unconfirmed installation.
 
 use anyhow::Context as _;
 use pretty_assertions::assert_eq;
@@ -8,12 +8,13 @@ use wiremock::MockServer;
 use wiremock::ResponseTemplate;
 
 #[tokio::test]
-async fn foreground_update_respects_consent_and_reports_unconfirmed() -> anyhow::Result<()> {
-    for (analytics_config, analytics_default_enabled, expected_requests) in [
-        ("", false, 0),
-        ("", true, 1),
-        ("analytics.enabled = true\n", false, 1),
-        ("analytics.enabled = false\n", true, 0),
+async fn foreground_update_honors_metrics_exporter_and_reports_unconfirmed() -> anyhow::Result<()> {
+    for (analytics_config, analytics_default_enabled, metrics_enabled) in [
+        ("", false, true),
+        ("", true, true),
+        ("analytics.enabled = true\n", false, true),
+        ("analytics.enabled = false\n", true, true),
+        ("analytics.enabled = true\n", true, false),
     ] {
         let codex = codex_utils_cargo_bin::cargo_bin("codex")?;
         let server = MockServer::start().await;
@@ -39,6 +40,9 @@ async fn foreground_update_respects_consent_and_reports_unconfirmed() -> anyhow:
         if analytics_default_enabled {
             command.arg("--analytics-default-enabled");
         }
+        if !metrics_enabled {
+            command.args(["-c", "otel.metrics_exporter=\"none\""]);
+        }
         let output = command
             .args(["daemon", "update", "--from-cli", "--yes"])
             .output()
@@ -48,21 +52,28 @@ async fn foreground_update_respects_consent_and_reports_unconfirmed() -> anyhow:
             .received_requests()
             .await
             .context("metric requests")?;
-        assert_eq!(requests.len(), expected_requests);
-        if expected_requests == 0 {
+        if !metrics_enabled {
+            assert!(requests.is_empty());
             continue;
         }
-        let body: Value = serde_json::from_slice(&requests[0].body)?;
-        let metric = body["resourceMetrics"]
-            .as_array()
-            .into_iter()
-            .flatten()
+
+        // Histograms can use a separate batch, but the update counter must appear only once.
+        let payloads = requests
+            .iter()
+            .map(|request| serde_json::from_slice::<Value>(&request.body))
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        let updates = payloads
+            .iter()
+            .flat_map(|payload| payload["resourceMetrics"].as_array().into_iter().flatten())
             .flat_map(|resource| resource["scopeMetrics"].as_array().into_iter().flatten())
             .flat_map(|scope| scope["metrics"].as_array().into_iter().flatten())
-            .find(|metric| metric["name"] == "codex.daemon.update")
-            .context("daemon update metric")?;
+            .filter(|metric| metric["name"] == "codex.daemon.update")
+            .flat_map(|metric| metric["sum"]["dataPoints"].as_array().into_iter().flatten())
+            .collect::<Vec<_>>();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0]["asInt"], 1);
         assert!(
-            metric["sum"]["dataPoints"][0]["attributes"]
+            updates[0]["attributes"]
                 .as_array()
                 .context("metric attributes")?
                 .iter()

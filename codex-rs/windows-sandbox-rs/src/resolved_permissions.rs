@@ -6,7 +6,6 @@ use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::FileSystemSpecialPath::Root;
 use codex_protocol::permissions::NetworkSandboxPolicy;
-use codex_protocol::permissions::ReadDenyMatcher;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use std::collections::HashMap;
 use std::path::Path;
@@ -107,10 +106,11 @@ impl ResolvedWindowsSandboxPermissions {
             .ancestors()
             .last()
             .ok_or_else(|| anyhow::anyhow!("command cwd has no filesystem root"))?;
-        let root_is_denied = ReadDenyMatcher::try_new_for_local_paths(&self.file_system, cwd)
-            .map_err(anyhow::Error::msg)?
-            .is_some_and(|matcher| matcher.is_local_path_read_denied(root));
-        if !self.file_system.can_read_local_path_with_cwd(root, cwd) || root_is_denied {
+        let can_read = self
+            .file_system
+            .local_read_path_matcher(cwd)
+            .map_err(anyhow::Error::msg)?;
+        if !can_read(root) {
             anyhow::bail!("elevated Windows sandbox requires effective `:root` read access");
         }
         Ok(())
@@ -134,9 +134,15 @@ impl ResolvedWindowsSandboxPermissions {
         self.file_system.include_platform_defaults()
     }
 
-    pub(crate) fn readable_roots_for_cwd(&self, cwd: &Path) -> Vec<PathBuf> {
-        self.file_system
-            .get_readable_roots_with_cwd(cwd)
+    pub(crate) fn readable_roots_for_cwd(
+        &self,
+        cwd: &Path,
+        env_map: &HashMap<String, String>,
+    ) -> Vec<PathBuf> {
+        let mut file_system = self.file_system.clone();
+        resolve_workload_temp_paths(&mut file_system, env_map);
+        file_system
+            .get_configured_readable_roots_with_cwd(cwd)
             .into_iter()
             .map(AbsolutePathBuf::into_path_buf)
             .collect()

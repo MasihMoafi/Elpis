@@ -13,6 +13,7 @@ use anyhow::Result;
 use codex_app_server_protocol::CommandExecutionStatus;
 use codex_app_server_protocol::PatchApplyStatus;
 use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnStatus;
 use std::path::Path;
@@ -173,15 +174,15 @@ pub(crate) async fn write_session_checkpoint(
     else {
         return Ok(None);
     };
-    let latest_result = turn.items.iter().rev().find_map(|item| match item {
-        ThreadItem::AgentMessage { text, .. } if !text.trim().is_empty() => Some(text.trim()),
+    let latest_result = turn.item_payloads().rev().find_map(|item| match item {
+        ThreadItemPayload::AgentMessage { text, .. } if !text.trim().is_empty() => Some(text.trim()),
         _ => None,
     });
     let mut changed_files = Vec::new();
     let mut commands = Vec::new();
-    for item in &turn.items {
+    for item in turn.item_payloads() {
         match item {
-            ThreadItem::FileChange {
+            ThreadItemPayload::FileChange {
                 changes, status, ..
             } => {
                 for change in changes {
@@ -191,7 +192,7 @@ pub(crate) async fn write_session_checkpoint(
                     }
                 }
             }
-            ThreadItem::CommandExecution {
+            ThreadItemPayload::CommandExecution {
                 command,
                 status,
                 exit_code,
@@ -566,16 +567,18 @@ mod tests {
             .context("enabled memory baseline")?;
         let snapshot = MemorySnapshot::open(&root, cwd, THREAD)?.context("enabled saver")?;
         let turn = Turn {
+            client_turn_id: None,
             root_turn_id: None,
             id: "current-turn".into(),
-            items: vec![ThreadItem::AgentMessage {
+            items: vec![ThreadItem::untimed(ThreadItemPayload::AgentMessage {
                 id: "result".into(),
                 text: "Response finished while the responding agent saves memory.".into(),
                 phase: None,
                 memory_citation: None,
                 delivery: None,
                 questions: None,
-            }],
+                moderation: None,
+            })],
             items_view: TurnItemsView::Full,
             status: TurnStatus::Completed,
             error: None,
@@ -807,10 +810,11 @@ mod tests {
         let memories_root = home.path().join(".elpis/memories");
         let cwd = Path::new("/tmp/project");
         let turn = Turn {
+            client_turn_id: None,
             root_turn_id: None,
             id: "turn-one".to_string(),
             items: vec![
-                ThreadItem::FileChange {
+                ThreadItem::untimed(ThreadItemPayload::FileChange {
                     id: "change-one".to_string(),
                     changes: vec![FileUpdateChange {
                         path: "src/main.rs".to_string(),
@@ -818,15 +822,16 @@ mod tests {
                         diff: "large exact diff stays in transcript".to_string(),
                     }],
                     status: PatchApplyStatus::Completed,
-                },
-                ThreadItem::AgentMessage {
+                }),
+                ThreadItem::untimed(ThreadItemPayload::AgentMessage {
                     id: "message-one".to_string(),
                     text: "Implemented the checkpoint.".to_string(),
                     phase: None,
                     memory_citation: None,
                     delivery: None,
                     questions: None,
-                },
+                    moderation: None,
+                }),
             ],
             items_view: TurnItemsView::Full,
             status: TurnStatus::Completed,
@@ -866,10 +871,11 @@ mod tests {
     {
         let home = tempdir()?;
         let turn = Turn {
+            client_turn_id: None,
             root_turn_id: None,
             id: "long-turn".into(),
             items: vec![
-                ThreadItem::AgentMessage {
+                ThreadItem::untimed(ThreadItemPayload::AgentMessage {
                     id: "result".into(),
                     text: format!(
                         "Verified: earlier history returns. {} Next: verify IDE; preserve user changes.",
@@ -879,8 +885,9 @@ mod tests {
                     memory_citation: None,
                     delivery: None,
                     questions: None,
-                },
-                ThreadItem::FileChange {
+                    moderation: None,
+                }),
+                ThreadItem::untimed(ThreadItemPayload::FileChange {
                     id: "changes".into(),
                     changes: (0..100)
                         .map(|i| FileUpdateChange {
@@ -890,7 +897,7 @@ mod tests {
                         })
                         .collect(),
                     status: PatchApplyStatus::Completed,
-                },
+                }),
             ],
             items_view: TurnItemsView::Full,
             status: TurnStatus::Completed,
@@ -920,16 +927,18 @@ mod tests {
         let memories_root = home.path().join("memories");
         let cwd = Path::new("/tmp/project");
         let mut turn = Turn {
+            client_turn_id: None,
             root_turn_id: None,
             id: "completed-turn".into(),
-            items: vec![ThreadItem::AgentMessage {
+            items: vec![ThreadItem::untimed(ThreadItemPayload::AgentMessage {
                 id: "result".into(),
                 text: "Tests passed; next verify the IDE.".into(),
                 phase: None,
                 memory_citation: None,
                 delivery: None,
                 questions: None,
-            }],
+                moderation: None,
+            })],
             items_view: TurnItemsView::Full,
             status: TurnStatus::Completed,
             error: None,
@@ -947,14 +956,15 @@ mod tests {
         write_session_checkpoint(Some(&memories_root), cwd, THREAD, &turn).await?;
         assert_eq!(tokio::fs::read(&path).await?, previous);
 
-        turn.items.push(ThreadItem::AgentMessage {
+        turn.items.push(ThreadItem::untimed(ThreadItemPayload::AgentMessage {
             id: "progress".into(),
             text: "IDE verification found a startup error.".into(),
             phase: None,
             memory_citation: None,
             delivery: None,
             questions: None,
-        });
+            moderation: None,
+        }));
         write_session_checkpoint(Some(&memories_root), cwd, THREAD, &turn).await?;
         let content = tokio::fs::read_to_string(&path).await?;
         assert!(content.contains("IDE verification found a startup error."));
@@ -980,6 +990,7 @@ mod tests {
     #[test]
     fn empty_turn_completed_notification_uses_buffered_items_for_its_turn_only() {
         let empty_turn = Turn {
+            client_turn_id: None,
             root_turn_id: None,
             id: "turn-two".to_string(),
             items: vec![],
@@ -990,25 +1001,31 @@ mod tests {
             completed_at: Some(42),
             duration_ms: Some(2_000),
         };
-        let message = |id: &str, text: &str| ThreadItem::AgentMessage {
+        let message = |id: &str, text: &str| ThreadItem::untimed(ThreadItemPayload::AgentMessage {
             id: id.to_string(),
             text: text.to_string(),
             phase: None,
             memory_citation: None,
             delivery: None,
             questions: None,
-        };
+            moderation: None,
+        });
+        let mut latest = message("fresh", "New turn result.");
+        latest.started_at_ms = Some(40_000);
+        latest.completed_at_ms = Some(42_000);
         let buffered = vec![
             ("turn-one".to_string(), message("stale", "Old turn result.")),
-            ("turn-two".to_string(), message("fresh", "New turn result.")),
+            ("turn-two".to_string(), latest),
         ];
 
         let turn = turn_with_buffered_items(&empty_turn, buffered);
 
         assert_eq!(turn.items.len(), 1);
+        assert_eq!(turn.items[0].started_at_ms, Some(40_000));
+        assert_eq!(turn.items[0].completed_at_ms, Some(42_000));
         assert!(matches!(
-            &turn.items[0],
-            ThreadItem::AgentMessage { text, .. } if text == "New turn result."
+            &turn.items[0].payload,
+            ThreadItemPayload::AgentMessage { text, .. } if text == "New turn result."
         ));
     }
 

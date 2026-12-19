@@ -1,12 +1,14 @@
 use crate::FunctionCallError;
 use crate::ToolName;
 use crate::ToolPayload;
+use codex_attachment_store::AttachmentStore;
 use codex_extension_items::ExtensionItem;
 use codex_file_system::EnvironmentAccess;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::with_serialization_allowance;
+use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 use std::fmt;
 use std::future::Future;
@@ -93,6 +95,8 @@ pub struct ToolEnvironment<'call> {
     pub environment_id: String,
     /// Effective working directory for this turn in the environment.
     pub cwd: PathUri,
+    /// True only when this is the sole selected environment, not just the sole input.
+    pub is_default: bool,
     file_system: &'call dyn EnvironmentAccess,
 }
 
@@ -106,12 +110,36 @@ impl<'call> ToolEnvironment<'call> {
             environment_id,
             cwd,
             file_system,
+            is_default: false,
         }
     }
 
     /// Borrows filesystem access with the permissions captured for this callback.
     pub fn fs(&self) -> &dyn EnvironmentAccess {
         self.file_system
+    }
+
+    /// Interpret an absolute file path using this computer's path rules, not the host's.
+    pub fn resolve_absolute_path(
+        &self,
+        path: &LegacyAppPathString,
+    ) -> Result<PathUri, FunctionCallError> {
+        let id = &self.environment_id;
+        let convention = self.cwd.infer_path_convention().ok_or_else(|| {
+            FunctionCallError::RespondToModel(format!(
+                "invalid working directory path for environment {id}"
+            ))
+        })?;
+        if path.as_str().contains('\0') {
+            return Err(FunctionCallError::RespondToModel(
+                "file path contains a null byte".into(),
+            ));
+        }
+        path.to_path_uri(convention).map_err(|_| {
+            FunctionCallError::RespondToModel(format!(
+                "provide an absolute {convention} file path for environment {id}"
+            ))
+        })
     }
 }
 
@@ -154,6 +182,8 @@ pub struct ToolCall<'call> {
     pub source: ToolCallSource,
     pub conversation_history: ConversationHistory,
     pub turn_item_emitter: Arc<dyn TurnItemEmitter>,
+    pub attachment_store: Arc<dyn AttachmentStore>,
+    pub ephemeral: bool,
     pub environments: Vec<ToolEnvironment<'call>>,
     pub payload: ToolPayload,
 }
@@ -173,6 +203,8 @@ impl std::fmt::Debug for ToolCall<'_> {
             .field("source", &self.source)
             .field("conversation_history", &self.conversation_history)
             .field("turn_item_emitter", &"<host turn item emitter>")
+            .field("attachment_store", &"<host attachment store>")
+            .field("ephemeral", &self.ephemeral)
             .field("environment_count", &self.environments.len())
             .field("payload", &self.payload)
             .finish()

@@ -1,21 +1,51 @@
+use crate::launch_flags::ExecLaunchFlags;
 use clap::Args;
 use clap::FromArgMatches;
 use clap::Parser;
 use clap::ValueEnum;
 use codex_protocol::protocol::ThreadSource;
 use codex_utils_cli::CliConfigOverrides;
+use codex_utils_cli::CloudOptions;
 use codex_utils_cli::SharedCliOptions;
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(
     version,
+    mut_arg("cloud", |arg| arg.global(true)),
+    mut_arg("cloud_env", |arg| arg.global(true)),
     override_usage = "elpis exec [OPTIONS] [PROMPT]\n       elpis exec [OPTIONS] <COMMAND> [ARGS]"
 )]
 pub struct Cli {
+    #[command(flatten)]
+    pub(crate) launch_flags: ExecLaunchFlags,
+
     /// Action to perform. If omitted, runs a new non-interactive session.
     #[command(subcommand)]
     pub command: Option<Command>,
+
+    #[command(flatten)]
+    pub cloud: CloudOptions,
+
+    /// Connect to an existing app server.
+    /// Explicit --model and -c model_reasoning_effort overrides update the remote thread
+    /// for this turn and subsequent turns; omitted settings are inherited from the server.
+    #[arg(
+        id = "exec_remote",
+        long = "remote",
+        value_name = "ADDR",
+        global = true
+    )]
+    pub remote: Option<String>,
+
+    /// Environment variable containing the remote WebSocket bearer token.
+    #[arg(
+        id = "exec_remote_auth_token_env",
+        long = "remote-auth-token-env",
+        value_name = "ENV_VAR",
+        global = true
+    )]
+    pub remote_auth_token_env: Option<String>,
 
     /// Error out when config.toml contains fields that are not recognized by this version of Elpis.
     #[arg(long = "strict-config", global = true, default_value_t = false)]
@@ -29,7 +59,7 @@ pub struct Cli {
     pub thread_source: Option<ThreadSource>,
 
     /// Start a worker chat nested under this existing, unarchived parent thread.
-    /// New saved chats inherit CODEX_THREAD_ID from the calling chat when omitted.
+    /// New saved local chats inherit CODEX_THREAD_ID from the calling chat when omitted.
     #[arg(long, value_name = "THREAD_ID", value_parser = codex_protocol::ThreadId::from_string, conflicts_with = "ephemeral")]
     pub parent: Option<codex_protocol::ThreadId>,
 
@@ -41,6 +71,11 @@ pub struct Cli {
     /// Allow running Elpis outside a Git repository.
     #[arg(long = "skip-git-repo-check", global = true, default_value_t = false)]
     pub skip_git_repo_check: bool,
+
+    /// Save trust for this project and future chats, including MCP commands outside the sandbox.
+    /// Persists even with --ephemeral. Does not override an explicitly untrusted project.
+    #[arg(long, global = true)]
+    pub trust: bool,
 
     /// Run without persisting session files to disk.
     #[arg(long = "ephemeral", global = true, default_value_t = false)]
@@ -55,6 +90,7 @@ pub struct Cli {
     pub ignore_rules: bool,
 
     /// Path to a JSON Schema file describing the model's final response shape.
+    /// Not supported with review.
     #[arg(long = "output-schema", value_name = "FILE", global = true)]
     pub output_schema: Option<PathBuf>,
 
@@ -202,7 +238,9 @@ pub struct ForkArgs {
     )]
     pub images: Vec<PathBuf>,
 
-    /// Optional prompt to send after forking. If `-` is used, read from stdin.
+    /// Optional prompt to send after forking. Use `-` to read the prompt from stdin.
+    /// With an explicit prompt, piped stdin is appended as a `<stdin>` block.
+    /// If you open a pipe, close it before waiting for output.
     #[arg(value_name = "PROMPT", value_hint = clap::ValueHint::Other)]
     pub prompt: Option<String>,
 }
@@ -234,7 +272,9 @@ struct ResumeArgsRaw {
     )]
     images: Vec<PathBuf>,
 
-    /// Prompt to send after resuming the session. If `-` is used, read from stdin.
+    /// Prompt to send after resuming. If omitted or `-`, read the prompt from stdin.
+    /// With an explicit prompt, piped stdin is appended as a `<stdin>` block.
+    /// If you open a pipe, close it before waiting for output.
     #[arg(value_name = "PROMPT", value_hint = clap::ValueHint::Other)]
     prompt: Option<String>,
 }
@@ -254,7 +294,9 @@ pub struct ResumeArgs {
     /// Optional image(s) to attach to the prompt sent after resuming.
     pub images: Vec<PathBuf>,
 
-    /// Prompt to send after resuming the session. If `-` is used, read from stdin.
+    /// Prompt to send after resuming. If omitted or `-`, read the prompt from stdin.
+    /// With an explicit prompt, piped stdin is appended as a `<stdin>` block.
+    /// If you open a pipe, close it before waiting for output.
     pub prompt: Option<String>,
 }
 

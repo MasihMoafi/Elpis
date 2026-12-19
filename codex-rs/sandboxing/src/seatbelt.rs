@@ -1,22 +1,66 @@
+use crate::SandboxExecRequest;
+use crate::SandboxTransformError;
+use crate::manager::SandboxBackend;
+use crate::manager::launch::SandboxOperation;
 use codex_network_proxy::ManagedNetworkSandboxContext;
-use codex_network_proxy::NetworkProxy;
-use codex_network_proxy::PROXY_URL_ENV_KEYS;
-use codex_network_proxy::has_proxy_url_env_vars;
-use codex_network_proxy::proxy_url_env_value;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::NetworkSandboxPolicy;
-use codex_protocol::permissions::PROTECTED_METADATA_PATH_NAMES;
-use codex_protocol::protocol::SandboxPolicy;
-use codex_protocol::protocol::WritableRoot;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::path::PathBuf;
 use tracing::warn;
-use url::Url;
+
+pub(super) struct Seatbelt<'a> {
+    pub(super) operation: &'a SandboxOperation,
+    pub(super) allowed_symlinked_codex_home: Option<&'a AbsolutePathBuf>,
+    pub(super) enforce_managed_network: bool,
+    pub(super) route: Option<&'a ManagedNetworkSandboxContext>,
+}
+
+impl SandboxBackend for Seatbelt<'_> {
+    fn prepare(
+        &mut self,
+        exec: &mut SandboxExecRequest,
+        _cwd: &AbsolutePathBuf,
+        policy_cwd: &AbsolutePathBuf,
+    ) -> Result<(), SandboxTransformError> {
+        let (file_system_sandbox_policy, network_sandbox_policy) =
+            exec.permission_profile.to_runtime_permissions();
+        let (profile, sockets) = match self.operation {
+            SandboxOperation::Command => (MacosSeatbeltProfile::Process, [].as_slice()),
+            SandboxOperation::InheritedTerminal { allow_unix_sockets } => (
+                MacosSeatbeltProfile::ProcessWithInheritedTerminal,
+                allow_unix_sockets.as_slice(),
+            ),
+            SandboxOperation::FileSystemHelper(_) => {
+                (MacosSeatbeltProfile::FileSystemHelper, [].as_slice())
+            }
+        };
+        let args = create_seatbelt_command_args_with_profile(
+            CreateSeatbeltCommandArgsParams {
+                command: std::mem::take(&mut exec.command),
+                file_system_sandbox_policy: &file_system_sandbox_policy,
+                network_sandbox_policy,
+                sandbox_policy_cwd: policy_cwd,
+                enforce_managed_network: self.enforce_managed_network,
+                managed_network: self.route,
+                extra_allow_unix_sockets: sockets,
+            },
+            profile,
+            self.allowed_symlinked_codex_home,
+        )
+        .map_err(|SeatbeltPreparationError::FileSystem(message)| {
+            SandboxTransformError::SeatbeltPreparation(message)
+        })?;
+        exec.command = std::iter::once(MACOS_PATH_TO_SEATBELT_EXECUTABLE.to_owned())
+            .chain(args)
+            .collect();
+        Ok(())
+    }
+}
 
 const MACOS_SEATBELT_BASE_POLICY: &str = include_str!("seatbelt_base_policy.sbpl");
 const MACOS_SEATBELT_NETWORK_POLICY: &str = include_str!("seatbelt_network_policy.sbpl");
@@ -29,6 +73,10 @@ const MACOS_RESTRICTED_READ_ONLY_PLATFORM_DEFAULTS: &str =
 #[path = "seatbelt_daemon.rs"]
 mod daemon;
 
+#[path = "seatbelt_credential_files.rs"]
+mod credential_files;
+pub use credential_files::protect_credential_files;
+
 #[path = "seatbelt_scratch.rs"]
 mod scratch;
 
@@ -36,21 +84,19 @@ mod scratch;
 pub(crate) enum MacosSeatbeltProfile {
     #[default]
     Process,
+    ProcessWithInheritedTerminal,
     FileSystemHelper,
 }
 
 #[derive(Debug)]
 pub(crate) enum SeatbeltPreparationError {
     FileSystem(String),
-    EnvironmentNetworkProxy(String),
 }
 
 impl std::fmt::Display for SeatbeltPreparationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::FileSystem(message) | Self::EnvironmentNetworkProxy(message) => {
-                f.write_str(message)
-            }
+            Self::FileSystem(message) => f.write_str(message),
         }
     }
 }
@@ -60,53 +106,6 @@ impl std::fmt::Display for SeatbeltPreparationError {
 /// PATH. If /usr/bin/sandbox-exec has been tampered with, then the attacker
 /// already has root access.
 pub const MACOS_PATH_TO_SEATBELT_EXECUTABLE: &str = "/usr/bin/sandbox-exec";
-
-fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
-}
-
-fn proxy_scheme_default_port(scheme: &str) -> u16 {
-    match scheme {
-        "https" => 443,
-        "socks5" | "socks5h" | "socks4" | "socks4a" => 1080,
-        _ => 80,
-    }
-}
-
-fn proxy_loopback_ports_from_env(env: &HashMap<String, String>) -> Vec<u16> {
-    let mut ports = BTreeSet::new();
-    for key in PROXY_URL_ENV_KEYS {
-        let Some(proxy_url) = proxy_url_env_value(env, key) else {
-            continue;
-        };
-        let trimmed = proxy_url.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-
-        let candidate = if trimmed.contains("://") {
-            trimmed.to_string()
-        } else {
-            format!("http://{trimmed}")
-        };
-        let Ok(parsed) = Url::parse(&candidate) else {
-            continue;
-        };
-        let Some(host) = parsed.host_str() else {
-            continue;
-        };
-        if !is_loopback_host(host) {
-            continue;
-        }
-
-        let scheme = parsed.scheme().to_ascii_lowercase();
-        let port = parsed
-            .port()
-            .unwrap_or_else(|| proxy_scheme_default_port(scheme.as_str()));
-        ports.insert(port);
-    }
-    ports.into_iter().collect()
-}
 
 #[derive(Debug, Default)]
 struct ProxyPolicyInputs {
@@ -158,59 +157,30 @@ struct UnixSocketPathParam {
 
 fn proxy_policy_inputs(
     managed_network: Option<&ManagedNetworkSandboxContext>,
-    network: Option<&NetworkProxy>,
-    environment_id: Option<&str>,
     extra_allow_unix_sockets: &[AbsolutePathBuf],
-) -> Result<ProxyPolicyInputs, String> {
+) -> ProxyPolicyInputs {
     let extra_allowed = extra_allow_unix_sockets
         .iter()
         .filter_map(|socket_path| normalize_path_for_sandbox(socket_path.as_path()))
         .collect::<Vec<_>>();
-
-    // Prefer this command's prepared Unix-socket policy.
-    // Fall back to the live proxy only when no prepared context exists.
-    let unix_domain_socket_policy = match (managed_network, network) {
-        (Some(context), _) if context.dangerously_allow_all_unix_sockets => {
-            UnixDomainSocketPolicy::AllowAll
-        }
-        (Some(context), _) => {
-            UnixDomainSocketPolicy::from_allowlist(&context.allow_unix_sockets, extra_allowed)
-        }
-        (None, Some(network)) if network.dangerously_allow_all_unix_sockets() => {
-            UnixDomainSocketPolicy::AllowAll
-        }
-        (None, Some(network)) => {
-            UnixDomainSocketPolicy::from_allowlist(&network.allow_unix_sockets(), extra_allowed)
-        }
-        (None, None) => UnixDomainSocketPolicy::Restricted {
-            allowed: extra_allowed,
-        },
-    };
-    if let Some(managed_network) = managed_network {
-        return Ok(ProxyPolicyInputs {
-            ports: managed_network.loopback_ports.clone(),
-            has_proxy_config: true,
-            allow_local_binding: managed_network.allow_local_binding,
-            unix_domain_socket_policy,
-        });
-    }
-    match network {
-        Some(network) => {
-            let mut env = HashMap::new();
-            network
-                .apply_to_env_for_optional_environment(&mut env, environment_id)
-                .map_err(|err| err.to_string())?;
-            Ok(ProxyPolicyInputs {
-                ports: proxy_loopback_ports_from_env(&env),
-                has_proxy_config: has_proxy_url_env_vars(&env),
-                allow_local_binding: network.allow_local_binding(),
-                unix_domain_socket_policy,
-            })
-        }
-        None => Ok(ProxyPolicyInputs {
-            unix_domain_socket_policy,
+    let Some(context) = managed_network else {
+        return ProxyPolicyInputs {
+            unix_domain_socket_policy: UnixDomainSocketPolicy::Restricted {
+                allowed: extra_allowed,
+            },
             ..Default::default()
-        }),
+        };
+    };
+    let unix_domain_socket_policy = if context.dangerously_allow_all_unix_sockets {
+        UnixDomainSocketPolicy::AllowAll
+    } else {
+        UnixDomainSocketPolicy::from_allowlist(&context.allow_unix_sockets, extra_allowed)
+    };
+    ProxyPolicyInputs {
+        ports: context.loopback_ports.clone(),
+        has_proxy_config: true,
+        allow_local_binding: context.allow_local_binding,
+        unix_domain_socket_policy,
     }
 }
 
@@ -303,19 +273,6 @@ fn unix_socket_policy(proxy: &ProxyPolicyInputs) -> String {
     policy
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-fn dynamic_network_policy(
-    sandbox_policy: &SandboxPolicy,
-    enforce_managed_network: bool,
-    proxy: &ProxyPolicyInputs,
-) -> String {
-    dynamic_network_policy_for_network(
-        NetworkSandboxPolicy::from(sandbox_policy),
-        enforce_managed_network,
-        proxy,
-    )
-}
-
 fn dynamic_network_policy_for_network(
     network_policy: NetworkSandboxPolicy,
     enforce_managed_network: bool,
@@ -337,10 +294,6 @@ fn dynamic_network_policy_for_network(
             policy.push_str("(allow network-inbound (local ip \"localhost:*\"))\n");
             policy.push_str("(allow network-outbound (remote ip \"localhost:*\"))\n");
         }
-        if proxy.allow_local_binding && !proxy.ports.is_empty() {
-            policy.push_str("; allow DNS lookups while application traffic remains proxy-routed\n");
-            policy.push_str("(allow network-outbound (remote ip \"*:53\"))\n");
-        }
         for port in &proxy.ports {
             policy.push_str(&format!(
                 "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
@@ -355,18 +308,6 @@ fn dynamic_network_policy_for_network(
             policy.push_str(&unix_socket_policy);
         }
         return format!("{policy}{MACOS_SEATBELT_NETWORK_POLICY}");
-    }
-
-    if proxy.has_proxy_config {
-        // Proxy configuration is present but we could not infer any valid loopback endpoints.
-        // Fail closed to avoid silently widening network access in proxy-enforced sessions.
-        return String::new();
-    }
-
-    if enforce_managed_network {
-        // Managed network requirements are active but no usable proxy endpoints
-        // are available. Fail closed for network access.
-        return String::new();
     }
 
     if network_policy.is_enabled() {
@@ -392,6 +333,7 @@ fn root_absolute_path() -> AbsolutePathBuf {
 
 #[derive(Debug, Clone)]
 struct SeatbeltAccessRoot {
+    path_match: SeatbeltPathMatch,
     root: AbsolutePathBuf,
     excluded_subpaths: Vec<AbsolutePathBuf>,
     protected_metadata_names: Vec<String>,
@@ -409,12 +351,6 @@ enum SeatbeltPathMatch {
     Subpath,
 }
 
-#[derive(Debug)]
-enum NormalizedWritableRoot {
-    Subpath(AbsolutePathBuf),
-    Literal(AbsolutePathBuf),
-}
-
 fn nested_symlink_component(path: &Path) -> Option<&Path> {
     // Keep top-level macOS aliases such as `/tmp -> /private/tmp` compatible,
     // but reject symlinks in user-controlled path components.
@@ -427,7 +363,7 @@ fn nested_symlink_component(path: &Path) -> Option<&Path> {
 }
 
 fn normalize_top_level_alias_for_sandbox(
-    path: AbsolutePathBuf,
+    path: &AbsolutePathBuf,
 ) -> Result<AbsolutePathBuf, SeatbeltPreparationError> {
     path.normalize_system_aliases().map_err(|err| {
         SeatbeltPreparationError::FileSystem(format!(
@@ -437,10 +373,27 @@ fn normalize_top_level_alias_for_sandbox(
     })
 }
 
+// Resolve the target in the granting root's context. Following a copied temp link
+// again in a covering root could exclude that entire root.
+fn write_exclusions(
+    paths: Vec<AbsolutePathBuf>,
+) -> Result<Vec<AbsolutePathBuf>, SeatbeltPreparationError> {
+    let mut exclusions = Vec::with_capacity(paths.len());
+    for path in paths {
+        let logical = normalize_top_level_alias_for_sandbox(&path)?;
+        let resolved =
+            normalize_path_for_sandbox(logical.as_path()).filter(|resolved| resolved != &logical);
+        exclusions.push(logical);
+        exclusions.extend(resolved);
+    }
+    Ok(exclusions)
+}
+
 fn normalize_writable_root_for_sandbox(
-    root: AbsolutePathBuf,
+    root: &AbsolutePathBuf,
+    physical: &AbsolutePathBuf,
     allowed_symlinked_codex_home: Option<&AbsolutePathBuf>,
-) -> Result<NormalizedWritableRoot, SeatbeltPreparationError> {
+) -> Result<(AbsolutePathBuf, SeatbeltPathMatch), SeatbeltPreparationError> {
     let allow_symlinks = allowed_symlinked_codex_home.is_some_and(|home| {
         root.as_path().starts_with(home.as_path())
             || normalize_path_for_sandbox(home.as_path())
@@ -459,19 +412,14 @@ fn normalize_writable_root_for_sandbox(
         )));
     }
 
-    let normalized = if allow_symlinks {
-        // This explicit opt-out trusts the current target, including targets
-        // outside CODEX_HOME and links changed by an earlier command.
-        normalize_path_for_sandbox(root.as_path()).unwrap_or(root)
-    } else {
-        // Otherwise preserve mutable components instead of granting their targets.
-        normalize_top_level_alias_for_sandbox(root)?
-    };
+    // Compare physical paths across grants, but only an explicit opt-out
+    // authorizes granting a mutable symlink's target.
+    let normalized = if allow_symlinks { physical } else { root }.clone();
 
     let metadata = match std::fs::symlink_metadata(normalized.as_path()) {
         Ok(metadata) => metadata,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(NormalizedWritableRoot::Subpath(normalized));
+            return Ok((normalized, SeatbeltPathMatch::Subpath));
         }
         Err(err) => {
             return Err(SeatbeltPreparationError::FileSystem(format!(
@@ -481,17 +429,16 @@ fn normalize_writable_root_for_sandbox(
         }
     };
     if metadata.is_dir() {
-        return Ok(NormalizedWritableRoot::Subpath(normalized));
+        return Ok((normalized, SeatbeltPathMatch::Subpath));
     }
 
-    Ok(NormalizedWritableRoot::Literal(normalized))
+    Ok((normalized, SeatbeltPathMatch::Literal))
 }
 
 fn build_seatbelt_access_policy(
     access_kind: SeatbeltAccessKind,
     roots: Vec<SeatbeltAccessRoot>,
-    allowed_symlinked_codex_home: Option<&AbsolutePathBuf>,
-) -> Result<(String, Vec<(String, PathBuf)>), SeatbeltPreparationError> {
+) -> (String, Vec<(String, PathBuf)>) {
     let mut policy_components = Vec::new();
     let mut root_anchor_denies = Vec::new();
     let mut params = Vec::new();
@@ -501,22 +448,7 @@ fn build_seatbelt_access_policy(
     };
 
     for (index, access_root) in roots.into_iter().enumerate() {
-        let (root, path_match) = match access_kind {
-            SeatbeltAccessKind::Read => {
-                let root = normalize_path_for_sandbox(access_root.root.as_path())
-                    .unwrap_or(access_root.root);
-                (root, SeatbeltPathMatch::Subpath)
-            }
-            SeatbeltAccessKind::Write => {
-                match normalize_writable_root_for_sandbox(
-                    access_root.root,
-                    allowed_symlinked_codex_home,
-                )? {
-                    NormalizedWritableRoot::Subpath(root) => (root, SeatbeltPathMatch::Subpath),
-                    NormalizedWritableRoot::Literal(root) => (root, SeatbeltPathMatch::Literal),
-                }
-            }
-        };
+        let root = access_root.root;
         let root_param = format!("{param_prefix}_{index}");
         params.push((root_param.clone(), root.clone().into_path_buf()));
         if access_kind == SeatbeltAccessKind::Write {
@@ -526,7 +458,7 @@ fn build_seatbelt_access_policy(
                 "(deny file-write-unlink (require-all (literal (param \"{root_param}\")) (vnode-type DIRECTORY)))"
             ));
         }
-        let root_filter = match path_match {
+        let root_filter = match access_root.path_match {
             SeatbeltPathMatch::Literal => format!("(literal (param \"{root_param}\"))"),
             SeatbeltPathMatch::Subpath => format!("(subpath (param \"{root_param}\"))"),
         };
@@ -543,35 +475,16 @@ fn build_seatbelt_access_policy(
             access_root.excluded_subpaths.into_iter().enumerate()
         {
             let excluded_param = format!("{param_prefix}_{index}_EXCLUDED_{excluded_index}");
-            let excluded_subpaths = match access_kind {
-                SeatbeltAccessKind::Read => vec![(
-                    excluded_param.clone(),
-                    normalize_path_for_sandbox(excluded_subpath.as_path())
-                        .unwrap_or(excluded_subpath),
-                )],
-                SeatbeltAccessKind::Write => {
-                    let logical = normalize_top_level_alias_for_sandbox(excluded_subpath)?;
-                    let resolved = normalize_path_for_sandbox(logical.as_path())
-                        .filter(|resolved| resolved != &logical);
-                    let mut paths = vec![(excluded_param.clone(), logical)];
-                    if let Some(resolved) = resolved {
-                        paths.push((format!("{excluded_param}_RESOLVED"), resolved));
-                    }
-                    paths
-                }
-            };
-            for (excluded_param, excluded_subpath) in excluded_subpaths {
-                params.push((excluded_param.clone(), excluded_subpath.into_path_buf()));
-                // Exclude both the exact protected path and anything beneath it.
-                // `subpath` alone leaves a gap for first-time creation of the
-                // protected directory itself, such as `mkdir .codex`.
-                require_parts.push(format!(
-                    "(require-not (literal (param \"{excluded_param}\")))"
-                ));
-                require_parts.push(format!(
-                    "(require-not (subpath (param \"{excluded_param}\")))"
-                ));
-            }
+            params.push((excluded_param.clone(), excluded_subpath.into_path_buf()));
+            // Exclude both the exact protected path and anything beneath it.
+            // `subpath` alone leaves a gap for first-time creation of the
+            // protected directory itself, such as `mkdir .codex`.
+            require_parts.push(format!(
+                "(require-not (literal (param \"{excluded_param}\")))"
+            ));
+            require_parts.push(format!(
+                "(require-not (subpath (param \"{excluded_param}\")))"
+            ));
         }
         for metadata_name in access_root.protected_metadata_names {
             let regex =
@@ -582,14 +495,14 @@ fn build_seatbelt_access_policy(
     }
 
     if policy_components.is_empty() {
-        Ok((String::new(), Vec::new()))
+        (String::new(), Vec::new())
     } else {
         let mut policies = vec![format!(
             "(allow {action}\n{}\n)",
             policy_components.join(" ")
         )];
         policies.extend(root_anchor_denies);
-        Ok((policies.join("\n"), params))
+        (policies.join("\n"), params)
     }
 }
 
@@ -607,59 +520,30 @@ fn seatbelt_protected_metadata_name_regex(root: &AbsolutePathBuf, name: &str) ->
     }
 }
 
-fn protected_metadata_names_for_writable_root(
-    file_system_sandbox_policy: &FileSystemSandboxPolicy,
-    writable_root: &WritableRoot,
-    cwd: &Path,
-) -> Vec<String> {
-    let mut names = writable_root.protected_metadata_names.clone();
-    for name in PROTECTED_METADATA_PATH_NAMES {
-        if names.iter().any(|existing| existing == name) {
-            continue;
-        }
-        let path = writable_root.root.join(*name);
-        if !file_system_sandbox_policy.can_write_local_path_with_cwd(path.as_path(), cwd) {
-            names.push((*name).to_string());
-        }
-    }
-    names
-}
-
-fn build_seatbelt_unreadable_glob_policy(
-    file_system_sandbox_policy: &FileSystemSandboxPolicy,
-    cwd: &Path,
-) -> String {
+fn build_seatbelt_unreadable_glob_policy(unreadable_globs: &[String]) -> String {
     // Seatbelt does not understand the filesystem policy's glob syntax directly.
     // Convert each unreadable pattern into anchored read/write denies. Also deny
     // renaming directories that could contain matches so the protected files
     // cannot be moved beyond the path where the glob applies.
-    let unreadable_globs = file_system_sandbox_policy.get_unreadable_globs_with_cwd(cwd);
     if unreadable_globs.is_empty() {
         return String::new();
     }
     let mut policy_components = Vec::new();
     for pattern in unreadable_globs {
         let mut patterns = BTreeSet::from([pattern.clone()]);
-        if let Some(pattern) = canonicalize_glob_static_prefix_for_sandbox(&pattern) {
+        if let Some(pattern) = canonicalize_glob_static_prefix_for_sandbox(pattern) {
             patterns.insert(pattern);
         }
         for pattern in patterns {
             // A root-anchored recursive literal basename remains denied after any
             // ancestor move, including for files created after policy generation.
             // Scoped or multi-component patterns still need ancestor protection.
-            let global_literal_basename = pattern.strip_prefix("/**/").is_some_and(|name| {
-                !matches!(name, "" | "." | "..")
-                    && !name.contains(['/', '*', '?', '[', ']', '{', '}', '\\'])
-            });
-            let Some(mut regex) = seatbelt_regex_for_unreadable_glob(&pattern) else {
+            let global_literal_basename = pattern
+                .strip_prefix("/**/")
+                .is_some_and(is_literal_basename);
+            let Some(regex) = seatbelt_regex_for_unreadable_glob(&pattern) else {
                 continue;
             };
-            if global_literal_basename {
-                // Replace the compiler's end anchor to also protect descendants
-                // when the matching basename belongs to a directory.
-                regex.pop();
-                regex.push_str("(/.*)?$");
-            }
             let regex = regex.replace('"', "\\\"");
             policy_components.push(format!(r#"(deny file-read* (regex #"{regex}"))"#));
             policy_components.push(format!(r#"(deny file-write* (regex #"{regex}"))"#));
@@ -714,6 +598,10 @@ fn canonicalize_glob_static_prefix_for_sandbox(pattern: &str) -> Option<String> 
 enum GlobMatch {
     Exact,
     Subtree,
+}
+
+fn is_literal_basename(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '*', '?', '[', ']', '{', '}', '\\'])
 }
 
 fn seatbelt_regex_for_unreadable_glob(pattern: &str) -> Option<String> {
@@ -823,52 +711,29 @@ fn seatbelt_regex_for_glob(pattern: &str, glob_match: GlobMatch) -> Option<Strin
         regex.push(')');
     }
 
-    if !saw_glob && glob_match == GlobMatch::Subtree {
+    // A literal basename can name a directory even when its parents are globbed.
+    if glob_match == GlobMatch::Subtree
+        && (!saw_glob || pattern.rsplit('/').next().is_some_and(is_literal_basename))
+    {
         regex.push_str("(/.*)?");
     }
     regex.push('$');
     Some(regex)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-fn create_seatbelt_command_args_for_legacy_policy(
-    command: Vec<String>,
-    sandbox_policy: &SandboxPolicy,
-    sandbox_policy_cwd: &Path,
-    enforce_managed_network: bool,
-    network: Option<&NetworkProxy>,
-) -> Result<Vec<String>, String> {
-    let file_system_sandbox_policy = FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(
-        sandbox_policy,
-        sandbox_policy_cwd,
-    );
-    create_seatbelt_command_args(CreateSeatbeltCommandArgsParams {
-        command,
-        file_system_sandbox_policy: &file_system_sandbox_policy,
-        network_sandbox_policy: NetworkSandboxPolicy::from(sandbox_policy),
-        sandbox_policy_cwd,
-        enforce_managed_network,
-        managed_network: None,
-        environment_id: None,
-        network,
-        extra_allow_unix_sockets: &[],
-    })
-}
-
 #[derive(Debug)]
-pub struct CreateSeatbeltCommandArgsParams<'a> {
+pub(crate) struct CreateSeatbeltCommandArgsParams<'a> {
     pub command: Vec<String>,
     pub file_system_sandbox_policy: &'a FileSystemSandboxPolicy,
     pub network_sandbox_policy: NetworkSandboxPolicy,
     pub sandbox_policy_cwd: &'a Path,
     pub enforce_managed_network: bool,
     pub managed_network: Option<&'a ManagedNetworkSandboxContext>,
-    pub environment_id: Option<&'a str>,
-    pub network: Option<&'a NetworkProxy>,
     pub extra_allow_unix_sockets: &'a [AbsolutePathBuf],
 }
 
-pub fn create_seatbelt_command_args(
+#[cfg(test)]
+fn create_seatbelt_command_args(
     args: CreateSeatbeltCommandArgsParams<'_>,
 ) -> Result<Vec<String>, String> {
     create_seatbelt_command_args_with_profile(
@@ -891,61 +756,81 @@ pub(crate) fn create_seatbelt_command_args_with_profile(
         sandbox_policy_cwd,
         enforce_managed_network,
         managed_network,
-        environment_id,
-        network,
         extra_allow_unix_sockets,
     } = args;
 
-    let unreadable_roots =
-        file_system_sandbox_policy.get_unreadable_roots_with_cwd(sandbox_policy_cwd);
-    let mut writable_roots = file_system_sandbox_policy
-        .get_writable_roots_with_cwd_preserving_mutable_paths(sandbox_policy_cwd);
-    let include_platform_defaults = file_system_sandbox_policy.include_platform_defaults();
-    let scratch_reads = if include_platform_defaults && profile == MacosSeatbeltProfile::Process {
-        let (reads, writes) = scratch::scratch_access_roots(
-            file_system_sandbox_policy,
-            sandbox_policy_cwd,
-            &writable_roots,
-        )?;
-        writable_roots.extend(writes);
-        reads
+    let include_process_defaults = file_system_sandbox_policy.include_platform_defaults()
+        && matches!(
+            profile,
+            MacosSeatbeltProfile::Process | MacosSeatbeltProfile::ProcessWithInheritedTerminal
+        );
+    let scratch = if include_process_defaults {
+        scratch::paths()?
     } else {
         Vec::new()
     };
+    let (resolved_filesystem_permissions, mut entries) = file_system_sandbox_policy
+        .resolve_for_seatbelt(sandbox_policy_cwd, &scratch)
+        .map_err(|err| SeatbeltPreparationError::FileSystem(err.to_string()))?;
+    let scratch_reads = scratch::read_roots(scratch, &resolved_filesystem_permissions);
     let allowed_symlinked_codex_home = allowed_symlinked_codex_home
-        .cloned()
         .map(normalize_top_level_alias_for_sandbox)
         .transpose()?;
     // Protect ancestors of read-only paths so renaming a writable directory
     // cannot move its descendants outside their policy carveouts.
-    let mut protected_ancestors = BTreeSet::new();
-    for writable_root in &writable_roots {
-        let root = normalize_path_for_sandbox(writable_root.root.as_path())
-            .unwrap_or_else(|| writable_root.root.clone());
-        for path in &writable_root.read_only_subpaths {
-            // Protect the logical entry's parents as well as its target's:
-            // moving a symlink's parent would otherwise bypass its exclusion.
-            let logical = normalize_top_level_alias_for_sandbox(path.clone())?;
-            let resolved = normalize_path_for_sandbox(logical.as_path())
-                .filter(|resolved| resolved != &logical);
-            for protected_path in std::iter::once(logical).chain(resolved) {
-                for ancestor in protected_path.ancestors().skip(/*n*/ 1) {
-                    if !ancestor.as_path().starts_with(root.as_path()) {
-                        break;
-                    }
-                    protected_ancestors.insert(ancestor);
-                }
+    let mut protected_entries = std::mem::take(&mut entries.protected);
+    let mut protected_ancestors: BTreeSet<_> = protected_entries
+        .iter()
+        .flat_map(|entry| entry.ancestors().skip(1))
+        .collect();
+    let mut write_roots = Vec::new();
+    for mut writable_root in resolved_filesystem_permissions.writable_roots {
+        // Validate even a root that a denial will revoke. Render the same checked target.
+        let name = normalize_top_level_alias_for_sandbox(&writable_root.root)?;
+        let root = name.canonicalize().unwrap_or_else(|_| name.clone());
+        let validated = normalize_writable_root_for_sandbox(
+            &name,
+            &root,
+            allowed_symlinked_codex_home.as_ref(),
+        )?;
+        if !entries.allows_grant(&name, &root) {
+            continue;
+        }
+        // A physical denial can reach a different writable root through a link.
+        // Protect it and its ancestors from rename, leaving deeper grants independent.
+        for denied in &resolved_filesystem_permissions.unreadable_roots {
+            if denied.starts_with(&root) && !writable_root.read_only_subpaths.contains(denied) {
+                writable_root.read_only_subpaths.push(denied.clone());
             }
         }
+        for entry in writable_root
+            .protected_entries
+            .iter()
+            .filter(|entry| entry.starts_with(&root))
+        {
+            // Unlink and rename inspect the physical entry, without following its final symlink.
+            protected_ancestors.extend(
+                entry
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|p| p.starts_with(&root)),
+            );
+            protected_entries.insert(entry.clone());
+        }
+        writable_root.read_only_subpaths =
+            write_exclusions(std::mem::take(&mut writable_root.read_only_subpaths))?;
+        for path in &writable_root.read_only_subpaths {
+            protected_ancestors.extend(
+                path.ancestors()
+                    .skip(1)
+                    .take_while(|p| p.starts_with(&root)),
+            );
+        }
+        write_roots.push((writable_root, root, validated));
     }
-    let protected_ancestor_params: Vec<(String, PathBuf)> = protected_ancestors
-        .into_iter()
-        .enumerate()
-        .map(|(index, path)| (format!("PROTECTED_ANCESTOR_{index}"), path.into_path_buf()))
-        .collect();
     let (file_write_policy, file_write_dir_params) =
-        if file_system_sandbox_policy.has_full_disk_write_access() {
-            if unreadable_roots.is_empty() {
+        if resolved_filesystem_permissions.has_full_disk_write_access {
+            if resolved_filesystem_permissions.unreadable_roots.is_empty() {
                 // Allegedly, this is more permissive than `(allow file-write*)`.
                 (
                     r#"(allow file-write* (regex #"^/"))"#.to_string(),
@@ -955,35 +840,66 @@ pub(crate) fn create_seatbelt_command_args_with_profile(
                 build_seatbelt_access_policy(
                     SeatbeltAccessKind::Write,
                     vec![SeatbeltAccessRoot {
+                        path_match: SeatbeltPathMatch::Subpath,
                         root: root_absolute_path(),
-                        excluded_subpaths: unreadable_roots.clone(),
+                        excluded_subpaths: write_exclusions(
+                            resolved_filesystem_permissions.unreadable_roots.clone(),
+                        )?,
                         protected_metadata_names: Vec::new(),
                     }],
-                    /*allowed_symlinked_codex_home*/ None,
-                )?
+                )
             }
         } else {
-            build_seatbelt_access_policy(
-                SeatbeltAccessKind::Write,
-                writable_roots
-                    .into_iter()
-                    .map(|root| SeatbeltAccessRoot {
-                        protected_metadata_names: protected_metadata_names_for_writable_root(
-                            file_system_sandbox_policy,
-                            &root,
-                            sandbox_policy_cwd,
-                        ),
-                        root: root.root,
-                        excluded_subpaths: root.read_only_subpaths,
-                    })
-                    .collect(),
-                allowed_symlinked_codex_home.as_ref(),
-            )?
+            // Seatbelt unions write grants. Every covering grant must preserve
+            // a nested root's restrictions, irrespective of which one is scratch.
+            let mut roots = Vec::new();
+            for (grant, covering, (validated, path_match)) in &write_roots {
+                let mut names = grant.protected_metadata_names.clone();
+                let mut exclusions = BTreeSet::new();
+                for (nested, physical, _) in &write_roots {
+                    if physical != covering
+                        && let Ok(relative) = physical.as_path().strip_prefix(covering)
+                    {
+                        protected_ancestors.extend(
+                            physical
+                                .ancestors()
+                                .skip(1)
+                                .take_while(|p| p.starts_with(covering)),
+                        );
+                        exclusions.extend(nested.read_only_subpaths.iter().filter_map(|path| {
+                            // Keep an already physical exclusion as-is. Only rebase
+                            // literal descendants of the nested grant.
+                            if path.starts_with(physical) {
+                                return Some(path.clone());
+                            }
+                            path.strip_prefix(&nested.root)
+                                .ok()
+                                .map(|suffix| physical.join_literal(suffix))
+                        }));
+                        names.extend(
+                            nested
+                                .protected_metadata_names
+                                .iter()
+                                .map(|name| relative.join(name).to_string_lossy().into_owned()),
+                        );
+                    }
+                }
+                exclusions.retain(|path| !grant.read_only_subpaths.contains(path));
+                let mut excluded_subpaths = grant.read_only_subpaths.clone();
+                excluded_subpaths.extend(exclusions);
+                roots.push(SeatbeltAccessRoot {
+                    path_match: *path_match,
+                    root: validated.clone(),
+                    excluded_subpaths,
+                    protected_metadata_names: names,
+                });
+            }
+            build_seatbelt_access_policy(SeatbeltAccessKind::Write, roots)
         };
 
     let (file_read_policy, file_read_dir_params) =
-        if file_system_sandbox_policy.has_full_disk_read_access() {
-            if unreadable_roots.is_empty() {
+        if resolved_filesystem_permissions.has_full_disk_read_access {
+            if resolved_filesystem_permissions.unreadable_roots.is_empty() {
                 (
                     "; allow read-only file operations\n(allow file-read*)".to_string(),
                     Vec::new(),
@@ -992,12 +908,12 @@ pub(crate) fn create_seatbelt_command_args_with_profile(
                 let (policy, params) = build_seatbelt_access_policy(
                     SeatbeltAccessKind::Read,
                     vec![SeatbeltAccessRoot {
+                        path_match: SeatbeltPathMatch::Subpath,
                         root: root_absolute_path(),
-                        excluded_subpaths: unreadable_roots,
+                        excluded_subpaths: resolved_filesystem_permissions.unreadable_roots,
                         protected_metadata_names: Vec::new(),
                     }],
-                    /*allowed_symlinked_codex_home*/ None,
-                )?;
+                );
                 (
                     format!("; allow read-only file operations\n{policy}"),
                     params,
@@ -1006,11 +922,13 @@ pub(crate) fn create_seatbelt_command_args_with_profile(
         } else {
             let (policy, params) = build_seatbelt_access_policy(
                 SeatbeltAccessKind::Read,
-                file_system_sandbox_policy
-                    .get_readable_roots_with_cwd(sandbox_policy_cwd)
+                resolved_filesystem_permissions
+                    .readable_roots
                     .into_iter()
                     .map(|root| SeatbeltAccessRoot {
-                        excluded_subpaths: unreadable_roots
+                        path_match: SeatbeltPathMatch::Subpath,
+                        excluded_subpaths: resolved_filesystem_permissions
+                            .unreadable_roots
                             .iter()
                             .filter(|path| path.as_path().starts_with(root.as_path()))
                             .cloned()
@@ -1020,8 +938,7 @@ pub(crate) fn create_seatbelt_command_args_with_profile(
                     })
                     .chain(scratch_reads)
                     .collect(),
-                /*allowed_symlinked_codex_home*/ None,
-            )?;
+            );
             if policy.is_empty() {
                 (String::new(), params)
             } else {
@@ -1032,36 +949,36 @@ pub(crate) fn create_seatbelt_command_args_with_profile(
             }
         };
 
-    let proxy = proxy_policy_inputs(
-        managed_network,
-        network,
-        environment_id,
-        extra_allow_unix_sockets,
-    )
-    .map_err(SeatbeltPreparationError::EnvironmentNetworkProxy)?;
+    let mut protected_ancestor_params: Vec<(String, PathBuf)> = protected_ancestors
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| (format!("PROTECTED_ANCESTOR_{index}"), path.into_path_buf()))
+        .collect();
+
+    let proxy = proxy_policy_inputs(managed_network, extra_allow_unix_sockets);
     let network_policy =
         dynamic_network_policy_for_network(network_sandbox_policy, enforce_managed_network, &proxy);
 
     let deny_read_policy =
-        build_seatbelt_unreadable_glob_policy(file_system_sandbox_policy, sandbox_policy_cwd);
+        build_seatbelt_unreadable_glob_policy(&resolved_filesystem_permissions.unreadable_globs);
     let mut policy_sections = vec![
         MACOS_SEATBELT_BASE_POLICY.to_string(),
         file_read_policy,
         file_write_policy,
         network_policy,
     ];
-    if file_system_sandbox_policy.has_full_disk_read_access() {
+    if resolved_filesystem_permissions.has_full_disk_read_access {
         policy_sections.push(MACOS_SEATBELT_PREFERENCES_POLICY.to_string());
     }
-    if include_platform_defaults {
+    if resolved_filesystem_permissions.include_platform_defaults {
         policy_sections.push(MACOS_RESTRICTED_READ_ONLY_PLATFORM_DEFAULTS.to_string());
-        if profile == MacosSeatbeltProfile::Process {
-            policy_sections.push("(allow file-read* (subpath \"/Applications\"))".to_string());
-        }
+    }
+    if include_process_defaults {
+        policy_sections.push("(allow file-read* (subpath \"/Applications\"))".to_string());
     }
     // Network grants and Unix-socket allowlists must never reopen the
     // privileged app-server RPC transport to filesystem-restricted commands.
-    if !file_system_sandbox_policy.has_full_disk_write_access() {
+    if !resolved_filesystem_permissions.has_full_disk_write_access {
         let directory = codex_uds::shared_daemon_socket_directory()
             .map_err(|error| SeatbeltPreparationError::FileSystem(error.to_string()))?;
         policy_sections.push(daemon::protection_policy(&directory)?);
@@ -1079,13 +996,28 @@ pub(crate) fn create_seatbelt_command_args_with_profile(
         }),
     );
 
+    for (index, path) in protected_entries.into_iter().enumerate() {
+        let key = format!("PROTECTED_ENTRY_{index}");
+        policy_sections.push(format!(
+            r#"(deny file-write-unlink (literal (param "{key}")))"#
+        ));
+        protected_ancestor_params.push((key, path.into_path_buf()));
+    }
+
     // These fcntls mutate files through read-only descriptors, bypassing
     // file-write* and file-ioctl. Even deny-default needs this explicit deny.
     // F_MAKECOMPRESSED = 80, F_TRANSFEREXTENTS = 110.
-    if !file_system_sandbox_policy.has_full_disk_write_access() {
+    if !resolved_filesystem_permissions.has_full_disk_write_access {
         policy_sections.push("(deny system-fcntl (fcntl-command 80 110))".to_string());
     }
 
+    // Deny injecting input into the shell that resumes after this child. Keep the deny last.
+    if profile == MacosSeatbeltProfile::ProcessWithInheritedTerminal {
+        policy_sections.push(format!(
+            "(deny file-ioctl (ioctl-command {}))",
+            libc::TIOCSTI
+        ));
+    }
     let full_policy = policy_sections.join("\n");
 
     let dir_params = [
@@ -1123,3 +1055,7 @@ mod fcntl_tests;
 #[cfg(test)]
 #[path = "seatbelt_tls_tests.rs"]
 mod tls_tests;
+
+#[cfg(test)]
+#[path = "seatbelt_network_tests.rs"]
+mod network_tests;

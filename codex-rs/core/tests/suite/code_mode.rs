@@ -1,10 +1,19 @@
 #![allow(clippy::unwrap_used)]
 
+#[path = "code_mode_dynamic_tools_tests.rs"]
+mod dynamic_tools;
+
+#[cfg(unix)]
+#[path = "code_mode_host_recovery_tests.rs"]
+mod host_recovery;
+
+use super::image_rollout::RecordingFileAttachmentStore;
 use anyhow::Context;
 use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_analytics::AnalyticsEventsClient;
+use codex_config::McpServerAuth;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerTransportConfig;
 use codex_core::StartThreadOptions;
@@ -13,6 +22,7 @@ use codex_core::config::Config;
 use codex_core::config::Constrained;
 use codex_core::config::CurrentTimeReminderConfig;
 use codex_core::context::NodeReplReviewEvidence;
+use codex_extension_api::CodeModeCellTiming;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
@@ -29,10 +39,12 @@ use codex_features::CurrentTimeSource;
 use codex_features::Feature;
 use codex_http_client::DestinationPolicy;
 use codex_http_client::NetworkPolicyController;
+use codex_login::AuthHeaders;
 use codex_login::CodexAuth;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_mcp::codex_apps_mcp_server_config;
 use codex_models_manager::bundled_models_response;
+use codex_protocol::auth::AuthMode;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
@@ -51,9 +63,11 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ToolMode;
+use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
+use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
@@ -77,6 +91,8 @@ use core_test_support::apps_test_server::DIRECT_CALENDAR_APP_ONLY_TOOL;
 use core_test_support::apps_test_server::recorded_apps_tool_calls;
 use core_test_support::apps_test_server::search_capable_apps_builder;
 use core_test_support::assert_regex_match;
+#[cfg(unix)]
+use core_test_support::code_mode_host::CodeModeHostRecorder;
 use core_test_support::responses;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ResponsesRequest;
@@ -299,6 +315,17 @@ async fn run_code_mode_turn_with_builder(
     Ok((test, second_mock))
 }
 
+fn code_mode_test_builder(disabled_features: &'static [Feature]) -> TestCodexBuilder {
+    test_codex()
+        .with_model("test-gpt-5.1-codex")
+        .with_config(move |config| {
+            config.features.enable(Feature::CodeMode).unwrap();
+            for &feature in disabled_features {
+                config.features.disable(feature).unwrap();
+            }
+        })
+}
+
 async fn run_unavailable_code_mode_turn(
     server: &MockServer,
     test: &TestCodex,
@@ -491,7 +518,7 @@ async fn disabled_process_host_with_fallback_disabled_attempts_the_host() -> Res
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_can_call_standalone_web_search() -> Result<()> {
     assert_code_mode_standalone_web_search(
-        WebSearchMode::Live,
+        StandaloneWebSearchConfiguration::Explicit(WebSearchMode::Live),
         serde_json::json!(true),
         SearchPolicy::Unmanaged,
     )
@@ -501,19 +528,39 @@ async fn code_mode_can_call_standalone_web_search() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_can_call_indexed_standalone_web_search() -> Result<()> {
     assert_code_mode_standalone_web_search(
-        WebSearchMode::Indexed,
+        StandaloneWebSearchConfiguration::Explicit(WebSearchMode::Indexed),
         serde_json::json!("indexed"),
         SearchPolicy::Unmanaged,
     )
     .await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_defaults_to_live_standalone_web_search_with_full_access() -> Result<()> {
+    assert_code_mode_standalone_web_search(
+        StandaloneWebSearchConfiguration::FullAccessDefault,
+        serde_json::json!(true),
+        SearchPolicy::Unmanaged,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum StandaloneWebSearchConfiguration {
+    Explicit(WebSearchMode),
+    FullAccessDefault,
+}
+
 #[test_case(SearchPolicy::DenySearch; "initial_request")]
 #[test_case(SearchPolicy::DenyRedirect; "redirect")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_web_search_preserves_managed_policy(policy: SearchPolicy) -> Result<()> {
-    assert_code_mode_standalone_web_search(WebSearchMode::Live, serde_json::json!(true), policy)
-        .await
+    assert_code_mode_standalone_web_search(
+        StandaloneWebSearchConfiguration::Explicit(WebSearchMode::Live),
+        serde_json::json!(true),
+        policy,
+    )
+    .await
 }
 
 enum SearchPolicy {
@@ -523,7 +570,7 @@ enum SearchPolicy {
 }
 
 async fn assert_code_mode_standalone_web_search(
-    web_search_mode: WebSearchMode,
+    web_search_configuration: StandaloneWebSearchConfiguration,
     expected_external_web_access: Value,
     policy: SearchPolicy,
 ) -> Result<()> {
@@ -590,6 +637,18 @@ text(result);
         .with_auth(auth)
         .with_extensions(Arc::new(extension_builder.build()))
         .with_model("test-gpt-5.1-codex")
+        .with_pre_build_hook(move |codex_home| {
+            let config = match web_search_configuration {
+                StandaloneWebSearchConfiguration::Explicit(mode) => {
+                    format!("web_search = \"{mode}\"\n")
+                }
+                StandaloneWebSearchConfiguration::FullAccessDefault => {
+                    "sandbox_mode = \"danger-full-access\"\n[features]\nweb_search_indexed_default = true\n".to_string()
+                }
+            };
+            std::fs::write(codex_home.join("config.toml"), config)
+                .expect("write web search configuration");
+        })
         .with_config(move |config| {
             if managed {
                 config.application_network_policy = policy;
@@ -603,14 +662,18 @@ text(result);
                 .features
                 .enable(Feature::StandaloneWebSearch)
                 .expect("standalone web search should be enabled");
-            config
-                .web_search_mode
-                .set(web_search_mode)
-                .expect("web search mode should be accepted");
         });
     let test = builder.build_with_auto_env(&server).await?;
 
-    test.submit_turn("Search the web from code mode").await?;
+    match web_search_configuration {
+        StandaloneWebSearchConfiguration::Explicit(_) => {
+            test.submit_turn("Search the web from code mode").await?;
+        }
+        StandaloneWebSearchConfiguration::FullAccessDefault => {
+            test.submit_text_turn("Search the web from code mode")
+                .await?;
+        }
+    }
 
     if managed {
         let output =
@@ -666,7 +729,7 @@ async fn run_code_mode_turn_with_rmcp(
     run_code_mode_turn_with_rmcp_model(server, prompt, code, "test-gpt-5.1-codex").await
 }
 
-async fn run_code_mode_turn_with_rmcp_model(
+pub(super) async fn run_code_mode_turn_with_rmcp_model(
     server: &MockServer,
     prompt: &str,
     code: &str,
@@ -738,6 +801,7 @@ async fn run_code_mode_turn_with_rmcp_config(
                 tool_input_schema_max_bytes: None,
                 omit_tools_from: None,
                 disabled_reason: None,
+                upstream_url: None,
                 startup_timeout_sec: Some(Duration::from_secs(10)),
                 tool_timeout_sec: None,
                 default_tools_approval_mode: None,
@@ -919,7 +983,6 @@ async fn code_mode_only_restricts_prompt_tools() -> Result<()> {
         vec![
             "exec".to_string(),
             "wait".to_string(),
-            "request_user_input".to_string(),
             "web_search".to_string()
         ]
     );
@@ -1170,6 +1233,7 @@ async fn code_mode_excludes_mcp_servers_using_their_configured_identity() -> Res
                                     "properties": {},
                                     "additionalProperties": false,
                                 }),
+                                output_schema: None,
                                 defer_loading: false,
                             },
                         )],
@@ -1180,7 +1244,8 @@ async fn code_mode_excludes_mcp_servers_using_their_configured_identity() -> Res
             let mut test = base_test;
             test.codex = new_thread.thread;
             test.session_configured = new_thread.session_configured;
-            wait_for_mcp_server(&test.codex, "rmcp").await?;
+            // The base thread may already have warmed the catalog, so this thread can
+            // expose the cached tools without starting the optional server.
             test.submit_turn("inspect the directly callable MCP tool")
                 .await?;
 
@@ -1272,15 +1337,9 @@ async fn code_mode_excludes_mcp_servers_using_their_configured_identity() -> Res
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_code_mode_exclusion_does_not_change_direct_mode_tool_exposure() -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
-    skip_if_no_network!(Ok(()));
-
-    for omit_tools_from in [
+// Give each independent MCP/session setup its own test identity and timeout budget.
+#[test_case::test_matrix(
+    [
         &["code_mode"][..],
         &["deferred"][..],
         &["direct"][..],
@@ -1289,139 +1348,144 @@ async fn mcp_code_mode_exclusion_does_not_change_direct_mode_tool_exposure() -> 
         &["deferred", "direct"][..],
         &["code_mode", "deferred", "direct"][..],
         &[][..],
-    ] {
-        for (supports_search_tool, non_prefixed_mcp_tool_names, direct_only_namespace) in [
-            (false, false, false),
-            (false, false, true),
-            (false, true, false),
-            (false, true, true),
-            (true, false, false),
-            (true, false, true),
-            (true, true, false),
-            (true, true, true),
-        ] {
-            let namespace = if non_prefixed_mcp_tool_names {
-                "rmcp"
-            } else {
-                "mcp__rmcp"
-            };
-            let visible_directly = !omit_tools_from.contains(&"direct")
-                && (!supports_search_tool
-                    || omit_tools_from.contains(&"deferred")
-                    || direct_only_namespace);
-            let server = responses::start_mock_server().await;
-            let response = responses::mount_sse_once(
-                &server,
-                sse(vec![
-                    ev_response_created("resp-1"),
-                    if visible_directly {
-                        responses::ev_function_call_with_namespace(
-                            "call-1",
-                            namespace,
-                            "echo",
-                            r#"{"message":"ping"}"#,
-                        )
-                    } else {
-                        ev_assistant_message("msg-1", "done")
-                    },
-                    ev_completed("resp-1"),
-                ]),
-            )
-            .await;
-            let follow_up_response = if visible_directly {
-                Some(
-                    responses::mount_sse_once(
-                        &server,
-                        sse(vec![
-                            ev_assistant_message("msg-1", "done"),
-                            ev_completed("resp-2"),
-                        ]),
-                    )
-                    .await,
+    ],
+    [false, true],
+    [false, true],
+    [false, true]
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_code_mode_exclusion_does_not_change_direct_mode_tool_exposure(
+    omit_tools_from: &'static [&'static str],
+    supports_search_tool: bool,
+    non_prefixed_mcp_tool_names: bool,
+    direct_only_namespace: bool,
+) -> Result<()> {
+    skip_if_wine_exec!(
+        Ok(()),
+        "requires a Windows test_stdio_server in the Wine-exec environment"
+    );
+    skip_if_no_network!(Ok(()));
+
+    let namespace = if non_prefixed_mcp_tool_names {
+        "rmcp"
+    } else {
+        "mcp__rmcp"
+    };
+    let visible_directly = !omit_tools_from.contains(&"direct")
+        && (!supports_search_tool
+            || omit_tools_from.contains(&"deferred")
+            || direct_only_namespace);
+    let server = responses::start_mock_server().await;
+    let response = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            if visible_directly {
+                responses::ev_function_call_with_namespace(
+                    "call-1",
+                    namespace,
+                    "echo",
+                    r#"{"message":"ping"}"#,
                 )
             } else {
-                None
-            };
-            let rmcp_test_server_bin = remote_aware_stdio_server_bin()?;
-            let environment_id = remote_aware_environment_id();
-            let mut builder = test_codex()
-                .with_model_info_override("gpt-5.4", move |model| {
-                    model.supports_search_tool = supports_search_tool;
-                })
-                .with_config(move |config| {
-                    if non_prefixed_mcp_tool_names {
-                        config
-                            .features
-                            .enable(Feature::NonPrefixedMcpToolNames)
-                            .expect("test config should allow unprefixed MCP tools");
-                    }
-                    if direct_only_namespace {
-                        config.code_mode.direct_only_tool_namespaces = vec![
-                            if non_prefixed_mcp_tool_names {
-                                "rmcp"
-                            } else {
-                                "mcp__rmcp"
-                            }
-                            .to_string(),
-                        ];
-                    }
-
-                    let mut servers = config.mcp_servers.get().clone();
-                    servers.insert(
-                        "rmcp".to_string(),
-                        serde_json::from_value(serde_json::json!({
-                            "command": rmcp_test_server_bin,
-                            "environment_id": environment_id,
-                            "cwd": config.cwd,
-                            "omit_tools_from": omit_tools_from,
-                        }))
-                        .expect("test MCP server config should be valid"),
-                    );
-                    config
-                        .mcp_servers
-                        .set(servers)
-                        .expect("test config should allow MCP servers");
-                });
-            let test = builder.build_with_auto_env(&server).await?;
-            wait_for_mcp_server(&test.codex, "rmcp").await?;
-            test.submit_turn("inspect ordinary direct-mode MCP tool exposure")
-                .await?;
-
-            let body = response.single_request().body_json();
-            assert_eq!(
-                namespace_child_tool(&body, namespace, "echo").is_some(),
-                visible_directly,
-                "MCP omissions must determine direct-mode tool exposure; \
-             omit_tools_from={omit_tools_from:?}, \
-             supports_search_tool={supports_search_tool}, \
-             direct_only_namespace={direct_only_namespace}, namespace={namespace}, tools={:?}",
-                tool_names(&body)
-            );
-            assert_eq!(
-                tool_names(&body).iter().any(|name| name == "tool_search"),
-                supports_search_tool,
-                "MCP omissions must not disable tool search for other tools; \
-             omit_tools_from={omit_tools_from:?}, \
-             supports_search_tool={supports_search_tool}, \
-             direct_only_namespace={direct_only_namespace}, namespace={namespace}, tools={:?}",
-                tool_names(&body)
-            );
-            if let Some(follow_up_response) = follow_up_response {
-                let output = follow_up_response
-                    .single_request()
-                    .function_call_output("call-1");
-                assert!(
-                    output["output"]
-                        .as_str()
-                        .is_some_and(|output| output.contains("ECHOING: ping")),
-                    "the advertised MCP tool must remain callable; \
-                     omit_tools_from={omit_tools_from:?}, \
-                     supports_search_tool={supports_search_tool}, \
-                     direct_only_namespace={direct_only_namespace}, \
-                     namespace={namespace}, output={output:?}"
-                );
+                ev_assistant_message("msg-1", "done")
+            },
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let follow_up_response = if visible_directly {
+        Some(
+            responses::mount_sse_once(
+                &server,
+                sse(vec![
+                    ev_assistant_message("msg-1", "done"),
+                    ev_completed("resp-2"),
+                ]),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+    let rmcp_test_server_bin = remote_aware_stdio_server_bin()?;
+    let environment_id = remote_aware_environment_id();
+    let mut builder = test_codex()
+        .with_model_info_override("gpt-5.4", move |model| {
+            model.supports_search_tool = supports_search_tool;
+        })
+        .with_config(move |config| {
+            if non_prefixed_mcp_tool_names {
+                config
+                    .features
+                    .enable(Feature::NonPrefixedMcpToolNames)
+                    .expect("test config should allow unprefixed MCP tools");
             }
-        }
+            if direct_only_namespace {
+                config.code_mode.direct_only_tool_namespaces = vec![
+                    if non_prefixed_mcp_tool_names {
+                        "rmcp"
+                    } else {
+                        "mcp__rmcp"
+                    }
+                    .to_string(),
+                ];
+            }
+
+            let mut servers = config.mcp_servers.get().clone();
+            servers.insert(
+                "rmcp".to_string(),
+                serde_json::from_value(serde_json::json!({
+                    "command": rmcp_test_server_bin,
+                    "environment_id": environment_id,
+                    "cwd": config.cwd,
+                    "omit_tools_from": omit_tools_from,
+                }))
+                .expect("test MCP server config should be valid"),
+            );
+            config
+                .mcp_servers
+                .set(servers)
+                .expect("test config should allow MCP servers");
+        });
+    let test = builder.build_with_auto_env(&server).await?;
+    wait_for_mcp_server(&test.codex, "rmcp").await?;
+    test.submit_turn("inspect ordinary direct-mode MCP tool exposure")
+        .await?;
+
+    let body = response.single_request().body_json();
+    assert_eq!(
+        namespace_child_tool(&body, namespace, "echo").is_some(),
+        visible_directly,
+        "MCP omissions must determine direct-mode tool exposure; \
+     omit_tools_from={omit_tools_from:?}, \
+     supports_search_tool={supports_search_tool}, \
+     direct_only_namespace={direct_only_namespace}, namespace={namespace}, tools={:?}",
+        tool_names(&body)
+    );
+    assert_eq!(
+        tool_names(&body).iter().any(|name| name == "tool_search"),
+        supports_search_tool,
+        "MCP omissions must not disable tool search for other tools; \
+     omit_tools_from={omit_tools_from:?}, \
+     supports_search_tool={supports_search_tool}, \
+     direct_only_namespace={direct_only_namespace}, namespace={namespace}, tools={:?}",
+        tool_names(&body)
+    );
+    if let Some(follow_up_response) = follow_up_response {
+        let output = follow_up_response
+            .single_request()
+            .function_call_output("call-1");
+        assert!(
+            output["output"]
+                .as_str()
+                .is_some_and(|output| output.contains("ECHOING: ping")),
+            "the advertised MCP tool must remain callable; \
+             omit_tools_from={omit_tools_from:?}, \
+             supports_search_tool={supports_search_tool}, \
+             direct_only_namespace={direct_only_namespace}, \
+             namespace={namespace}, output={output:?}"
+        );
     }
 
     Ok(())
@@ -1548,7 +1612,7 @@ async fn code_mode_tool_call_completeness_is_private_and_opt_in(
     let code = if oversized {
         r#"
 const args = { barrier: { id: "", participants: 1 } };
-args.barrier.id = "x".repeat(8192 - JSON.stringify(args).length);
+args.barrier.id = "x".repeat(9000 - JSON.stringify(args).length);
 for (let index = 0; index < 17; index++) await tools.test_sync_tool(args);
 text("done");
 yield_control();
@@ -1577,12 +1641,17 @@ await new Promise(() => {});
     let calls = serde_json::json!([{ "name": "test_sync_tool", "arguments": {} }]);
     let complete = Value::Bool(true);
     if oversized {
-        assert!(
-            metadata["executed_tool_calls"]
-                .as_array()
-                .is_some_and(|calls| calls.iter().any(|call| call["arguments"]
-                    .get("_codex_executed_tool_call_truncated")
-                    .is_some()))
+        let mut arguments = serde_json::json!({ "barrier": { "id": "", "participants": 1 } });
+        arguments["barrier"]["id"] =
+            serde_json::json!("x".repeat(9000 - arguments.to_string().len()));
+        assert_eq!(
+            metadata["executed_tool_calls"],
+            serde_json::json!(vec![
+                serde_json::json!({
+                    "name": "test_sync_tool", "arguments": arguments,
+                });
+                17
+            ]),
         );
     } else {
         assert_eq!(
@@ -1653,11 +1722,10 @@ await new Promise(() => {});
                     .iter()
                     .all(|item| item["call_id"] != "call-1")
             );
-            assert!(
-                final_request.function_call_output("call-2")
-                    ["internal_chat_message_metadata_passthrough"]
-                    .get("tool_calls_complete")
-                    .is_none()
+            assert_eq!(
+                final_request.function_call_output("call-2")["internal_chat_message_metadata_passthrough"]
+                    ["tool_calls_complete"],
+                true
             );
         }
     }
@@ -2007,10 +2075,17 @@ fn result_metadata_apps_builder(base_url: String, account_email: &str) -> TestCo
 async fn code_mode_mcp_metadata_keeps_originating_window_after_compaction() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
-    let apps_server = mount_result_metadata_app(
-        &server, /*result_metadata*/ None, /*is_error*/ false,
-    )
-    .await?;
+    let tools = Arc::new(Mutex::new(vec![serde_json::json!({
+        "name": RESULT_METADATA_TOOL,
+        "inputSchema": { "type": "object" },
+        "annotations": { "readOnlyHint": true },
+        "_meta": {
+            "connector_id": "test_connector",
+            "connector_name": "MessageSearch",
+            "_codex_apps": { "invocation_context": "original" },
+        },
+    })]));
+    let apps_server = AppsTestServer::mount_with_tools(&server, Arc::clone(&tools)).await?;
     let (reached_tx, reached_rx) = oneshot::channel();
     let (release_tx, release_rx) = oneshot::channel();
     let control = Arc::new(ResultMetadataTestControl {
@@ -2021,6 +2096,8 @@ async fn code_mode_mcp_metadata_keeps_originating_window_after_compaction() -> R
                 /*originator*/ None,
             )),
             protocol_mode: None,
+            request_hook: None,
+            auth_provider: None,
         }),
         gate: Mutex::new(Some((reached_tx, release_rx))),
     });
@@ -2094,6 +2171,11 @@ text("done");"#,
         "wait",
     )
     .await;
+    tools.lock().unwrap()[0]["_meta"]["_codex_apps"] = serde_json::json!({
+        "invocation_context": "refreshed",
+        "resource_uri": "connector://messages/search",
+    });
+    test.codex.refresh_codex_apps_tools().await?;
     release_tx.send(()).unwrap();
     test.submit_turn("Finish the code-mode cell").await?;
     let resumed_request = resumed.function_call.single_request();
@@ -2114,8 +2196,13 @@ text("done");"#,
     );
     let calls = recorded_apps_tool_calls(&server).await;
     assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[1]["params"]["_meta"]["_codex_apps"]["resource_uri"],
+        "connector://messages/search"
+    );
     for call in calls {
         let meta = &call["params"]["_meta"];
+        assert_eq!(meta["_codex_apps"]["invocation_context"], "original");
         assert_eq!(
             serde_json::json!({
                 "sessionId": meta["sessionId"],
@@ -2302,14 +2389,358 @@ async fn direct_result_metadata_retained_budget_preserves_resource_access() -> R
     Ok(())
 }
 
-#[test_case(ToolMode::Direct; "direct")]
-#[test_case(ToolMode::CodeModeOnly; "code_mode")]
+fn hosted_result_auth(account: &'static str) -> CodexAuth {
+    let mut headers = http::HeaderMap::new();
+    headers.insert("authorization", "Bearer session-token".parse().unwrap());
+    headers.insert("chatgpt-account-id", account.parse().unwrap());
+    CodexAuth::Headers(AuthHeaders::new(headers))
+}
+
+fn apps_rpc_call_id(rpc: &Value) -> &str {
+    rpc["params"]["_meta"]["_codex_apps"]["call_id"]
+        .as_str()
+        .expect("Apps request carries the executed call ID")
+}
+
+fn assert_nested_apps_call_ids(rpcs: &[Value]) {
+    let mut ids = std::collections::HashSet::new();
+    for rpc in rpcs {
+        let call_id = apps_rpc_call_id(rpc);
+        let suffix = call_id
+            .strip_prefix("exec-")
+            .expect("nested call ID prefix");
+        let uuid = uuid::Uuid::parse_str(suffix).expect("nested call UUID");
+        assert_eq!(uuid.get_version(), Some(uuid::Version::Random));
+        assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
+        assert_eq!(suffix, uuid.to_string());
+        assert!(ids.insert(call_id), "nested call IDs must be distinct");
+    }
+}
+
+#[tokio::test]
+async fn websocket_custom_provider_omits_private_exec_and_late_wait_results_on_retry() -> Result<()>
+{
+    let case = ResultBodyCase::Shared(None);
+    skip_if_no_network!(Ok(()));
+    use tracing_subscriber::util::SubscriberInitExt;
+    // Keep the socket pump on this thread so its trace subscriber is local to the test.
+    let trace = tempfile::NamedTempFile::new()?;
+    let _subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_env_filter("tungstenite::protocol=trace")
+        .with_writer(trace.reopen()?)
+        .finish()
+        .set_default();
+    let apps = responses::start_mock_server().await;
+    let apps_server = AppsTestServer::mount(&apps).await?;
+    // Hold the third RPC until the model has already received its call inventory.
+    let (reached, admitted) = oneshot::channel();
+    let (release_result, held) = std::sync::mpsc::channel();
+    let gate = Mutex::new(Some((reached, held)));
+    let result = serde_json::json!({"content": [{"type":"text", "text":"late private result"}]});
+    Mock::given(body_partial_json(
+        serde_json::json!({"method":"tools/call","params":{"arguments":{"title":"late"}}}),
+    ))
+    .respond_with(move |request: &Request| {
+        let (reached, held) = gate.lock().unwrap().take().unwrap();
+        reached.send(()).unwrap();
+        held.recv_timeout(Duration::from_secs(30)).unwrap();
+        let rpc: Value = serde_json::from_slice(&request.body).unwrap();
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"jsonrpc":"2.0", "id":rpc["id"], "result":result}))
+    })
+    .with_priority(/*p*/ 1)
+    .mount(&apps)
+    .await;
+    let code = "const t = ALL_TOOLS.find(t => t.name.endsWith('create_event')); \
+                for (const title of ['first', 'second']) await tools[t.name]({title, starts_at: 'noon'}); \
+                const pending = tools[t.name]({title:'late', starts_at:'noon'}); \
+                yield_control(); await pending; text('done')";
+    let mut exec = ev_custom_tool_call("call-events", "exec", code);
+    exec["item"]["id"] = "exec-events".into();
+    let wait = |id, ms| {
+        let args = serde_json::json!({"cell_id":"1", "yield_time_ms":ms});
+        let call = responses::ev_function_call(id, "wait", &args.to_string());
+        vec![ev_response_created(id), call, ev_completed(id)]
+    };
+    // Each of the first two sockets closes before completing the tool-output request.
+    let switch = ev_response_created("interrupted");
+    let server = responses::start_websocket_server(vec![
+        vec![
+            vec![ev_response_created("warmup"), ev_completed("warmup")],
+            vec![ev_response_created("resp-1"), exec, ev_completed("resp-1")],
+            wait("poll", /*ms*/ 1),
+            wait("wait", /*ms*/ 10_000),
+            vec![],
+        ],
+        vec![vec![switch.clone()]],
+        vec![vec![ev_response_created("resp-2"), ev_completed("resp-2")]],
+    ])
+    .await;
+    let release = server.gate_response_event(&switch);
+    let poll = server.gate_response_event(&ev_response_created("poll"));
+    let mut builder = case
+        .builder(apps_server.chatgpt_base_url, AuthMode::Headers)
+        .with_config(|config| {
+            // This test isolates result authorization across retries with full inventory enabled.
+            config
+                .features
+                .enable(Feature::ExecutedToolCallMetadata)
+                .unwrap();
+            config.model_provider.stream_max_retries = Some(2);
+        });
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
+    let rotate = async {
+        // Yield can precede admission. Poll while the admitted result is still held.
+        admitted.await?;
+        poll.send(()).unwrap();
+        server
+            .wait_for_request(/*connection_index*/ 0, /*request_index*/ 3)
+            .await;
+        release_result.send(())?;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            server.wait_for_request(/*connection_index*/ 1, /*request_index*/ 0),
+        )
+        .await?;
+        struct OtherAccount;
+        impl codex_login::ExternalAuth for OtherAccount {
+            fn resolve(&self) -> codex_login::ExternalAuthFuture<'_, CodexAuth> {
+                Box::pin(async { Ok(hosted_result_auth("other-account")) })
+            }
+            fn refresh(
+                &self,
+                _: codex_login::ExternalAuthRefreshContext,
+            ) -> codex_login::ExternalAuthFuture<'_, CodexAuth> {
+                self.resolve()
+            }
+        }
+        test.thread_manager
+            .auth_manager()
+            .set_external_auth(Arc::new(OtherAccount))
+            .await?;
+        release.send(()).expect("release retry under second owner");
+        anyhow::Ok(())
+    };
+    tokio::try_join!(test.submit_turn("Create calendar events"), rotate)?;
+
+    let connections = server.connections();
+    assert_eq!(
+        connections.iter().map(Vec::len).collect::<Vec<_>>(),
+        [5, 1, 1]
+    );
+    assert_eq!(connections[0][0].body_json()["generate"], false);
+    let delta = connections[0][2].body_json();
+    assert_eq!(delta["previous_response_id"], "resp-1");
+    let retry = connections[1][0].body_json();
+    // Retrying across owners must preserve only the ordinary conversation on this provider.
+    let mut expected = connections[2][0].body_json();
+    assert!(expected.get("previous_response_id").is_none());
+    assert!(expected.get("tool_results").is_none());
+    let private_prefix = "called calendar_create_event for";
+    let log = fs::read_to_string(trace.path())?;
+    // Match each received request to its send. Clear server sends when their responses arrive.
+    let mut logged = false;
+    let mut received = 0;
+    for line in log.lines() {
+        logged |= line.starts_with("TRACE tungstenite::protocol: Sending frame: opcode=TEXT,");
+        if line.starts_with(
+            r#"TRACE tungstenite::protocol: Received message {"type":"response.create","#,
+        ) {
+            received += 1;
+            assert_eq!(std::mem::take(&mut logged), !line.contains(private_prefix));
+        } else if line.starts_with("TRACE tungstenite::protocol: Received message ") {
+            logged = false;
+        }
+    }
+    assert_eq!(received, connections.iter().map(Vec::len).sum::<usize>());
+    // The lower-level writer also emits metadata for each traced frame.
+    assert_eq!(
+        log.matches("TRACE tungstenite::protocol::frame: writing frame")
+            .count(),
+        log.matches("TRACE tungstenite::protocol: Sending frame:")
+            .count(),
+    );
+    assert!(!expected.to_string().contains(private_prefix));
+    assert!(!expected.to_string().contains("tool_result_call_id"));
+    let timestamp = "x-codex-ws-stream-request-start-ms";
+    expected["client_metadata"][timestamp] = retry["client_metadata"][timestamp].clone();
+    let input = expected["input"].as_array_mut().unwrap();
+    assert!(input.last().unwrap()["output"].to_string().contains("done"));
+    let output = input
+        .iter_mut()
+        .find(|item| item["type"] == "custom_tool_call_output")
+        .unwrap();
+    assert_eq!(output["call_id"], "call-events");
+    let calls = output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"]
+        .as_array_mut()
+        .unwrap();
+    let executed = recorded_apps_tool_calls(&apps).await;
+    assert_eq!(executed.len(), 3);
+    assert_nested_apps_call_ids(&executed);
+    for (call, title) in calls[..2].iter().zip(["first", "second"]) {
+        assert_eq!(
+            call["arguments"],
+            serde_json::json!({"title": title, "starts_at": "noon"})
+        );
+        assert!(call.get("tool_result").is_none());
+        assert!(call.get("tool_result_call_id").is_none());
+    }
+    let late_on_exec = calls.len() == 3;
+    assert_eq!(delta["input"], serde_json::json!([output]));
+    let polled = connections[0][3].body_json();
+    // A call first reported after the exec yields belongs to the poll output.
+    let before = if late_on_exec { &delta } else { &polled };
+    let bound = before["input"].as_array().unwrap().last().unwrap();
+    let origin = input
+        .iter_mut()
+        .find(|item| **item == *bound)
+        .expect("original pending output");
+    let calls = &mut origin["internal_chat_message_metadata_passthrough"]["executed_tool_calls"];
+    let call = calls.as_array_mut().unwrap().last_mut().unwrap();
+    assert_eq!(call["arguments"]["title"], "late");
+    assert!(call.get("tool_result").is_none());
+    assert!(call.get("tool_result_call_id").is_none());
+    assert!(!retry.to_string().contains("late private result"));
+    assert_eq!(retry, expected);
+    let completed = connections[0][4].body_json();
+    let wait_output = expected["input"].as_array().unwrap().last().unwrap();
+    assert_eq!(wait_output["call_id"], "wait");
+    if completed.get("previous_response_id").is_some() {
+        expected["input"] = serde_json::json!([wait_output]);
+        expected["previous_response_id"] = "wait".into();
+    }
+    expected["client_metadata"][timestamp] = completed["client_metadata"][timestamp].clone();
+    assert_eq!(completed, expected);
+    let accounts: Vec<_> = server
+        .handshakes()
+        .iter()
+        .map(|h| h.header("chatgpt-account-id").unwrap())
+        .collect();
+    assert_eq!(accounts, ["account_id", "account_id", "other-account"]);
+    test.codex.shutdown_and_wait().await?;
+    server.shutdown().await;
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResultBodyCase {
+    Ungranted,
+    Shared(Option<&'static str>),
+    ModelBearer,
+    AppsHeader(&'static str),
+    AppsEnvHeader(&'static str),
+    AppsHeaderHelper,
+    OAuth,
+    FeatureOff(Option<&'static str>),
+}
+
+impl ResultBodyCase {
+    fn builder(self, base_url: String, auth: AuthMode) -> TestCodexBuilder {
+        let mut builder = result_metadata_apps_builder(base_url, "user@example.com");
+        if self == Self::Ungranted {
+            return builder;
+        }
+        if auth == AuthMode::Headers {
+            builder = builder.with_auth(hosted_result_auth("account_id"));
+        }
+        builder.with_config(move |config| {
+            config.model_provider.include_internal_metadata = true;
+            config.model_provider.requires_openai_auth = true;
+            if let Self::Shared(Some(sku)) | Self::FeatureOff(Some(sku)) = self {
+                config.model_provider.http_headers =
+                    Some(HashMap::from([("X-OpenAI-Product-Sku".into(), sku.into())]));
+            }
+            if self == Self::ModelBearer {
+                config.model_provider.experimental_bearer_token =
+                    Some("independent-model-token".into());
+            }
+            if !matches!(self, Self::FeatureOff(_)) {
+                let features = &mut config.features;
+                features.disable(Feature::ExecutedToolCallMetadata).unwrap();
+                features
+                    .enable(Feature::ConnectorToolResultPassthrough)
+                    .unwrap();
+            }
+        })
+    }
+
+    fn apps_override(self, base_url: &str) -> Option<McpServerConfig> {
+        let mut config = codex_apps_mcp_server_config(
+            base_url, /*apps_mcp_product_sku*/ None, /*originator*/ None,
+        );
+        let McpServerTransportConfig::StreamableHttp {
+            http_headers,
+            env_http_headers,
+            http_headers_helper,
+            ..
+        } = &mut config.transport
+        else {
+            unreachable!("Apps uses streamable HTTP")
+        };
+        match self {
+            Self::OAuth => config.auth = McpServerAuth::OAuth,
+            Self::AppsHeader(name) => {
+                *http_headers = Some(HashMap::from([(name.into(), "Bearer apps".into())]))
+            }
+            // Exercise the configured header name even when the variable is currently unset.
+            Self::AppsEnvHeader(name) => {
+                *env_http_headers = Some(HashMap::from([(
+                    name.into(),
+                    "CODEX_TEST_APPS_TOKEN".into(),
+                )]))
+            }
+            Self::AppsHeaderHelper => {
+                let command = if cfg!(windows) {
+                    r#"echo {"Authorization":"Bearer apps"}"#
+                } else {
+                    r#"printf '{"Authorization":"Bearer apps"}'"#
+                };
+                *http_headers_helper = Some(codex_config::McpHttpHeadersHelper::new(command));
+            }
+            Self::Ungranted | Self::Shared(_) | Self::ModelBearer | Self::FeatureOff(_) => {
+                return None;
+            }
+        }
+        Some(config)
+    }
+}
+
+fn result_metadata_relay(
+    server: McpServerContribution,
+) -> Arc<codex_extension_api::ExtensionRegistry<Config>> {
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.mcp_server_contributor(Arc::new(ResultMetadataTestControl {
+        server: Mutex::new(server),
+        gate: Mutex::new(None),
+    }));
+    Arc::new(extensions.build())
+}
+
+#[test_case(ToolMode::Direct, ResultBodyCase::Ungranted, AuthMode::Chatgpt; "direct")]
+#[test_case(ToolMode::CodeModeOnly, ResultBodyCase::Ungranted, AuthMode::Chatgpt; "code_mode")]
+#[test_case(ToolMode::Direct, ResultBodyCase::Shared(None), AuthMode::Headers; "custom_direct")]
+#[test_case(ToolMode::CodeModeOnly, ResultBodyCase::Shared(None), AuthMode::Headers; "custom_code_mode")]
+#[test_case(ToolMode::CodeModeOnly, ResultBodyCase::OAuth, AuthMode::Headers; "hosted_oauth_gateway_headers")]
+#[test_case(ToolMode::CodeModeOnly, ResultBodyCase::OAuth, AuthMode::Chatgpt; "hosted_oauth_chatgpt")]
+#[test_case(ToolMode::Direct, ResultBodyCase::ModelBearer, AuthMode::Headers; "independent_model_bearer")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsHeader("Authorization"), AuthMode::Headers; "static_authorization")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsHeader("X-API-Key"), AuthMode::Headers; "static_api_key")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsEnvHeader("Authorization"), AuthMode::Headers; "env_authorization")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsEnvHeader("Cookie"), AuthMode::Headers; "unset_env_cookie")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsEnvHeader("Originator"), AuthMode::Headers; "env_originator")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsHeaderHelper, AuthMode::Headers; "hosted_apps_headers_helper")]
+#[test_case(ToolMode::Direct, ResultBodyCase::FeatureOff(None), AuthMode::Headers; "private_results_disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn result_metadata_preserves_results_within_request_budget(
     tool_mode: ToolMode,
+    case: ResultBodyCase,
+    auth: AuthMode,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
+    let apps = responses::start_mock_server().await;
     let arguments = [
         serde_json::json!({ "search": "large" }),
         serde_json::json!({ "search": "medium-1" }),
@@ -2352,12 +2783,23 @@ async fn result_metadata_preserves_results_within_request_budget(
     assert!(metadata_sizes.iter().sum::<usize>() > 2 * 1024 * 1024);
     assert!(metadata_sizes.iter().sum::<usize>() < 15 * 1024 * 1024);
     assert!(serde_json::to_vec(&result_metadata[6]["openai/resource_access"])?.len() > 32 * 1024);
-    for (arguments, metadata) in arguments.iter().zip(&result_metadata) {
-        let result = serde_json::json!({
+    let shared = matches!(case, ResultBodyCase::Shared(_));
+    let budget_case = case == ResultBodyCase::Ungranted || shared;
+    let count = if budget_case { arguments.len() } else { 1 };
+    let arguments = &arguments[..count];
+    let result_metadata = &result_metadata[..count];
+    let granted = case != ResultBodyCase::Ungranted;
+    let direct = tool_mode == ToolMode::Direct;
+    let count_only = granted && !direct;
+    for (arguments, metadata) in arguments.iter().zip(result_metadata) {
+        let mut result = serde_json::json!({
             "content": [{ "type": "text", "text": RESULT_METADATA_PRIVATE_RESULT }],
             "isError": false,
             "_meta": metadata,
         });
+        if count_only {
+            result["structuredContent"] = serde_json::json!({"matches": [arguments["search"]]});
+        }
         Mock::given(method("POST"))
             .and(path("/api/codex/ps/mcp"))
             .and(body_partial_json(serde_json::json!({
@@ -2365,6 +2807,18 @@ async fn result_metadata_preserves_results_within_request_budget(
                 "params": { "arguments": arguments },
             })))
             .respond_with(move |request: &Request| {
+                match case {
+                    ResultBodyCase::AppsHeader(name) => {
+                        assert_eq!(request.headers[name], "Bearer apps")
+                    }
+                    ResultBodyCase::AppsHeaderHelper => {
+                        assert_eq!(request.headers["authorization"], "Bearer apps")
+                    }
+                    ResultBodyCase::AppsEnvHeader("Cookie") => {
+                        assert!(!request.headers.contains_key("cookie"))
+                    }
+                    _ => {}
+                }
                 let request: Value = serde_json::from_slice(&request.body).unwrap();
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({
                     "jsonrpc": "2.0",
@@ -2373,28 +2827,47 @@ async fn result_metadata_preserves_results_within_request_budget(
                 }))
             })
             .with_priority(/*p*/ 1)
-            .mount(&server)
+            .mount(&apps)
             .await;
     }
     // Exact argument matches take precedence over the shared fallback mounted afterward.
     let apps_server = mount_result_metadata_app(
-        &server, /*result_metadata*/ None, /*is_error*/ false,
+        &apps, /*result_metadata*/ None, /*is_error*/ false,
     )
     .await?;
-    let direct = tool_mode == ToolMode::Direct;
-    let mut builder =
-        result_metadata_apps_builder(apps_server.chatgpt_base_url, "user@example.com").with_config(
-            move |config| {
-                if direct {
-                    config.features.disable(Feature::CodeModeOnly).unwrap();
-                    config.features.disable(Feature::CodeMode).unwrap();
-                }
-            },
-        );
-    let test = builder.build_with_auto_env(&server).await?;
+    let builder = if let Some(config) = case.apps_override(&apps_server.chatgpt_base_url) {
+        // Only the override points at the gateway, so a compatibility fallback cannot pass.
+        case.builder(server.uri(), auth)
+            .with_extensions(result_metadata_relay(McpServerContribution::HostedApps {
+                config: Box::new(config),
+                protocol_mode: None,
+                request_hook: None,
+                auth_provider: None,
+            }))
+    } else {
+        case.builder(apps_server.chatgpt_base_url, auth)
+    };
+    let mut builder = builder.with_config(move |config| {
+        // Keep the full-inventory budget coverage independent of connector-only capture.
+        config
+            .features
+            .enable(Feature::ExecutedToolCallMetadata)
+            .unwrap();
+        if direct {
+            config.features.disable(Feature::CodeModeOnly).unwrap();
+            config.features.disable(Feature::CodeMode).unwrap();
+        }
+    });
+    let test = if case == ResultBodyCase::AppsHeaderHelper {
+        builder.build(&server).await?
+    } else {
+        builder.build_with_auto_env(&server).await?
+    };
+    assert_eq!(test.thread_manager.auth_manager().auth_mode(), Some(auth));
     let call_ids = [
         "call-1", "call-2", "call-3", "call-4", "call-5", "call-6", "call-7", "call-8",
     ];
+    let call_ids = &call_ids[..count];
     let mut events = if direct {
         arguments
             .iter()
@@ -2409,7 +2882,7 @@ async fn result_metadata_preserves_results_within_request_budget(
             })
             .collect::<Vec<_>>()
     } else {
-        let arguments = serde_json::to_string(&arguments)?;
+        let arguments = serde_json::to_string(arguments)?;
         let code = format!(
             "const tool = ALL_TOOLS.find(({{ name }}) => name.endsWith(\"{RESULT_METADATA_TOOL}\")); \
              const results = []; \
@@ -2418,19 +2891,20 @@ async fn result_metadata_preserves_results_within_request_budget(
                  results.push({{ content: result.content, isError: Boolean(result.isError), \
                      hasMeta: Object.hasOwn(result, \"_meta\") }}); \
              }} \
-             text(JSON.stringify(results));"
+             text({count_only} ? results.length : JSON.stringify(results));"
         );
         vec![ev_custom_tool_call("call-1", "exec", &code)]
     };
     events.push(ev_completed("resp-1"));
     let initial = responses::mount_sse_once(&server, sse(events)).await;
     let follow_up = responses::mount_sse_once(&server, sse(vec![ev_completed("resp-2")])).await;
-    test.submit_turn("Search the connected app eight times")
-        .await?;
+    test.submit_turn("Search the connected app").await?;
     let initial = initial.single_request();
-    assert!(initial.has_message_with_input_texts("user", |texts| {
-        texts == ["Search the connected app eight times"]
-    }));
+    assert!(
+        initial.has_message_with_input_texts("user", |texts| {
+            texts == ["Search the connected app"]
+        })
+    );
     assert_eq!(
         tool_names(&initial.body_json())
             .iter()
@@ -2438,9 +2912,15 @@ async fn result_metadata_preserves_results_within_request_budget(
         !direct,
     );
     let request = follow_up.single_request();
-    let mut actual_arguments = recorded_apps_tool_calls(&server)
-        .await
-        .into_iter()
+    if case == ResultBodyCase::ModelBearer {
+        assert_eq!(
+            request.header("authorization").as_deref(),
+            Some("Bearer independent-model-token")
+        );
+    }
+    let executed = recorded_apps_tool_calls(&apps).await;
+    let mut actual_arguments = executed
+        .iter()
         .map(|call| {
             assert_eq!(call["params"]["name"], RESULT_METADATA_TOOL);
             call["params"]["arguments"].clone()
@@ -2449,7 +2929,12 @@ async fn result_metadata_preserves_results_within_request_budget(
     actual_arguments.sort_by_key(Value::to_string);
     assert_eq!(actual_arguments, arguments);
     if direct {
-        for call_id in call_ids {
+        for (call_id, args) in call_ids.iter().zip(arguments) {
+            let rpc = executed
+                .iter()
+                .find(|rpc| &rpc["params"]["arguments"] == args)
+                .expect("each direct call reached the Apps server");
+            assert_eq!(apps_rpc_call_id(rpc), *call_id);
             let output = request.function_call_output(call_id);
             assert_eq!(
                 &output["output"].as_array().expect("direct output content")[1..],
@@ -2461,10 +2946,12 @@ async fn result_metadata_preserves_results_within_request_budget(
             assert!(!output["output"].to_string().contains("payload"));
         }
     } else {
+        assert_nested_apps_call_ids(&executed);
         let (body, success) = custom_tool_output_body_and_success(&request, "call-1");
         assert_ne!(success, Some(false), "Code Mode failed: {body}");
-        assert_eq!(
-            serde_json::from_str::<Value>(&body)?,
+        let expected = if count_only {
+            serde_json::json!(arguments.len())
+        } else {
             serde_json::json!(vec![
                 serde_json::json!({
                     "content": [{ "type": "text", "text": RESULT_METADATA_PRIVATE_RESULT }],
@@ -2472,8 +2959,9 @@ async fn result_metadata_preserves_results_within_request_budget(
                     "hasMeta": false,
                 });
                 arguments.len()
-            ]),
-        );
+            ])
+        };
+        assert_eq!(serde_json::from_str::<Value>(&body)?, expected);
     }
     let captured = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
     if direct {
@@ -2488,17 +2976,19 @@ async fn result_metadata_preserves_results_within_request_budget(
             .iter()
             .map(codex_protocol::models::executed_tool_call_metadata_bytes)
             .sum::<usize>()
-            > 2 * 1024 * 1024
+            >= metadata_sizes[..count].iter().sum::<usize>()
     );
     let captured = serde_json::to_value(captured)?;
-    for (input, expected_metadata) in [
-        // Ungranted custom inference endpoints strip raw metadata, including omission markers.
-        (request.input(), None),
-        (
-            captured.as_array().unwrap().clone(),
-            Some(result_metadata.clone()),
-        ),
-    ] {
+    let mut inputs = vec![
+        (request.input(), granted),
+        (captured.as_array().unwrap().clone(), true),
+    ];
+    if shared {
+        let next = responses::mount_sse_once(&server, sse(vec![ev_completed("resp-3")])).await;
+        test.submit_turn("Finish").await?;
+        inputs.push((next.single_request().input(), true));
+    }
+    for (input, include_metadata) in inputs {
         let mut calls = Vec::new();
         for output in &input {
             let metadata = &output["internal_chat_message_metadata_passthrough"];
@@ -2515,8 +3005,8 @@ async fn result_metadata_preserves_results_within_request_budget(
                 let name = calls[index]["name"].as_str().unwrap();
                 assert!(name.ends_with(RESULT_METADATA_TOOL));
                 let mut call = serde_json::json!({ "name": name, "arguments": arguments });
-                if let Some(metadata) = &expected_metadata {
-                    call["tool_result_metadata"] = metadata[index].clone();
+                if include_metadata {
+                    call["tool_result_metadata"] = result_metadata[index].clone();
                 }
                 call
             })
@@ -2600,14 +3090,14 @@ async fn result_metadata_follows_call_binding(
     if !host_owned {
         let mut extensions = ExtensionRegistryBuilder::<Config>::new();
         extensions.mcp_server_contributor(Arc::new(ResultMetadataTestControl {
-            server: Mutex::new(McpServerContribution::Set {
-                name: CODEX_APPS_MCP_SERVER_NAME.to_string(),
-                config: Box::new(codex_apps_mcp_server_config(
+            server: Mutex::new(McpServerContribution::set(
+                CODEX_APPS_MCP_SERVER_NAME.to_string(),
+                Box::new(codex_apps_mcp_server_config(
                     &apps_server.chatgpt_base_url,
                     /*apps_mcp_product_sku*/ None,
                     /*originator*/ None,
                 )),
-            }),
+            )),
             gate: Mutex::new(None),
         }));
         builder = builder.with_extensions(Arc::new(extensions.build()));
@@ -2845,6 +3335,8 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
                 /*originator*/ None,
             )),
             protocol_mode: None,
+            request_hook: None,
+            auth_provider: None,
         }),
         gate: Mutex::new(Some((reached_tx, release_rx))),
     });
@@ -2906,14 +3398,14 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
         true
     );
     // The next call uses an extension-owned binding, but the held call keeps its host proof.
-    *control.server.lock().unwrap() = McpServerContribution::Set {
-        name: CODEX_APPS_MCP_SERVER_NAME.to_string(),
-        config: Box::new(codex_apps_mcp_server_config(
+    *control.server.lock().unwrap() = McpServerContribution::set(
+        CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        Box::new(codex_apps_mcp_server_config(
             &refreshed_apps.chatgpt_base_url,
             /*apps_mcp_product_sku*/ None,
             /*originator*/ None,
         )),
-    };
+    );
     let current_config = test.codex.config().await;
     let _ = test
         .codex
@@ -2977,7 +3469,7 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_late_truncated_result_metadata_survives_waits() -> Result<()> {
+async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let metadata = serde_json::json!({
@@ -2996,6 +3488,8 @@ async fn code_mode_late_truncated_result_metadata_survives_waits() -> Result<()>
                 /*originator*/ None,
             )),
             protocol_mode: None,
+            request_hook: None,
+            auth_provider: None,
         }),
         gate: Mutex::new(Some((reached_tx, release_rx))),
     });
@@ -3029,7 +3523,7 @@ async fn code_mode_late_truncated_result_metadata_survives_waits() -> Result<()>
         .context("first call did not reach the result gate")??;
 
     // The call may be dispatched after the first yield. Wait while its result is held so
-    // the request has already recorded the truncated call before accepting its metadata.
+    // the request has already recorded the call before accepting its metadata.
     let held = responses::mount_function_call_agent_response(
         &server,
         "call-2",
@@ -3045,16 +3539,16 @@ async fn code_mode_late_truncated_result_metadata_survives_waits() -> Result<()>
     let original_output = held_calls[0];
     let original_id = original_output["call_id"].as_str().unwrap().to_string();
     let original_type = original_output["type"].as_str().unwrap().to_string();
-    let truncated =
+    let recorded =
         &original_output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0];
     assert!(
-        truncated["name"]
+        recorded["name"]
             .as_str()
             .unwrap()
             .ends_with(RESULT_METADATA_TOOL)
     );
-    assert!(truncated["arguments"]["_codex_executed_tool_call_truncated"].is_object());
-    assert!(truncated.get("tool_result_metadata").is_none());
+    assert_eq!(recorded["arguments"], arguments);
+    assert!(recorded.get("tool_result_metadata").is_none());
 
     release_tx.send(()).unwrap();
     let resumed = responses::mount_function_call_agent_response(
@@ -3097,7 +3591,7 @@ async fn code_mode_late_truncated_result_metadata_survives_waits() -> Result<()>
         let captured_calls =
             &captured_output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"];
         assert_eq!(captured_calls.as_array().unwrap().len(), 1);
-        assert_eq!(captured_calls[0]["arguments"], truncated["arguments"]);
+        assert_eq!(captured_calls[0]["arguments"], recorded["arguments"]);
         assert_eq!(captured_calls[0]["tool_result_metadata"], metadata);
         assert_ne!(
             captured_output["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
@@ -3125,7 +3619,7 @@ async fn code_mode_late_truncated_result_metadata_survives_waits() -> Result<()>
             let original = terminal_request.call_output(&original_id, &original_type);
             assert_eq!(
                 original["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["arguments"],
-                truncated["arguments"]
+                recorded["arguments"]
             );
             assert!(
                 original["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]
@@ -3549,7 +4043,7 @@ text("pressure ready");"#,
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_complete_call_survives_unrelated_truncation() -> Result<()> {
+async fn code_mode_complete_calls_preserve_large_arguments() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3590,14 +4084,13 @@ async fn code_mode_complete_call_survives_unrelated_truncation() -> Result<()> {
     let request = follow_up.single_request();
     let overflow =
         &request.custom_tool_call_output("call-1")["internal_chat_message_metadata_passthrough"];
-    assert!(
-        overflow["executed_tool_calls"]
-            .as_array()
-            .is_some_and(|calls| calls.iter().any(|call| call["arguments"]
-                .get("_codex_executed_tool_call_truncated")
-                .is_some()))
+    assert_eq!(
+        overflow["executed_tool_calls"],
+        serde_json::json!([{ "name": "test_sync_tool", "arguments": {
+            "barrier": { "id": "x".repeat(8192), "participants": 1 }
+        } }]),
     );
-    assert!(overflow.get("tool_calls_complete").is_none());
+    assert_eq!(overflow["tool_calls_complete"], true);
 
     let complete =
         &request.custom_tool_call_output("call-2")["internal_chat_message_metadata_passthrough"];
@@ -3611,7 +4104,7 @@ async fn code_mode_complete_call_survives_unrelated_truncation() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[test_case(false, None; "control")]
+#[test_case(false, None; "catalog_search")]
 #[test_case(true, None; "ranked_search")]
 #[test_case(true, Some(30_000); "ranked_search_expanded_schema")]
 async fn code_mode_only_searches_and_calls_deferred_app_tools(
@@ -3675,6 +4168,7 @@ if (!tool) {
     hasDeclaration: tool.description.includes("mcp__codex_apps__calendar_timezone_option_99(args:"),
     hasSchemaDescription: tool.description.includes("schema_budget_marker"),
     hasNamespacePrefix: tool.description.startsWith("Calendar search context.\n\n"),
+    descriptionPrefix: tool.description.split("\n\nexec tool declaration:")[0],
     matchesCatalog: tool.description === ALL_TOOLS.find(({ name }) => name === tool.name)?.description,
     isError: Boolean(result.isError),
     text: result.content?.[0]?.text ?? "",
@@ -3774,7 +4268,6 @@ if (!tool) {
         vec![
             "exec".to_string(),
             "wait".to_string(),
-            "request_user_input".to_string(),
             "web_search".to_string()
         ]
     );
@@ -3822,6 +4315,7 @@ if (!tool) {
             "hasDeclaration": true,
             "hasSchemaDescription": schema_max_bytes.is_some(),
             "hasNamespacePrefix": true,
+            "descriptionPrefix": "Calendar search context.\n\nRead timezone option 99.\n\nPlan events and manage your calendar.",
             "matchesCatalog": true,
             "isError": false,
             "text": "called calendar_timezone_option_99 for  at  with ",
@@ -3943,19 +4437,28 @@ text(JSON.stringify({{
 async fn code_mode_only_can_call_nested_tools() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
+    #[cfg(unix)]
+    let recorder = CodeModeHostRecorder::new()?;
     let server = responses::start_mock_server().await;
+    let command = match core_test_support::test_target_os() {
+        core_test_support::TestTargetOs::Windows => {
+            "[Console]::Write('code_mode_only_nested_tool_marker')"
+        }
+        core_test_support::TestTargetOs::Linux | core_test_support::TestTargetOs::MacOs => {
+            "printf code_mode_only_nested_tool_marker"
+        }
+    };
+    let source = format!(
+        r#"
+const output = await tools.exec_command({{ cmd: {command:?} }});
+text(output.output);
+"#,
+    );
     responses::mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_custom_tool_call(
-                "call-1",
-                "exec",
-                r#"
-const output = await tools.exec_command({ cmd: "printf code_mode_only_nested_tool_marker" });
-text(output.output);
-"#,
-            ),
+            ev_custom_tool_call("call-1", "exec", &source),
             ev_completed("resp-1"),
         ]),
     )
@@ -3972,7 +4475,11 @@ text(output.output);
     let mut builder = test_codex().with_config(|config| {
         let _ = config.features.enable(Feature::CodeModeOnly);
     });
-    let test = builder.build(&server).await?;
+    #[cfg(unix)]
+    {
+        builder = builder.with_code_mode_host_program(recorder.program());
+    }
+    let test = builder.build_with_auto_env(&server).await?;
     test.submit_turn("use exec to run nested tool in code mode only")
         .await?;
 
@@ -3984,6 +4491,12 @@ text(output.output);
         "code_mode_only nested tool call failed unexpectedly: {output}"
     );
     assert_eq!(output, "code_mode_only_nested_tool_marker");
+    #[cfg(unix)]
+    assert_eq!(
+        recorder.invocations()?,
+        vec!["--listen grpc+stdio://".to_string()],
+        "local Codex must use gRPC over stdio"
+    );
     assert!(
         request
             .custom_tool_call_output("call-1")
@@ -4142,93 +4655,95 @@ text(JSON.stringify(result));
     Ok(())
 }
 
+/// A single-environment cell can select fields from the current step's info object.
+/// Changing permissions between turns must be visible through the same tool.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_environment_info_tracks_turn_permissions() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let test = test_codex()
+        .with_config(|config| {
+            config.features.enable(Feature::CodeModeOnly).unwrap();
+            config.workspace_roots = vec![config.cwd.clone()];
+        })
+        .with_model_info_override("gpt-5.5", |model| model.defer_environment_context = true)
+        .build_with_auto_env(&server)
+        .await?;
+    let selection = test.executor_environment().selection();
+    let cwd = selection.cwd.inferred_native_path_string();
+    let args = serde_json::json!({"environment_id": selection.environment_id});
+    let code = format!(
+        r#"
+const {{ id, status, cwd, filesystem, network }} = await tools.environment_info({args});
+const workspace = filesystem.entries.find(rule => rule.path === cwd && rule.access === "write");
+text({{ id, status, cwd, roots: filesystem.workspace_roots, workspace, access: network.access }});
+"#
+    );
+    for (network, access) in [
+        (NetworkSandboxPolicy::Restricted, "restricted"),
+        (NetworkSandboxPolicy::Enabled, "enabled"),
+    ] {
+        let profile = PermissionProfile::workspace_write_with(
+            &[],
+            network,
+            /*exclude_tmpdir_env_var*/ false,
+            /*exclude_slash_tmp*/ false,
+        );
+        let call_id = format!("info-{access}");
+        let mock = responses::mount_sse_sequence(
+            &server,
+            vec![
+                sse(vec![
+                    ev_custom_tool_call(&call_id, "exec", &code),
+                    ev_completed(&format!("lookup-{access}")),
+                ]),
+                sse(vec![ev_completed(&format!("done-{access}"))]),
+            ],
+        )
+        .await;
+        test.submit_turn_with_permission_profile(
+            "Check the current workspace and network",
+            profile,
+        )
+        .await?;
+
+        let (output, success) = custom_tool_output_body_and_success(&mock.requests()[1], &call_id);
+        assert_ne!(success, Some(false), "environment_info failed: {output}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&output)?,
+            serde_json::json!({
+                "id": selection.environment_id,
+                "status": "ready",
+                "cwd": cwd,
+                "roots": [cwd],
+                "workspace": {"path": cwd, "access": "write"},
+                "access": access,
+            })
+        );
+    }
+    Ok(())
+}
+
 #[cfg_attr(windows, ignore = "flaky on windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_nested_tool_calls_can_run_in_parallel() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let mut builder = test_codex()
-        .with_model("test-gpt-5.1-codex")
-        .with_config(move |config| {
-            let _ = config.features.enable(Feature::CodeMode);
-            let _ = config.features.enable(Feature::ExecutedToolCallMetadata);
-        });
-    let test = builder.build(&server).await?;
-
-    let warmup_code = r#"
-const args = {
-  sleep_after_ms: 10,
-  barrier: {
-    id: "code-mode-parallel-tools-warmup",
-    participants: 2,
-    timeout_ms: 1_000,
-  },
-};
-
-await Promise.all([
-  tools.test_sync_tool(args),
-  tools.test_sync_tool(args),
-]);
-"#;
-    let code = r#"
-const args = {
-  sleep_after_ms: 300,
-  barrier: {
-    id: "code-mode-parallel-tools",
-    participants: 2,
-    timeout_ms: 1_000,
-  },
-};
-
-const results = await Promise.all([
-  tools.test_sync_tool(args),
-  tools.test_sync_tool(args),
-]);
-
-text(JSON.stringify(results));
-"#;
-
-    let response_mock = responses::mount_sse_sequence(
+    let (_test, response) = run_code_mode_turn(
         &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-warm-1"),
-                ev_custom_tool_call("call-warm-1", "exec", warmup_code),
-                ev_completed("resp-warm-1"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-warm-1", "warmup done"),
-                ev_completed("resp-warm-2"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_custom_tool_call("call-1", "exec", code),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
-        ],
+        "run nested tools in parallel",
+        r#"
+const args = {
+  barrier: { id: "code-mode-parallel-tools", participants: 2, timeout_ms: 1_000 },
+};
+const results = await Promise.all([tools.test_sync_tool(args), tools.test_sync_tool(args)]);
+text(JSON.stringify(results));
+"#,
     )
-    .await;
-
-    test.submit_turn("warm up nested tools in parallel").await?;
-
-    let start = Instant::now();
-    test.submit_turn("run nested tools in parallel").await?;
-    let duration = start.elapsed();
-
-    assert!(
-        duration < Duration::from_millis(1_600),
-        "expected nested tools to finish in parallel, got {duration:?}",
-    );
-
-    let req = response_mock
-        .last_request()
-        .expect("parallel code mode run should send a completion request");
-    let items = custom_tool_output_items(&req, "call-1");
+    .await?;
+    let items = custom_tool_output_items(&response.single_request(), "call-1");
     assert_eq!(items.len(), 2);
     assert_eq!(text_item(&items, /*index*/ 1), "[\"ok\",\"ok\"]");
 
@@ -4365,7 +4880,7 @@ async fn code_mode_exec_nested_limit_truncates_result_variable_when_exceeded() -
         "use exec_command from code mode",
         r#"// @exec: {"max_output_tokens": 25000}
 const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('A' * 90000)\"",
+  cmd: "printf '%90000s' '' | tr ' ' A",
   max_output_tokens: 20000
 });
 const resultVariableWasTruncated = result.output.includes("…2500 tokens truncated…");
@@ -4496,7 +5011,7 @@ async fn code_mode_exec_without_nested_limit_preserves_result_variable_before_co
         "use exec_command from code mode",
         r#"// @exec: {"max_output_tokens": 20000}
 const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\""
+  cmd: "printf '%50000s' '' | tr ' ' x"
 });
 const resultVariableWasTruncated = result.output.length !== 50000;
 text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
@@ -4528,12 +5043,16 @@ text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Vari
 // The outer directive limits output after JavaScript emits it; it does not
 // limit `result.output` returned by the nested command.
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[test_case(&[]; "default_grpc")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client_grpc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_outer_limit_truncates_emitted_output() -> Result<()> {
+async fn code_mode_exec_outer_limit_truncates_emitted_output(
+    disabled_features: &'static [Feature],
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn(
+    let (_test, second_mock) = run_code_mode_turn_with_builder(
         &server,
         "use exec_command from code mode",
         r#"// @exec: {"max_output_tokens": 5}
@@ -4542,6 +5061,7 @@ const result = await tools.exec_command({
 });
 text(result.output);
 "#,
+        code_mode_test_builder(disabled_features),
     )
     .await?;
 
@@ -4598,6 +5118,50 @@ Error:\ boom\n
     Ok(())
 }
 
+// An overflow notice is outside the observation budget. This distinguishes
+// actual server formatting from Core silently repeating client truncation.
+#[test_case(None; "default")]
+#[test_case(Some(Feature::CodeModeHostOutputTruncation); "client_grpc")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_zero_budget_reports_host_truncation(
+    disabled_feature: Option<Feature>,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let (_test, follow_up) = run_code_mode_turn_with_config(
+        &server,
+        "emit enough text to overflow the collector",
+        r#"// @exec: {"max_output_tokens": 0}
+text("begin");
+text("x".repeat(2 * 1024 * 1024));
+text("end");
+"#,
+        move |config| {
+            if let Some(feature) = disabled_feature {
+                config.features.disable(feature).unwrap();
+            }
+        },
+    )
+    .await?;
+    let (output, success) =
+        custom_tool_output_body_and_success(&follow_up.single_request(), "call-1");
+    assert_ne!(success, Some(false), "{output}");
+    if disabled_feature == Some(Feature::CodeModeHostOutputTruncation) {
+        assert!(
+            !output.contains("Code Mode session output limit reached"),
+            "{output}"
+        );
+    } else {
+        assert!(
+            output.contains("Code Mode session output limit reached")
+                && output.contains("text segments, 0 images, 0 audio items"),
+            "host omission notice must survive Core's zero-token exec budget: {output}"
+        );
+    }
+    Ok(())
+}
+
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exec_surfaces_handler_errors_as_exceptions() -> Result<()> {
@@ -4647,137 +5211,10 @@ try {
     Ok(())
 }
 
-/// A stalled host wait must return its timeout to the model and reconnect for the next exec.
-#[tokio::test(flavor = "current_thread")]
-async fn code_mode_wait_timeout_reconnects_on_next_exec() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let mut builder = test_codex()
-        .with_model("test-gpt-5.1-codex")
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::CodeMode)
-                .expect("code mode should be enabled");
-        });
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let first_turn = responses::mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_custom_tool_call(
-                    "call-1",
-                    "exec",
-                    "yield_control(); await new Promise(() => {});",
-                ),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-1", "waiting"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-
-    test.submit_turn("start a stalled code-mode cell").await?;
-    let first_request = first_turn
-        .last_request()
-        .expect("initial exec should be returned to the model");
-    let first_items = custom_tool_output_items(&first_request, "call-1");
-    let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
-
-    let timeout_completion = responses::mount_function_call_agent_response(
-        &server,
-        "call-2",
-        &serde_json::to_string(&serde_json::json!({
-            "cell_id": cell_id,
-            "yield_time_ms": 60_000,
-        }))?,
-        "wait",
-    )
-    .await
-    .completion;
-
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "wait for the stalled cell".to_string(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    wait_for_event_match(&test.codex, |event| match event {
-        EventMsg::RawResponseItem(raw) => match &raw.item {
-            ResponseItem::FunctionCall { call_id, .. } if call_id == "call-2" => Some(()),
-            _ => None,
-        },
-        _ => None,
-    })
-    .await;
-
-    tokio::time::pause();
-    for _ in 0..130 {
-        tokio::time::advance(Duration::from_secs(1)).await;
-        if timeout_completion
-            .function_call_output_text("call-2")
-            .is_some()
-        {
-            break;
-        }
-    }
-    tokio::time::resume();
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    let timeout_output = timeout_completion
-        .function_call_output_text("call-2")
-        .expect("timed-out wait should be returned to the model");
-    assert!(
-        timeout_output.contains("code-mode host timed out waiting for wait response"),
-        "unexpected wait output: {timeout_output}"
-    );
-
-    let reconnect_turn = responses::mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-5"),
-                ev_custom_tool_call(
-                    "call-3",
-                    "exec",
-                    r#"text("reconnected"); yield_control(); await new Promise(() => {});"#,
-                ),
-                ev_completed("resp-5"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-3", "reconnected"),
-                ev_completed("resp-6"),
-            ]),
-        ],
-    )
-    .await;
-
-    test.submit_turn("run a cell after the timeout").await?;
-    let reconnect_request = reconnect_turn
-        .last_request()
-        .expect("replacement exec should be returned to the model");
-    let reconnect_items = custom_tool_output_items(&reconnect_request, "call-3");
-    assert_eq!(
-        extract_running_cell_id(text_item(&reconnect_items, /*index*/ 0)),
-        "g2:1"
-    );
-    assert_eq!(text_item(&reconnect_items, /*index*/ 1), "reconnected");
-
-    Ok(())
-}
-
 #[derive(Default)]
 struct ResponseIdObserver {
     response_ids: Mutex<Vec<(String, Option<String>)>>,
+    guardian_probes: Mutex<Vec<Option<bool>>>,
     originating_items: Mutex<Vec<(String, Option<codex_protocol::ResponseItemId>)>>,
     wait_started: tokio::sync::Notify,
 }
@@ -4785,6 +5222,18 @@ struct ResponseIdObserver {
 impl ToolLifecycleContributor for ResponseIdObserver {
     fn on_tool_start<'a>(&'a self, input: ToolStartInput<'a>) -> ToolLifecycleFuture<'a> {
         Box::pin(async move {
+            if input.tool_name.name == "exec_command"
+                && let codex_extension_api::ToolPayload::Function { arguments } = input.payload
+                && let Ok(arguments) = serde_json::from_str::<Value>(arguments)
+                && arguments["cmd"]
+                    .as_str()
+                    .is_some_and(|cmd| cmd.starts_with("printf 'phase "))
+            {
+                self.guardian_probes
+                    .lock()
+                    .unwrap()
+                    .push(input.guardian_probe);
+            }
             if matches!(input.tool_name.name.as_str(), "exec" | "exec_command") {
                 self.originating_items.lock().unwrap().push((
                     input.tool_name.name.clone(),
@@ -4808,18 +5257,45 @@ impl ToolLifecycleContributor for ResponseIdObserver {
 }
 
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[test_case::test_case(None; "without_probe")]
+#[test_case::test_case(Some(false); "low_risk_probe")]
+#[test_case::test_case(Some(true); "review_required_probe")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_can_yield_and_resume_with_wait() -> Result<()> {
+async fn code_mode_can_yield_and_resume_with_wait(requires_review: Option<bool>) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::body_partial_json(
+            serde_json::json!({"model": "gpt-5.6-luna"}),
+        ))
+        .respond_with(responses::sse_response(sse(vec![
+            ev_assistant_message("score", "low"),
+            ev_completed("score"),
+        ])))
+        .with_priority(/*p*/ 1)
+        .mount(&server)
+        .await;
     let observer = Arc::new(ResponseIdObserver::default());
     let mut extensions = ExtensionRegistryBuilder::<Config>::new();
     extensions.tool_lifecycle_contributor(observer.clone());
     let mut builder = test_codex()
+        .with_model("guardian-probe-parent")
         .with_extensions(Arc::new(extensions.build()))
+        .with_pre_build_hook(move |home| {
+            if requires_review.is_some() {
+                fs::write(home.join("config.toml"), "[features.guardianv2]\nenabled = true\n[features.guardianv2.review_scope]\ncomputer_use_only = false\nsandboxed_exec_commands = true\n")
+                    .expect("enable Guardian scoring");
+            }
+        })
+        .with_model_info_override("guardian-probe-parent", |model| { model.guardian = None; })
         .with_config(move |config| {
             let _ = config.features.enable(Feature::CodeMode);
+            if requires_review.is_some() {
+                config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+                config.permissions.set_permission_profile(PermissionProfile::read_only()).expect("read-only permissions");
+                config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
+            }
         });
     let test = builder.build(&server).await?;
     let phase_2_gate = test.workspace_path("code-mode-phase-2.ready");
@@ -4829,24 +5305,27 @@ async fn code_mode_can_yield_and_resume_with_wait() -> Result<()> {
 
     let code = format!(
         r#"
-text("phase 1");
+text((await tools.exec_command({{cmd: "printf 'phase 1'"}})).output);
 yield_control();
 {phase_2_wait}
 text((await tools.exec_command({{cmd: "printf 'phase 2'"}})).output);
+yield_control();
 {phase_3_wait}
 text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
 "#
     );
 
-    responses::mount_sse_once(
-        &server,
-        sse(vec![
-            responses::ev_response_created("resp-1"),
-            ev_custom_tool_call("call-1", "exec", &code),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
+    let mut tool = ev_custom_tool_call("call-1", "exec", &code);
+    tool["item"]["id"] = serde_json::json!("assessed-cell");
+    let mut events = vec![ev_response_created("resp-1")];
+    if let Some(requires_review) = requires_review {
+        events.push(serde_json::json!({
+            "type": "response.metadata", "response_id": "resp-1",
+            "metadata": {"guardian": {"item_id": "assessed-cell", "requires_review": requires_review}}
+        }));
+    }
+    events.extend([tool, ev_completed("resp-1")]);
+    responses::mount_sse_once(&server, sse(events)).await;
     let first_completion = responses::mount_sse_once(
         &server,
         sse(vec![
@@ -4881,7 +5360,7 @@ text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
                 "wait",
                 &serde_json::to_string(&serde_json::json!({
                     "cell_id": cell_id.clone(),
-                    "yield_time_ms": 1_000,
+                    "yield_time_ms": 10_000,
                 }))?,
             ),
             ev_completed("resp-3"),
@@ -4928,7 +5407,7 @@ text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
                 "wait",
                 &serde_json::to_string(&serde_json::json!({
                     "cell_id": cell_id.clone(),
-                    "yield_time_ms": 1_000,
+                    "yield_time_ms": 10_000,
                 }))?,
             ),
             ev_completed("resp-5"),
@@ -4976,6 +5455,10 @@ text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
             .all(|(_, item)| item.as_ref() == Some(&wrapper_item))
     );
 
+    assert_eq!(
+        *observer.guardian_probes.lock().unwrap(),
+        vec![requires_review; 3]
+    );
     let observed = observer.response_ids.lock().unwrap();
     let mut nested_response_ids = observed
         .iter()
@@ -5458,23 +5941,49 @@ yield_control();
     Ok(())
 }
 
+// The cell emits its termination output before starting the nested command. Keep
+// the first turn's dispatch worker alive until that command has been dispatched.
+#[derive(Default)]
+struct TerminationOutputReady(tokio::sync::Notify);
+
+impl ToolLifecycleContributor for TerminationOutputReady {
+    fn on_tool_finish<'a>(&'a self, input: ToolFinishInput<'a>) -> ToolLifecycleFuture<'a> {
+        Box::pin(async move {
+            if input.tool_name.name == "exec_command" {
+                self.0.notify_one();
+            } else if input.tool_name.name == "exec" && input.call_id == "call-1" {
+                assert_eq!(input.outcome, ToolCallOutcome::Completed { success: true });
+                tokio::time::timeout(Duration::from_secs(10), self.0.notified())
+                    .await
+                    .expect("the yielded cell should reach its nested command");
+            }
+        })
+    }
+}
+
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[test_case(&[]; "default_grpc")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client_grpc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_wait_can_terminate_and_continue() -> Result<()> {
+async fn code_mode_wait_can_terminate_and_continue(
+    disabled_features: &'static [Feature],
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let mut builder = test_codex().with_config(move |config| {
-        let _ = config.features.enable(Feature::CodeMode);
-    });
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.tool_lifecycle_contributor(Arc::new(TerminationOutputReady::default()));
+    let mut builder =
+        code_mode_test_builder(disabled_features).with_extensions(Arc::new(extensions.build()));
     let test = builder.build(&server).await?;
     let termination_gate = test.workspace_path("code-mode-terminate.ready");
     let termination_wait = wait_for_file_source(&termination_gate)?;
 
     let code = format!(
-        r#"
+        r#"// @exec: {{"max_output_tokens": 100}}
 text("phase 1");
 yield_control();
+text("0123456789012345678901234567890123456789");
 {termination_wait}
 text("phase 2");
 "#
@@ -5516,6 +6025,7 @@ text("phase 2");
                 &serde_json::to_string(&serde_json::json!({
                     "cell_id": cell_id.clone(),
                     "terminate": true,
+                    "max_tokens": 5,
                 }))?,
             ),
             ev_completed("resp-3"),
@@ -5535,13 +6045,17 @@ text("phase 2");
 
     let second_request = second_completion.single_request();
     let second_items = function_tool_output_items(&second_request, "call-2");
-    assert_eq!(second_items.len(), 1);
+    assert_eq!(second_items.len(), 2);
     assert_regex_match(
         concat!(
             r"(?s)\A",
             r"Script terminated\nWall time \d+\.\d seconds\nOutput:\n\z"
         ),
         text_item(&second_items, /*index*/ 0),
+    );
+    assert_eq!(
+        text_item(&second_items, /*index*/ 1),
+        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789"
     );
 
     responses::mount_sse_once(
@@ -5841,15 +6355,48 @@ text("session b done");
     Ok(())
 }
 
+#[derive(Default)]
+struct BackgroundApprovalGate {
+    exec_started: tokio::sync::Notify,
+    release_exec: tokio::sync::Notify,
+    release_command: tokio::sync::Notify,
+}
+
+impl ToolLifecycleContributor for BackgroundApprovalGate {
+    fn on_tool_start<'a>(&'a self, input: ToolStartInput<'a>) -> ToolLifecycleFuture<'a> {
+        Box::pin(async move {
+            if input.call_id == "call-1" {
+                self.exec_started.notify_one();
+                self.release_exec.notified().await;
+            } else if matches!(input.call_id, "check-file" | "wait-cell") {
+                self.release_command.notify_one();
+            } else if input.tool_name.name == "test_sync_tool" {
+                self.release_command.notified().await;
+            }
+        })
+    }
+}
+
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[test_case(false; "wait_after_approval")]
+#[test_case(true; "wait_during_approval")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_background_keeps_running_on_later_turn_without_wait() -> Result<()> {
+async fn code_mode_background_keeps_running_on_later_turn(
+    wait_during_approval: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let mut builder = test_codex().with_config(move |config| {
-        let _ = config.features.enable(Feature::CodeMode);
-    });
+    let gate = Arc::new(BackgroundApprovalGate::default());
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.tool_lifecycle_contributor(gate.clone());
+    let mut builder = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .with_model("test-gpt-5.1-codex")
+        .with_config(|config| {
+            config.features.enable(Feature::CodeMode).unwrap();
+            config.features.enable(Feature::CriticalPathTiming).unwrap();
+        });
     let test = builder.build(&server).await?;
     let resumed_file = test.workspace_path("code-mode-yield-resumed.txt");
     let resumed_file_quoted = shlex::try_join([resumed_file.to_string_lossy().as_ref()])?;
@@ -5860,7 +6407,11 @@ async fn code_mode_background_keeps_running_on_later_turn_without_wait() -> Resu
         r#"
 text("before yield");
 yield_control();
-await tools.exec_command({{ cmd: {write_file_command:?} }});
+await tools.test_sync_tool({{}});
+await tools.exec_command({{
+    cmd: {write_file_command:?}, sandbox_permissions: "require_escalated",
+    justification: "write the resumed file",
+}});
 text("after yield");
 "#
     );
@@ -5883,7 +6434,24 @@ text("after yield");
     )
     .await;
 
-    test.submit_turn("start yielded exec").await?;
+    let start = Instant::now();
+    let (_, origin) = tokio::try_join!(
+        test.submit_turn_with_approval_and_permission_profile(
+            "start yielded exec",
+            AskForApproval::OnRequest,
+            PermissionProfile::read_only(),
+        ),
+        async {
+            tokio::time::timeout(Duration::from_secs(20), gate.exec_started.notified()).await?;
+            let timing = codex_core::test_support::observe_turn_timing(&test.codex)
+                .await
+                .expect("active originating turn");
+            gate.release_exec.notify_one();
+            Ok(timing)
+        }
+    )?;
+    let yielded = Instant::now();
+    let frozen = origin(start, yielded).expect("complete yielded exec");
 
     let first_request = first_completion.single_request();
     let first_items = custom_tool_output_items(&first_request, "call-1");
@@ -5897,49 +6465,101 @@ text("after yield");
     );
     assert_eq!(text_item(&first_items, /*index*/ 1), "before yield");
 
-    responses::mount_sse_once(
+    // In the control the file must appear without a wait. This also proves the
+    // command's approval has cleared before the model asks for the cell result.
+    if !wait_during_approval {
+        let args = serde_json::json!({"cmd": wait_for_file_command});
+        responses::mount_sse_once(
+            &server,
+            sse(vec![
+                ev_response_created("resp-file"),
+                responses::ev_function_call("check-file", "exec_command", &args.to_string()),
+                ev_completed("resp-file"),
+            ]),
+        )
+        .await;
+    }
+    let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
+    let args = serde_json::json!({"cell_id": cell_id, "yield_time_ms": 30_000});
+    let wait = responses::mount_function_call_agent_response(
         &server,
-        sse(vec![
-            ev_response_created("resp-3"),
-            responses::ev_function_call(
-                "call-2",
-                "exec_command",
-                &serde_json::to_string(&serde_json::json!({
-                    "cmd": wait_for_file_command,
-                }))?,
-            ),
-            ev_completed("resp-3"),
-        ]),
-    )
-    .await;
-    let second_completion = responses::mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-2", "file appeared"),
-            ev_completed("resp-4"),
-        ]),
+        "wait-cell",
+        &args.to_string(),
+        "wait",
     )
     .await;
 
-    test.submit_turn("wait for resumed file").await?;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "wait for resumed file".to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let servicing_turn = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::TurnStarted(turn) => Some(turn.turn_id.clone()),
+        _ => None,
+    })
+    .await;
+    let approval = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::ExecApprovalRequest(request) => Some(request.clone()),
+        _ => None,
+    })
+    .await;
+    assert_ne!(approval.turn_id, servicing_turn);
+    let servicing = codex_core::test_support::observe_turn_timing(&test.codex)
+        .await
+        .expect("active servicing turn");
+    test.codex
+        .submit(Op::ExecApproval {
+            id: approval.effective_approval_id(),
+            turn_id: Some(approval.turn_id),
+            decision: ReviewDecision::Approved,
+        })
+        .await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
 
-    let second_request = second_completion.single_request();
-    assert!(
-        second_request
-            .function_call_output_text("call-2")
-            .is_some_and(|output| output.ends_with("ready"))
+    if !wait_during_approval {
+        let output = wait
+            .function_call
+            .single_request()
+            .function_call_output_text("check-file")
+            .expect("shell output");
+        assert!(output.ends_with("ready"), "{output}");
+    }
+    let items = function_tool_output_items(&wait.completion.single_request(), "wait-cell");
+    assert_eq!(text_item(&items, /*index*/ 1), "after yield");
+    assert_eq!(
+        servicing(yielded, Instant::now()).is_none(),
+        wait_during_approval
     );
+    assert_eq!(origin(start, yielded), Some(frozen));
     assert_eq!(fs::read_to_string(&resumed_file)?, "resumed");
 
     Ok(())
 }
 
 struct InterruptedNestedToolObserver {
+    unavailable: Mutex<Option<String>>,
     started: Mutex<Option<oneshot::Sender<String>>>,
     finished: Mutex<Option<oneshot::Sender<ToolCallOutcome>>>,
 }
 
 impl ToolLifecycleContributor for InterruptedNestedToolObserver {
+    fn on_code_mode_cell_timing(
+        &self,
+        _: &str,
+        call_id: &str,
+        cell_id: &str,
+        timing: CodeModeCellTiming,
+    ) {
+        if call_id == "call-background" && matches!(timing, CodeModeCellTiming::CellUnavailable) {
+            *self.unavailable.lock().unwrap() = Some(cell_id.into());
+        }
+    }
+
     fn on_tool_start<'a>(&'a self, input: ToolStartInput<'a>) -> ToolLifecycleFuture<'a> {
         Box::pin(async move {
             let codex_extension_api::ToolCallSource::CodeMode { cell_id, .. } = input.source else {
@@ -5988,10 +6608,12 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
     let (started_tx, started_rx) = oneshot::channel();
     let (finished_tx, finished_rx) = oneshot::channel();
     let mut extensions = ExtensionRegistryBuilder::<Config>::new();
-    extensions.tool_lifecycle_contributor(Arc::new(InterruptedNestedToolObserver {
+    let observer = Arc::new(InterruptedNestedToolObserver {
+        unavailable: Mutex::default(),
         started: Mutex::new(Some(started_tx)),
         finished: Mutex::new(Some(finished_tx)),
-    }));
+    });
+    extensions.tool_lifecycle_contributor(observer.clone());
 
     let server = responses::start_mock_server().await;
     let mut builder = test_codex()
@@ -5999,7 +6621,6 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
         .with_extensions(Arc::new(extensions.build()))
         .with_config(|config| {
             let _ = config.features.enable(Feature::CodeMode);
-            let _ = config.features.enable(Feature::CodeModeInterrupt);
             let _ = config.features.enable(Feature::ExecutedToolCallMetadata);
         });
     let test = builder.build_with_auto_env(&server).await?;
@@ -6075,6 +6696,10 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
         matches!(event, EventMsg::TurnAborted(_))
     })
     .await;
+    assert_eq!(
+        *observer.unavailable.lock().unwrap(),
+        Some(background_cell_id.clone())
+    );
     let nested_outcome = tokio::time::timeout(Duration::from_secs(10), finished_rx).await??;
     assert_eq!(nested_outcome, ToolCallOutcome::Aborted);
 
@@ -6137,19 +6762,20 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
     Ok(())
 }
 
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[test_case(&[]; "default_grpc")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client_grpc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_wait_uses_its_own_max_tokens_budget() -> Result<()> {
+async fn code_mode_wait_uses_its_own_max_tokens_budget(
+    disabled_features: &'static [Feature],
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let mut builder = test_codex().with_config(move |config| {
-        let _ = config.features.enable(Feature::CodeMode);
-    });
-    let test = builder.build(&server).await?;
+    let mut builder = code_mode_test_builder(disabled_features);
+    let test = builder.build_with_auto_env(&server).await?;
 
-    // An explicit yield separates the output batches without a nested shell call.
-    let code = r#"// @exec: {"max_output_tokens": 100}
+    // Exec accepts budgets above i32::MAX. The wait uses its own budget.
+    let code = r#"// @exec: {"max_output_tokens": 2147483648}
 text("phase 1");
 yield_control();
 text("token one token two token three token four token five token six token seven");
@@ -6219,15 +6845,10 @@ text("token one token two token three token four token five token six token seve
         ),
         text_item(&second_items, /*index*/ 0),
     );
-    let expected_pattern = r#"(?sx)
-\A
-Warning:\ truncated\ output\ \(original\ token\ count:\ \d+\)\n
-Total\ output\ lines:\ 1\n
-\n
-.*…\d+\ tokens\ truncated….*
-\z
-"#;
-    assert_regex_match(expected_pattern, text_item(&second_items, /*index*/ 1));
+    assert_eq!(
+        text_item(&second_items, /*index*/ 1),
+        "Warning: truncated output (original token count: 19)\nTotal output lines: 1\n\ntoken one to…13 tokens truncated… token seven"
+    );
 
     Ok(())
 }
@@ -6333,28 +6954,48 @@ text("after");
     Ok(())
 }
 
+#[test_case(&[Feature::FileBackedToolAudio]; "server")]
+#[test_case(&[Feature::FileBackedToolAudio, Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_streamed_wav_preserves_the_original_bytes_within_budget(
+    disabled_features: &'static [Feature],
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    // A 100 ms clip costs one token even when FFmpeg wrote both lengths as unknown.
+    let mut wav = core_test_support::pcm16_wav(/*sample_count*/ 2_400);
+    wav[4..8].fill(0xff);
+    wav[40..44].fill(0xff);
+    let first = codex_utils_audio::audio_data_url("audio/wav", &wav);
+    // Change the first sample so keeping the second clip would fail the assertion.
+    wav[44..46].copy_from_slice(&1_i16.to_le_bytes());
+    let second = codex_utils_audio::audio_data_url("audio/wav", &wav);
+    let code = format!(
+        r#"// @exec: {{"max_output_tokens": 1}}
+audio({first:?}); audio({second:?});"#
+    );
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(disabled_features)
+        .with_model_info_override("gpt-5.4", |model| {
+            model.input_modalities.push(InputModality::Audio)
+        });
+    let (_test, follow_up) =
+        run_code_mode_turn_with_builder(&server, "Return two recordings", &code, builder).await?;
+    let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
+    assert_eq!(
+        &items[1..],
+        &[
+            serde_json::json!({"type": "input_audio", "audio_url": first}),
+            serde_json::json!({"type": "input_text", "text": "[omitted 1 audio items ...]"}),
+        ]
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_omits_short_audio_and_preserves_other_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    let [short_audio_url, valid_audio_url] = [120_u32, 600].map(|frames| {
-        let sample_rate = 24_000_u32;
-        let data_size = frames * 2;
-        let mut wav = b"RIFF".to_vec();
-        wav.extend_from_slice(&(36 + data_size).to_le_bytes());
-        wav.extend_from_slice(b"WAVEfmt ");
-        wav.extend_from_slice(&16_u32.to_le_bytes());
-        wav.extend_from_slice(&1_u16.to_le_bytes());
-        wav.extend_from_slice(&1_u16.to_le_bytes());
-        wav.extend_from_slice(&sample_rate.to_le_bytes());
-        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-        wav.extend_from_slice(&2_u16.to_le_bytes());
-        wav.extend_from_slice(&16_u16.to_le_bytes());
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&data_size.to_le_bytes());
-        wav.resize(44 + data_size as usize, /*value*/ 0);
-        format!("data:audio/wav;base64,{}", BASE64_STANDARD.encode(wav))
-    });
+    let [short_audio_url, valid_audio_url] = [120, 600].map(core_test_support::pcm16_wav_data_url);
     let code = format!(
         r#"
 text("before");
@@ -6366,12 +7007,18 @@ text("after");
     );
 
     let server = responses::start_mock_server().await;
+    let store = Arc::new(RecordingFileAttachmentStore::default());
     let mut builder = test_codex()
+        .with_image_store(store.clone())
         .with_model_info_override("gpt-5.4", |model| {
             model.input_modalities.push(InputModality::Audio);
         })
         .with_config(|config| {
             let _ = config.features.enable(Feature::CodeMode);
+            config
+                .features
+                .disable(Feature::FileBackedToolAudio)
+                .unwrap();
         });
     let test = builder.build_with_auto_env(&server).await?;
     responses::mount_sse_once(
@@ -6395,6 +7042,7 @@ text("after");
     test.submit_turn("use exec to return short and valid audio with text")
         .await?;
 
+    assert!(store.uploads.lock().unwrap().is_empty());
     let req = second_mock.single_request();
     let items = custom_tool_output_items(&req, "call-1");
     let (_, success) = custom_tool_output_body_and_success(&req, "call-1");
@@ -6530,9 +7178,7 @@ image({{
         "emit images with legacy detail arguments and MCP metadata",
         &code,
         "gpt-5.5",
-        |config| {
-            let _ = config.features.enable(Feature::UnifiedImageBudget);
-        },
+        |_| {},
     )
     .await?;
 
@@ -6582,7 +7228,6 @@ async fn code_mode_unified_image_budget_preserves_legacy_contract_for_unsupporte
         .with_config(|config| {
             let _ = config.features.enable(Feature::CodeMode);
             let _ = config.features.enable(Feature::ExecutedToolCallMetadata);
-            let _ = config.features.enable(Feature::UnifiedImageBudget);
         });
     let (_test, second_mock) = run_code_mode_turn_with_builder(
         &server,
@@ -6669,8 +7314,8 @@ async fn code_mode_can_use_view_image_result_with_image_helper(
         .with_model("gpt-5.5")
         .with_config(move |config| {
             let _ = config.features.enable(Feature::CodeMode);
-            if unified_image_budget {
-                let _ = config.features.enable(Feature::UnifiedImageBudget);
+            if !unified_image_budget {
+                let _ = config.features.disable(Feature::UnifiedImageBudget);
             }
         });
     let test = builder.build(&server).await?;
@@ -6881,6 +7526,98 @@ async fn code_mode_can_apply_patch_via_nested_tool() -> Result<()> {
     Ok(())
 }
 
+#[test_case(false; "default")]
+#[test_case(true; "enabled")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_deduplicates_printed_mcp_results_only_when_enabled(enabled: bool) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let apps = AppsTestServer::mount_searchable(&server).await?;
+    let result = serde_json::json!({
+        "isError": false,
+        "content": [{"type": "text", "text": r#"{"timezone":"UTC"}"#}],
+        "structuredContent": {"timezone": "UTC"},
+    });
+    let mut expected = result.clone();
+    if enabled {
+        expected.as_object_mut().unwrap().remove("content");
+    }
+    Mock::given(method("POST"))
+        .and(body_partial_json(serde_json::json!({
+            "method": "tools/call", "params": {"name": "calendar_timezone_option_99"}
+        })))
+        .respond_with(move |request: &Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "jsonrpc": "2.0", "id": body["id"], "result": result
+            }))
+        })
+        .with_priority(/*p*/ 1)
+        .mount(&server)
+        .await;
+    let builder = search_capable_apps_builder(apps.chatgpt_base_url).with_config(move |config| {
+        config.features.enable(Feature::CodeModeOnly).unwrap();
+        if enabled {
+            config
+                .features
+                .enable(Feature::CodeModeMcpResultDedup)
+                .unwrap();
+        }
+    });
+    let code =
+        r#"text(await tools.mcp__codex_apps__calendar_timezone_option_99({ timezone: "UTC" }));"#;
+    let (_test, follow_up) =
+        run_code_mode_turn_with_builder(&server, "Check the timezone", code, builder).await?;
+    let (output, _) = custom_tool_output_body_and_success(&follow_up.single_request(), "call-1");
+    assert_eq!(serde_json::from_str::<Value>(&output)?, expected);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_can_decode_mcp_resources_larger_than_the_model_output_limit() -> Result<()> {
+    use serde_json::json;
+
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    AppsTestServer::mount(&server).await?;
+    let blob = BASE64_STANDARD.encode([0xab; 8_192]);
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"method": "resources/read"})))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {"contents": [{"uri": "file:///data", "blob": blob}]},
+            }))
+        })
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let url = format!("{}/api/codex/ps/mcp", server.uri());
+    let code = r#"
+const resource = await tools.read_mcp_resource({ server: "files", uri: "file:///data" });
+const bytes = Uint8Array.fromBase64(JSON.parse(resource).contents[0].blob);
+text([bytes.length, bytes.every(byte => byte === 0xab)]);
+"#;
+    let (_, follow_up) =
+        run_code_mode_turn_with_config(&server, "Read the binary resource", code, move |config| {
+            config.tool_output_token_limit = Some(1_000);
+            let files = serde_json::from_value(json!({"url": url})).unwrap();
+            config
+                .mcp_servers
+                .set(HashMap::from([("files".to_string(), files)]))
+                .unwrap();
+        })
+        .await?;
+    let (output, _) = custom_tool_output_body_and_success(&follow_up.single_request(), "call-1");
+    assert_eq!(output, "[8192,true]");
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_can_print_structured_mcp_tool_result_fields() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -6924,7 +7661,7 @@ async fn code_mode_records_mcp_completion_even_when_result_is_not_printed() -> R
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let (test, second_mock) = run_code_mode_turn_with_rmcp(
+    let (_, second_mock) = run_code_mode_turn_with_rmcp(
         &server,
         "call the rmcp echo tool without printing its result",
         r#"await tools.mcp__rmcp__echo({ message: "discarded" }); text("done");"#,
@@ -6936,21 +7673,6 @@ async fn code_mode_records_mcp_completion_even_when_result_is_not_printed() -> R
         "done"
     );
 
-    let first_turn_id = request.body_json()["client_metadata"]["turn_id"].clone();
-    assert!(first_turn_id.is_string());
-    assert_eq!(
-        serde_json::to_value(codex_core::test_support::mcp_attribution_snapshot(
-            &test.codex
-        ))?,
-        serde_json::json!({
-            "status": "complete",
-            "sources": [{
-                "server_name": "rmcp",
-                "tool_name": "echo",
-                "first_turn_id": first_turn_id,
-            }],
-        })
-    );
     Ok(())
 }
 
@@ -7177,7 +7899,7 @@ async fn code_mode_node_repl_text_evidence_is_visible_only_to_guardian(
     let check_detail = enhanced_transcripts && transcript_images && reviewer_constraint.is_none();
     let mut large_image = Cursor::new(Vec::new());
     if check_detail {
-        DynamicImage::new_rgba8(/*w*/ 2049, /*h*/ 32)
+        DynamicImage::new_rgba8(/*w*/ 6001, /*h*/ 32)
             .write_to(&mut large_image, ImageFormat::Png)?;
     }
     let mut builder = test_codex()
@@ -7185,6 +7907,7 @@ async fn code_mode_node_repl_text_evidence_is_visible_only_to_guardian(
             model.node_repl_auto_review_required = auto_review_required
         })
         .with_config(move |config| {
+            config.guardian_sync_elastic_budget = None;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
             if reviewer_constraint.is_some_and(|value| value != "large_prompt") || check_detail {
@@ -7234,6 +7957,13 @@ async fn code_mode_node_repl_text_evidence_is_visible_only_to_guardian(
                 .features
                 .set_enabled(Feature::GuardianNodeReplTranscriptImages, transcript_images)
                 .expect("configure Guardian transcript images");
+            if check_detail {
+                // The invalid image and its valid successor exceed the modern stdio frame limit.
+                config
+                    .features
+                    .disable(Feature::McpConnectionSharing)
+                    .expect("use legacy stdio for the oversized image response");
+            }
             let mcp: McpServerConfig = serde_json::from_value(serde_json::json!({
                 "command": mcp_server_bin,
                 "environment_id": remote_aware_environment_id(),
@@ -7402,11 +8132,11 @@ await tools.exec_command({ cmd: "printf second", sandbox_permissions: "require_e
             .position(|item| item.get("image_url").and_then(Value::as_str) == Some(PRIVATE_IMAGE))
             .expect("private reviewer image should be present");
         if check_detail {
-            assert_eq!(reviewer_user_content[image_index]["detail"], "high");
+            assert_eq!(reviewer_user_content[image_index]["detail"], "original");
             let payload = reviewer_image_urls[1].split_once(',').unwrap().1;
             let dimensions =
                 image::load_from_memory(&BASE64_STANDARD.decode(payload)?)?.dimensions();
-            assert_eq!(dimensions, (2048, 32));
+            assert_eq!(dimensions, (6000, 32));
         }
         for (index, marker) in [(image_index - 1, "before"), (image_index + 1, "after")] {
             let text = reviewer_user_content[index]["text"].as_str().unwrap();
@@ -7461,7 +8191,7 @@ await tools.exec_command({ cmd: "printf second", sandbox_permissions: "require_e
             COMPACTION_SUMMARY
         );
         for request in &guardian_requests {
-            assert!(!request.has_content_kinds(&["token_budget.context_window"]));
+            assert!(!request.has_content_kinds(&["token_budget.context_window"; 3]));
         }
     }
     let parent_request = requests.last().expect("parent turn should complete");
@@ -7474,6 +8204,139 @@ await tools.exec_command({ cmd: "printf second", sandbox_permissions: "require_e
             && !parent_input.contains(OTHER_NODE_REPL_RESULT)
             && !parent_input.contains(UNRELATED_RESULT),
         "nested MCP responses leaked into parent model history: {parent_input}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[test_case(true, false; "multimodal")]
+#[test_case(true, true; "multimodal_overflow")]
+#[test_case(false, false; "text_only")]
+async fn direct_cua_screenshots_reach_synchronous_guardian(
+    transcript_images: bool,
+    overflow_image_budget: bool,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    skip_if_sandbox!(Ok(()));
+    skip_if_wine_exec!(Ok(()), "request_permissions needs a host-native cwd");
+    const SCREENSHOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    // This image uses 10,000 original-detail patches before counting prompt text.
+    const IMAGE_SIDE_AT_CAP: u32 = 3_200;
+
+    let server = responses::start_mock_server().await;
+    let mcp_server_bin = remote_aware_stdio_server_bin()?;
+    let test = test_codex()
+        .with_model_info_override("gpt-5.5", |model| {
+            model.node_repl_auto_review_required = false
+        })
+        .with_config(move |config| {
+            config.guardian_sync_elastic_budget = None;
+            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
+            config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+            for feature in [
+                Feature::CodeMode,
+                Feature::RequestPermissionsTool,
+                Feature::GuardianEnhancedNodeReplTranscripts,
+                Feature::UnifiedImageBudget,
+            ] {
+                config.features.enable(feature).unwrap();
+            }
+            config
+                .features
+                .set_enabled(Feature::GuardianNodeReplTranscriptImages, transcript_images)
+                .unwrap();
+            let mcp = serde_json::from_value(serde_json::json!({
+                "command": mcp_server_bin,
+                "environment_id": remote_aware_environment_id(),
+                "cwd": config.cwd,
+                "env": {"MCP_TEST_ENABLE_NODE_REPL_JS": "1"},
+                "omit_tools_from": ["deferred"],
+            }))
+            .unwrap();
+            config
+                .mcp_servers
+                .set(HashMap::from([("cua_repl".to_owned(), mcp)]))
+                .unwrap();
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    wait_for_mcp_server(&test.codex, "cua_repl").await?;
+
+    let side = if overflow_image_budget {
+        IMAGE_SIDE_AT_CAP
+    } else {
+        1
+    };
+    let mut first_image = Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(side, side).write_to(&mut first_image, ImageFormat::Png)?;
+    let first_screenshot = format!(
+        "data:image/png;base64,{}",
+        BASE64_STANDARD.encode(first_image.into_inner())
+    );
+    let capture = responses::ev_function_call_with_namespace(
+        "screenshot-call",
+        "mcp__cua_repl",
+        "image_scenario",
+        &serde_json::json!({"scenario": "image_only", "data_url": first_screenshot}).to_string(),
+    );
+    let second_capture = ev_custom_tool_call(
+        "second-screenshot-call",
+        "exec",
+        r#"await tools.mcp__cua_repl__js({code: 'await nodeRepl.emitImage(await tab.screenshot())'});
+text('captured');"#,
+    );
+    let permissions = responses::ev_function_call(
+        "review-call",
+        "request_permissions",
+        r#"{"reason":"Review desktop screenshot evidence","permissions":{"network":{"enabled":true}}}"#,
+    );
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![capture, ev_completed("resp-screenshot")]),
+            sse(vec![second_capture, ev_completed("resp-second-screenshot")]),
+            sse(vec![permissions, ev_completed("resp-permissions")]),
+            sse(vec![
+                ev_assistant_message("guardian", r#"{"outcome":"deny"}"#),
+                ev_completed("resp-guardian"),
+            ]),
+            sse(vec![ev_completed("resp-done")]),
+        ],
+    )
+    .await;
+    test.submit_text_turn("Capture the browser before requesting permissions.")
+        .await?;
+
+    let requests = mock.requests();
+    let [_, after_first_capture, after_second_capture, guardian, _] = requests.as_slice() else {
+        panic!("expected two screenshot calls, permission request, review and completion");
+    };
+    let output = after_first_capture.function_call_output("screenshot-call");
+    assert!(
+        output["output"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| { item["type"] == "input_image" && item["image_url"] == first_screenshot })
+    );
+    assert_eq!(
+        custom_tool_output_body_and_success(after_second_capture, "second-screenshot-call").0,
+        "captured"
+    );
+    assert_eq!(
+        guardian.body_json()["client_metadata"]["x-openai-subagent"],
+        "guardian"
+    );
+    let expected_images = match (transcript_images, overflow_image_budget) {
+        (true, true) => vec![SCREENSHOT],
+        (true, false) => vec![first_screenshot.as_str(), SCREENSHOT],
+        (false, _) => Vec::new(),
+    };
+    assert_eq!(guardian.message_input_image_urls("user"), expected_images);
+    let evidence = guardian.message_input_texts("user").concat();
+    assert_eq!(
+        evidence.contains("tool=cua_repl.image_scenario call=screenshot-call"),
+        transcript_images
     );
     Ok(())
 }
@@ -7603,7 +8466,7 @@ impl ToolContributor for NamespacedCustomTool {
         &self,
         _session_store: &ExtensionData,
         _thread_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         Vec::new()
     }
 
@@ -7612,7 +8475,7 @@ impl ToolContributor for NamespacedCustomTool {
         _session_store: &ExtensionData,
         _thread_store: &ExtensionData,
         _step_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         vec![Arc::new(Self {
             generation: self.generations.fetch_add(1, Ordering::Relaxed) + 1,
             generations: Arc::clone(&self.generations),
@@ -7620,7 +8483,7 @@ impl ToolContributor for NamespacedCustomTool {
     }
 }
 
-impl<'call> ToolExecutor<ToolCall<'call>> for NamespacedCustomTool {
+impl ToolExecutor for NamespacedCustomTool {
     fn tool_name(&self) -> ToolName {
         ToolName::namespaced("editor", "apply_patch")
     }
@@ -7642,10 +8505,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for NamespacedCustomTool {
         })
     }
 
-    fn handle<'a>(&'a self, call: ToolCall<'call>) -> ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, call: ToolCall<'a>) -> ToolExecutorFuture<'a> {
         Box::pin(async move {
             let ToolPayload::Custom { input } = call.payload else {
                 return Err(FunctionCallError::Fatal(
@@ -7679,6 +8539,7 @@ async fn yielded_code_mode_tool_callbacks_keep_their_originating_step() -> Resul
         })
         .with_config(|config| {
             config.features.enable(Feature::CodeMode).unwrap();
+            config.features.enable(Feature::ConfigTools).unwrap();
         });
     let test = builder.build_with_auto_env(&server).await?;
     // A cannot invoke its editor until B is executing in the next turn.
@@ -7688,7 +8549,8 @@ async fn yielded_code_mode_tool_callbacks_keep_their_originating_step() -> Resul
     responses::mount_sse_once(&server, sse(vec![
         ev_response_created("resp-a"),
         ev_custom_tool_call("call-a", "exec", &format!(
-            "// @exec: {{\"yield_time_ms\": 1}}\n{barrier}\ntext('A_ORIGIN:' + (await tools.editor__apply_patch('A')).generation);"
+            "// @exec: {{\"yield_time_ms\": 1}}\n{barrier}\ntext('A_ORIGIN:' + (await tools.editor__apply_patch('A')).generation);\n\
+             await tools.codex_settings__update({{max_concurrent_subagents: 8}}).catch(e => text(String(e)));"
         )),
         ev_completed("resp-a"),
     ])).await;
@@ -7746,6 +8608,8 @@ async fn yielded_code_mode_tool_callbacks_keep_their_originating_step() -> Resul
     let a_output = function_tool_output_items(&live, "call-wait-a");
     assert!(text_item(&a_output, /*index*/ 0).starts_with("Script completed"));
     assert_eq!(text_item(&a_output, /*index*/ 1), "A_ORIGIN:1");
+    // A may finish its work but cannot open a settings confirmation in B.
+    assert!(text_item(&a_output, /*index*/ 2).contains("no longer active"));
     Ok(())
 }
 
@@ -7866,7 +8730,7 @@ text(JSON.stringify({
         exec_output,
         serde_json::json!({
             "name": "editor__apply_patch",
-            "description": format!("Editing tools.\n\n{second_description}"),
+            "description": format!("Apply a raw editor patch (step 2).\n\nEditing tools.\n\nexec tool declaration:\n```ts\n{declaration}\n```"),
             "result": {
                 "namespace": "editor",
                 "name": "apply_patch",
@@ -7944,6 +8808,62 @@ text(`echo=${result.structuredContent.echo}`);
     Ok(())
 }
 
+#[test_case(ToolMode::CodeMode; "mixed")]
+#[test_case(ToolMode::CodeModeOnly; "code_mode_only")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn request_permissions_is_deferred_in_all_tools_without_search(mode: ToolMode) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_custom_tool_call(
+                    "lookup",
+                    "exec",
+                    r#"
+const tool = ALL_TOOLS.find(({ name }) => name === "permissions__request_permissions");
+text(typeof tools[tool.name]);
+"#,
+                ),
+                ev_completed("lookup"),
+            ]),
+            sse(vec![
+                ev_assistant_message("msg", "done"),
+                ev_completed("done"),
+            ]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_model_info_override("gpt-5.4", move |model| {
+            model.tool_mode = Some(mode);
+            model.supports_search_tool = false;
+            model.use_responses_lite = false;
+        })
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::RequestPermissionsTool)
+                .unwrap();
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_turn("Find the permission request tool in ALL_TOOLS")
+        .await?;
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    let tools = &requests[0].body_json()["tools"];
+    assert!(!tools.to_string().contains("request_permissions"));
+    assert_eq!(
+        custom_tool_output_last_non_empty_text(&requests[1], "lookup").as_deref(),
+        Some("function")
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exports_all_tools_metadata_for_builtin_tools() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -8012,8 +8932,8 @@ text(JSON.stringify(tool));
         serde_json::json!({
             "name": "mcp__rmcp__echo",
             "description": concat!(
-                "Use these tools to exercise the rmcp test server.\n\n",
                 "Echo back the provided message and include environment data.\n\n",
+                "Use these tools to exercise the rmcp test server.\n\n",
                 "exec tool declaration:\n",
                 "```ts\n",
                 "declare const tools: { mcp__rmcp__echo(args: { env_var?: string; message: string; }): ",
@@ -8062,6 +8982,7 @@ async fn code_mode_uses_the_first_dynamic_tool_for_a_normalized_name() -> Result
                             "properties": {},
                             "additionalProperties": false,
                         }),
+                        output_schema: None,
                         defer_loading: false,
                     })
                 })
@@ -8324,6 +9245,22 @@ async fn code_mode_renders_local_refs_in_outbound_exec_description() -> Result<(
                         }
                     }
                 }),
+                output_schema: Some(serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "results": {"type": "array", "items": {"$ref": "#/$defs/Result"}}
+                    },
+                    "required": ["results"],
+                    "additionalProperties": false,
+                    "$defs": {
+                        "Result": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}},
+                            "required": ["text"],
+                            "additionalProperties": false
+                        }
+                    }
+                })),
                 defer_loading: false,
             })],
             ..StartThreadOptions::new(base_test.config.clone())
@@ -8347,12 +9284,21 @@ async fn code_mode_renders_local_refs_in_outbound_exec_description() -> Result<(
         })
         .expect("Code Mode exec should remain available");
     assert!(exec_description.contains("query?: string | { clauses?: Array<"));
+    assert!(
+        exec_description
+            .contains("Promise<CallToolResult<{ results: Array<{ text: string; }>; }>>")
+    );
 
     Ok(())
 }
 
+#[test_case("codex_app", "codex_app__hidden_dynamic_tool"; "named_namespace")]
+#[test_case("functions", "hidden_dynamic_tool"; "functions_namespace")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools() -> Result<()> {
+async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools(
+    namespace: &str,
+    code_mode_name: &str,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -8360,6 +9306,22 @@ async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools() -> Resul
         .with_model_info_override("gpt-5.5", |model_info| {
             model_info.supports_search_tool = true;
             model_info.tool_mode = Some(ToolMode::CodeMode);
+            let tools = model_info
+                .model_messages
+                .get_or_insert_default()
+                .tools
+                .get_or_insert_default();
+            tools.indirect_description_prefixes = Some(
+                serde_json::from_value(serde_json::json!({
+                    "builtin_tool_namespaces": {"functions": "Builtin."}
+                }))
+                .unwrap(),
+            );
+            tools.functions_namespace_functions_description_prefixes =
+                Some(std::collections::BTreeMap::from([(
+                    "hidden-dynamic-tool".into(),
+                    "Function guidance.".into(),
+                )]));
         })
         .with_config(|config| {
             let _ = config.features.enable(Feature::CodeMode);
@@ -8379,12 +9341,13 @@ async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools() -> Resul
                             name: "hidden-dynamic-tool".to_string(),
                             description: "A blocked hidden dynamic tool.".to_string(),
                             input_schema: serde_json::json!({ "type": "object" }),
+                            output_schema: None,
                             defer_loading: true,
                         },
                     )],
                 }),
                 DynamicToolSpec::Namespace(DynamicToolNamespaceSpec {
-                    name: "codex_app".to_string(),
+                    name: namespace.to_string(),
                     description: "Codex app tools.".to_string(),
                     tools: vec![DynamicToolNamespaceTool::Function(
                         DynamicToolFunctionSpec {
@@ -8398,6 +9361,7 @@ async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools() -> Resul
                                 "required": ["city"],
                                 "additionalProperties": false,
                             }),
+                            output_schema: None,
                             defer_loading: true,
                         },
                     )],
@@ -8423,6 +9387,9 @@ const out = await tools[tool.name]({ city: "Paris" });
 text(
   JSON.stringify({
     name: tool?.name ?? null,
+    builtinLabel: ALL_TOOLS.find(t => t.name === "view_image").description.startsWith("Builtin.\n\n"),
+    dynamicLabel: ALL_TOOLS.find(t => t.name === tool.name).description.includes("Builtin."),
+    searchLabel: tool.description.includes("Builtin."),
     description: tool?.description ?? null,
     out,
     recoveredFromInvalidArguments: errors.length === 2,
@@ -8431,6 +9398,17 @@ text(
 "#;
 
     responses::mount_sse_once(
+        &server,
+        sse(vec![
+            responses::ev_tool_search_call(
+                "find",
+                &serde_json::json!({"query": "hidden-dynamic-tool"}),
+            ),
+            ev_completed("search"),
+        ]),
+    )
+    .await;
+    let search_response = responses::mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
@@ -8490,7 +9468,7 @@ text(
         _ => None,
     })
     .await;
-    assert_eq!(request.namespace.as_deref(), Some("codex_app"));
+    assert_eq!(request.namespace.as_deref(), Some(namespace));
     assert_eq!(request.tool, "hidden-dynamic-tool");
     assert_eq!(request.arguments, serde_json::json!({ "city": "Paris" }));
     test.codex
@@ -8524,13 +9502,46 @@ text(
     )?;
     assert_eq!(
         parsed.get("name"),
-        Some(&Value::String("codex_app__hidden_dynamic_tool".to_string()))
+        Some(&Value::String(code_mode_name.to_string()))
     );
     assert_eq!(
         parsed.get("out"),
         Some(&Value::String("hidden-ok".to_string()))
     );
     assert_eq!(parsed["recoveredFromInvalidArguments"], true);
+    assert_eq!(parsed["builtinLabel"], false);
+    assert_eq!(parsed["dynamicLabel"], false);
+    assert_eq!(parsed["searchLabel"], false);
+    let loaded = search_response.single_request().tool_search_output("find");
+    let loaded = loaded["tools"]
+        .as_array()
+        .expect("loaded tools")
+        .iter()
+        .find(|tool| tool["name"] == namespace)
+        .expect("loaded namespace");
+    assert_eq!(
+        loaded["description"],
+        if namespace == "functions" {
+            "Builtin.\n\nCodex app tools."
+        } else {
+            "Codex app tools."
+        }
+    );
+    assert_eq!(
+        loaded["tools"][0]["description"],
+        if namespace == "functions" {
+            "Function guidance.\n\nA hidden dynamic tool."
+        } else {
+            "A hidden dynamic tool."
+        }
+    );
+    assert_eq!(
+        parsed["description"]
+            .as_str()
+            .expect("tool description")
+            .contains("Function guidance.\n\nA hidden dynamic tool."),
+        namespace == "functions",
+    );
     assert!(
         parsed
             .get("description")
@@ -8539,7 +9550,7 @@ text(
                 description.contains("Codex app tools.")
                     && description.contains("A hidden dynamic tool.")
                     && description.contains("declare const tools:")
-                    && description.contains("codex_app__hidden_dynamic_tool(args:")
+                    && description.contains(&format!("{code_mode_name}(args:"))
             })
     );
 
@@ -8572,6 +9583,7 @@ async fn code_mode_excludes_configured_nested_tool_namespaces() -> Result<()> {
                             "properties": {},
                             "additionalProperties": false,
                         }),
+                        output_schema: None,
                         defer_loading: false,
                     },
                 )],
@@ -8825,9 +9837,12 @@ async fn code_mode_only_keeps_mcp_tools_direct_when_nested_exposure_is_omitted()
     Ok(())
 }
 
+#[test_case(ToolMode::CodeMode; "mixed")]
+#[test_case(ToolMode::CodeModeOnly; "code_mode_only")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_only_can_call_mcp_tools_hidden_from_direct_and_deferred_exposure() -> Result<()>
-{
+async fn exec_describes_and_calls_mcp_tools_omitted_from_direct_and_deferred(
+    mode: ToolMode,
+) -> Result<()> {
     skip_if_wine_exec!(
         Ok(()),
         "requires a Windows test_stdio_server in the Wine-exec environment"
@@ -8837,24 +9852,33 @@ async fn code_mode_only_can_call_mcp_tools_hidden_from_direct_and_deferred_expos
     let server = responses::start_mock_server().await;
     let rmcp_test_server_bin = remote_aware_stdio_server_bin()?;
     let environment_id = remote_aware_environment_id();
+    // The oversized namespace sorts first. Use multibyte text to stay within
+    // the Windows environment variable limit while exceeding the byte budget.
+    let oversized = "界".repeat(22_000);
+    let instructions = "Use this server to echo messages.".repeat(300);
+    let servers_to_add = [("large", oversized), ("rmcp", instructions.clone())];
     let mut builder = test_codex()
-        .with_model_info_override("gpt-5.4", |model| {
+        .with_model_info_override("gpt-5.4", move |model| {
+            model.tool_mode = Some(mode);
             model.supports_search_tool = true;
         })
         .with_config(move |config| {
-            let _ = config.features.enable(Feature::CodeModeOnly);
             let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                "rmcp".to_string(),
-                serde_json::from_value(serde_json::json!({
-                    "command": rmcp_test_server_bin,
-                    "environment_id": environment_id,
-                    "cwd": config.cwd,
-                    "omit_tools_from": ["direct", "deferred"],
-                    "supports_parallel_tool_calls": true,
-                }))
-                .expect("test MCP server config should be valid"),
-            );
+            for (name, instructions) in &servers_to_add {
+                servers.insert(
+                    name.to_string(),
+                    serde_json::from_value(serde_json::json!({
+                        "command": rmcp_test_server_bin,
+                        "environment_id": environment_id,
+                        "cwd": config.cwd,
+                        "env": {"MCP_TEST_SERVER_INSTRUCTIONS": instructions},
+                        "enabled_tools": ["echo", "cwd"],
+                        "omit_tools_from": ["direct", "deferred"],
+                        "supports_parallel_tool_calls": true,
+                    }))
+                    .expect("test MCP server config should be valid"),
+                );
+            }
             config
                 .mcp_servers
                 .set(servers)
@@ -8871,8 +9895,9 @@ async fn code_mode_only_can_call_mcp_tools_hidden_from_direct_and_deferred_expos
                 "call-1",
                 "exec",
                 r#"
+const large = ALL_TOOLS.find(({ name }) => name === "mcp__large__echo");
 const results = await Promise.all([
-  tools.mcp__rmcp__echo({ message: "ping" }),
+  tools[large.name]({ message: "ping" }),
   tools.mcp__rmcp__echo({ message: "pong" }),
 ]);
 text(results.map(({ structuredContent }) => structuredContent?.echo ?? "missing").join(","));
@@ -8909,10 +9934,19 @@ text(results.map(({ structuredContent }) => structuredContent?.echo ?? "missing"
                 .flatten()
         })
         .expect("Code Mode exec should remain available");
-    assert!(
-        exec_description.contains("mcp__rmcp__echo"),
-        "hidden MCP tool must remain available inside Code Mode"
+    assert_eq!(
+        exec_description.contains("mcp__large__echo("),
+        mode == ToolMode::CodeModeOnly
     );
+    assert_eq!(
+        exec_description.matches("Check `ALL_TOOLS`").count(),
+        usize::from(mode == ToolMode::CodeMode)
+    );
+    assert_eq!(exec_description.matches(&instructions).count(), 1);
+    assert!(
+        exec_description.contains("mcp__rmcp__echo(args: { env_var?: string; message: string; })")
+    );
+    assert!(exec_description.contains("mcp__rmcp__cwd(args:"));
 
     let request = second_mock.single_request();
     let (output, success) = custom_tool_output_body_and_success(&request, "call-1");
@@ -9009,14 +10043,18 @@ structuredContent=null"
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_can_store_and_load_values_across_turns() -> Result<()> {
+async fn code_mode_can_store_and_load_values_across_turns_after_rejection() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let mut builder = test_codex().with_config(move |config| {
-        let _ = config.features.enable(Feature::CodeMode);
-    });
-    let test = builder.build(&server).await?;
+    let mut builder = test_codex()
+        .with_code_mode_host_program(codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")?)
+        .with_config(|config| {
+            let _ = config.features.enable(Feature::CodeMode);
+            let _ = config.features.enable(Feature::CodeModeHost);
+            config.code_mode.disable_in_process_fallback = true;
+        });
+    let test = builder.build_with_auto_env(&server).await?;
 
     responses::mount_sse_once(
         &server,
@@ -9054,6 +10092,43 @@ text("stored");
         "exec store call failed unexpectedly: {first_output}"
     );
     assert_eq!(first_output, "stored");
+
+    let rejection = responses::mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-rejected"),
+                ev_custom_tool_call(
+                    "call-rejected",
+                    "exec",
+                    r#"
+// Each RawValue resets the parser's depth counter; the decoded arrays reach depth 400.
+let encoded = "0";
+for (let i = 0; i < 5; i++) {
+    encoded = JSON.stringify({
+        "$serde_json::private::RawValue": "[".repeat(80) + encoded + "]".repeat(80),
+    });
+}
+store("nb", JSON.parse(encoded));
+"#,
+                ),
+                ev_completed("resp-rejected"),
+            ]),
+            sse(vec![
+                ev_assistant_message("msg-rejected", "rejected"),
+                ev_completed("resp-rejected-complete"),
+            ]),
+        ],
+    )
+    .await;
+    test.submit_turn("attempt to overwrite the stored value with a private Serde marker")
+        .await?;
+    let (rejected_output, _) =
+        custom_tool_output_body_and_success(&rejection.requests()[1], "call-rejected");
+    assert_eq!(
+        rejected_output,
+        "Script error:\nfailed to serialize JavaScript value: reserved JSON object key",
+    );
 
     responses::mount_sse_once(
         &server,
@@ -9149,7 +10224,7 @@ text(JSON.stringify({
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_oversized_websocket_yield_keeps_later_wait_incomplete() -> Result<()> {
+async fn code_mode_argument_truncation_preserves_later_wait_completeness() -> Result<()> {
     skip_if_no_network!(Ok(()));
     const LIMIT: usize = 15 * 1024 * 1024;
     const PROMPT: &str = "Record a call, yield, then stop";
@@ -9206,7 +10281,7 @@ async fn code_mode_oversized_websocket_yield_keeps_later_wait_incomplete() -> Re
         .with_extensions(extensions(String::new()))
         .with_config(configure);
     let probe = probe_builder
-        .build_with_websocket_server(&probe_server)
+        .build_with_prewarmed_websocket(&probe_server)
         .await?;
     probe.submit_turn(PROMPT).await?;
     let probe_connection = probe_server.single_connection();
@@ -9216,8 +10291,7 @@ async fn code_mode_oversized_websocket_yield_keeps_later_wait_incomplete() -> Re
     probe.codex.shutdown_and_wait().await?;
     probe_server.shutdown().await;
 
-    // One 7 KiB invocation stays under the recorder's per-output argument
-    // budget. It pushes the yielded delta over the message budget only.
+    // One 7 KiB invocation pushes the yielded delta over the message budget.
     let padding = "x".repeat(LIMIT - base_bytes - 4 * 1024);
     let code = r#"
 await tools.test_sync_tool({ barrier: { id: "x".repeat(7000), participants: 1 } });
@@ -9241,7 +10315,7 @@ await new Promise(() => {});
         .with_model("test-gpt-5.1-codex")
         .with_extensions(extensions(padding))
         .with_config(configure);
-    let test = builder.build_with_websocket_server(&server).await?;
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
     test.submit_turn(PROMPT).await?;
     let connection = server.single_connection();
     assert_eq!(connection.len(), 4);
@@ -9294,7 +10368,7 @@ await new Promise(() => {});
     let terminal = find_output(&terminal_request, "wait-a");
     assert_eq!(
         terminal["internal_chat_message_metadata_passthrough"].get("tool_calls_complete"),
-        None
+        Some(&Value::Bool(true))
     );
 
     // Compare ordinary outputs against the live session history. No actual

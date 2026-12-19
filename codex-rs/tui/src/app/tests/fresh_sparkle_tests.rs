@@ -70,6 +70,7 @@ async fn choose_model(
             &event,
             AppEvent::OpenReasoningPopup { .. }
                 | AppEvent::UpdateModel(_)
+                | AppEvent::ApplyModelSelection { .. }
                 | AppEvent::SelectSessionModel { .. }
                 | AppEvent::AstraSelectedFromModelPicker { .. }
         ) {
@@ -240,6 +241,9 @@ async fn commands_can_precede_the_sparkle_but_inserted_or_typed_drafts_cannot() 
                     type_into(&mut app.chat_widget, command);
                     app.chat_widget
                         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    if command == "/status" {
+                        app.chat_widget.handle_key_event(KeyCode::Esc.into());
+                    }
                 }
             }
             "mention" => {
@@ -299,8 +303,7 @@ async fn overlays_shortcuts_and_key_chords_leave_the_main_sparkle_untouched() ->
     .await?;
     let keymap_config = toml::from_str("[global]\ntoggle_raw_output = [\"ctrl-x r\"]")?;
     app.keymap = RuntimeKeymap::from_config(&keymap_config).expect("valid app chord");
-    app.chat_widget
-        .apply_keymap_update(keymap_config, &app.keymap);
+    app.update_chat_keymap(keymap_config);
     assert!(visible(&app.chat_widget));
 
     let ctrl = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
@@ -367,6 +370,9 @@ async fn a_command_pending_on_fresh_astra_start_can_finish_before_the_sparkle() 
         );
 
         app.chat_widget.handle_key_event(KeyCode::Enter.into());
+        if command == "/status" {
+            app.chat_widget.handle_key_event(KeyCode::Esc.into());
+        }
         assert_eq!(visible(&app.chat_widget), visible_after, "{command}");
     }
     Ok(())
@@ -551,6 +557,7 @@ async fn astra_picker_confirms_the_model_at_application_after_an_automatic_updat
             if matches!(
                 &event,
                 AppEvent::UpdateModel(_)
+                    | AppEvent::ApplyModelSelection { .. }
                     | AppEvent::UpdateReasoningEffort(_)
                     | AppEvent::SelectSessionModel { .. }
                     | AppEvent::ApplyAdvancedReasoning { .. }
@@ -628,6 +635,7 @@ fn astra_picker_xhigh_applies_on_a_bounded_stack() -> Result<()> {
                     if matches!(
                         &event,
                         AppEvent::AstraSelectedFromModelPicker { .. }
+                            | AppEvent::ApplyModelSelection { .. }
                             | AppEvent::UpdateReasoningEffort(_)
                             | AppEvent::PersistModelSelection { .. }
                     ) {
@@ -760,6 +768,7 @@ async fn a_read_only_command_can_return_to_active_stars_but_mention_ends_them() 
     assert!(!visible(&app.chat_widget));
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.chat_widget.handle_key_event(KeyCode::Esc.into());
     assert!(visible(&app.chat_widget));
     type_into(&mut app.chat_widget, "/mention");
     app.chat_widget

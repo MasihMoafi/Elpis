@@ -13,6 +13,7 @@ use crate::request::Request;
 use crate::request::RequestBody;
 use crate::request::Response;
 use crate::request_draft::RequestDraft;
+use crate::request_draft::prevent_body_redirects;
 use crate::retry_after::RetryAfter;
 use bytes::Bytes;
 use bytes::BytesMut;
@@ -34,6 +35,15 @@ pub struct StreamResponse {
 }
 
 pub trait HttpTransport: Send + Sync {
+    /// Disable request and response diagnostics for this transport.
+    /// Transports that record HTTP traffic must override this method.
+    fn without_request_logging(self) -> Self
+    where
+        Self: Sized,
+    {
+        self
+    }
+
     fn execute(
         &self,
         req: Request,
@@ -74,7 +84,8 @@ impl ReqwestTransport {
     }
 
     async fn send(&self, req: Request) -> Result<HttpResponse, TransportError> {
-        let prepared = req.prepare_body_for_send().map_err(TransportError::Build)?;
+        let private = req.has_private_body();
+        let prepared = req.prepare_wire_body().map_err(TransportError::Build)?;
 
         let Request {
             method,
@@ -91,6 +102,7 @@ impl ReqwestTransport {
             RequestDraft::new(method, url).map_err(|error| Self::map_error(error.into()))?;
         request.extend_headers(prepared.headers);
         *request.request.timeout_mut() = timeout;
+        request.private_body = private;
         *request.request.body_mut() = prepared.body.map(Into::into);
 
         match &self.client {
@@ -100,9 +112,12 @@ impl ReqwestTransport {
                     .await
                     .map_err(Self::map_route_aware_error),
                 HttpClientBackend::Direct(client) => {
-                    let request = request
+                    let mut request = request
                         .build(client)
                         .map_err(|error| Self::map_error(error.into()))?;
+                    if private {
+                        prevent_body_redirects(&mut request);
+                    }
                     client
                         .execute(request)
                         .await
@@ -172,6 +187,20 @@ fn request_body_for_trace(req: &Request) -> String {
 }
 
 impl HttpTransport for ReqwestTransport {
+    fn without_request_logging(self) -> Self {
+        match self.client {
+            TransportClient::Fixed(client) => {
+                Self::from_http_client(client.without_request_logging())
+            }
+            TransportClient::RouteAware(mut pool) => {
+                pool.client_builder.request_logging = crate::client::RequestLogging::Disabled;
+                Self {
+                    client: TransportClient::RouteAware(pool),
+                }
+            }
+        }
+    }
+
     async fn execute(&self, req: Request) -> Result<Response, TransportError> {
         self.trace_request(&req);
 
@@ -297,7 +326,7 @@ fn bounded_response_stream(
     Ok(Box::pin(stream))
 }
 
-async fn bounded_response_bytes(
+pub async fn bounded_response_bytes(
     response: HttpResponse,
     max_bytes: usize,
 ) -> Result<Bytes, TransportError> {

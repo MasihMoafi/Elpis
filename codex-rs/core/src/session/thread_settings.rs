@@ -10,16 +10,60 @@ use crate::WithTurnExtensionData;
 use crate::config::ConstraintResult;
 use codex_history::RolloutItem;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
+use codex_protocol::error::CodexErr;
+use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadSettingsAppliedEvent;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::ThreadSettingsSnapshot;
+use codex_thread_store::ThreadStoreError;
 use codex_thread_store::ThreadStoreResult;
 use std::sync::Arc;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::SemaphorePermit;
 
 impl Session {
+    /// Persist before publishing so a failed write cannot change the running catalog.
+    pub(crate) async fn replace_dynamic_tools(
+        &self,
+        tools: Vec<codex_protocol::dynamic_tools::DynamicToolSpec>,
+    ) -> CodexResult<()> {
+        if self.tool_policy.dynamic_tools_only {
+            return Err(CodexErr::UnsupportedOperation(
+                "Dynamic tools are fixed by the startup tool policy.".into(),
+            ));
+        }
+        let _settings_guard = acquire_persistence_lock(self).await;
+        if let Some(live_thread) = self.live_thread() {
+            let config = self.get_config().await;
+            if !config.allow_persistent_dynamic_tool_updates {
+                return Err(CodexErr::UnsupportedOperation(
+                    "The host has disabled dynamic tool updates for persistent threads.".into(),
+                ));
+            }
+            let persistence_error = |error: ThreadStoreError| match error {
+                ThreadStoreError::Unsupported { .. } => {
+                    CodexErr::UnsupportedOperation(error.to_string())
+                }
+                _ => CodexErr::Fatal(format!("failed to replace dynamic tools: {error}")),
+            };
+            live_thread
+                .append_items(&[RolloutItem::DynamicToolsUpdated {
+                    thread_id: self.thread_id(),
+                    tools: tools.clone(),
+                }])
+                .await
+                .map_err(persistence_error)?;
+            live_thread.flush().await.map_err(persistence_error)?;
+        }
+        let tools = Arc::from(tools);
+        let mut state = self.state.lock().await;
+        state.persisted_dynamic_tools = Arc::clone(&tools);
+        state.session_configuration.dynamic_tools = tools;
+        Ok(())
+    }
+
     /// Captures and flushes current settings under the shared persistence permit.
     pub(crate) async fn checkpoint_thread_settings(&self) -> ThreadStoreResult<()> {
         let _settings_guard = acquire_persistence_lock(self).await;
@@ -34,15 +78,30 @@ impl Session {
 }
 
 /// Applies standalone thread settings. The caller holds the persistence permit through notification.
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the active-turn guard makes continuation invalidation atomic with turn admission"
+)]
 pub(super) async fn update(
     session: &Session,
     overrides: impl Into<WithTurnExtensionData<ThreadSettingsOverrides>>,
-) -> ConstraintResult<ThreadSettingsSnapshot> {
-    let updates = prepare_update(overrides, &session.services.selected_capability_roots);
+    reply_requested: bool,
+) -> ConstraintResult<SessionSettingsCommit> {
+    let mut updates = prepare_update(overrides, &session.services.selected_capability_roots);
+    updates.persist_effort = updates.step_settings.effort.is_some()
+        || updates.step_settings.collaboration_mode.is_some();
+    updates.host_acceptance_in_reply = reply_requested;
     let commit = commit_update(session, updates).await?;
-    // Standalone settings changes supersede a pending automatic continuation.
-    session.state.lock().await.last_started_turn_id = None;
-    Ok(commit.snapshot)
+    let active_turn = session.active_turn.lock().await;
+    // A registered running task retains its lineage so it can be recovered after a daemon
+    // restart. Reservations and finishing turns have no interrupted work to continue.
+    if active_turn
+        .as_ref()
+        .is_none_or(|active_turn| active_turn.task.is_none())
+    {
+        session.state.lock().await.last_started_turn_id = None;
+    }
+    Ok(commit)
 }
 
 /// Elpis: commits settings, then gives accepted permission changes to the running turn so
@@ -75,7 +134,7 @@ async fn commit_update_if(
         if let Some(task) = active.as_ref().and_then(|active| active.task.as_ref()) {
             let turn = &task.turn_context;
             if reviewer_changed {
-                // 0.162's live reviewer slot: a later turn-settings update replaces it.
+                // A later turn-settings update can replace this reviewer.
                 let settings = turn.next_step_settings.load_full();
                 turn.next_step_settings
                     .store(Arc::new(settings.with_approvals_reviewer(
@@ -141,6 +200,7 @@ pub(super) fn prepare_update(
         turn_extension_init,
     } = overrides.into();
     let ThreadSettingsOverrides {
+        request_country,
         environments: environment_requests,
         runtime_workspace_roots,
         profile_workspace_roots,
@@ -161,6 +221,7 @@ pub(super) fn prepare_update(
     SessionSettingsUpdate {
         turn_extension_init,
         step_settings: StepSettingsUpdate {
+            request_country,
             model,
             effort,
             collaboration_mode,
@@ -182,11 +243,19 @@ pub(super) fn prepare_update(
     }
 }
 
-/// Acquires the shared permit before capturing or changing persistent settings.
+/// Orders checkpoint publication with settings and history writes that must survive replay.
 pub(super) async fn acquire_persistence_lock(session: &Session) -> SemaphorePermit<'_> {
     session
         .thread_settings_persistence
         .acquire()
+        .await
+        .unwrap_or_else(|_| unreachable!("thread settings persistence semaphore is never closed"))
+}
+
+/// Keep checkpoint ordering when a history write outlives its caller.
+pub(super) async fn acquire_owned_persistence_lock(session: &Session) -> OwnedSemaphorePermit {
+    Arc::clone(&session.thread_settings_persistence)
+        .acquire_owned()
         .await
         .unwrap_or_else(|_| unreachable!("thread settings persistence semaphore is never closed"))
 }

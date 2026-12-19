@@ -17,7 +17,6 @@ use crate::endpoint::realtime_websocket::protocol::RealtimeOutputModality;
 use crate::endpoint::realtime_websocket::protocol::RealtimeSessionConfig;
 use crate::endpoint::realtime_websocket::protocol::RealtimeSessionMode;
 use crate::endpoint::realtime_websocket::protocol::RealtimeTranscriptEntry;
-use crate::endpoint::realtime_websocket::protocol::RealtimeVoice;
 use crate::endpoint::realtime_websocket::protocol::parse_realtime_event;
 use crate::error::ApiError;
 use crate::provider::Provider;
@@ -38,7 +37,9 @@ use http::HeaderMap;
 use http::HeaderValue;
 use http::StatusCode;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::collections::VecDeque;
+use std::hash::BuildHasher;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -53,20 +54,21 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tracing::debug;
 use tracing::error;
 use tracing::info;
+use tracing::instrument::WithSubscriber;
 use tracing::trace;
 use tracing::warn;
+use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::protocol::frame::coding::CloseCode;
 use url::Url;
 
-const REALTIME_WIRE_LOG_TARGET: &str = "codex_api::realtime_websocket::wire";
+mod sideband;
 const OPENAI_REALTIME_API_BASE_URL: &str = "https://api.openai.com/v1";
-const MAX_ACTIVE_TRANSCRIPT_BYTES: usize = 8 * 1024;
-const TRUNCATED_TRANSCRIPT_PREFIX: &str = "…";
 
 struct WsStream {
     tx_command: mpsc::Sender<WsCommand>,
-    pump_task: tokio::task::JoinHandle<()>,
+    transport_task: tokio::task::JoinHandle<()>,
+    sideband_input_stop: Option<tokio::sync::watch::Sender<bool>>,
     terminal_policy_error: tokio::sync::watch::Receiver<Option<NetworkPolicyDenied>>,
 }
 
@@ -76,6 +78,7 @@ enum WsCommand {
         tx_result: oneshot::Sender<Result<(), WsError>>,
     },
     Close {
+        frame: Option<CloseFrame>,
         tx_result: oneshot::Sender<Result<(), WsError>>,
     },
 }
@@ -88,8 +91,10 @@ impl WsStream {
         let (tx_message, rx_message) = async_channel::unbounded::<Result<Message, WsError>>();
 
         let (terminal_policy_tx, terminal_policy_error) = tokio::sync::watch::channel(None);
-        let pump_task = tokio::spawn(async move {
+        let transport_task = tokio::spawn(async move {
             let mut inner = inner;
+            // Suppress raw frame traces only while polling realtime socket I/O.
+            let quiet = tracing::Dispatch::none();
             let report_write_policy_error = |error: &WsError| {
                 if let Some(denied) = codex_websocket_client::network_policy_denial(error) {
                     terminal_policy_tx.send_replace(Some(denied));
@@ -105,7 +110,7 @@ impl WsStream {
                         match command {
                             WsCommand::Send { message, tx_result } => {
                                 debug!("realtime websocket sending message");
-                                let result = inner.send(message).await;
+                                let result = inner.send(message).with_subscriber(quiet.clone()).await;
                                 let should_break = result.is_err();
                                 if let Err(err) = &result {
                                     error!("realtime websocket send failed: {err}");
@@ -116,9 +121,9 @@ impl WsStream {
                                     break;
                                 }
                             }
-                            WsCommand::Close { tx_result } => {
+                            WsCommand::Close { frame, tx_result } => {
                                 info!("realtime websocket sending close");
-                                let result = inner.send(Message::Close(None)).await;
+                                let result = inner.send(Message::Close(frame)).with_subscriber(quiet.clone()).await;
                                 if let Err(err) = &result {
                                     error!("realtime websocket close failed: {err}");
                                     report_write_policy_error(err);
@@ -128,14 +133,14 @@ impl WsStream {
                             }
                         }
                     }
-                    message = inner.next() => {
+                    message = inner.next().with_subscriber(quiet.clone()) => {
                         let Some(message) = message else {
                             break;
                         };
                         match message {
                             Ok(Message::Ping(payload)) => {
                                 trace!(payload_len = payload.len(), "realtime websocket received ping");
-                                if let Err(err) = inner.send(Message::Pong(payload)).await {
+                                if let Err(err) = inner.send(Message::Pong(payload)).with_subscriber(quiet.clone()).await {
                                     error!("realtime websocket failed to send pong: {err}");
                                     terminal_policy_tx.send_replace(codex_websocket_client::network_policy_denial(&err));
                                     let _ = tx_message.send(Err(err)).await;
@@ -157,9 +162,8 @@ impl WsStream {
                                         );
                                     }
                                     Message::Close(frame) => info!(
-                                        "realtime websocket received close frame: code={:?} reason={:?}",
-                                        frame.as_ref().map(|frame| frame.code),
-                                        frame.as_ref().map(|frame| frame.reason.as_str())
+                                        "realtime websocket received close frame: code={:?}",
+                                        frame.as_ref().map(|frame| frame.code)
                                     ),
                                     Message::Frame(_) => {
                                         trace!("realtime websocket received raw frame");
@@ -189,7 +193,8 @@ impl WsStream {
         (
             Self {
                 tx_command,
-                pump_task,
+                transport_task,
+                sideband_input_stop: None,
                 terminal_policy_error,
             },
             rx_message,
@@ -226,15 +231,17 @@ impl WsStream {
             .await
     }
 
-    async fn close(&self) -> Result<(), WsError> {
-        self.request(|tx_result| WsCommand::Close { tx_result })
+    /// Ask the socket pump to send a close frame to the connected peer and
+    /// return the write result.
+    async fn close(&self, frame: Option<CloseFrame>) -> Result<(), WsError> {
+        self.request(|tx_result| WsCommand::Close { frame, tx_result })
             .await
     }
 }
 
 impl Drop for WsStream {
     fn drop(&mut self) {
-        self.pump_task.abort();
+        self.transport_task.abort();
     }
 }
 
@@ -268,8 +275,17 @@ pub struct RealtimeTranscriptState {
 #[derive(Default)]
 struct ActiveTranscriptState {
     entries: Vec<RealtimeTranscriptEntry>,
+    // Handoff input can echo an utterance already written to child history.
+    flushed_user_inputs: HashSet<u64>,
     new_input_entry: bool,
     new_output_entry: bool,
+}
+
+impl ActiveTranscriptState {
+    fn take_entries(&mut self) -> Vec<RealtimeTranscriptEntry> {
+        self.flushed_user_inputs.clear();
+        std::mem::take(&mut self.entries)
+    }
 }
 
 impl RealtimeWebsocketConnection {
@@ -422,7 +438,6 @@ impl RealtimeWebsocketWriter {
         initial_items: Vec<ConversationTextParams>,
         session_mode: RealtimeSessionMode,
         output_modality: RealtimeOutputModality,
-        voice: RealtimeVoice,
         delegation_ack_filler: Option<bool>,
     ) -> Result<(), ApiError> {
         let session_mode = normalized_session_mode(self.event_parser, session_mode);
@@ -432,7 +447,6 @@ impl RealtimeWebsocketWriter {
             initial_items,
             session_mode,
             output_modality,
-            voice,
             delegation_ack_filler,
         );
         self.send_json(&message).await
@@ -447,7 +461,6 @@ impl RealtimeWebsocketWriter {
                 serde_json::to_string(&RealtimeOutboundMessage::SessionClose).map_err(|err| {
                     ApiError::Stream(format!("failed to encode realtime request: {err}"))
                 })?;
-            trace!(target: REALTIME_WIRE_LOG_TARGET, "realtime websocket request: {payload}");
             if let Err(err) = self.stream.send(Message::Text(payload.into())).await
                 && !matches!(err, WsError::ConnectionClosed | WsError::AlreadyClosed)
             {
@@ -456,7 +469,7 @@ impl RealtimeWebsocketWriter {
                 )));
             }
         }
-        if let Err(err) = self.stream.close().await
+        if let Err(err) = self.stream.close(/*frame*/ None).await
             && !matches!(err, WsError::ConnectionClosed | WsError::AlreadyClosed)
         {
             return Err(ApiError::Stream(format!(
@@ -464,6 +477,20 @@ impl RealtimeWebsocketWriter {
             )));
         }
         Ok(())
+    }
+
+    /// Detach an observer without ending the frontend-owned realtime session.
+    pub async fn close_transport(&self) -> Result<(), ApiError> {
+        if self.is_closed.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.stream
+            .close(Some(CloseFrame {
+                code: CloseCode::Normal,
+                reason: "".into(),
+            }))
+            .await
+            .map_err(|err| ApiError::Stream(format!("failed to close websocket transport: {err}")))
     }
 
     async fn send_json(&self, message: &RealtimeOutboundMessage) -> Result<(), ApiError> {
@@ -504,7 +531,6 @@ impl RealtimeWebsocketWriter {
     async fn send_json_frame(&self, message: &RealtimeOutboundMessage) -> Result<(), ApiError> {
         let payload = serde_json::to_string(message)
             .map_err(|err| ApiError::Stream(format!("failed to encode realtime request: {err}")))?;
-        debug!(?message, "realtime websocket request");
         self.send_payload(payload).await
     }
 
@@ -515,7 +541,6 @@ impl RealtimeWebsocketWriter {
             ));
         }
 
-        trace!(target: REALTIME_WIRE_LOG_TARGET, "realtime websocket request: {payload}");
         self.stream
             .send(Message::Text(payload.into()))
             .await
@@ -565,10 +590,9 @@ impl RealtimeWebsocketEvents {
 
             match msg {
                 Message::Text(text) => {
-                    trace!(target: REALTIME_WIRE_LOG_TARGET, "realtime websocket event: {text}");
                     if let Some(mut event) = parse_realtime_event(&text, self.event_parser) {
                         self.update_active_transcript(&mut event).await;
-                        debug!(?event, "realtime websocket parsed event");
+                        debug!(bytes = text.len(), "realtime websocket parsed event");
                         return Ok(Some(event));
                     }
                     debug!("realtime websocket ignored unsupported text frame");
@@ -576,9 +600,8 @@ impl RealtimeWebsocketEvents {
                 Message::Close(frame) => {
                     self.is_closed.store(true, Ordering::SeqCst);
                     info!(
-                        "realtime websocket closed: code={:?} reason={:?}",
-                        frame.as_ref().map(|frame| frame.code),
-                        frame.as_ref().map(|frame| frame.reason.as_str())
+                        "realtime websocket closed: code={:?}",
+                        frame.as_ref().map(|frame| frame.code)
                     );
                     if self.event_parser != RealtimeEventParser::FramelessBidi {
                         return Ok(None);
@@ -586,8 +609,8 @@ impl RealtimeWebsocketEvents {
                     return match frame {
                         Some(frame) if frame.code == CloseCode::Normal => Ok(None),
                         Some(frame) => Err(ApiError::Stream(format!(
-                            "realtime websocket closed unexpectedly: code={:?} reason={:?}",
-                            frame.code, frame.reason
+                            "realtime websocket closed unexpectedly: code={:?}",
+                            frame.code
                         ))),
                         None => Err(ApiError::Stream(
                             "realtime websocket closed unexpectedly without a status code"
@@ -680,8 +703,8 @@ impl RealtimeWebsocketEvents {
                     self.event_parser == RealtimeEventParser::FramelessBidi;
             }
             RealtimeEvent::HandoffRequested(handoff) => {
-                append_handoff_input(&mut active_transcript.entries, &handoff.input_transcript);
-                handoff.active_transcript = std::mem::take(&mut active_transcript.entries);
+                append_handoff_input(&mut active_transcript, &handoff.input_transcript);
+                handoff.active_transcript = active_transcript.take_entries();
                 active_transcript.new_input_entry = true;
                 active_transcript.new_output_entry = true;
             }
@@ -700,46 +723,60 @@ impl RealtimeWebsocketEvents {
             | RealtimeEvent::HistoryTranscriptDelta { .. }
             | RealtimeEvent::HistoryItemCompleted(_) => {}
         }
-        truncate_active_transcript(&mut active_transcript.entries);
+    }
+
+    pub async fn take_completed_transcript(
+        &self,
+        event: &RealtimeEvent,
+        threshold: usize,
+    ) -> Vec<RealtimeTranscriptEntry> {
+        if self.event_parser != RealtimeEventParser::FramelessBidi
+            || !matches!(
+                event,
+                RealtimeEvent::InputTranscriptDone(_) | RealtimeEvent::OutputTranscriptDone(_)
+            )
+        {
+            return Vec::new();
+        }
+        let mut active = self.transcript_state.active.lock().await;
+        // Only the other speaker can still be open after turn.done. Keep their utterance
+        // and everything after it in place so history stays in conversation order.
+        let open_role = match event {
+            RealtimeEvent::InputTranscriptDone(_) if !active.new_output_entry => Some("assistant"),
+            RealtimeEvent::OutputTranscriptDone(_) if !active.new_input_entry => Some("user"),
+            _ => None,
+        };
+        let entries = &active.entries;
+        let end = open_role
+            .and_then(|role| entries.iter().rposition(|entry| entry.role == role))
+            .unwrap_or(entries.len());
+        if end == 0 || transcript_entries_bytes(entries) <= threshold {
+            return Vec::new();
+        }
+        let completed: Vec<_> = active.entries.drain(..end).collect();
+        let recorded = &mut active.flushed_user_inputs;
+        let hash = recorded.hasher().clone();
+        recorded.extend(
+            completed
+                .iter()
+                .filter(|entry| entry.role == "user")
+                .map(|entry| hash.hash_one(entry.text.trim())),
+        );
+        completed
     }
 }
 
 impl RealtimeTranscriptState {
     pub async fn take_transcript_tail(&self) -> Vec<RealtimeTranscriptEntry> {
-        std::mem::take(&mut self.active.lock().await.entries)
+        self.active.lock().await.take_entries()
     }
-}
-
-fn truncate_active_transcript(entries: &mut Vec<RealtimeTranscriptEntry>) {
-    let mut total_bytes = transcript_entries_bytes(entries);
-    while total_bytes > MAX_ACTIVE_TRANSCRIPT_BYTES && entries.len() > 1 {
-        total_bytes = total_bytes.saturating_sub(transcript_entry_bytes(&entries[0]));
-        entries.remove(0);
-    }
-    let Some(entry) = entries.first_mut() else {
-        return;
-    };
-    let entry_overhead = entry.role.len() + 3;
-    let max_text_bytes = MAX_ACTIVE_TRANSCRIPT_BYTES.saturating_sub(entry_overhead);
-    if entry.text.len() <= max_text_bytes {
-        return;
-    }
-    let mut start = entry
-        .text
-        .len()
-        .saturating_sub(max_text_bytes.saturating_sub(TRUNCATED_TRANSCRIPT_PREFIX.len()));
-    while !entry.text.is_char_boundary(start) {
-        start += 1;
-    }
-    entry.text = format!("{TRUNCATED_TRANSCRIPT_PREFIX}{}", &entry.text[start..]);
 }
 
 fn transcript_entries_bytes(entries: &[RealtimeTranscriptEntry]) -> usize {
-    entries.iter().map(transcript_entry_bytes).sum()
-}
-
-fn transcript_entry_bytes(entry: &RealtimeTranscriptEntry) -> usize {
-    entry.role.len() + entry.text.len() + 3
+    entries
+        .iter()
+        .map(|entry| entry.role.len() + entry.text.len() + 3)
+        .sum()
 }
 
 fn append_transcript_delta(
@@ -811,13 +848,17 @@ fn apply_transcript_done(
     });
 }
 
-fn append_handoff_input(entries: &mut Vec<RealtimeTranscriptEntry>, input: &str) {
+fn append_handoff_input(active: &mut ActiveTranscriptState, input: &str) {
     let input = input.trim();
-    if input.is_empty() || contains_transcript_entry(entries, "user", input) {
+    let recorded = &active.flushed_user_inputs;
+    if input.is_empty()
+        || contains_transcript_entry(&active.entries, "user", input)
+        || (!recorded.is_empty() && recorded.contains(&recorded.hasher().hash_one(input)))
+    {
         return;
     }
 
-    entries.push(RealtimeTranscriptEntry {
+    active.entries.push(RealtimeTranscriptEntry {
         role: "user".to_string(),
         text: input.to_string(),
     });
@@ -832,6 +873,7 @@ fn contains_transcript_entry(entries: &[RealtimeTranscriptEntry], role: &str, te
 pub struct RealtimeWebsocketClient {
     provider: Provider,
     http_client_factory: HttpClientFactory,
+    auth: Option<crate::SharedAuthProvider>,
     webrtc_sideband_base_url: String,
 }
 
@@ -847,8 +889,21 @@ impl RealtimeWebsocketClient {
         Self {
             provider,
             http_client_factory,
+            auth: None,
             webrtc_sideband_base_url: OPENAI_REALTIME_API_BASE_URL.to_string(),
         }
+    }
+
+    /// Use the transport captured with the selected authentication source.
+    pub fn with_http_client_factory(mut self, factory: HttpClientFactory) -> Self {
+        self.http_client_factory = factory;
+        self
+    }
+
+    /// Resolve request auth on every handshake, including sideband retries and reconnects.
+    pub fn with_auth(mut self, auth: crate::SharedAuthProvider) -> Self {
+        self.auth = Some(auth);
+        self
     }
 
     /// Overrides the direct WebRTC sideband URL for local development and tests.
@@ -962,13 +1017,12 @@ impl RealtimeWebsocketClient {
                     return Err(err);
                 }
                 Err(err) if webrtc_sideband_session_ended(&err) => return Err(err),
-                Err(err) if attempt < self.provider.retry.max_attempts => {
+                Err(_) if attempt < self.provider.retry.max_attempts => {
                     let delay = backoff(self.provider.retry.base_delay, attempt + 1);
                     warn!(
                         attempt = attempt + 1,
-                        call_id,
                         delay_ms = delay.as_millis(),
-                        "realtime sideband websocket connect failed; retrying: {err}"
+                        "realtime sideband websocket connect failed; retrying"
                     );
                     sleep(delay).await;
                 }
@@ -1040,8 +1094,12 @@ impl RealtimeWebsocketClient {
             default_headers,
         );
         request.headers_mut().extend(headers);
+        if let Some(auth) = &self.auth {
+            let headers = std::mem::take(request.headers_mut());
+            *request.headers_mut() = auth.apply_auth_headers(headers).await?;
+        }
 
-        info!("connecting realtime websocket: {ws_url}");
+        info!("connecting realtime websocket");
         // Realtime websocket TLS should honor the same custom-CA env vars as the rest of Codex's
         // outbound HTTPS and websocket traffic.
         let tls_config = maybe_build_rustls_client_config_with_custom_ca()
@@ -1068,7 +1126,6 @@ impl RealtimeWebsocketClient {
             .await
             .map_err(map_realtime_websocket_connect_error)?;
         info!(
-            ws_url = %ws_url,
             status = %response.status(),
             "realtime websocket connected"
         );
@@ -1088,10 +1145,7 @@ impl RealtimeWebsocketClient {
             RealtimeSessionInitialization::ExistingCall => false,
         };
         if initialize_session {
-            debug!(
-                session_id = config.session_id.as_deref().unwrap_or("<none>"),
-                "realtime websocket sending session.update"
-            );
+            debug!("realtime websocket sending session.update");
             connection
                 .writer
                 .send_session_update(
@@ -1099,7 +1153,6 @@ impl RealtimeWebsocketClient {
                     config.initial_items,
                     config.session_mode,
                     config.output_modality,
-                    config.voice,
                     config.delegation_ack_filler,
                 )
                 .await?;
@@ -1316,7 +1369,6 @@ mod tests {
     use codex_protocol::protocol::RealtimeResponseDone;
     use codex_protocol::protocol::RealtimeTranscriptDelta;
     use codex_protocol::protocol::RealtimeTranscriptDone;
-    use codex_protocol::protocol::RealtimeVoice;
     use http::HeaderValue;
     use http::StatusCode;
     use pretty_assertions::assert_eq;
@@ -1511,27 +1563,6 @@ mod tests {
             }]
         );
         assert_eq!(second_events.take_transcript_tail().await, vec![]);
-    }
-
-    #[tokio::test]
-    async fn active_transcript_retains_a_bounded_suffix() {
-        let (_tx_message, rx_message) = async_channel::unbounded();
-        let events = RealtimeWebsocketEvents {
-            rx_message,
-            pending_events: Arc::new(Mutex::new(VecDeque::new())),
-            transcript_state: RealtimeTranscriptState::default(),
-            event_parser: RealtimeEventParser::FramelessBidi,
-            is_closed: Arc::new(AtomicBool::new(false)),
-        };
-        let mut oversized = RealtimeEvent::InputTranscriptDelta(RealtimeTranscriptDelta {
-            delta: format!("old{}new", "x".repeat(MAX_ACTIVE_TRANSCRIPT_BYTES)),
-        });
-        events.update_active_transcript(&mut oversized).await;
-
-        let tail = events.take_transcript_tail().await;
-        assert!(transcript_entries_bytes(&tail) <= MAX_ACTIVE_TRANSCRIPT_BYTES);
-        assert!(tail[0].text.starts_with(TRUNCATED_TRANSCRIPT_PREFIX));
-        assert!(tail[0].text.ends_with("new"));
     }
 
     #[test]
@@ -2349,12 +2380,27 @@ mod tests {
         assert_eq!(url.as_str(), "wss://api.openai.com/v1/live/rtc_test");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "current_thread")]
     async fn e2e_connect_and_exchange_events_against_mock_ws_server() {
+        use tracing_subscriber::fmt::MakeWriter;
+        use tracing_subscriber::util::SubscriberInitExt;
+        static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+        // Keep two registered dispatches so parallel tests cannot cache this callsite as disabled.
+        let quiet = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::level_filters::LevelFilter::OFF)
+                .finish(),
+        );
+        let _guard = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(|| LOG.make_writer())
+            .finish()
+            .set_default();
+
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("local addr");
 
-        let server = tokio::spawn(async move {
+        let server = async move {
             let (stream, _) = listener.accept().await.expect("accept");
             let mut ws = accept_async(stream).await.expect("accept ws");
 
@@ -2385,7 +2431,7 @@ mod tests {
             );
             assert_eq!(
                 first_json["session"]["audio"]["output"]["voice"],
-                Value::String("breeze".to_string())
+                Value::String("cove".to_string())
             );
 
             ws.send(Message::Text(
@@ -2517,13 +2563,24 @@ mod tests {
             ))
             .await
             .expect("send item added");
-        });
+            ws.send(Message::Close(Some(CloseFrame {
+                code: CloseCode::Normal,
+                reason: "private-close".into(),
+            })))
+            .await
+            .expect("send close");
+        };
+        // Capture the real client and its pump, excluding the synthetic server.
+        let server = tokio::spawn(server.with_subscriber(quiet.clone()));
 
         let provider = Provider {
             name: "test".to_string(),
             base_url: format!("http://{addr}"),
             query_params: Some(HashMap::new()),
-            headers: HeaderMap::new(),
+            headers: HeaderMap::from_iter([(
+                http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer private-fixture"),
+            )]),
             retry: crate::provider::RetryConfig {
                 max_attempts: 1,
                 base_delay: Duration::from_millis(1),
@@ -2545,7 +2602,6 @@ mod tests {
                     event_parser: RealtimeEventParser::V1,
                     session_mode: RealtimeSessionMode::Conversational,
                     output_modality: RealtimeOutputModality::Audio,
-                    voice: RealtimeVoice::Breeze,
                 },
                 HeaderMap::new(),
                 HeaderMap::new(),
@@ -2674,8 +2730,25 @@ mod tests {
             })
         );
 
+        assert!(connection.next_event().await.expect("read close").is_none());
         connection.close().await.expect("close");
         server.await.expect("server task");
+        for payload in ["private-fixture", r#"{"type":"private-fixture"}"#] {
+            assert!(parse_realtime_event(payload, RealtimeEventParser::V1).is_none());
+        }
+        let logs = String::from_utf8(std::mem::take(&mut *LOG.lock().unwrap())).unwrap();
+        assert!(logs.contains("realtime websocket parsed event"));
+        assert!(logs.contains("realtime websocket received close frame"));
+        for secret in [
+            "private-fixture",
+            "backend prompt",
+            "AQID",
+            "hello agent",
+            "private-close",
+            "707269766174652d636c6f7365",
+        ] {
+            assert!(!logs.contains(secret), "leaked {secret}");
+        }
     }
 
     #[tokio::test]
@@ -2738,7 +2811,7 @@ mod tests {
             );
             assert_eq!(
                 first_json["session"]["audio"]["output"]["voice"],
-                Value::String("cedar".to_string())
+                Value::String("marin".to_string())
             );
             assert_eq!(
                 first_json["session"]["tools"][0]["type"],
@@ -2871,7 +2944,6 @@ mod tests {
                     event_parser: RealtimeEventParser::RealtimeV2,
                     session_mode: RealtimeSessionMode::Conversational,
                     output_modality: RealtimeOutputModality::Audio,
-                    voice: RealtimeVoice::Cedar,
                 },
                 HeaderMap::new(),
                 HeaderMap::new(),
@@ -2998,7 +3070,6 @@ mod tests {
                     event_parser: RealtimeEventParser::RealtimeV2,
                     session_mode: RealtimeSessionMode::Transcription,
                     output_modality: RealtimeOutputModality::Audio,
-                    voice: RealtimeVoice::Marin,
                 },
                 HeaderMap::new(),
                 HeaderMap::new(),
@@ -3104,7 +3175,6 @@ mod tests {
                     event_parser: RealtimeEventParser::V1,
                     session_mode: RealtimeSessionMode::Transcription,
                     output_modality: RealtimeOutputModality::Audio,
-                    voice: RealtimeVoice::Cove,
                 },
                 HeaderMap::new(),
                 HeaderMap::new(),
@@ -3196,7 +3266,6 @@ mod tests {
                     event_parser: RealtimeEventParser::V1,
                     session_mode: RealtimeSessionMode::Conversational,
                     output_modality: RealtimeOutputModality::Audio,
-                    voice: RealtimeVoice::Cove,
                 },
                 HeaderMap::new(),
                 HeaderMap::new(),
@@ -3237,3 +3306,7 @@ mod tests {
         server.await.expect("server task");
     }
 }
+
+#[cfg(test)]
+#[path = "methods_auth_tests.rs"]
+mod auth_tests;

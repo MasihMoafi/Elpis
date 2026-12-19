@@ -152,6 +152,11 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
         | ReviewCheckpoint::EmptyReviewerHash => {}
     }
     let rejects_incomplete_score = matches!(evidence_size, EvidenceSize::OversizedAnswer);
+    let async_budget = if rejects_incomplete_score {
+        "\nasync_elastic_budgeting = false"
+    } else {
+        ""
+    };
     let classifier = Arc::new(MockResponsesState {
         luna_score: if rejects_incomplete_score || oversized_instruction || requires_sync {
             0.0
@@ -265,7 +270,7 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
         .disable_feature(Feature::EnableRequestCompression)
         .disable_feature(Feature::TokenBudget)
         .with_extra_config(&format!(
-            "[mcp_servers.{TEST_SERVER_NAME}]\nurl = \"{mcp_url}/mcp\"\ndefault_tools_approval_mode = \"prompt\"\n\n[features.guardianv2]\nenabled = true\npersist_scores = true\nreuse_parent_compaction = {reuse_parent_compaction}\n\n[features.guardianv2.review_scope]\ncomputer_use_only = false"
+            "[mcp_servers.{TEST_SERVER_NAME}]\nurl = \"{mcp_url}/mcp\"\ndefault_tools_approval_mode = \"prompt\"\n\n[features.guardianv2]\nenabled = true\npersist_scores = true\nreuse_parent_compaction = {reuse_parent_compaction}{async_budget}\n\n[features.guardianv2.review_scope]\ncomputer_use_only = false"
         ));
     let mock_config = if independent {
         mock_config.disable_feature(Feature::GuardianReuseParentCompaction)
@@ -617,14 +622,12 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
                     .split_once(">>> TRUSTED USER ANSWERS START")
                     .unwrap_or_else(|| panic!("missing {consumer} answers at step {index}: {text}"))
                     .1;
-                match evidence_size {
-                    EvidenceSize::Normal | EvidenceSize::OversizedInstruction => {
-                        assert!(answers.contains("assistant: Can I keep using the browser?"));
-                        assert!(answers.contains(&format!("user: {USER_INPUT_RESTRICTION}")));
-                    }
-                    EvidenceSize::OversizedAnswer => {
-                        assert!(answers.contains("some verified user answers are unavailable"));
-                    }
+                // The long answer fits the sync elastic budget but exceeds the fixed async limit.
+                if rejects_incomplete_score && consumer == "async" {
+                    assert!(answers.contains("some verified user answers are unavailable"));
+                } else {
+                    assert!(answers.contains("assistant: Can I keep using the browser?"));
+                    assert!(answers.contains(&format!("user: {answer}")));
                 }
             }
         }
@@ -653,11 +656,15 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
             .await?;
         }
         if rejects_incomplete_score || oversized_instruction {
-            let notice = match evidence_size {
+            let (notice, sync_evidence) = match evidence_size {
                 EvidenceSize::OversizedInstruction => {
-                    "some retained user instructions are unavailable"
+                    let notice = "some retained user instructions are unavailable";
+                    (notice, notice)
                 }
-                EvidenceSize::OversizedAnswer => "some verified user answers are unavailable",
+                EvidenceSize::OversizedAnswer => (
+                    "some verified user answers are unavailable",
+                    answer.as_str(),
+                ),
                 EvidenceSize::Normal => unreachable!("incomplete evidence fixture"),
             };
             let completed = app_server
@@ -681,7 +688,7 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
                     .last()
                     .expect("initial sync review")
                     .to_string()
-                    .contains(notice)
+                    .contains(sync_evidence)
             );
             classifier.allow_luna.notify_one();
             break;

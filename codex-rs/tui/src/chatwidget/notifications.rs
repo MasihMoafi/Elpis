@@ -4,7 +4,10 @@ use super::*;
 
 impl ChatWidget {
     pub(super) fn notify(&mut self, notification: Notification) {
-        if !notification.allowed_for(&self.local_settings.tui.notification_settings.notifications) {
+        if !self.app_event_tx.view_focused()
+            || !notification
+                .allowed_for(&self.local_settings.tui.notification_settings.notifications)
+        {
             return;
         }
         if let Some(existing) = self.pending_notification.as_ref()
@@ -24,9 +27,9 @@ impl ChatWidget {
 }
 
 #[derive(Debug)]
-pub(super) enum Notification {
+pub(crate) enum Notification {
     AgentTurnComplete { response: String },
-    ExecApprovalRequested { command: String },
+    ExecApprovalRequested { subject: String },
     EditApprovalRequested { cwd: PathBuf, changes: Vec<PathBuf> },
     ElicitationRequested { server_name: String },
     PlanModePrompt { title: String },
@@ -40,11 +43,8 @@ impl Notification {
                 Notification::agent_turn_preview(response)
                     .unwrap_or_else(|| "Agent turn complete".to_string())
             }
-            Notification::ExecApprovalRequested { command } => {
-                format!(
-                    "Approval requested: {}",
-                    truncate_text(command, /*max_graphemes*/ 30)
-                )
+            Notification::ExecApprovalRequested { subject } => {
+                format!("Approval requested: {subject}")
             }
             Notification::EditApprovalRequested { cwd, changes } => {
                 format!(

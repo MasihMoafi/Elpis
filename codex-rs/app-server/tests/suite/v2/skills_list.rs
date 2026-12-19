@@ -225,13 +225,21 @@ async fn skills_list_uses_each_cwds_bundled_skills_configuration() -> Result<()>
     let codex_home = TempDir::new()?;
     let disabled_cwd = TempDir::new()?;
     let enabled_cwd = TempDir::new()?;
+    let settings_cwd = TempDir::new()?;
+    let projects = [
+        (disabled_cwd.path(), false, false),
+        (enabled_cwd.path(), true, false),
+        (settings_cwd.path(), true, true),
+    ];
 
-    for (cwd, enabled) in [(disabled_cwd.path(), false), (enabled_cwd.path(), true)] {
+    for (cwd, enabled, settings) in projects {
         std::fs::create_dir_all(cwd.join(".git"))?;
         std::fs::create_dir_all(cwd.join(".codex"))?;
         std::fs::write(
             cwd.join(".codex/config.toml"),
-            format!("[skills.bundled]\nenabled = {enabled}\n"),
+            format!(
+                "[skills.bundled]\nenabled = {enabled}\n[features]\nconfig_tools = {settings}\n"
+            ),
         )?;
         set_project_trust_level(codex_home.path(), cwd, TrustLevel::Trusted)?;
     }
@@ -243,21 +251,15 @@ async fn skills_list_uses_each_cwds_bundled_skills_configuration() -> Result<()>
 
     let request_id = app_server
         .send_skills_list_request(SkillsListParams {
-            cwds: vec![
-                disabled_cwd.path().to_path_buf(),
-                enabled_cwd.path().to_path_buf(),
-            ],
+            cwds: projects.iter().map(|(cwd, ..)| cwd.to_path_buf()).collect(),
             force_reload: true,
         })
         .await?;
     let SkillsListResponse { data } =
         timeout(DEFAULT_TIMEOUT, app_server.read_response(request_id)).await??;
 
-    assert_eq!(data.len(), 2);
-    for (entry, (cwd, enabled)) in data
-        .iter()
-        .zip([(disabled_cwd.path(), false), (enabled_cwd.path(), true)])
-    {
+    assert_eq!(data.len(), projects.len());
+    for (entry, (cwd, enabled, settings)) in data.iter().zip(projects) {
         assert_eq!(entry.cwd, cwd);
         assert_eq!(entry.errors, Vec::new());
         assert_eq!(
@@ -266,6 +268,13 @@ async fn skills_list_uses_each_cwds_bundled_skills_configuration() -> Result<()>
                 .iter()
                 .any(|skill| skill.scope == SkillScope::System),
             enabled
+        );
+        assert_eq!(
+            entry
+                .skills
+                .iter()
+                .any(|skill| skill.name == "match-settings-to-the-task"),
+            settings
         );
     }
 
@@ -628,28 +637,15 @@ async fn skills_list_loads_remote_installed_plugin_skills_from_cache() -> Result
     let _: PluginListResponse =
         timeout(DEFAULT_TIMEOUT, mcp.read_response(plugin_list_request_id)).await??;
 
-    let SkillsListResponse { data } = timeout(DEFAULT_TIMEOUT, async {
-        loop {
-            let skills_list_request_id = mcp
-                .send_skills_list_request(SkillsListParams {
-                    cwds: vec![cwd.path().to_path_buf()],
-                    force_reload: false,
-                })
-                .await?;
-            let response: SkillsListResponse =
-                timeout(DEFAULT_TIMEOUT, mcp.read_response(skills_list_request_id)).await??;
-            if response.data.iter().any(|entry| {
-                entry
-                    .skills
-                    .iter()
-                    .any(|skill| skill.name == "linear:triage-issues")
-            }) {
-                break Ok::<SkillsListResponse, anyhow::Error>(response);
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await??;
+    expect_skills_changed_notification(&mut mcp, DEFAULT_TIMEOUT).await?;
+    let skills_list_request_id = mcp
+        .send_skills_list_request(SkillsListParams {
+            cwds: vec![cwd.path().to_path_buf()],
+            force_reload: false,
+        })
+        .await?;
+    let SkillsListResponse { data } =
+        timeout(DEFAULT_TIMEOUT, mcp.read_response(skills_list_request_id)).await??;
 
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].errors, Vec::new());
@@ -1375,6 +1371,7 @@ async fn skills_changed_notification_is_emitted_after_skill_change() -> Result<(
 
     let thread_start_request_id = mcp
         .send_thread_start_request_with_auto_env(ThreadStartParams {
+            use_search_mcp: None,
             model: None,
             model_provider: None,
             allow_provider_model_fallback: false,
@@ -1398,6 +1395,8 @@ async fn skills_changed_notification_is_emitted_after_skill_change() -> Result<(
             project_id: None,
             daybreak_enabled: None,
             parent_thread_id: None,
+            daybreak_program_propagation_enrolled: None,
+            isolated_dynamic_tools: false,
             dynamic_tools: None,
             environments: None,
             selected_capability_roots: None,

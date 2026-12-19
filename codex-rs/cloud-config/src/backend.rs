@@ -6,6 +6,8 @@ use codex_config::CloudConfigFragment;
 use codex_config::CloudConfigTomlBundle;
 use codex_config::CloudRequirementsFragment;
 use codex_config::CloudRequirementsTomlBundle;
+use codex_config::ConfigLayerSource;
+use codex_config::ConfigLayerStack;
 use codex_http_client::HttpClientFactory;
 use codex_login::CodexAuth;
 use std::future::Future;
@@ -13,12 +15,13 @@ use std::future::Future;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RetryableFailureKind {
     Request { status_code: Option<u16> },
+    AuthRecovery { status_code: Option<u16> },
 }
 
 impl RetryableFailureKind {
     pub(crate) fn status_code(self) -> Option<u16> {
         match self {
-            Self::Request { status_code } => status_code,
+            Self::Request { status_code } | Self::AuthRecovery { status_code } => status_code,
         }
     }
 }
@@ -26,11 +29,32 @@ impl RetryableFailureKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum BundleRequestError {
     Policy(codex_http_client::NetworkPolicyDenied),
+    Fatal {
+        error: codex_config::CloudConfigBundleLoadError,
+        metric_reason: Option<&'static str>,
+    },
     Retryable(RetryableFailureKind),
     Unauthorized {
         status_code: Option<u16>,
         message: String,
     },
+}
+
+impl BundleRequestError {
+    pub(crate) fn auth_failure(
+        status_code: Option<u16>,
+        message: impl Into<String>,
+        metric_reason: Option<&'static str>,
+    ) -> Self {
+        Self::Fatal {
+            error: codex_config::CloudConfigBundleLoadError::new(
+                codex_config::CloudConfigBundleLoadErrorCode::Auth,
+                status_code,
+                message,
+            ),
+            metric_reason,
+        }
+    }
 }
 
 /// Retrieves one cloud config bundle from the backend.
@@ -45,12 +69,12 @@ pub(crate) trait BundleClient: Send + Sync {
 }
 
 pub(crate) struct BackendBundleClient {
-    base_url: String,
+    base_url: Option<String>,
     http_client_factory: HttpClientFactory,
 }
 
 impl BackendBundleClient {
-    pub(crate) fn new(base_url: String, http_client_factory: HttpClientFactory) -> Self {
+    pub(crate) fn new(base_url: Option<String>, http_client_factory: HttpClientFactory) -> Self {
         Self {
             base_url,
             http_client_factory,
@@ -58,36 +82,79 @@ impl BackendBundleClient {
     }
 }
 
+/// A device override can direct discovery unless managed provider policy disables it.
+pub fn configured_discovery_url(layers: &ConfigLayerStack) -> Option<&str> {
+    if let Some(required) = &layers.requirements().chatgpt_base_url {
+        return Some(&required.value);
+    }
+    if layers.requirements_toml().manages_chatgpt_route() {
+        return None;
+    }
+    layers
+        .layers_high_to_low()
+        .find_map(|layer| match layer.name {
+            ConfigLayerSource::PackagedDefaults { .. }
+            | ConfigLayerSource::EnterpriseManaged { .. } => None,
+            _ => layer.config.get("chatgpt_base_url")?.as_str(),
+        })
+}
+
+pub fn account_check_base_url(layers: &ConfigLayerStack, fedramp: bool) -> &str {
+    policy_base_url(configured_discovery_url(layers), fedramp)
+}
+
+pub(crate) fn policy_base_url(configured: Option<&str>, fedramp: bool) -> &str {
+    configured.unwrap_or(if fedramp {
+        "https://gov.chatgpt.com/backend-api/"
+    } else {
+        "https://chatgpt.com/backend-api/"
+    })
+}
+
+pub(crate) fn policy_client_factory(url: &str, factory: &HttpClientFactory) -> HttpClientFactory {
+    let endpoint = BackendClient::new(url, factory.clone()).config_bundle_url();
+    let policy = factory
+        .network_policy()
+        .clone()
+        .restrict_to_endpoints(endpoint.parse().into_iter().collect());
+    factory.clone().with_network_policy(policy)
+}
+
 impl BundleClient for BackendBundleClient {
     async fn get_bundle(&self, auth: &CodexAuth) -> Result<CloudConfigBundle, BundleRequestError> {
+        let url = policy_base_url(self.base_url.as_deref(), auth.is_fedramp_account());
         let client = BackendClient::from_auth(
-            self.base_url.clone(),
+            url,
             auth,
-            self.http_client_factory.clone(),
+            policy_client_factory(url, &self.http_client_factory),
         );
 
-        let response = client
-            .get_config_bundle()
-            .await
-            .inspect_err(|err| {
-                tracing::warn!(error = %err, "Failed to fetch cloud config bundle");
-            })
-            .map_err(|err| {
-                if let codex_backend_client::RequestError::Policy(denied) = &err {
-                    return BundleRequestError::Policy(*denied);
-                }
-                let status_code = err.status().map(|status| status.as_u16());
-                if err.is_unauthorized() {
-                    BundleRequestError::Unauthorized {
-                        status_code,
-                        message: err.to_string(),
-                    }
-                } else {
-                    BundleRequestError::Retryable(RetryableFailureKind::Request { status_code })
-                }
-            })?;
+        fetch_bundle(&client).await
+    }
+}
 
-        Ok(bundle_from_response(response))
+pub(crate) async fn fetch_bundle(
+    client: &BackendClient,
+) -> Result<CloudConfigBundle, BundleRequestError> {
+    client
+        .get_config_bundle()
+        .await
+        .map(bundle_from_response)
+        .map_err(bundle_request_error)
+}
+
+fn bundle_request_error(error: codex_backend_client::RequestError) -> BundleRequestError {
+    if let codex_backend_client::RequestError::Policy(denied) = &error {
+        return BundleRequestError::Policy(*denied);
+    }
+    let status_code = error.status().map(|status| status.as_u16());
+    if error.is_unauthorized() {
+        BundleRequestError::Unauthorized {
+            status_code,
+            message: "Managed configuration sign-in is required".into(),
+        }
+    } else {
+        BundleRequestError::Retryable(RetryableFailureKind::Request { status_code })
     }
 }
 

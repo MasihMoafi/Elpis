@@ -31,15 +31,16 @@ impl App {
             if self.handle_backtrack_preview_key(tui, *key) {
                 return Ok(true);
             }
+            let thread_view = self.thread_views.current_mut();
             if self.keymap.pager.find.is_pressed(*key) {
                 self.transcript_view.begin_search();
             } else if self.keymap.pager.close.is_pressed(*key)
                 || self.keymap.pager.close_transcript.is_pressed(*key)
             {
                 self.close_transcript_overlay(tui);
-            } else if !self.transcript_view.navigate_pager(
+            } else if !thread_view.transcript_view.navigate_pager(
                 *key,
-                &self.transcript_cells,
+                &thread_view.transcript_cells,
                 &self.keymap.pager,
             ) {
                 return Ok(false);
@@ -96,7 +97,7 @@ impl App {
                     kind: KeyEventKind::Press,
                     ..
                 }) => {
-                    if self.chat_widget.is_external_writer_view() {
+                    if self.chat_widget.is_read_only_view() {
                         self.close_transcript_overlay(tui);
                     } else {
                         self.begin_overlay_backtrack_preview(tui);
@@ -151,6 +152,10 @@ impl App {
         app_server: &mut AppServerSession,
         request: Option<TranscriptHistoryState>,
     ) {
+        if self.chat_widget.dot_room.is_some() && request.is_some() {
+            self.request_older_dot_messages();
+            return;
+        }
         if let Some(state) = request
             && let Some(thread_id) = self.chat_widget.thread_id()
             && app_server.has_older_history(thread_id)
@@ -256,7 +261,7 @@ impl App {
                 if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
                     overlay.scroll(rows);
                 } else {
-                    self.transcript_view.scroll(&self.transcript_cells, rows);
+                    self.scroll_transcript(rows);
                 }
                 tui.frame_requester().schedule_frame();
             }

@@ -11,6 +11,7 @@ use super::CopyFormat;
 use super::CopyStatus;
 use crate::tui::FrameRequester;
 use std::cell::Cell;
+use std::cell::LazyCell;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
@@ -89,6 +90,16 @@ pub(crate) enum CopyDestination {
     ClipboardAndPrimary(Arc<str>),
 }
 
+impl CopyDestination {
+    fn primary_text<'a>(&'a self, text: &'a Arc<str>) -> Option<&'a Arc<str>> {
+        match self {
+            Self::Clipboard => None,
+            Self::Primary => Some(text),
+            Self::ClipboardAndPrimary(plain_text) => Some(plain_text),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PasteSource {
     Clipboard,
@@ -96,6 +107,7 @@ pub(crate) enum PasteSource {
 }
 
 enum Request {
+    WarmTextReader,
     Copy {
         text: Arc<str>,
         format: CopyFormat,
@@ -120,12 +132,38 @@ struct PendingRead {
 
 struct Response {
     result: CopyResult,
-    terminal_text: Option<String>,
+    terminal_sequence: Option<String>,
+}
+
+#[derive(Default)]
+enum Backend {
+    #[default]
+    NotStarted,
+    Thread(mpsc::Sender<Request>),
+    #[cfg(test)]
+    InMemory(test_support::MemoryClipboard),
+}
+
+impl Backend {
+    fn send(&mut self, request: Request) -> Result<(), String> {
+        match self {
+            Self::NotStarted => Err("clipboard worker stopped".into()),
+            Self::Thread(requests) => requests
+                .send(request)
+                .map_err(|_| "clipboard worker stopped".to_string()),
+            #[cfg(test)]
+            Self::InMemory(clipboard) => {
+                clipboard.handle(request);
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct ClipboardWorker {
-    requests: Option<mpsc::Sender<Request>>,
+    pub(crate) images: crate::clipboard_paste::image_job::ImageWorker,
+    backend: Backend,
     responses: Option<mpsc::Receiver<Response>>,
     pending: Option<(u64, Arc<CopySetup>)>,
     next_id: u64,
@@ -137,7 +175,8 @@ pub(crate) struct ClipboardWorker {
 
 impl ClipboardWorker {
     pub(crate) fn is_busy(&self) -> bool {
-        self.pending.is_some()
+        self.images.is_reading()
+            || self.pending.is_some()
             || self
                 .pending_read
                 .as_ref()
@@ -168,11 +207,7 @@ impl ClipboardWorker {
         frames: FrameRequester,
     ) -> (CopyResult, Arc<()>) {
         let owner = Arc::new(());
-        let primary = match &destination {
-            CopyDestination::Clipboard => None,
-            CopyDestination::Primary => Some(Arc::clone(&text)),
-            CopyDestination::ClipboardAndPrimary(plain_text) => Some(Arc::clone(plain_text)),
-        };
+        let primary = destination.primary_text(&text).cloned();
         self.primary = None;
         let scope = primary.as_ref().map(|_| Arc::downgrade(&owner));
         let result = self.copy_to(text, format, destination, frames, scope);
@@ -204,16 +239,12 @@ impl ClipboardWorker {
             frames: frames.clone(),
             owner,
         });
-        self.requests
-            .as_ref()
-            .ok_or("clipboard worker stopped")?
-            .send(Request::Copy {
-                text,
-                format,
-                destination,
-                setup: Arc::clone(&setup),
-            })
-            .map_err(|_| "clipboard worker stopped".to_string())?;
+        self.backend.send(Request::Copy {
+            text,
+            format,
+            destination,
+            setup: Arc::clone(&setup),
+        })?;
         self.pending = Some((id, setup));
         // Retain the last completion while a newer request runs so a temporarily hidden
         // view can still finish its feedback. Consumers already match request IDs.
@@ -221,26 +252,35 @@ impl ClipboardWorker {
         Ok(CopyStatus::Pending(id))
     }
 
+    pub(crate) fn warm_text_reader(&mut self, frames: FrameRequester) -> Result<(), String> {
+        self.ensure_started(frames)?;
+        self.backend.send(Request::WarmTextReader)
+    }
+
     fn ensure_started(&mut self, frames: FrameRequester) -> Result<(), String> {
-        if self.requests.is_none() {
+        #[cfg(test)]
+        if let Backend::InMemory(clipboard) = &mut self.backend {
+            clipboard.frames = frames;
+            return Ok(());
+        }
+        if matches!(self.backend, Backend::NotStarted) {
             self.start(
                 frames,
                 |text, format, setup| {
-                    let terminal_text = Cell::new(/*value*/ None);
+                    let terminal_sequence = Cell::new(/*value*/ None);
                     let result = super::copy_to_clipboard(
                         text,
                         format,
                         || setup.begin_delivery(),
                         |text| {
-                            // Validate the limit before accepting a deferred terminal send.
-                            super::osc52_sequence(text, std::env::var_os("TMUX").is_some())?;
-                            terminal_text.set(Some(text.to_owned()));
+                            let target = super::Osc52Target::detect();
+                            terminal_sequence.set(Some(super::osc52_sequence(text, target)?));
                             Ok(())
                         },
                     );
-                    (result, terminal_text.into_inner())
+                    (result, terminal_sequence.into_inner())
                 },
-                crate::clipboard_paste::text::read,
+                crate::clipboard_paste::text::reader,
             )?;
         }
         Ok(())
@@ -282,17 +322,28 @@ impl ClipboardWorker {
             .as_mut()
             .ok_or("no clipboard read pending")?;
         let (response, receiver) = mpsc::channel();
-        self.requests
-            .as_ref()
-            .ok_or("clipboard worker stopped")?
-            .send(Request::Read {
-                source: read.source,
-                deadline: read.deadline,
-                response,
-            })
-            .map_err(|_| "clipboard worker stopped".to_string())?;
+        self.backend.send(Request::Read {
+            source: read.source,
+            deadline: read.deadline,
+            response,
+        })?;
         read.response = Some(receiver);
         Ok(())
+    }
+
+    /// The original budget follows the read until its owner consumes the result.
+    pub(crate) fn text_read_deadline(&self, request: &Arc<()>) -> Option<Instant> {
+        let request = Arc::downgrade(request);
+        self.pending_read
+            .as_ref()
+            .filter(|read| read.owner.ptr_eq(&request))
+            .map(|read| read.deadline)
+            .or_else(|| {
+                self.read_result
+                    .as_ref()
+                    .filter(|(_, owner, _)| owner.ptr_eq(&request))
+                    .map(|(deadline, _, _)| *deadline)
+            })
     }
 
     pub(crate) fn take_text_result(&mut self) -> Option<Result<String, String>> {
@@ -340,7 +391,7 @@ impl ClipboardWorker {
         }
     }
 
-    fn start(
+    fn start<R>(
         &mut self,
         frames: FrameRequester,
         mut copy: impl FnMut(
@@ -350,39 +401,40 @@ impl ClipboardWorker {
         ) -> (Result<super::CopyOutcome, String>, Option<String>)
         + Send
         + 'static,
-        mut read: impl FnMut(Instant) -> Result<String, String> + Send + 'static,
-    ) -> Result<(), String> {
+        make_reader: impl FnOnce() -> R + Send + 'static,
+    ) -> Result<(), String>
+    where
+        R: FnMut(Instant) -> Result<String, String>,
+    {
         let (requests, incoming) = mpsc::channel::<Request>();
         let (outgoing, responses) = mpsc::channel();
         // Native calls can wait indefinitely; shutdown waits only for a bounded handoff.
         std::thread::Builder::new()
             .name("clipboard-copy".into())
             .spawn(move || {
+                let mut read = LazyCell::new(make_reader);
                 let mut lease: Option<ClipboardLease> = None;
                 // An ordinary copy must not relinquish PRIMARY, or vice versa.
                 let mut primary_lease: Option<ClipboardLease> = None;
                 while let Ok(request) = incoming.recv() {
-                    let (outcome, terminal_text) = match request {
+                    let (outcome, terminal_sequence) = match request {
+                        Request::WarmTextReader => {
+                            LazyCell::force(&read);
+                            continue;
+                        }
                         Request::Copy {
                             text,
                             format,
                             destination,
                             setup,
                         } => {
-                            let plain_text = match &destination {
-                                CopyDestination::Clipboard => None,
-                                CopyDestination::Primary => Some(&text),
-                                CopyDestination::ClipboardAndPrimary(plain_text) => {
-                                    Some(plain_text)
-                                }
-                            };
-                            let primary = plain_text.map(|text| {
+                            let primary = destination.primary_text(&text).map(|text| {
                                 super::primary::copy(text, || setup.begin_delivery())
                                     .map(|outcome| outcome.store(&mut primary_lease))
                             });
                             match primary {
                                 Some(result) if destination == CopyDestination::Primary => {
-                                    (result.map(|_| super::CopyOutcome::Requested), None)
+                                    (result.map(|_| super::CopyOutcome::Unconfirmed(None)), None)
                                 }
                                 // Unavailable PRIMARY must not break configured CLIPBOARD copy.
                                 _ => copy(&text, format, &setup),
@@ -406,7 +458,7 @@ impl ClipboardWorker {
                     if outgoing
                         .send(Response {
                             result,
-                            terminal_text,
+                            terminal_sequence,
                         })
                         .is_err()
                     {
@@ -414,13 +466,13 @@ impl ClipboardWorker {
                     }
                     frames.schedule_frame();
                 }
-                // Finish Linux clipboard-manager handoff before disconnecting the response channel.
-                #[cfg(target_os = "linux")]
+                // Finish clipboard-manager handoff before disconnecting the response channel.
+                #[cfg(any(target_os = "linux", target_os = "openbsd"))]
                 drop((lease, primary_lease));
                 drop(outgoing);
             })
             .map_err(|error| format!("could not start clipboard worker: {error}"))?;
-        self.requests = Some(requests);
+        self.backend = Backend::Thread(requests);
         self.responses = Some(responses);
         Ok(())
     }
@@ -482,8 +534,8 @@ impl ClipboardWorker {
                         return self.completed.as_ref();
                     }
                     let mut result = response.result;
-                    if let Some(text) = response.terminal_text
-                        && let Err(error) = super::osc52_copy(&text)
+                    if let Some(sequence) = response.terminal_sequence
+                        && let Err(error) = super::write_osc52(&sequence)
                         && result != Ok(CopyStatus::Confirmed)
                     {
                         result = Err(error);
@@ -506,8 +558,8 @@ impl ClipboardWorker {
 
 impl Drop for ClipboardWorker {
     fn drop(&mut self) {
-        self.requests.take();
-        // A confirmed Linux copy needs time to hand ownership to the clipboard manager.
+        self.backend = Backend::NotStarted;
+        // A native copy may need time to hand ownership to the clipboard manager.
         // Keep this bounded: even dropping a native clipboard can stall on an X11 server.
         if let Some(responses) = &self.responses {
             let deadline = Instant::now() + Duration::from_millis(/*millis*/ 250);
@@ -520,6 +572,10 @@ impl Drop for ClipboardWorker {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "worker_test_support.rs"]
+mod test_support;
 
 #[cfg(test)]
 #[path = "worker_tests.rs"]

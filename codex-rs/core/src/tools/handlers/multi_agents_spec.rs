@@ -30,8 +30,11 @@ pub struct SpawnAgentToolOptions {
     pub expose_agent_type: bool,
     pub hide_agent_type_model_reasoning: bool,
     pub expose_spawn_agent_model_overrides: bool,
+    pub expose_service_tier: bool,
+    pub expose_environment_ids: bool,
     pub multi_agent_version: MultiAgentVersion,
     pub model_catalog_in_context: bool,
+    pub hide_model_catalog_in_context: bool,
     pub usage_hint_text: Option<String>,
 }
 
@@ -43,8 +46,11 @@ impl Default for SpawnAgentToolOptions {
             expose_agent_type: true,
             hide_agent_type_model_reasoning: false,
             expose_spawn_agent_model_overrides: false,
+            expose_service_tier: false,
+            expose_environment_ids: false,
             multi_agent_version: MultiAgentVersion::Disabled,
             model_catalog_in_context: false,
+            hide_model_catalog_in_context: false,
             usage_hint_text: None,
         }
     }
@@ -83,6 +89,8 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
     }
     if options.hide_agent_type_model_reasoning {
         hide_spawn_agent_metadata_options(&mut properties);
+    } else if options.expose_service_tier {
+        properties.insert("service_tier".to_string(), spawn_service_tier_schema());
     }
 
     ToolSpec::Namespace(ResponsesApiNamespace {
@@ -93,6 +101,9 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
             description: spawn_agent_tool_description(
                 available_models_description.as_deref(),
                 options.model_catalog_in_context,
+                (!options.hide_agent_type_model_reasoning
+                    && !options.hide_model_catalog_in_context)
+                    .then_some(SPAWN_AGENT_MODEL_CATALOG_GUIDANCE),
                 inherited_model_guidance,
                 return_value_description,
                 options.usage_hint_text,
@@ -123,12 +134,23 @@ pub fn create_spawn_agent_tool_v2(
             .then_some(SPAWN_AGENT_INHERITED_MODEL_GUIDANCE)
     };
     let mut properties = spawn_agent_common_properties_v2(&options.agent_type_description);
+    if options.expose_environment_ids {
+        properties.insert(
+            "environment_ids".to_string(),
+            JsonSchema::array(
+                JsonSchema::string(/*description*/ None),
+                Some("Limit the child and its descendants to these ready, inheritable environment IDs. Omit to inherit as usual. An empty list grants no execution environments.".to_string()),
+            ),
+        );
+    }
     if !options.expose_agent_type {
         properties.remove("agent_type");
     }
     if !options.expose_spawn_agent_model_overrides {
         properties.remove("model");
         properties.remove("reasoning_effort");
+    } else if options.expose_service_tier {
+        properties.insert("service_tier".to_string(), spawn_service_tier_schema());
     }
     properties.insert(
         "task_name".to_string(),
@@ -143,8 +165,7 @@ pub fn create_spawn_agent_tool_v2(
         description: spawn_agent_tool_description_v2(
             available_models_description.as_deref(),
             options.model_catalog_in_context,
-            options
-                .expose_spawn_agent_model_overrides
+            (options.expose_spawn_agent_model_overrides && !options.hide_model_catalog_in_context)
                 .then_some(SPAWN_AGENT_MODEL_CATALOG_GUIDANCE),
             inherited_model_guidance,
             options.usage_hint_text,
@@ -355,6 +376,24 @@ pub fn create_close_agent_tool_v1() -> ToolSpec {
                 .into(),
             ),
         })],
+    })
+}
+
+pub fn create_stop_agent_tool() -> ToolSpec {
+    let properties = BTreeMap::from([(
+        "target".to_string(),
+        JsonSchema::string(Some(
+            "Relative or canonical task name of the worker to stop.".to_string(),
+        )),
+    )]);
+
+    ToolSpec::Function(ResponsesApiTool {
+        name: "stop_agent".to_string(),
+        description: "Stop a worker's current turn and release its slot. A message resumes the worker. If one is already queued, the worker can reclaim the slot immediately. Target your own path to finish after this batch unless new input is waiting or a send failed.".to_string(),
+        strict: false,
+        defer_loading: None,
+        parameters: JsonSchema::object(properties, Some(vec!["target".to_string()]), Some(false.into())),
+        output_schema: None,
     })
 }
 
@@ -607,6 +646,12 @@ fn create_collab_input_items_schema() -> JsonSchema {
         ))
 }
 
+fn spawn_service_tier_schema() -> JsonSchema {
+    JsonSchema::string(Some(
+        "Service tier override for this agent. Use `default` or a tier supported by its model. Omit unless explicitly requested.".to_string(),
+    ))
+}
+
 fn spawn_agent_common_properties_v1(agent_type_description: &str) -> BTreeMap<String, JsonSchema> {
     BTreeMap::from([
         (
@@ -692,13 +737,12 @@ fn hide_spawn_agent_metadata_options(properties: &mut BTreeMap<String, JsonSchem
 fn spawn_agent_tool_description(
     available_models_description: Option<&str>,
     model_catalog_in_context: bool,
+    model_catalog_guidance: Option<&str>,
     inherited_model_guidance: Option<&str>,
     return_value_description: &str,
     usage_hint_text: Option<String>,
 ) -> String {
-    let model_catalog_guidance = inherited_model_guidance
-        .map(|_| SPAWN_AGENT_MODEL_CATALOG_GUIDANCE)
-        .unwrap_or_default();
+    let model_catalog_guidance = model_catalog_guidance.unwrap_or_default();
     let inherited_model_guidance = inherited_model_guidance.unwrap_or_default();
 
     let tool_description = if model_catalog_in_context {
@@ -819,7 +863,7 @@ Note that passing `fork_turns="none"` will not pass any surrounding context to t
     tool_description
 }
 
-fn spawn_agent_models_description(
+pub(crate) fn spawn_agent_models_description(
     models: &[ModelPreset],
     multi_agent_version: MultiAgentVersion,
 ) -> String {

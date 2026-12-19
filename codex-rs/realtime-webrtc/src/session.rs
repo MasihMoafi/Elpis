@@ -19,10 +19,11 @@ use crate::AudioControls;
 use crate::AudioDeviceSelection;
 use crate::ConnectionError;
 use crate::SessionDescription;
+use crate::VoiceCall;
 use crate::VoiceHost;
 
-// Handshake (5s), runtime initialization (30s), offer gathering (20s), plus overhead.
-const STARTUP_WAIT: Duration = Duration::from_secs(/*secs*/ 60);
+// Handshake (30s), runtime initialization (30s), call and media claims (10s), offer gathering (20s), plus overhead.
+const STARTUP_WAIT: Duration = Duration::from_secs(/*secs*/ 95);
 // An in-flight request (5s), answer (20s), devices (5s), controls (5s), plus overhead.
 const ANSWER_WAIT: Duration = Duration::from_secs(/*secs*/ 40);
 static RUNTIME: Mutex<Option<Arc<tokio::runtime::Runtime>>> = Mutex::new(None);
@@ -39,7 +40,7 @@ enum Command {
 struct State {
     microphone: AtomicU16,
     speaker: AtomicU16,
-    error: Mutex<Option<String>>,
+    error: Mutex<Option<(ConnectionError, String)>>,
 }
 
 struct Owner {
@@ -97,6 +98,7 @@ impl RealtimeWebrtcSession {
     pub fn start(
         abort: AbortRegistration,
         selection: AudioDeviceSelection,
+        call: VoiceCall,
     ) -> Result<StartedRealtimeWebrtcSession> {
         let package = codex_install_context::InstallContext::current()
             .package_layout
@@ -137,7 +139,9 @@ impl RealtimeWebrtcSession {
         std::thread::Builder::new()
             .name("voice-session".into())
             .spawn(move || {
+                let mut receiver = receiver;
                 let task = async {
+                    report_failure(ConnectionError::Transport, call.claim().await)?;
                     let host = report_failure(
                         ConnectionError::HelperStartup,
                         VoiceHost::connect(&package, &build_commit).await,
@@ -146,12 +150,14 @@ impl RealtimeWebrtcSession {
                         ConnectionError::RuntimeInitialization,
                         host.initialize_runtime().await,
                     )?;
-                    let (host, sdp) =
-                        report_failure(ConnectionError::Transport, host.start_transport().await)?;
+                    let (host, sdp) = report_failure(
+                        ConnectionError::Transport,
+                        host.start_transport(call.media_path.clone()).await,
+                    )?;
                     offer
                         .send(Ok(sdp.into_sdp()))
                         .map_err(|_| anyhow::anyhow!("voice startup cancelled"))?;
-                    run(host, receiver, &state, &controls, selection).await
+                    run(host, &mut receiver, &state, &controls, selection).await
                 };
                 let result = runtime.block_on(Abortable::new(Abortable::new(task, abort), stopped));
                 if let Ok(Ok(Err(error))) = result {
@@ -164,7 +170,7 @@ impl RealtimeWebrtcSession {
                         .error
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(failure.to_string());
+                        Some((failure, failure.to_string()));
                 }
             })?;
         let offer_sdp = result
@@ -232,7 +238,7 @@ impl RealtimeWebrtcSessionHandle {
         }
     }
 
-    pub fn take_error(&self) -> Option<String> {
+    pub fn take_error(&self) -> Option<(ConnectionError, String)> {
         self.0
             .state
             .error
@@ -251,13 +257,18 @@ impl RealtimeWebrtcSessionHandle {
 
     fn send(&self, command: Command) -> Result<()> {
         if self.0.sender.try_send(command).is_err() {
-            *self
+            let mut error = self
                 .0
                 .state
                 .error
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some("Voice control channel unavailable.".into());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if error.is_none() {
+                *error = Some((
+                    ConnectionError::Failed,
+                    "Voice control channel unavailable.".into(),
+                ));
+            }
             self.close();
             anyhow::bail!("voice control channel unavailable");
         }
@@ -267,7 +278,7 @@ impl RealtimeWebrtcSessionHandle {
 
 async fn run(
     mut host: VoiceHost,
-    mut commands: mpsc::Receiver<Command>,
+    commands: &mut mpsc::Receiver<Command>,
     state: &State,
     controls: &Mutex<AudioControls>,
     selection: AudioDeviceSelection,
@@ -283,7 +294,7 @@ async fn run(
                     let startup = async {
                         let mut host = report_failure(ConnectionError::Transport, host.apply_answer(sdp).await)?;
                         host = report_failure(ConnectionError::AudioDevices, host.open_devices(selection.clone()).await)?;
-                        let applied = startup_controls(&mut commands, controls, |initial| {
+                        let applied = startup_controls(commands, controls, |initial| {
                             host.begin_audio_controls(initial)
                         });
                         let applied = report_failure(ConnectionError::AudioControls, applied)?;
@@ -297,7 +308,7 @@ async fn run(
                                 .copied().unwrap_or(ConnectionError::Failed);
                             let _ = complete.send(Err(failure));
                             // This failure is delivered by the startup completion only.
-                            return Ok(());
+                            return std::future::pending().await;
                         }
                     };
                     connected = true;

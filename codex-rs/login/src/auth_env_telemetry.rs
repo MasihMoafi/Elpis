@@ -62,6 +62,7 @@ mod tests {
             name: "Custom".to_string(),
             base_url: None,
             model_catalog_url: None,
+            usage_url: None,
             env_key: Some("sk-should-not-leak".to_string()),
             env_key_instructions: None,
             experimental_bearer_token: None,
@@ -80,6 +81,9 @@ mod tests {
             supports_websockets: false,
             supports_standalone_web_search: false,
             capabilities: None,
+            project_id: None,
+            location: None,
+            credential_file: None,
             include_internal_metadata: false,
         };
 

@@ -259,7 +259,7 @@ async fn explicit_update_migrates_running_and_stopped_installations() {
         let dedicated = home.path().join("packages/app-server-daemon");
         let old_installer = FakeInstallerHttp::new(InstallerResponse::Success(b"exit 99".to_vec()));
         assert!(
-            super::migration::run(&old_installer, &legacy)
+            super::migration::run(&old_installer, &legacy, super::UpdateTrigger::Manual)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -282,7 +282,9 @@ printf '{release}' > "$root/auto-update-version"
 "#
         );
         let http = FakeInstallerHttp::new(InstallerResponse::Success(script.as_bytes().to_vec()));
-        let error = super::migration::run(&http, &legacy).await.unwrap_err();
+        let error = super::migration::run(&http, &legacy, super::UpdateTrigger::Manual)
+            .await
+            .unwrap_err();
         assert!(
             error
                 .to_string()
@@ -301,7 +303,14 @@ printf '{release}' > "$root/auto-update-version"
             (running, running)
         );
         let compatible = FakeInstallerHttp::new(InstallerResponse::Success(script.replace("else exit 2", "elif [ \"$4\" = --check-package-ownership ] || [ \"$4\" = --help ]; then exit 0; else exec sleep 30").into_bytes()));
-        let output = super::migration::run(&compatible, &legacy).await.unwrap();
+        let output = if running && !local {
+            super::CliUpdate(legacy.clone())
+                .run_with_http(&compatible)
+                .await
+        } else {
+            super::migration::run(&compatible, &legacy, super::UpdateTrigger::Manual).await
+        }
+        .unwrap();
         assert_eq!(output, UpdateOutput {
         status: UpdateStatus::Updated,
         installed_version: Some("1.0.0".to_string()),
@@ -403,6 +412,7 @@ async fn cancelling_installer_stops_children_and_releases_fallback_lock() {
         super::run_installer_script(
             script.as_bytes(),
             super::InstallerMode::Update("0.150.0-test"),
+            super::UpdateTrigger::Scheduled,
             &home.path().join("packages/standalone"),
             async { cancelled.await.ok() },
         ),
@@ -441,7 +451,7 @@ fn manual_update_daemon(home: &TempDir) -> (Daemon, String) {
     std::fs::write(state.join("app-server.stderr.log"), b"").unwrap();
     (
         Daemon {
-            log_diagnostics: false,
+            caller: crate::Caller::LifecycleCommand,
             socket_path: home.path().join("app-server-control/server.sock"),
             pid_file: state.join("app-server.pid"),
             update_pid_file: state.join("app-server-updater.pid"),
@@ -454,9 +464,8 @@ fn manual_update_daemon(home: &TempDir) -> (Daemon, String) {
 }
 
 #[cfg(unix)]
-fn test_terminate() -> tokio::signal::unix::Signal {
-    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .expect("install test signal handler")
+fn test_terminate() -> std::future::Pending<Option<()>> {
+    std::future::pending()
 }
 
 #[cfg(unix)]
@@ -593,6 +602,144 @@ async fn manual_request_recovers_when_one_shot_updater_exits() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn policy_read_error_preserves_running_updater() {
+    let home = TempDir::new().unwrap();
+    let (mut daemon, _) = manual_update_daemon(&home);
+    let settings = crate::settings::DaemonSettings::default();
+    let updater = crate::backend::pid_update_loop_backend(daemon.backend_paths(&settings));
+    updater.start().await.unwrap();
+    // No parent directory from which to load policy.
+    daemon.settings_file = "/settings.json".into();
+    let result = daemon.ensure_managed_updater(&settings).await;
+    let running = updater.is_starting_or_running().await;
+    updater.stop().await.unwrap();
+    assert!(result.is_err());
+    assert!(running.unwrap());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn background_request_replaces_killed_updater_without_restarting_daemon() {
+    use tokio::io::AsyncReadExt;
+
+    let home = TempDir::new().unwrap();
+    let (daemon, _) = manual_update_daemon(&home);
+    codex_utils_cargo_bin::write_executable(
+        &daemon.managed_codex_bin,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex 1.0.0; exit 0; fi\nif [ \"$3\" = --help ] || [ \"$4\" = --help ]; then exit 0; fi\nexec sleep 30\n",
+    ).unwrap();
+    let settings = daemon.load_settings().await.unwrap();
+    let backend = crate::backend::pid_backend(daemon.backend_paths(&settings));
+    let updater = crate::backend::pid_update_loop_backend(daemon.backend_paths(&settings));
+    backend.start().await.unwrap();
+    let daemon_record = std::fs::read(&daemon.pid_file).unwrap();
+    let pid = updater.start().await.unwrap().unwrap();
+    // A manual worker can still be running when automatic updates are disabled.
+    std::fs::write(
+        &daemon.settings_file,
+        r#"{"updater":{"autoUpdateEnabled":false}}"#,
+    )
+    .unwrap();
+    super::request_background_update_check_for(&daemon, std::future::pending())
+        .await
+        .unwrap();
+    assert!(updater.is_starting_or_running().await.unwrap());
+    std::fs::remove_file(&daemon.settings_file).unwrap();
+
+    // Leave the stale PID record behind, as an abrupt exit would.
+    assert_eq!(
+        unsafe { libc::kill(pid.try_into().unwrap(), libc::SIGKILL) },
+        0
+    );
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::backend::wait_for_process_exit(&daemon.update_pid_file),
+    )
+    .await
+    .unwrap();
+
+    // The shim models process lifetime. Stand in for its request listener here.
+    let mut listener = codex_uds::UnixListener::bind(&daemon.manual_update_socket_path())
+        .await
+        .unwrap();
+    super::request_background_update_check_for(&daemon, std::future::pending())
+        .await
+        .unwrap();
+    assert!(updater.is_starting_or_running().await.unwrap());
+    assert!(backend.is_starting_or_running().await.unwrap());
+    assert_eq!(std::fs::read(&daemon.pid_file).unwrap(), daemon_record);
+    let mut stream = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut request = Vec::new();
+    stream.read_to_end(&mut request).await.unwrap();
+    updater.stop().await.unwrap();
+    backend.stop().await.unwrap();
+    assert_eq!(request, super::CHECK_REQUEST);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn background_request_advances_first_check_and_coalesces_launches() {
+    use tokio::io::AsyncReadExt;
+    use tokio::io::AsyncWriteExt;
+
+    struct Fetches(tokio::sync::Notify);
+
+    impl InstallerHttp for Fetches {
+        async fn get(&self, url: &str) -> anyhow::Result<InstallerResponse> {
+            assert_eq!(url, INSTALL_URL);
+            self.0.notify_one();
+            Ok(InstallerResponse::Success(Vec::new()))
+        }
+    }
+
+    let home = TempDir::new().unwrap();
+    let (daemon, _) = manual_update_daemon(&home);
+    std::fs::write(
+        &daemon.settings_file,
+        r#"{"updater":{"updateIntervalMinutes":17}}"#,
+    )
+    .unwrap();
+    let identity = executable_identity(&daemon.managed_codex_bin)
+        .await
+        .unwrap();
+    let http = Fetches(tokio::sync::Notify::new());
+    let socket = daemon.manual_update_socket_path();
+    let request = || async {
+        let mut stream = codex_uds::UnixStream::connect(&socket).await.unwrap();
+        stream.write_all(super::CHECK_REQUEST).await.unwrap();
+        assert_eq!(stream.read_to_end(&mut Vec::new()).await.unwrap(), 0);
+    };
+    let clients = async {
+        let start = tokio::time::timeout(Duration::from_secs(5), async {
+            while !socket.exists() {
+                tokio::task::yield_now().await;
+            }
+            let start = tokio::time::Instant::now();
+            request().await;
+            http.0.notified().await;
+            request().await;
+            start
+        })
+        .await
+        .unwrap();
+
+        // Keep polling the worker until it fetches again. The paused clock advances
+        // to the next scheduled check only when the worker has no immediate work.
+        tokio::time::pause();
+        http.0.notified().await;
+        assert_eq!(start.elapsed().as_secs() / 60, 17);
+    };
+    tokio::select! {
+        result = super::run_with_http(&http, &daemon, &identity, /*restore_release*/ None) => panic!("worker exited: {result:?}"),
+        () = clients => {}
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn unsupported_request_preserves_updater_schedule() {
     use tokio::io::AsyncReadExt;
     use tokio::io::AsyncWriteExt;
@@ -720,14 +867,33 @@ async fn test_control_server(
 #[tokio::test]
 async fn scheduled_no_op_preserves_daemon_and_hands_off_stale_updater() {
     let home = TempDir::new().expect("home");
-    let (daemon, _) = manual_update_daemon(&home);
+    let (mut daemon, release) = manual_update_daemon(&home);
+    let root = home.path().join("packages/app-server-daemon");
+    std::fs::rename(home.path().join("packages/standalone"), &root).unwrap();
+    daemon = daemon.current_installation().unwrap();
+    let stale = root
+        .join("releases")
+        .join(release.replace("1.0.0", "0.8.0"));
+    std::fs::create_dir_all(stale.join("bin")).unwrap();
+    std::fs::copy(&daemon.managed_codex_bin, stale.join("bin/codex")).unwrap();
+    std::fs::write(
+        stale.join("codex-package.json"),
+        serde_json::json!({
+            "version": "0.8.0",
+            "target": release.strip_prefix("1.0.0-").unwrap(),
+            "entrypoint": "bin/codex"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    crate::release_pruning::record_selection(&root, /*previous*/ None).unwrap();
     let settings = crate::settings::DaemonSettings::default();
     let backend = crate::backend::pid_backend(daemon.backend_paths(&settings));
     backend.start().await.expect("start daemon");
     let server = test_control_server(&daemon, home.path()).await;
     let pid_record = std::fs::read(&daemon.pid_file).expect("daemon PID record");
     let no_op = FakeInstallerHttp::new(InstallerResponse::Success(
-        b"# CODEX_INSTALL_IF_LATEST\nexit 0\n".to_vec(),
+        b"# CODEX_INSTALL_IF_LATEST CODEX_INSTALL_DAEMON_ONLY\nexit 0\n".to_vec(),
     ));
 
     let outcome = super::update_once(
@@ -751,6 +917,8 @@ async fn scheduled_no_op_preserves_daemon_and_hands_off_stale_updater() {
         std::fs::read(&daemon.pid_file).expect("daemon PID record"),
         pid_record
     );
+    assert!(daemon.managed_codex_bin.is_file());
+    assert!(!stale.exists());
     backend.stop().await.expect("stop daemon");
     server.abort();
 }
@@ -808,9 +976,69 @@ async fn manual_update_restarts_managed_daemon_with_automatic_updates_disabled()
     check_manual_update_restart("standalone").await;
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn readiness_waits_for_a_slow_managed_daemon() {
+    let home = TempDir::new().unwrap();
+    let (daemon, _) = manual_update_daemon(&home);
+    let settings = crate::settings::DaemonSettings::default();
+    let backend = crate::backend::pid_backend(daemon.backend_paths(&settings));
+    backend.start().await.unwrap();
+
+    tokio::time::pause();
+    // The process is alive but has no listening socket throughout the first deadline.
+    let error = daemon.wait_until_ready().await.unwrap_err();
+    assert_eq!(
+        crate::telemetry::StartError::from(error).failure_reason(),
+        "readiness_timeout"
+    );
+    let (ready, listener) = tokio::join!(daemon.wait_until_ready(), async {
+        // Model a cold start that takes longer than the old Linux readiness deadline.
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        tokio::time::resume();
+        test_control_server(&daemon, home.path())
+            .await
+            .abort_handle()
+    });
+    backend.stop().await.unwrap();
+    listener.abort();
+    assert_eq!(ready.unwrap().app_server_version, "1.0.0");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn daemon_start_and_restart_preserve_launch_features() {
+    const WARM_HOME: &str = "CODEX_TEST_WARM_DAEMON_HOME";
+    if let Some(home) = std::env::var_os(WARM_HOME) {
+        assert_eq!(
+            crate::find_codex_home().unwrap().into_path_buf(),
+            std::path::PathBuf::from(home)
+        );
+        let reused = crate::run(crate::LifecycleCommand::Start {
+            feature_overrides: std::collections::BTreeMap::from([(
+                "api_key_model_discovery".to_string(),
+                false,
+            )]),
+        })
+        .await
+        .unwrap();
+        assert_eq!(reused.status, crate::LifecycleStatus::AlreadyRunning);
+        assert_eq!(reused.managed_codex_version.as_deref(), Some("1.0.1"));
+        assert_eq!(reused.app_server_version.as_deref(), Some("1.0.0"));
+        let features = Default::default();
+        assert_eq!(crate::start_with_features(&features).await.unwrap(), reused);
+        assert_eq!(
+            crate::start_with_features_classified(&features)
+                .await
+                .unwrap(),
+            crate::LifecycleOutput {
+                managed_codex_version: None,
+                ..reused
+            }
+        );
+        return;
+    }
+
     for features in [
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::from([
@@ -818,18 +1046,34 @@ async fn daemon_start_and_restart_preserve_launch_features() {
             ("code_mode_host".to_string(), false),
         ]),
     ] {
-        let home = TempDir::new().unwrap();
-        let (daemon, _) = manual_update_daemon(&home);
+        let home = TempDir::new_in("/tmp").unwrap();
+        let (mut daemon, _) = manual_update_daemon(&home);
+        daemon.socket_path = crate::app_server_control_socket_path(home.path())
+            .unwrap()
+            .into_path_buf();
         let args_path = home.path().join("launch-args");
         std::fs::write(
         &daemon.settings_file,
         r#"{"featureOverrides":{"auth_elicitation":true},"updater":{"autoUpdateEnabled":false}}"#,
     )
     .unwrap();
-        codex_utils_cargo_bin::write_executable(&daemon.managed_codex_bin, &format!(
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex 1.0.0; exit; fi\nif [ \"$3\" = --help ]; then exit; fi\nprintf '%s\\n' \"$@\" > '{}'\nexec sleep 30\n",
-        args_path.display(),
-    )).unwrap();
+        codex_utils_cargo_bin::write_executable(
+            &daemon.managed_codex_bin,
+            &format!(
+                r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    echo "$1" >> "$0.calls"
+    echo codex 1.0.1
+    exit
+fi
+if [ "$3" = --help ]; then exit; fi
+printf '%s\n' "$@" > '{}'
+exec sleep 30
+"#,
+                args_path.display(),
+            ),
+        )
+        .unwrap();
         let control = async {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(/*secs*/ 10);
             while !args_path.exists() {
@@ -843,8 +1087,14 @@ async fn daemon_start_and_restart_preserve_launch_features() {
                 .await
                 .abort_handle()
         };
-        let (started, server) = tokio::join!(daemon.start(&features), control);
-        assert_eq!(started.unwrap().status, crate::LifecycleStatus::Started);
+        let tui = Daemon {
+            caller: crate::Caller::TuiAutoStart,
+            ..daemon.clone()
+        };
+        let (started, server) = tokio::join!(tui.start(&features), control);
+        let started = started.unwrap();
+        assert_eq!(started.status, crate::LifecycleStatus::Started);
+        assert_eq!(started.managed_codex_version.as_deref(), Some("1.0.1"));
         assert_eq!(
             daemon.load_settings().await.unwrap().feature_overrides,
             features
@@ -855,21 +1105,33 @@ async fn daemon_start_and_restart_preserve_launch_features() {
             "app-server\n--listen\nunix://\n--analytics-default-enabled\n-c\nfeatures.api_key_model_discovery=true\n-c\nfeatures.code_mode_host=false\n--managed-daemon\n"
         };
         assert_eq!(std::fs::read_to_string(&args_path).unwrap(), expected);
-        let reused = daemon
-            .start(&std::collections::BTreeMap::from([(
-                "api_key_model_discovery".to_string(),
-                false,
-            )]))
+        // The public entry points read process-wide CODEX_HOME. Keep the server here
+        // and run the warm starts in a child with the fixture's home.
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "update_loop::tests::daemon_start_and_restart_preserve_launch_features",
+                "--nocapture",
+            ])
+            .env("CODEX_HOME", home.path())
+            .env(WARM_HOME, home.path().canonicalize().unwrap())
+            .kill_on_drop(true)
+            .status()
             .await
             .unwrap();
-        assert_eq!(reused.status, crate::LifecycleStatus::AlreadyRunning);
+        assert!(status.success(), "warm starts failed: {status}");
+        // Cold startup, lifecycle start, and remote control each query the installed version.
+        assert_eq!(
+            std::fs::read_to_string(daemon.managed_codex_bin.with_extension("calls")).unwrap(),
+            "--version\n--version\n--version\n"
+        );
         assert_eq!(
             daemon.load_settings().await.unwrap().feature_overrides,
             features
         );
         assert_eq!(std::fs::read_to_string(&args_path).unwrap(), expected);
         std::fs::remove_file(&args_path).unwrap();
-        let restarted = daemon.restart().await;
+        let restarted = daemon.restart(&std::collections::BTreeMap::new()).await;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(/*secs*/ 10);
         while std::fs::read_to_string(&args_path).ok().as_deref() != Some(expected)
             && tokio::time::Instant::now() < deadline
@@ -1114,7 +1376,6 @@ async fn check_manual_update_restart(package_directory: &str) {
     let output = manual_update_once(
         &no_op,
         &daemon,
-        &executable_identity_from_reader(&b"updater"[..]).expect("updater identity"),
         &mut test_terminate(),
         super::UpdateTrigger::Manual,
     )
@@ -1146,6 +1407,7 @@ Test-Installer
     super::run_installer_script(
         &script,
         super::InstallerMode::RestoreProduction("0.150.0-x86_64-pc-windows-msvc"),
+        super::UpdateTrigger::RestoreProduction("0.150.0-x86_64-pc-windows-msvc"),
         std::path::Path::new("packages/app-server-daemon"),
     )
     .await
@@ -1159,6 +1421,7 @@ Test-Installer
     let error = super::run_installer_script(
         &script,
         super::InstallerMode::RestoreProduction("0.150.0-x86_64-pc-windows-msvc"),
+        super::UpdateTrigger::RestoreProduction("0.150.0-x86_64-pc-windows-msvc"),
         std::path::Path::new("packages/app-server-daemon"),
     )
     .await
@@ -1177,6 +1440,7 @@ async fn installer_failure_includes_stderr() {
     let error = super::run_installer_script(
         script.as_bytes(),
         super::InstallerMode::Update("0.150.0-x86_64-unknown-linux-gnu"),
+        super::UpdateTrigger::Scheduled,
         std::path::Path::new("packages/app-server-daemon"),
         futures::future::pending(),
     )
@@ -1196,6 +1460,7 @@ async fn installer_failure_preserves_stderr_before_drain_timeout() {
         super::run_installer_script(
             b"printf 'installer failed' >&2\nsleep 5 &\nexit 1\n",
             super::InstallerMode::Update("0.150.0-x86_64-unknown-linux-gnu"),
+            super::UpdateTrigger::Scheduled,
             std::path::Path::new("packages/app-server-daemon"),
             futures::future::pending(),
         ),
@@ -1224,13 +1489,9 @@ async fn update_rejects_a_package_root_change_during_download() {
     }
     let home = TempDir::new().unwrap();
     let (daemon, _) = manual_update_daemon(&home);
-    let identity = executable_identity(&daemon.managed_codex_bin)
-        .await
-        .unwrap();
     let error = manual_update_once(
         &ChangingRoot(home.path()),
         &daemon,
-        &identity,
         &mut test_terminate(),
         super::UpdateTrigger::Manual,
     )
@@ -1247,16 +1508,12 @@ async fn daemon_owned_updates_require_and_request_an_isolated_installer() {
     let root = home.path().join("packages/app-server-daemon");
     std::fs::rename(home.path().join("packages/standalone"), &root).unwrap();
     daemon.managed_codex_bin = root.join("current/codex");
-    let identity = executable_identity(&daemon.managed_codex_bin)
-        .await
-        .unwrap();
     let old = FakeInstallerHttp::new(InstallerResponse::Success(
         b"# CODEX_INSTALL_IF_LATEST\nexit 0\n".to_vec(),
     ));
     let error = manual_update_once(
         &old,
         &daemon,
-        &identity,
         &mut test_terminate(),
         super::UpdateTrigger::Manual,
     )
@@ -1268,17 +1525,11 @@ async fn daemon_owned_updates_require_and_request_an_isolated_installer() {
             .contains("does not support daemon-owned packages")
     );
     let current = FakeInstallerHttp::new(InstallerResponse::Success(
-        b"# CODEX_INSTALL_IF_LATEST\ntest \"$CODEX_INSTALL_IF_LATEST\" = 1 && test \"$CODEX_INSTALL_DAEMON_ONLY\" = 1\n".to_vec(),
+        b"# CODEX_INSTALL_IF_LATEST\ntest \"$CODEX_INSTALL_IF_LATEST\" = 1 && test \"$CODEX_INSTALL_DAEMON_ONLY\" = 1 && test . -ef / && test -d \"$TMPDIR\"\n".to_vec(),
     ));
-    let output = manual_update_once(
-        &current,
-        &daemon,
-        &identity,
-        &mut test_terminate(),
-        super::UpdateTrigger::Manual,
-    )
-    .await
-    .unwrap();
+    daemon.pid_file = daemon.pid_file.with_file_name(crate::DAEMON_PID_FILE_NAME);
+    let update = super::CliUpdate(daemon.clone());
+    let output = update.run_with_http(&current).await.unwrap();
     assert_eq!(output.status, UpdateStatus::NoUpdate);
     assert!(!home.path().join("packages/standalone").exists());
 
@@ -1304,10 +1555,11 @@ printf '%s' '{release}' > '{marker}'
         let settings = format!(r#"{{"updater":{{"autoUpdateEnabled":{auto_update_enabled}}}}}"#);
         std::fs::write(&daemon.settings_file, &settings).unwrap();
         std::fs::remove_file(&marker).unwrap();
+        let skipped = update.run_with_http(&no_op).await.unwrap_err();
+        assert!(skipped.is::<super::CliUpdateSkipped>());
         let error = manual_update_once(
             &no_op,
             &daemon,
-            &identity,
             &mut test_terminate(),
             super::UpdateTrigger::RestoreProduction(&release),
         )
@@ -1322,7 +1574,6 @@ printf '%s' '{release}' > '{marker}'
         let restored = manual_update_once(
             &restore,
             &daemon,
-            &identity,
             &mut test_terminate(),
             super::UpdateTrigger::RestoreProduction(&release),
         )

@@ -1,17 +1,8 @@
 mod experimental_api;
-#[cfg(test)]
-mod export;
 mod precomputed_exports;
-#[cfg(test)]
-#[path = "precomputed_exports_tests.rs"]
-mod precomputed_exports_tests;
 mod protocol;
 pub mod rpc;
-#[cfg(test)]
-mod schema_fixtures;
-#[cfg(test)]
-#[path = "schema_fixtures_tests.rs"]
-mod schema_fixtures_tests;
+mod turn_metadata_extractors;
 
 pub use experimental_api::*;
 pub use precomputed_exports::GenerateTsOptions;
@@ -24,6 +15,7 @@ pub use precomputed_exports::generate_types;
 pub use protocol::common::*;
 pub use protocol::event_mapping::*;
 pub use protocol::item_builders::*;
+pub use protocol::live_thread_projection::*;
 pub use protocol::thread_history::*;
 pub use protocol::thread_history_projection::*;
 pub use protocol::v1::ApplyPatchApprovalParams;
@@ -60,6 +52,9 @@ pub use schema_fixtures::read_schema_fixture_tree;
 pub use schema_fixtures::write_schema_fixtures;
 #[cfg(test)]
 pub use schema_fixtures::write_schema_fixtures_with_options;
+pub use turn_metadata_extractors::FORMAT as TURN_METADATA_FORMAT;
+pub use turn_metadata_extractors::extract as extract_turn_metadata;
+pub use turn_metadata_extractors::file_edits::FilePatch;
 
 #[cfg(not(test))]
 pub(crate) use codex_app_server_protocol_noop_macros::JsonSchema;
@@ -69,3 +64,14 @@ pub(crate) use codex_app_server_protocol_noop_macros::TS;
 pub(crate) use schemars::JsonSchema;
 #[cfg(test)]
 pub(crate) use ts_rs::TS;
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;
+// Release tooling selects this module's schema writer by its exact test name.
+#[cfg(test)]
+mod schema_fixtures_tests;
+#[cfg(test)]
+use tests::export;
+#[cfg(test)]
+use tests::schema_fixtures;

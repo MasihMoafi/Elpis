@@ -150,12 +150,20 @@ async fn full_screen_ledger_keeps_mouse_selection_in_the_transcript_column() -> 
         modifiers: KeyModifiers::NONE,
     };
 
-    app.transcript_view
-        .handle_selection_mouse(click, &app.transcript_cells);
+    let view = app.thread_views.current_mut();
+    view.transcript_view.handle_selection_mouse(
+        click,
+        &view.transcript_cells,
+        /*patch_approval*/ None,
+    );
     assert!(!app.transcript_view.has_active_interaction());
     click.column = 0;
-    app.transcript_view
-        .handle_selection_mouse(click, &app.transcript_cells);
+    let view = app.thread_views.current_mut();
+    view.transcript_view.handle_selection_mouse(
+        click,
+        &view.transcript_cells,
+        /*patch_approval*/ None,
+    );
     assert!(app.transcript_view.has_active_interaction());
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())

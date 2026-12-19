@@ -1,3 +1,4 @@
+use crate::ModelCatalogOriginator;
 use chrono::DateTime;
 use chrono::Utc;
 use codex_protocol::openai_models::ModelInfo;
@@ -9,9 +10,15 @@ use std::io;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::fs;
 use tracing::info;
+
+pub use crate::lookup::CacheLayer;
+
+pub type SourcedCacheLoad<'a> =
+    ModelsCacheFuture<'a, Result<Option<(ModelsCacheEntry, CacheLayer)>, ModelsCacheError>>;
 
 /// Asynchronous storage for model catalog snapshots used by the models manager.
 ///
@@ -23,6 +30,12 @@ use tracing::info;
 /// Cache failures are non-fatal. The models manager logs them and falls back to the configured
 /// models endpoint.
 pub trait ModelsCache: fmt::Debug + Send + Sync {
+    /// Return a separate cache partition, or `None` to disable storage for this originator.
+    /// Implementations must isolate loads, writes, and TTL renewal from the default catalog.
+    fn for_originator(&self, _originator: ModelCatalogOriginator) -> Option<Arc<dyn ModelsCache>> {
+        None
+    }
+
     /// Loads a fresh entry for `client_version`.
     ///
     /// Returns `Ok(None)` for a normal miss, including an absent, stale, or version-mismatched
@@ -33,12 +46,19 @@ pub trait ModelsCache: fmt::Debug + Send + Sync {
         client_version: &'a str,
     ) -> ModelsCacheFuture<'a, Result<Option<ModelsCacheEntry>, ModelsCacheError>>;
 
-    /// Loads the last catalog for this client version when the account endpoint is unavailable.
-    fn load_last_known<'a>(
-        &'a self,
-        client_version: &'a str,
-    ) -> ModelsCacheFuture<'a, Result<Option<ModelsCacheEntry>, ModelsCacheError>> {
-        self.load(client_version)
+    /// During an account endpoint outage, allow an expired but still scoped snapshot.
+    fn load_last_known<'a>(&'a self, client_version: &'a str) -> SourcedCacheLoad<'a> {
+        self.load_with_source(client_version)
+    }
+
+    /// Load once and identify the layer that supplied the candidate for this request.
+    fn load_with_source<'a>(&'a self, client_version: &'a str) -> SourcedCacheLoad<'a> {
+        Box::pin(async move {
+            Ok(self
+                .load(client_version)
+                .await?
+                .map(|entry| (entry, CacheLayer::Other)))
+        })
     }
 
     /// Stores `entry`, replacing the snapshot for this cache implementation's lookup identity.
@@ -149,16 +169,31 @@ impl FileModelsCache {
 }
 
 impl ModelsCache for FileModelsCache {
-    fn load_last_known<'a>(
-        &'a self,
-        client_version: &'a str,
-    ) -> ModelsCacheFuture<'a, Result<Option<ModelsCacheEntry>, ModelsCacheError>> {
+    fn load_last_known<'a>(&'a self, client_version: &'a str) -> SourcedCacheLoad<'a> {
         Box::pin(async move {
             Ok(load_file(&self.cache_path)
                 .await
                 .map_err(cache_error)?
-                .filter(|entry| entry.client_version.as_deref() == Some(client_version)))
+                .filter(|entry| entry.client_version.as_deref() == Some(client_version))
+                .map(|entry| (entry, CacheLayer::Disk)))
         })
+    }
+
+    fn load_with_source<'a>(&'a self, client_version: &'a str) -> SourcedCacheLoad<'a> {
+        Box::pin(async move {
+            Ok(self
+                .load(client_version)
+                .await?
+                .map(|entry| (entry, CacheLayer::Disk)))
+        })
+    }
+
+    fn for_originator(&self, originator: ModelCatalogOriginator) -> Option<Arc<dyn ModelsCache>> {
+        Some(Arc::new(Self::new(
+            self.cache_path
+                .with_extension(format!("{}.json", originator.as_str())),
+            self.cache_ttl,
+        )))
     }
 
     fn load<'a>(

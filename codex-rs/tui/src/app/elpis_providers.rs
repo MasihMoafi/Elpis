@@ -42,7 +42,7 @@ impl App {
                 provider_id,
                 request_id,
             } => {
-                if self.chat_widget.model_popup_request_is_current(request_id) {
+                if self.chat_widget.provider_popup_request_is_current(request_id) {
                     self.elpis_browse_provider(app_server, provider_id, request_id);
                 }
             }
@@ -51,7 +51,7 @@ impl App {
                 request_id,
                 result,
             } => {
-                if !self.chat_widget.model_popup_request_is_current(request_id) {
+                if !self.chat_widget.provider_popup_request_is_current(request_id) {
                     return;
                 }
                 // Every provider's live list is kept for effort lookups once a model there runs.
@@ -68,8 +68,7 @@ impl App {
                     && self.chat_widget.replace_model_catalog(presets.clone())
                 {
                     self.model_catalog = self.chat_widget.model_catalog();
-                    let Ok(models) = self.model_catalog.try_list_models();
-                    app_server.set_available_models(models);
+                    app_server.set_available_models(self.model_catalog.models().to_vec());
                 }
                 self.chat_widget
                     .finish_elpis_models_loading(request_id, provider_id, result);
@@ -264,18 +263,45 @@ impl App {
         let Some(mut target) = self.chat_widget.capture_thread_input_state() else {
             return;
         };
-        let mut source_store = match source.and_then(|id| self.thread_event_channels.get(&id)) {
-            Some(channel) => Some(channel.store.lock().await),
-            None => None,
-        };
-        // Replacement saves the latest source input, including notifications drained during
-        // attachment. Moving from that store also prevents replay on the previous provider.
-        source_store
-            .as_mut()
-            .and_then(|store| store.input_state.as_mut())
-            .unwrap_or(&mut input)
-            .move_draft_and_queue_to(&mut target);
-        drop(source_store);
+        // An outgoing thread can survive the handoff in a parked subscription, a
+        // resident editor or a saved input snapshot. Retire the draft in every copy.
+        if let Some(key) = source.map(|id| self.thread_view_key(id)) {
+            let store = self
+                .threads
+                .thread_event_channels
+                .get(&key.thread_id)
+                .map(|channel| Arc::clone(&channel.store))
+                .or_else(|| {
+                    self.threads
+                        .parked_stores
+                        .get(&key)
+                        .map(|parked| Arc::clone(&parked.store))
+                });
+            if let Some(store) = store {
+                let mut store = store.lock().await;
+                if let Some(saved) = &mut store.input_state {
+                    saved.move_draft_and_queue_to(&mut target);
+                    input = saved.clone();
+                } else {
+                    input.move_draft_and_queue_to(&mut target);
+                }
+            } else {
+                input.move_draft_and_queue_to(&mut target);
+            }
+            if let Some(saved) = self.threads.input_states.get_mut(&key) {
+                *saved = input.clone();
+            }
+            if let Some(view) = self.thread_views.get_mut(key) {
+                view.chat_widget.restore_thread_input_state(
+                    Some(input),
+                    crate::chatwidget::ThreadInputStateRestoreMode {
+                        preserve_in_flight_turn: true,
+                    },
+                );
+            }
+        } else {
+            input.move_draft_and_queue_to(&mut target);
+        }
         self.chat_widget.restore_thread_input_state(
             Some(target),
             crate::chatwidget::ThreadInputStateRestoreMode {
@@ -296,6 +322,7 @@ impl App {
             self.app_event_tx.send(AppEvent::SelectSessionModel {
                 model,
                 effort: None,
+                service_tier: None,
             });
             return;
         }
@@ -313,7 +340,24 @@ impl App {
         if self.reject_pending_permission_root_switch() {
             return;
         }
+        if app_server.thread_params_mode() == crate::ThreadParamsMode::Cloud {
+            self.chat_widget.add_error_message(
+                "Cloud conversations use the provider selected by the server.".into(),
+            );
+            return;
+        }
+        if let Some(required) = self.config.config_layer_stack.required_model_provider()
+            && required != provider_id
+        {
+            let message = format!("Your configuration requires provider `{required}`.");
+            self.chat_widget.add_error_message(message);
+            return;
+        }
         let source = self.chat_widget.thread_id();
+        let parent_permissions = self
+            .chat_widget
+            .fork_parent_permissions()
+            .filter(|_| !self.chat_widget.is_external_writer_view());
         let profile = source.and_then(|id| self.selected_server_profile(id));
         let local_settings = self.local_settings.clone();
         let mut config = self.config.clone();
@@ -326,12 +370,19 @@ impl App {
                 .workspace_roots
                 .clone_from(&self.chat_widget.config_ref().workspace_roots);
         }
+        let persistent_available = app_server.persistent_available_for_new_chat(
+            &config,
+            &provider_id,
+            Some(&model),
+            Some(&self.model_catalog),
+        );
         let start = async {
             if let Some(thread_id) = source {
                 let fork = app_server
                     .fork_thread_at(
                         &local_settings,
                         config.clone(),
+                        parent_permissions.as_ref(),
                         thread_id,
                         /*last_turn_id*/ None,
                         /*before_turn_id*/ None,
@@ -345,13 +396,19 @@ impl App {
                     Err(err) => return Err(err),
                 }
             }
-            let thread = app_server
-                .start_thread_with_session_start_source(
+            // The empty-thread fallback needs an explicit provider for just this
+            // request. Cancellation must leave the launch defaults untouched.
+            let mut request = app_server
+                .request_view()
+                .with_thread_tool_transport(app_server.thread_tool_transport());
+            request.model_provider_override = Some(provider_id.clone());
+            let thread = request
+                .start_thread_in_directory(
                     &local_settings,
                     &config,
-                    /*session_start_source*/ None,
-                    /*remote_cwd_override*/ None,
                     profile.as_ref(),
+                    &[],
+                    persistent_available,
                 )
                 .await?;
             Ok((thread, ThreadAttachPresentation::Fresh))
@@ -364,9 +421,28 @@ impl App {
                 return;
             }
         };
+        if thread.session.model_provider_id != provider_id {
+            let _ = app_server.thread_unsubscribe(thread.session.thread_id).await;
+            self.chat_widget.add_error_message(format!(
+                "Could not switch to {name}: the server selected a different provider."
+            ));
+            return;
+        }
+        if let Err(error) = self
+            .claim_started_thread(app_server, thread.session.thread_id)
+            .await
+        {
+            self.chat_widget
+                .add_error_message(format!("Could not switch to {name}: {error}"));
+            return;
+        }
+        if thread.task_tools_available {
+            app_server.remember_task_tool_thread(thread.session.thread_id);
+        }
+        let destination = app_server.backend_id().thread(thread.session.thread_id);
         let presets = self.chat_widget.take_provider_presets(&provider_id);
         let input = self.chat_widget.capture_thread_input_state();
-        self.detach_current_thread_for_navigation(app_server, Some(thread.session.thread_id))
+        self.detach_current_thread_for_navigation(app_server, Some(destination))
             .await;
         let old_config = std::mem::replace(&mut self.config, config);
         if let Err(error) = self
@@ -383,6 +459,9 @@ impl App {
                 "Could not open the conversation on {name}: {error}"
             ));
             return;
+        }
+        if profile.is_some() {
+            self.adopt_inherited_server_selection();
         }
         self.carry_input_after_provider_switch(source, input).await;
         if let Some(presets) = presets {

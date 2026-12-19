@@ -1,0 +1,310 @@
+//! Caches trusted file-audio durations for one session. Metadata lookup is best effort
+//! and time-bounded. Accepted input is recorded before lookup, and unmeasured
+//! files reserve the full audio token budget.
+
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use codex_attachment_store::AttachmentStore;
+use codex_attachment_store::FormatSpecificMetadata;
+use codex_attachment_store::ResolveRequest;
+use codex_attachment_store::UploadContent;
+use codex_attachment_store::UploadRequest;
+use codex_attachment_store::UploadResult;
+use codex_history::ResponseItemEnvelope;
+use codex_protocol::models::AudioReference;
+use codex_protocol::models::FunctionCallOutputContentItem;
+use codex_protocol::models::ResponseItem;
+use codex_utils_audio::PreparedAudio;
+use codex_utils_audio::RESPONSES_SAMPLE_RATE;
+use codex_utils_audio::estimate_file_audio_tokens;
+use codex_utils_output_truncation::TruncationPolicy;
+use codex_utils_output_truncation::approx_token_count;
+use codex_utils_output_truncation::truncate_measured_tool_output_with_metadata;
+use futures::StreamExt;
+use futures::stream;
+
+use crate::session::Session;
+
+/// Thread-local metadata. It is never serialized into a rollout or a provider request.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FileAudioDurations(BTreeMap<String, Duration>);
+
+impl FileAudioDurations {
+    pub(crate) fn tokens(&self, file_id: &str) -> usize {
+        estimate_file_audio_tokens(self.0.get(file_id).copied())
+    }
+
+    /// Reserve the full per-recording allowance when duration is unavailable.
+    pub(crate) fn responses_samples(&self, audio: &AudioReference) -> u64 {
+        let samples = match audio {
+            AudioReference::File { file_id } => self.0.get(file_id).map(|duration| {
+                let scaled = duration.as_nanos() * u128::from(RESPONSES_SAMPLE_RATE);
+                u64::try_from(scaled.div_ceil(1_000_000_000)).unwrap_or(u64::MAX)
+            }),
+            AudioReference::Inline { audio_url } => {
+                if matches!(
+                    tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()),
+                    Ok(tokio::runtime::RuntimeFlavor::MultiThread)
+                ) {
+                    codex_utils_audio::cached_audio_sample_count(audio_url)
+                } else {
+                    codex_utils_audio::audio_sample_count(audio_url)
+                }
+            }
+        };
+        samples
+            .filter(|s| *s > 0)
+            .unwrap_or(codex_utils_audio::MAX_AUDIO_SECONDS * RESPONSES_SAMPLE_RATE)
+    }
+}
+
+pub(crate) async fn snapshot(session: &Session) -> Arc<FileAudioDurations> {
+    Arc::clone(&session.state.lock().await.history.file_audio_durations)
+}
+
+pub(super) fn file_ids(items: &[ResponseItemEnvelope]) -> impl Iterator<Item = &String> {
+    items
+        .iter()
+        .flat_map(|envelope| envelope.item.file_audio_ids())
+}
+
+/// Keep the validated bytes paired with their part through both budget passes.
+/// A rejected clip must never be uploaded or sent to the transcript provider.
+type MeasuredPart = (FunctionCallOutputContentItem, usize, Option<PreparedAudio>);
+
+pub(super) async fn prepare_new_item(
+    envelope: &mut ResponseItemEnvelope,
+    store: Option<&dyn AttachmentStore>,
+    thread_id: &str,
+    ephemeral: bool,
+    default_token_limit: usize,
+) -> Vec<(usize, PreparedAudio)> {
+    let ResponseItemEnvelope { item, metadata } = envelope;
+    let (ResponseItem::FunctionCallOutput { output, .. }
+    | ResponseItem::CustomToolCallOutput { output, .. }) = item
+    else {
+        return Vec::new();
+    };
+    if !output.contains_audio() {
+        return Vec::new();
+    }
+    let Some(parts) = output.content_items_mut() else {
+        return Vec::new();
+    };
+    let metadata = metadata.get_or_insert_default();
+    let limit = metadata
+        .history_truncation_token_limit
+        .unwrap_or(default_token_limit);
+    let preserve_producer_limit = std::mem::take(&mut metadata.producer_bounded_tool_audio)
+        && metadata.history_truncation_token_limit.is_none();
+    let parts = std::mem::take(parts);
+    let Ok((mut admitted, repair_limit)) = tokio::task::spawn_blocking(move || {
+        admit_tool_audio(parts, limit, preserve_producer_limit)
+    })
+    .await
+    else {
+        *output = codex_protocol::models::FunctionCallOutputPayload::from_text(
+            "audio content omitted because it could not be processed".into(),
+        );
+        return Vec::new();
+    };
+    let mut replaced_with_text = false;
+    if let Some(store) = store {
+        for (part, charge, prepared) in &mut admitted {
+            if let FunctionCallOutputContentItem::InputAudio {
+                audio: AudioReference::Inline { audio_url },
+            } = part
+                && let Some(PreparedAudio { mime, bytes }) = prepared.take()
+            {
+                let result = store
+                    .upload(UploadRequest {
+                        thread_id: thread_id.to_owned(),
+                        ephemeral,
+                        content: UploadContent::ToolAudio {
+                            declared_mime_type: mime.to_owned(),
+                            data: bytes,
+                        },
+                    })
+                    .await;
+                *part = tool_audio_after_upload(result, mime, std::mem::take(audio_url), prepared);
+                if matches!(part, FunctionCallOutputContentItem::InputText { .. }) {
+                    *charge = 0;
+                    replaced_with_text = true;
+                }
+            }
+        }
+    }
+    if replaced_with_text {
+        admitted = truncate_measured_tool_output_with_metadata(
+            admitted.into_iter(),
+            TruncationPolicy::Tokens(repair_limit),
+        );
+    }
+    let mut recordings = Vec::new();
+    let mut content = Vec::with_capacity(admitted.len());
+    for (part, _, prepared) in admitted {
+        if let Some(audio) = prepared {
+            // Upload can fall back to an inline URL after consuming its bytes.
+            // A missing payload must never shift a later recording into its slot.
+            recordings.push((content.len(), audio));
+        }
+        content.push(part);
+    }
+    output.body = codex_protocol::models::FunctionCallOutputBody::ContentItems(content);
+    metadata.tool_audio_budget_applied = true;
+    recordings
+}
+
+fn admit_tool_audio(
+    parts: Vec<FunctionCallOutputContentItem>,
+    history_limit: usize,
+    preserve_producer_limit: bool,
+) -> (Vec<MeasuredPart>, usize) {
+    let measured = parts.into_iter().map(|mut part| {
+        let mut prepared = None;
+        let charge = match &mut part {
+            FunctionCallOutputContentItem::InputAudio {
+                audio: AudioReference::Inline { audio_url },
+            } => match codex_utils_audio::prepare_inline_audio(audio_url) {
+                Ok(audio) => {
+                    let tokens = audio.token_count(audio_url);
+                    prepared = Some(audio);
+                    tokens
+                }
+                Err(error) => {
+                    part = FunctionCallOutputContentItem::InputText {
+                        text: error.placeholder().into(),
+                    };
+                    0
+                }
+            },
+            FunctionCallOutputContentItem::InputAudio {
+                audio: AudioReference::File { .. },
+            } => estimate_file_audio_tokens(/*duration*/ None),
+            _ => 0,
+        };
+        (part, charge, prepared)
+    });
+    let admitted = truncate_measured_tool_output_with_metadata(
+        measured,
+        TruncationPolicy::Tokens(history_limit),
+    );
+    // Admission matches inline history. Only storage can introduce a new placeholder
+    // after that point. With no explicit producer limit, keep such repairs within
+    // the size of the result the model would otherwise have received.
+    let repair_limit = if preserve_producer_limit {
+        admitted
+            .iter()
+            .fold(0_usize, |sum, (part, charge, _)| {
+                let cost = match part {
+                    FunctionCallOutputContentItem::InputText { text } => approx_token_count(text),
+                    _ => *charge,
+                };
+                sum.saturating_add(cost)
+            })
+            .min(history_limit)
+    } else {
+        history_limit
+    };
+    (admitted, repair_limit)
+}
+
+fn tool_audio_after_upload(
+    result: Result<UploadResult, codex_attachment_store::AttachmentStoreError>,
+    mime: &'static str,
+    mut inline_url: String,
+    prepared: &mut Option<PreparedAudio>,
+) -> FunctionCallOutputContentItem {
+    match result {
+        Ok(UploadResult::File { file_id }) if !file_id.trim().is_empty() => {
+            FunctionCallOutputContentItem::InputAudio {
+                audio: AudioReference::File { file_id },
+            }
+        }
+        Ok(UploadResult::Inline { bytes }) => {
+            let url = codex_utils_audio::audio_data_url(mime, &bytes);
+            *prepared = Some(PreparedAudio { mime, bytes });
+            FunctionCallOutputContentItem::inline_audio(url)
+        }
+        Err(error) if error.kind() == codex_attachment_store::AttachmentStoreErrorKind::Backend => {
+            tracing::warn!(kind = ?error.kind(), "tool audio upload failed; using inline audio");
+            // decode_audio validated the base64 and normalized the MIME alias.
+            if let Some(separator) = inline_url.find(',') {
+                inline_url.replace_range(..separator, &format!("data:{mime};base64"));
+            }
+            FunctionCallOutputContentItem::inline_audio(inline_url)
+        }
+        Err(error)
+            if error.kind()
+                == codex_attachment_store::AttachmentStoreErrorKind::InvalidAttachment =>
+        {
+            FunctionCallOutputContentItem::InputText {
+                text: "audio content omitted because the attachment store rejected the clip".into(),
+            }
+        }
+        Ok(UploadResult::File { .. }) | Err(_) => {
+            tracing::warn!("could not store tool audio attachment");
+            FunctionCallOutputContentItem::InputText {
+                text: "audio content omitted because it could not be stored".to_owned(),
+            }
+        }
+    }
+}
+
+pub(super) async fn resolve_pending(session: &Session) {
+    let ids = std::mem::take(&mut session.state.lock().await.pending_audio_duration_ids);
+    resolve(session, ids).await;
+}
+
+pub(super) async fn resolve(session: &Session, mut file_ids: BTreeSet<String>) {
+    if file_ids.is_empty() {
+        return;
+    }
+    {
+        let state = session.state.lock().await;
+        file_ids.retain(|id| !state.history.file_audio_durations.0.contains_key(id));
+    }
+    let mut lookups = stream::iter(file_ids)
+        .map(|id| async move {
+            let result = session
+                .services
+                .image_store
+                .resolve(ResolveRequest {
+                    file_id: &id,
+                    tags: HashMap::new(),
+                    download_url_ttl: None,
+                })
+                .await;
+            (id, result)
+        })
+        .buffer_unordered(8);
+    let mut resolved = BTreeMap::new();
+    // Metadata is optional. Bound the entire batch, keep completed lookups on timeout,
+    // and allow future attachments to retry a missing value.
+    let _ = tokio::time::timeout(Duration::from_millis(250), async {
+        while let Some((id, result)) = lookups.next().await {
+            if let Ok(metadata) = result
+                && let Some(FormatSpecificMetadata::Audio(audio)) = metadata.format_specific
+                && let Some(duration_ms) = audio.duration_ms
+                && duration_ms > 0
+            {
+                resolved.insert(id, Duration::from_millis(duration_ms));
+            }
+        }
+    })
+    .await;
+    if !resolved.is_empty() {
+        let mut state = session.state.lock().await;
+        Arc::make_mut(&mut state.history.file_audio_durations)
+            .0
+            .extend(resolved);
+    }
+}
+
+#[cfg(test)]
+#[path = "file_audio_tests.rs"]
+mod tests;

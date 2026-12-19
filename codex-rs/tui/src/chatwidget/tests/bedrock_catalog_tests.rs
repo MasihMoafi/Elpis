@@ -13,13 +13,13 @@ async fn bedrock_astra_model_and_reasoning_pickers() {
         (
             "mantle",
             ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None),
-            "openai.gpt-6.1-sol",
+            "openai.gpt-6.3-astra",
             "openai.gpt-6-astra",
         ),
         (
             "runtime",
             ModelProviderInfo::create_amazon_bedrock_runtime_provider(/*aws*/ None),
-            "global.openai.gpt-6.1-sol",
+            "global.openai.gpt-6.3-astra",
             "global.openai.gpt-6-astra",
         ),
     ] {
@@ -44,7 +44,7 @@ async fn bedrock_astra_model_and_reasoning_pickers() {
             .clone();
         let (mut chat, mut events, _ops) = make_chatwidget_manual(Some(default_model)).await;
         chat.thread_id = Some(ThreadId::new());
-        chat.model_catalog = Arc::new(ModelCatalog::new(presets));
+        set_test_model_catalog(&mut chat, presets);
         chat.open_model_popup();
         assert_chatwidget_snapshot!(
             format!("bedrock_{name}_models"),
@@ -112,7 +112,7 @@ async fn bedrock_govcloud_model_pickers() {
             .expect("default Bedrock model");
         let (mut chat, _events, _ops) = make_chatwidget_manual(Some(&default_preset.model)).await;
         chat.thread_id = Some(ThreadId::new());
-        chat.model_catalog = Arc::new(ModelCatalog::new(presets));
+        set_test_model_catalog(&mut chat, presets);
         chat.open_model_popup();
         assert_chatwidget_snapshot!(
             "bedrock_govcloud_models",
@@ -142,6 +142,42 @@ async fn bedrock_ultrafast_slash_command_selects_and_clears_tier() {
             "us.openai.gpt-6-astra",
             "us.openai.gpt-6-sol",
         ),
+        (
+            "mantle_sol61",
+            ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None),
+            "openai.gpt-6.1-sol",
+            "openai.gpt-6.1-terra",
+        ),
+        (
+            "runtime_global_sol61",
+            ModelProviderInfo::create_amazon_bedrock_runtime_provider(/*aws*/ None),
+            "global.openai.gpt-6.1-sol",
+            "global.openai.gpt-6.1-terra",
+        ),
+        (
+            "runtime_us_sol61",
+            ModelProviderInfo::create_amazon_bedrock_runtime_provider(/*aws*/ None),
+            "us.openai.gpt-6.1-sol",
+            "us.openai.gpt-6.1-terra",
+        ),
+        (
+            "mantle_astra62",
+            ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None),
+            "openai.gpt-6.2-astra",
+            "openai.gpt-6.2-sol",
+        ),
+        (
+            "runtime_global_astra62",
+            ModelProviderInfo::create_amazon_bedrock_runtime_provider(/*aws*/ None),
+            "global.openai.gpt-6.2-astra",
+            "global.openai.gpt-6.2-sol",
+        ),
+        (
+            "runtime_us_astra62",
+            ModelProviderInfo::create_amazon_bedrock_runtime_provider(/*aws*/ None),
+            "us.openai.gpt-6.2-astra",
+            "us.openai.gpt-6.2-sol",
+        ),
     ] {
         let presets = create_model_provider(provider_info.clone(), /*auth_manager*/ None)
             .models_manager_without_cache(/*config_model_catalog*/ None)
@@ -151,7 +187,7 @@ async fn bedrock_ultrafast_slash_command_selects_and_clears_tier() {
             )
             .await;
         let (mut chat, mut events, _ops) = make_chatwidget_manual(Some(model)).await;
-        chat.model_catalog = Arc::new(ModelCatalog::new(presets));
+        set_test_model_catalog(&mut chat, presets);
         chat.set_feature_enabled(Feature::FastMode, /*enabled*/ true);
         chat.set_service_tier(/*service_tier*/ None);
         chat.bottom_pane
@@ -178,8 +214,10 @@ async fn bedrock_ultrafast_slash_command_selects_and_clears_tier() {
             .expect("bundled catalog")
             .models
             .into_iter()
-            .find(|model| model.slug == "gpt-6-astra")
-            .expect("bundled Astra model");
+            .find(|info| {
+                Some(info.slug.as_str()) == model.split_once("openai.").map(|(_, slug)| slug)
+            })
+            .expect("bundled OpenAI model");
         custom_model.slug = model.to_string();
         custom_model.service_tiers = vec![codex_protocol::openai_models::ModelServiceTier {
             id: "ultrafast".to_string(),
@@ -196,7 +234,7 @@ async fn bedrock_ultrafast_slash_command_selects_and_clears_tier() {
                 HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
             )
             .await;
-        chat.model_catalog = Arc::new(ModelCatalog::new(presets));
+        set_test_model_catalog(&mut chat, presets);
         chat.set_service_tier(/*service_tier*/ None);
         assert_eq!(chat.current_service_tier(), Some("ultrafast"));
         chat.set_service_tier(Some("default".to_string()));

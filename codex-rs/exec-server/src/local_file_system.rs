@@ -1,12 +1,22 @@
+use bytes::Bytes;
+use codex_file_system::FILE_WRITE_CHUNK_SIZE;
 use codex_file_system::MAX_WALK_DEPTH;
 use codex_file_system::MAX_WALK_DIRECTORIES;
 use codex_file_system::MAX_WALK_ENTRIES;
 use codex_file_system::MAX_WALK_RESPONSE_BYTES;
 use codex_file_system::WALK_RESPONSE_ITEM_OVERHEAD_BYTES;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use codex_utils_path::RegularFileMode;
+use codex_utils_path::open_regular_file;
 use codex_utils_path_uri::PathUri;
+use futures::StreamExt;
+use futures::stream::BoxStream;
 use std::collections::HashSet;
 use std::collections::VecDeque;
+use std::ffi::OsStr;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,6 +24,7 @@ use std::sync::LazyLock;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 use tokio::io;
+use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
@@ -45,31 +56,23 @@ use crate::sandboxed_file_system::SandboxedFileSystem;
 pub static LOCAL_FS: LazyLock<Arc<dyn ExecutorFileSystem>> =
     LazyLock::new(|| -> Arc<dyn ExecutorFileSystem> { Arc::new(LocalFileSystem::unsandboxed()) });
 
-#[derive(Clone, Default)]
-pub(crate) struct DirectFileSystem;
-
-#[derive(Clone, Default)]
-pub(crate) struct UnsandboxedFileSystem {
-    file_system: DirectFileSystem,
+#[derive(Clone, Copy)]
+pub(crate) struct DirectFileSystem {
+    reuse_regular_file_types: bool,
 }
 
 #[derive(Clone, Default)]
 pub struct LocalFileSystem {
-    unsandboxed: UnsandboxedFileSystem,
     sandboxed: Option<SandboxedFileSystem>,
 }
 
 impl LocalFileSystem {
     pub fn unsandboxed() -> Self {
-        Self {
-            unsandboxed: UnsandboxedFileSystem::default(),
-            sandboxed: None,
-        }
+        Self { sandboxed: None }
     }
 
     pub fn with_runtime_paths(runtime_paths: ExecServerRuntimeOptions) -> Self {
         Self {
-            unsandboxed: UnsandboxedFileSystem::default(),
             sandboxed: Some(SandboxedFileSystem::new(runtime_paths)),
         }
     }
@@ -96,7 +99,7 @@ impl LocalFileSystem {
         if sandbox.is_some_and(FileSystemSandboxContext::should_read_from_sandbox) {
             Ok((self.sandboxed()?, sandbox))
         } else {
-            Ok((&self.unsandboxed, None))
+            Ok((&DirectFileSystem::LOCAL, None))
         }
     }
 
@@ -113,7 +116,7 @@ impl LocalFileSystem {
         if sandbox.is_some_and(FileSystemSandboxContext::should_write_into_sandbox) {
             Ok((self.sandboxed()?, sandbox))
         } else {
-            Ok((&self.unsandboxed, None))
+            Ok((&DirectFileSystem::LOCAL, None))
         }
     }
 }
@@ -253,6 +256,35 @@ impl LocalFileSystem {
 }
 
 impl ExecutorFileSystem for LocalFileSystem {
+    fn write_file_stream<'a>(
+        &'a self,
+        path: &'a PathUri,
+        mut contents: BoxStream<'a, FileSystemResult<Bytes>>,
+        sandbox: Option<&'a FileSystemSandboxContext>,
+    ) -> ExecutorFileSystemFuture<'a, u64> {
+        Box::pin(async move {
+            let mut file = self.open_file(path, FsOpenMode::Replace, sandbox).await?;
+            let mut written = 0_u64;
+            while let Some(chunk) = contents.next().await {
+                let chunk = chunk?;
+                if !(1..=FILE_WRITE_CHUNK_SIZE).contains(&chunk.len()) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid file stream block length",
+                    ));
+                }
+                let next_offset = written.checked_add(chunk.len() as u64).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "file stream offset overflow")
+                })?;
+                file.write_all(&chunk).await?;
+                // Tokio can return before its blocking write finishes; finish this block before reading another.
+                file.flush().await?;
+                written = next_offset;
+            }
+            Ok(written)
+        })
+    }
+
     fn canonicalize<'a>(
         &'a self,
         path: &'a PathUri,
@@ -310,6 +342,18 @@ impl ExecutorFileSystem for LocalFileSystem {
         Box::pin(LocalFileSystem::get_metadata(self, path, options, sandbox))
     }
 
+    fn get_metadata_batch<'a>(
+        &'a self,
+        paths: &'a [PathUri],
+        options: GetMetadataOptions,
+        sandbox: Option<&'a FileSystemSandboxContext>,
+    ) -> ExecutorFileSystemFuture<'a, Vec<io::Result<FileMetadata>>> {
+        Box::pin(async move {
+            let (fs, sandbox) = self.file_system_for_reads(sandbox)?;
+            fs.get_metadata_batch(paths, options, sandbox).await
+        })
+    }
+
     fn read_directory<'a>(
         &'a self,
         path: &'a PathUri,
@@ -353,227 +397,15 @@ impl ExecutorFileSystem for LocalFileSystem {
     }
 }
 
-impl UnsandboxedFileSystem {
-    async fn canonicalize(
-        &self,
-        path: &PathUri,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<PathUri> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system.canonicalize(path, /*sandbox*/ None).await
-    }
-
-    async fn read_file(
-        &self,
-        path: &PathUri,
-        options: ReadFileOptions,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<Vec<u8>> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system
-            .read_file(path, options, /*sandbox*/ None)
-            .await
-    }
-
-    async fn read_file_stream(
-        &self,
-        path: &PathUri,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<FileSystemReadStream> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system
-            .read_file_stream(path, /*sandbox*/ None)
-            .await
-    }
-
-    async fn write_file(
-        &self,
-        path: &PathUri,
-        contents: Vec<u8>,
-        options: WriteFileOptions,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<()> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system
-            .write_file(path, contents, options, /*sandbox*/ None)
-            .await
-    }
-
-    async fn create_directory(
-        &self,
-        path: &PathUri,
-        options: CreateDirectoryOptions,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<()> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system
-            .create_directory(path, options, /*sandbox*/ None)
-            .await
-    }
-
-    async fn get_metadata(
-        &self,
-        path: &PathUri,
-        options: GetMetadataOptions,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<FileMetadata> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system
-            .get_metadata(path, options, /*sandbox*/ None)
-            .await
-    }
-
-    async fn read_directory(
-        &self,
-        path: &PathUri,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<Vec<ReadDirectoryEntry>> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system
-            .read_directory(path, /*sandbox*/ None)
-            .await
-    }
-
-    async fn remove(
-        &self,
-        path: &PathUri,
-        options: RemoveOptions,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<()> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system
-            .remove(path, options, /*sandbox*/ None)
-            .await
-    }
-
-    async fn copy(
-        &self,
-        source_path: &PathUri,
-        destination_path: &PathUri,
-        options: CopyOptions,
-        sandbox: Option<&FileSystemSandboxContext>,
-    ) -> FileSystemResult<()> {
-        reject_platform_sandbox_context(sandbox)?;
-        self.file_system
-            .copy(
-                source_path,
-                destination_path,
-                options,
-                /*sandbox*/ None,
-            )
-            .await
-    }
-}
-
-impl ExecutorFileSystem for UnsandboxedFileSystem {
-    fn canonicalize<'a>(
-        &'a self,
-        path: &'a PathUri,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, PathUri> {
-        Box::pin(UnsandboxedFileSystem::canonicalize(self, path, sandbox))
-    }
-
-    fn read_file<'a>(
-        &'a self,
-        path: &'a PathUri,
-        options: ReadFileOptions,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, Vec<u8>> {
-        Box::pin(UnsandboxedFileSystem::read_file(
-            self, path, options, sandbox,
-        ))
-    }
-
-    fn read_file_stream<'a>(
-        &'a self,
-        path: &'a PathUri,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, FileSystemReadStream> {
-        Box::pin(UnsandboxedFileSystem::read_file_stream(self, path, sandbox))
-    }
-
-    fn write_file<'a>(
-        &'a self,
-        path: &'a PathUri,
-        contents: Vec<u8>,
-        options: WriteFileOptions,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, ()> {
-        Box::pin(UnsandboxedFileSystem::write_file(
-            self, path, contents, options, sandbox,
-        ))
-    }
-
-    fn create_directory<'a>(
-        &'a self,
-        path: &'a PathUri,
-        options: CreateDirectoryOptions,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, ()> {
-        Box::pin(UnsandboxedFileSystem::create_directory(
-            self, path, options, sandbox,
-        ))
-    }
-
-    fn get_metadata<'a>(
-        &'a self,
-        path: &'a PathUri,
-        options: GetMetadataOptions,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, FileMetadata> {
-        Box::pin(UnsandboxedFileSystem::get_metadata(
-            self, path, options, sandbox,
-        ))
-    }
-
-    fn read_directory<'a>(
-        &'a self,
-        path: &'a PathUri,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, Vec<ReadDirectoryEntry>> {
-        Box::pin(UnsandboxedFileSystem::read_directory(self, path, sandbox))
-    }
-
-    fn walk<'a>(
-        &'a self,
-        path: &'a PathUri,
-        options: WalkOptions,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, WalkOutcome> {
-        Box::pin(async move {
-            reject_platform_sandbox_context(sandbox)?;
-            self.file_system.walk(path, options, /*sandbox*/ None).await
-        })
-    }
-
-    fn remove<'a>(
-        &'a self,
-        path: &'a PathUri,
-        options: RemoveOptions,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, ()> {
-        Box::pin(UnsandboxedFileSystem::remove(self, path, options, sandbox))
-    }
-
-    fn copy<'a>(
-        &'a self,
-        source_path: &'a PathUri,
-        destination_path: &'a PathUri,
-        options: CopyOptions,
-        sandbox: Option<&'a FileSystemSandboxContext>,
-    ) -> ExecutorFileSystemFuture<'a, ()> {
-        Box::pin(UnsandboxedFileSystem::copy(
-            self,
-            source_path,
-            destination_path,
-            options,
-            sandbox,
-        ))
-    }
-}
-
 impl DirectFileSystem {
+    const LOCAL: Self = Self {
+        reuse_regular_file_types: true,
+    };
+    // A sandbox can deny metadata for individual children of a listable directory.
+    pub(crate) const SANDBOX_HELPER: Self = Self {
+        reuse_regular_file_types: false,
+    };
+
     async fn open_file(
         &self,
         path: &PathUri,
@@ -628,11 +460,15 @@ impl DirectFileSystem {
     ) -> FileSystemResult<()> {
         reject_sandbox_context(sandbox)?;
         let path = path.to_abs_path()?;
-        if options.follow_symlinks {
-            tokio::fs::write(path.as_path(), contents).await
-        } else {
-            no_follow::write_file(path.as_path(), contents).await
+        if !options.follow_symlinks {
+            return no_follow::write_file(path.as_path(), contents).await;
         }
+        // Use the same nonblocking open as streamed replacements.
+        tokio::task::spawn_blocking(move || {
+            open_regular_file(path.as_path(), RegularFileMode::Replace)?.write_all(&contents)
+        })
+        .await
+        .map_err(|error| io::Error::other(format!("filesystem task failed: {error}")))?
     }
 
     async fn create_directory(
@@ -703,7 +539,60 @@ impl DirectFileSystem {
         Ok(entries)
     }
 
+    fn walk_read_directory(
+        self,
+        path: &PathUri,
+        follow_directory_symlinks: bool,
+        cancelled: &CancellationToken,
+    ) -> io::Result<Vec<WalkDirectoryEntry>> {
+        check_walk_cancelled(cancelled)?;
+        let path = path.to_abs_path()?;
+        if !follow_directory_symlinks {
+            // A queued directory may have been replaced by a symlink since it was listed.
+            let metadata = std::fs::symlink_metadata(path.as_path())?;
+            check_walk_cancelled(cancelled)?;
+            if metadata.is_symlink() {
+                return Ok(Vec::new());
+            }
+        }
+        let reuse_regular_file_types = self.reuse_regular_file_types && follow_directory_symlinks;
+        // A listing can expose types even when the caller lacks directory search access.
+        #[cfg(unix)]
+        let reuse_regular_file_types =
+            reuse_regular_file_types && std::fs::symlink_metadata(path.as_path().join(".")).is_ok();
+        check_walk_cancelled(cancelled)?;
+
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(path.as_path())? {
+            check_walk_cancelled(cancelled)?;
+            let entry = entry?;
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            // Match DirectFileSystem::read_directory: omit broken or inaccessible links.
+            if file_type.is_symlink() {
+                check_walk_cancelled(cancelled)?;
+                if std::fs::metadata(entry.path()).is_err() {
+                    continue;
+                }
+            }
+            entries.push(match entry.file_name().into_string() {
+                Ok(file_name) => WalkDirectoryEntry {
+                    file_name,
+                    listed_regular_file: reuse_regular_file_types && file_type.is_file(),
+                },
+                // The reconstructed path may name a different entry.
+                Err(file_name) => WalkDirectoryEntry {
+                    file_name: file_name.to_string_lossy().into_owned(),
+                    listed_regular_file: false,
+                },
+            });
+        }
+        Ok(entries)
+    }
+
     fn sync_walk(
+        self,
         root: &PathUri,
         options: WalkOptions,
         cancelled: &CancellationToken,
@@ -746,7 +635,8 @@ impl DirectFileSystem {
         let mut response_bytes = 0usize;
 
         while let Some((directory, depth)) = queue.pop_front() {
-            let entries = walk_read_directory(&directory, cancelled);
+            let entries =
+                self.walk_read_directory(&directory, options.follow_directory_symlinks, cancelled);
             check_walk_cancelled(cancelled)?;
             let mut entries = match entries {
                 Ok(entries) => entries,
@@ -762,9 +652,9 @@ impl DirectFileSystem {
                     continue;
                 }
             };
-            entries.sort();
+            entries.sort_by(|left, right| left.file_name.cmp(&right.file_name));
 
-            for file_name in entries {
+            for entry in entries {
                 check_walk_cancelled(cancelled)?;
                 if entry_count == options.max_entries {
                     outcome.truncated = true;
@@ -772,7 +662,7 @@ impl DirectFileSystem {
                 }
                 entry_count += 1;
 
-                let path = match directory.join(&file_name) {
+                let path = match directory.join(&entry.file_name) {
                     Ok(path) => path,
                     Err(error) => {
                         if !push_walk_error(
@@ -786,8 +676,9 @@ impl DirectFileSystem {
                         continue;
                     }
                 };
-                let (metadata, is_symlink) = match walk_metadata(&path) {
-                    Ok(metadata) => metadata,
+                let kind = match entry.kind(&path, options.follow_directory_symlinks) {
+                    Ok(Some(kind)) => kind,
+                    Ok(None) => continue,
                     Err(error) => {
                         if !push_walk_error(
                             &mut outcome,
@@ -799,17 +690,6 @@ impl DirectFileSystem {
                         }
                         continue;
                     }
-                };
-                if is_symlink && (!options.follow_directory_symlinks || !metadata.is_dir()) {
-                    continue;
-                }
-
-                let kind = if metadata.is_dir() {
-                    WalkEntryKind::Directory
-                } else if metadata.is_file() {
-                    WalkEntryKind::File
-                } else {
-                    continue;
                 };
                 if !reserve_walk_response_bytes(
                     &mut outcome,
@@ -824,7 +704,7 @@ impl DirectFileSystem {
                 });
 
                 if kind == WalkEntryKind::Directory && depth < options.max_depth {
-                    if options.prune_hidden_directories && file_name.starts_with('.') {
+                    if options.prune_hidden_directories && entry.file_name.starts_with('.') {
                         continue;
                     }
                     let directory_identity = if options.follow_directory_symlinks {
@@ -932,8 +812,7 @@ impl DirectFileSystem {
             }
 
             if file_type.is_file() {
-                std::fs::copy(source_path.as_path(), destination_path.as_path())?;
-                return Ok(());
+                return copy_file(&source_path, &destination_path);
             }
 
             Err(io::Error::new(
@@ -1023,7 +902,8 @@ impl ExecutorFileSystem for DirectFileSystem {
             let path = path.clone();
             let cancelled = CancellationToken::new();
             let _cancel_on_drop = cancelled.clone().drop_guard();
-            tokio::task::spawn_blocking(move || Self::sync_walk(&path, options, &cancelled))
+            let file_system = *self;
+            tokio::task::spawn_blocking(move || file_system.sync_walk(&path, options, &cancelled))
                 .await
                 .map_err(|err| io::Error::other(format!("filesystem task failed: {err}")))?
         })
@@ -1065,6 +945,31 @@ fn check_walk_cancelled(cancelled: &CancellationToken) -> io::Result<()> {
     Ok(())
 }
 
+struct WalkDirectoryEntry {
+    file_name: String,
+    listed_regular_file: bool,
+}
+
+impl WalkDirectoryEntry {
+    fn kind(
+        &self,
+        path: &PathUri,
+        follow_directory_symlinks: bool,
+    ) -> io::Result<Option<WalkEntryKind>> {
+        // URI joining can change a filename, for example by dropping a tab.
+        if self.listed_regular_file
+            && path.to_abs_path()?.file_name() == Some(OsStr::new(&self.file_name))
+        {
+            return Ok(Some(WalkEntryKind::File));
+        }
+        let (metadata, is_symlink) = walk_metadata(path)?;
+        if metadata.is_dir() && (!is_symlink || follow_directory_symlinks) {
+            return Ok(Some(WalkEntryKind::Directory));
+        }
+        Ok((metadata.is_file() && !is_symlink).then_some(WalkEntryKind::File))
+    }
+}
+
 fn walk_metadata(path: &PathUri) -> io::Result<(std::fs::Metadata, bool)> {
     let path = path.to_abs_path()?;
     let metadata = std::fs::symlink_metadata(path.as_path())?;
@@ -1082,28 +987,6 @@ fn walk_canonicalize(path: &PathUri) -> io::Result<PathUri> {
     let canonicalized =
         AbsolutePathBuf::from_absolute_path(std::fs::canonicalize(path.as_path())?)?;
     Ok(PathUri::from_abs_path(&canonicalized))
-}
-
-fn walk_read_directory(path: &PathUri, cancelled: &CancellationToken) -> io::Result<Vec<String>> {
-    check_walk_cancelled(cancelled)?;
-    let path = path.to_abs_path()?;
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(path.as_path())? {
-        check_walk_cancelled(cancelled)?;
-        let entry = entry?;
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        // Match DirectFileSystem::read_directory: omit broken or inaccessible links.
-        if file_type.is_symlink() {
-            check_walk_cancelled(cancelled)?;
-            if std::fs::metadata(entry.path()).is_err() {
-                continue;
-            }
-        }
-        entries.push(entry.file_name().to_string_lossy().into_owned());
-    }
-    Ok(entries)
 }
 
 fn push_walk_error(
@@ -1159,15 +1042,22 @@ fn file_metadata(metadata: std::fs::Metadata, is_symlink: bool) -> FileMetadata 
     }
 }
 
-fn reject_platform_sandbox_context(sandbox: Option<&FileSystemSandboxContext>) -> io::Result<()> {
-    if sandbox.is_some_and(|context| {
-        context.should_read_from_sandbox() || context.should_write_into_sandbox()
-    }) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "sandboxed filesystem operations require configured runtime paths",
-        ));
+fn copy_file(source: &Path, target: &Path) -> io::Result<()> {
+    // std::fs::copy can wait indefinitely for a FIFO reader. Reject existing
+    // pipes, including symlink targets. A concurrent path swap can still race this check.
+    #[cfg(unix)]
+    match target.metadata() {
+        Ok(meta) if meta.file_type().is_fifo() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "cannot copy a file into a FIFO",
+            ));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
     }
+    std::fs::copy(source, target)?;
     Ok(())
 }
 
@@ -1182,7 +1072,7 @@ fn copy_dir_recursive(source: &Path, target: &Path) -> io::Result<()> {
         if file_type.is_dir() {
             copy_dir_recursive(&source_path, &target_path)?;
         } else if file_type.is_file() {
-            std::fs::copy(&source_path, &target_path)?;
+            copy_file(&source_path, &target_path)?;
         } else if file_type.is_symlink() {
             copy_symlink(&source_path, &target_path)?;
         }
@@ -1347,16 +1237,16 @@ mod walk_tests {
             follow_directory_symlinks: false,
             prune_hidden_directories: false,
         };
-        let direct_error = DirectFileSystem
+        let direct_error = DirectFileSystem::LOCAL
             .walk(&root, options, Some(&sandbox))
             .await
             .expect_err("direct walk must reject sandbox contexts");
-        let wrapper_error = UnsandboxedFileSystem::default()
+        let local_error = LocalFileSystem::unsandboxed()
             .walk(&root, options, Some(&sandbox))
             .await
-            .expect_err("unsandboxed walk must reject restricted contexts");
+            .expect_err("restricted walk requires a sandbox helper");
         assert_eq!(direct_error.kind(), io::ErrorKind::InvalidInput);
-        assert_eq!(wrapper_error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(local_error.kind(), io::ErrorKind::InvalidInput);
         Ok(())
     }
 
@@ -1368,7 +1258,7 @@ mod walk_tests {
             max_depth: 1,
             max_directories: 1,
             max_entries: 1,
-            follow_directory_symlinks: true,
+            follow_directory_symlinks: false,
             prune_hidden_directories: false,
         };
         let cancelled = CancellationToken::new();
@@ -1376,8 +1266,12 @@ mod walk_tests {
         drop(cancel_on_drop);
 
         for result in [
-            DirectFileSystem::sync_walk(&missing, options, &cancelled).map(|_| ()),
-            walk_read_directory(&missing, &cancelled).map(|_| ()),
+            DirectFileSystem::LOCAL
+                .sync_walk(&missing, options, &cancelled)
+                .map(|_| ()),
+            DirectFileSystem::LOCAL
+                .walk_read_directory(&missing, options.follow_directory_symlinks, &cancelled)
+                .map(|_| ()),
         ] {
             assert_eq!(
                 result
@@ -1386,6 +1280,110 @@ mod walk_tests {
                 io::ErrorKind::Interrupted,
             );
         }
+        Ok(())
+    }
+
+    /// A filename changed by URI joining must not make a neighboring file symlink discoverable.
+    #[cfg(unix)]
+    #[test]
+    fn sync_walk_skips_file_symlinks_when_a_tab_changes_the_joined_name() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let external = tempfile::tempdir()?;
+        let target = external.path().join("SKILL.md");
+        std::fs::write(&target, "external skill")?;
+        std::fs::write(temp.path().join("SKI\tLL.md"), "regular file")?;
+        std::os::unix::fs::symlink(&target, temp.path().join("SKILL.md"))?;
+
+        let root = PathUri::from_host_native_path(temp.path())?;
+        let outcome = DirectFileSystem::LOCAL.sync_walk(
+            &root,
+            WalkOptions {
+                max_depth: 1,
+                max_directories: 1,
+                max_entries: 2,
+                follow_directory_symlinks: true,
+                prune_hidden_directories: false,
+            },
+            &CancellationToken::new(),
+        )?;
+        assert_eq!(outcome, WalkOutcome::default());
+        Ok(())
+    }
+
+    /// Report a directory removed after listing and skip a replacement symlink before opening it.
+    #[cfg(unix)]
+    #[test]
+    fn walk_rechecks_directories_after_listing() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let target = tempfile::tempdir()?;
+        std::fs::write(target.path().join("file.txt"), "")?;
+        let directory = temp.path().join("queued");
+        std::fs::create_dir(&directory)?;
+
+        let file_system = DirectFileSystem::LOCAL;
+        let cancelled = CancellationToken::new();
+        let root = PathUri::from_host_native_path(temp.path())?;
+        let queued = PathUri::from_host_native_path(&directory)?;
+        let entry = file_system
+            .walk_read_directory(&root, /*follow_directory_symlinks*/ true, &cancelled)?
+            .pop()
+            .expect("queued directory");
+        std::fs::remove_dir(&directory)?;
+        let error = entry
+            .kind(&queued, /*follow_directory_symlinks*/ true)
+            .expect_err("directories removed after listing must report an error");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+
+        std::os::unix::fs::symlink(target.path(), &directory)?;
+        assert!(
+            file_system
+                .walk_read_directory(
+                    &queued, /*follow_directory_symlinks*/ false, &cancelled
+                )?
+                .is_empty()
+        );
+        Ok(())
+    }
+
+    /// A readable directory without search access reports child lookup errors.
+    #[cfg(unix)]
+    #[test]
+    fn sync_walk_reports_inaccessible_children() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir()?;
+        let child = temp.path().join("file.txt");
+        std::fs::write(&child, "child")?;
+        let permissions = std::fs::metadata(temp.path())?.permissions();
+        let root = PathUri::from_host_native_path(temp.path())?;
+        let options = WalkOptions {
+            max_depth: 1,
+            max_directories: 1,
+            max_entries: 1,
+            follow_directory_symlinks: true,
+            prune_hidden_directories: false,
+        };
+
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o400))?;
+        let lookup = std::fs::symlink_metadata(&child);
+        let outcome = DirectFileSystem::LOCAL.sync_walk(&root, options, &CancellationToken::new());
+        std::fs::set_permissions(temp.path(), permissions)?;
+
+        // Privileged users may still have search access.
+        let Err(error) = lookup else {
+            return Ok(());
+        };
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            outcome?,
+            WalkOutcome {
+                errors: vec![WalkError {
+                    path: PathUri::from_host_native_path(&child)?,
+                    message: error.to_string(),
+                }],
+                ..Default::default()
+            }
+        );
         Ok(())
     }
 

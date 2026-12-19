@@ -18,8 +18,17 @@
 //! On non-Unix platforms these helpers are no-ops.
 
 use std::io;
+use std::time::Duration;
 
 use tokio::process::Child;
+
+#[cfg(target_os = "linux")]
+#[path = "linux_process_group.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::try_terminate_process_group_via_pidfd;
+
+pub const CANCELLATION_TERMINATION_GRACE_PERIOD: Duration = Duration::from_millis(50);
 
 #[cfg(target_os = "linux")]
 /// Ensure the child receives SIGTERM when the original parent dies.
@@ -286,6 +295,38 @@ pub fn kill_process_group(process_group_id: u32) -> io::Result<()> {
 /// No-op on non-Unix platforms.
 pub fn kill_process_group(_process_group_id: u32) -> io::Result<()> {
     Ok(())
+}
+
+/// Wait up to `grace` for a signaled group's members to release their resources.
+/// After that, allow the caller to proceed. An unreaped zombie or a recycled group ID
+/// can remain visible after the original processes have released their resources.
+#[cfg(unix)]
+pub fn wait_for_process_group_exit(process_group_id: u32, grace: Duration) {
+    wait_for_exit(grace, || {
+        #[cfg(target_os = "macos")]
+        let exists = signal_process_group_with_member_fallback(
+            process_group_id,
+            /*signal*/ 0,
+            signal_process_group_id,
+            signal_process_id,
+        );
+        #[cfg(not(target_os = "macos"))]
+        let exists = signal_process_group_id(process_group_id as libc::pid_t, /*signal*/ 0);
+        matches!(exists, Ok(false))
+    });
+}
+
+#[cfg(unix)]
+fn wait_for_exit(grace: Duration, mut exited: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + grace;
+    while !exited() {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(10)));
+    }
+    true
 }
 
 #[cfg(unix)]

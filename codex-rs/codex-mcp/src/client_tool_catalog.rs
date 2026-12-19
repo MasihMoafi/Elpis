@@ -3,22 +3,39 @@
 //! Apps clients read the provider's current catalog without retaining old arrays.
 //! Only active readers, calls, and frozen model bindings pin earlier snapshots.
 //! Explicit refreshes publish after calls using this client's current revision finish.
+//! Shared Apps updates can be adopted while calls run, including by nested calls.
 //! Equivalent shared publications preserve calls, but explicit refreshes invalidate them.
+//! Ordinary servers coalesce list-change notifications and publish only a stable listing.
+//! Notifications update discovery without waiting for admitted calls to finish.
+//! Failed refreshes retain the last catalog and share a short retry cooldown.
 
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
+use anyhow::Context;
 use anyhow::Result;
+use anyhow::bail;
+use arc_swap::ArcSwapOption;
 use codex_connectors::ConnectorRuntimeSnapshot;
+use codex_rmcp_client::ToolListRevision;
 use tokio::sync::Mutex;
 use tokio::sync::RwLock;
 use tokio::sync::RwLockReadGuard;
+use tokio::sync::Semaphore;
 use tokio::sync::watch;
+use tokio::time::Instant;
+use tracing::Instrument;
 
 use crate::tools::ToolInfo;
 
 type ToolCatalogUpdates = watch::Receiver<Option<Arc<ConnectorRuntimeSnapshot<ToolInfo>>>>;
+// Match Tokio's RwLock reader limit, including on 32-bit targets.
+const CALL_PERMITS: u32 = u32::MAX >> 3;
+const NOTIFICATION_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
 
 /// The exact Apps catalog returned by an awaited refresh of one published runtime.
 pub struct CodexAppsToolSnapshot {
@@ -29,10 +46,23 @@ pub struct CodexAppsToolSnapshot {
     pub model_visible_tool_names: HashSet<String>,
 }
 
+/// Keep just the last switched listing alongside the normal startup catalog.
+pub(crate) struct SearchListing {
+    pub(crate) model: String,
+    pub(crate) revision: u64,
+    pub(crate) tools: Vec<ToolInfo>,
+}
+
 pub(crate) struct ClientToolCatalog {
+    pub(crate) search_listing: ArcSwapOption<SearchListing>,
     current: RwLock<CatalogState>,
-    /// Serialize fetches without blocking calls against the current catalog.
-    refresh_lock: Mutex<()>,
+    /// A hard refresh waits for every admitted call before publishing.
+    calls: Semaphore,
+    /// Serialize fetches without locking the catalog or cooldown across I/O.
+    refresh_slot: Semaphore,
+    retry_after: Mutex<Option<Instant>>,
+    /// Starts at zero so notifications during the initial listing stay pending.
+    listed_notification_revision: AtomicU64,
 }
 
 struct CatalogState {
@@ -44,22 +74,28 @@ struct CatalogState {
 
 /// Ordinary MCP clients own their tools; Apps clients observe the shared provider.
 enum CatalogSource {
-    Local(Arc<[ToolInfo]>),
+    Local {
+        tools: Arc<[ToolInfo]>,
+        meta: Option<Arc<serde_json::Value>>,
+    },
     Live {
         updates: ToolCatalogUpdates,
         tools_version: u64,
     },
 }
 
+#[derive(Clone)]
 pub(crate) struct ToolCatalogSnapshot {
     pub(crate) revision: u64,
     pub(crate) tools: Arc<[ToolInfo]>,
+    pub(crate) meta: Option<Arc<serde_json::Value>>,
 }
 
 impl ClientToolCatalog {
     /// Live clients read the provider; callers publish startup tools before subscribing.
     pub(crate) fn new(
         tools: impl Into<Arc<[ToolInfo]>>,
+        meta: Option<Arc<serde_json::Value>>,
         updates: Option<ToolCatalogUpdates>,
     ) -> Self {
         let source = match updates {
@@ -73,15 +109,22 @@ impl ClientToolCatalog {
                     tools_version,
                 }
             }
-            None => CatalogSource::Local(tools.into()),
+            None => CatalogSource::Local {
+                tools: tools.into(),
+                meta,
+            },
         };
         Self {
+            search_listing: Default::default(),
             current: RwLock::new(CatalogState {
                 revision: 0,
                 last_refresh_revision: 0,
                 source,
             }),
-            refresh_lock: Mutex::new(()),
+            refresh_slot: Semaphore::new(/*permits*/ 1),
+            retry_after: Mutex::new(None),
+            calls: Semaphore::new(CALL_PERMITS as usize),
+            listed_notification_revision: AtomicU64::new(0),
         }
     }
 
@@ -91,28 +134,32 @@ impl ClientToolCatalog {
     }
 
     /// Captures tools and their client-local revision together, without retaining them in the client.
+    #[tracing::instrument(name = "mcp.catalog.read_snapshot", skip_all)]
     async fn read_current(&self) -> (RwLockReadGuard<'_, CatalogState>, ToolCatalogSnapshot) {
         loop {
             {
                 let current = self.current.read().await;
-                let tools = match &current.source {
-                    CatalogSource::Local(tools) => Some(Arc::clone(tools)),
+                let catalog = match &current.source {
+                    CatalogSource::Local { tools, meta } => Some((Arc::clone(tools), meta.clone())),
                     CatalogSource::Live { updates, .. } => {
                         // Hold the watch borrow while checking its version so the tools and
                         // revision come from the same publication.
                         let snapshot = updates.borrow();
-                        (!updates.has_changed().unwrap_or(false)).then(|| {
+                        (!snapshot.has_changed()).then(|| {
                             snapshot
                                 .as_ref()
-                                .map(|snapshot| snapshot.shared_tools())
+                                .map(|snapshot| {
+                                    (snapshot.shared_tools(), snapshot.shared_tool_list_meta())
+                                })
                                 .unwrap_or_default()
                         })
                     }
                 };
-                if let Some(tools) = tools {
+                if let Some((tools, meta)) = catalog {
                     let snapshot = ToolCatalogSnapshot {
                         revision: current.revision,
                         tools,
+                        meta,
                     };
                     return (current, snapshot);
                 }
@@ -131,7 +178,7 @@ impl ClientToolCatalog {
                     *tools_version = version;
                     changed
                 }
-                CatalogSource::Local(_) => false,
+                CatalogSource::Local { .. } => false,
             };
             if changed {
                 current.revision += 1;
@@ -139,24 +186,116 @@ impl ClientToolCatalog {
         }
     }
 
-    /// Serialize fetching and publication, leaving the current catalog usable during the fetch.
-    /// The publication callback runs alongside the exact-client update under the write lock.
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "refreshes must remain serialized through fetching and catalog publication"
-    )]
-    pub(crate) async fn refresh<C, R, F, Fut, P>(&self, fetch: F, publish: P) -> Result<R>
+    #[cfg(test)]
+    pub(crate) async fn block_catalog_reads(&self) -> impl Drop + '_ {
+        self.current.write().await
+    }
+
+    pub(crate) fn notifications_current(&self, notifications: &ToolListRevision) -> bool {
+        self.listed_notification_revision.load(Ordering::Acquire) == notifications.current()
+    }
+
+    /// Refresh ordinary server catalogs, coalescing concurrent readers. Never mark a
+    /// listing current if another notification arrived while fetching its pages.
+    /// Retry once; persistent churn stays pending until the retry cooldown expires.
+    pub(crate) async fn refresh_after_notifications<F, Fut>(
+        &self,
+        notifications: &ToolListRevision,
+        timeout: Duration,
+        mut fetch: F,
+    ) -> Result<()>
     where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<(Vec<ToolInfo>, C)>>,
-        P: FnOnce(&[ToolInfo], C) -> R,
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<(Vec<ToolInfo>, Option<Arc<serde_json::Value>>)>>,
     {
-        let _refresh = self.refresh_lock.lock().await;
-        let (tools, context) = fetch().await?;
-        let mut current = self.current.write().await;
-        let result = publish(&tools, context);
+        if self.notifications_current(notifications) {
+            return Ok(());
+        }
+        let deadline = Instant::now() + timeout;
+        let _refresh = tokio::time::timeout_at(deadline, self.refresh_slot.acquire())
+            .await
+            .context("MCP tool catalog refresh timed out")??;
+        {
+            let mut retry_after = self.retry_after.lock().await;
+            if self.notifications_current(notifications)
+                || retry_after.is_some_and(|deadline| Instant::now() < deadline)
+            {
+                return Ok(());
+            }
+            // Also bound retries if the caller cancels this future during the fetch.
+            *retry_after = Some(deadline + NOTIFICATION_REFRESH_COOLDOWN);
+        }
+        let result = tokio::time::timeout_at(deadline, async {
+            for _ in 0..2 {
+                let revision = notifications.current();
+                let tools = fetch().await;
+                let mut current = self.current.write().await;
+                if notifications.current() != revision {
+                    continue;
+                }
+                let (tools, meta) = tools?;
+                current.source = CatalogSource::Local {
+                    tools: tools.into(),
+                    meta,
+                };
+                current.revision += 1;
+                self.listed_notification_revision
+                    .store(revision, Ordering::Release);
+                return Ok(());
+            }
+            bail!("MCP tool list changed during catalog refresh")
+        })
+        .await
+        .context("MCP tool catalog refresh timed out")
+        .and_then(std::convert::identity);
+        *self.retry_after.lock().await = result
+            .is_err()
+            .then(|| Instant::now() + NOTIFICATION_REFRESH_COOLDOWN);
+        result
+    }
+
+    /// Validate under the caller's publication guard after fetching and draining calls.
+    /// The guard covers both shared-provider publication and this client's revision update.
+    pub(crate) async fn refresh<C, R, Fut, G>(
+        &self,
+        fetch: impl FnOnce() -> Fut,
+        validate: impl FnOnce() -> Option<G>,
+        publish: impl FnOnce(&[ToolInfo], Option<Arc<serde_json::Value>>, C) -> R,
+    ) -> Result<Option<R>>
+    where
+        Fut: Future<Output = Result<(Vec<ToolInfo>, Option<Arc<serde_json::Value>>, C)>>,
+    {
+        let _refresh = self
+            .refresh_slot
+            .acquire()
+            .instrument(tracing::info_span!("mcp.catalog.refresh_lock_wait"))
+            .await?;
+        let (tools, meta, context) = fetch()
+            .instrument(tracing::info_span!("mcp.catalog.fetch"))
+            .await?;
+        let _calls = self
+            .calls
+            .acquire_many(CALL_PERMITS)
+            .instrument(tracing::info_span!("mcp.catalog.active_calls_wait"))
+            .await?;
+        let mut current = self
+            .current
+            .write()
+            .instrument(tracing::info_span!("mcp.catalog.publication_lock_wait"))
+            .await;
+        let Some(_validity) = validate() else {
+            return Ok(None);
+        };
+        let _publication = tracing::info_span!("mcp.catalog.publish").entered();
+        let result = publish(&tools, meta.clone(), context);
         match &mut current.source {
-            CatalogSource::Local(current_tools) => *current_tools = tools.into(),
+            CatalogSource::Local {
+                tools: current_tools,
+                meta: current_meta,
+            } => {
+                *current_tools = tools.into();
+                *current_meta = meta;
+            }
             CatalogSource::Live {
                 updates,
                 tools_version,
@@ -169,14 +308,12 @@ impl ClientToolCatalog {
         }
         current.revision += 1;
         current.last_refresh_revision = current.revision;
-        Ok(result)
+        Ok(Some(result))
     }
 
-    /// Reject stale calls before preparation and hold catalog authority until execution finishes.
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "catalog publication must wait for call preparation and execution"
-    )]
+    /// Reject stale calls before preparation. Explicit refreshes wait for execution;
+    /// ordinary list-change notifications may publish while an admitted call runs.
+    /// The callback may make nested calls after a broadcast, but must not await its own hard refresh.
     pub(crate) async fn run_with_snapshot<R, F, Fut>(
         &self,
         expected: &ToolCatalogSnapshot,
@@ -186,16 +323,17 @@ impl ClientToolCatalog {
         F: FnOnce() -> Fut,
         Fut: Future<Output = R>,
     {
-        let (current, snapshot) = self.read_current().await;
-        if current.last_refresh_revision > expected.revision
-            || (snapshot.revision != expected.revision
-                && !catalogs_match(&snapshot.tools, &expected.tools))
+        let _admission = self.calls.acquire().await.ok()?;
         {
-            return None;
+            let (current, snapshot) = self.read_current().await;
+            if current.last_refresh_revision > expected.revision
+                || (snapshot.revision != expected.revision
+                    && !catalogs_match(&snapshot.tools, &expected.tools))
+            {
+                return None;
+            }
         }
-        let result = run().await;
-        drop(current);
-        Some(result)
+        Some(run().await)
     }
 }
 
@@ -214,7 +352,7 @@ fn catalogs_match(left: &[ToolInfo], right: &[ToolInfo]) -> bool {
     for tools in [&mut left, &mut right] {
         tools.sort_by_key(|tool| {
             (
-                tool.server_name.as_str(),
+                tool.server_key(),
                 tool.tool.name.as_ref(),
                 tool.connector_id.as_deref(),
                 tool.callable_namespace.as_str(),
@@ -239,3 +377,7 @@ impl PartialEq for ClientToolCatalogRevision {
 }
 
 impl Eq for ClientToolCatalogRevision {}
+
+#[cfg(test)]
+#[path = "client_tool_catalog_tests.rs"]
+mod tests;

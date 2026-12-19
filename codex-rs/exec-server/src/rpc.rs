@@ -28,6 +28,7 @@ use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use tokio::time::timeout;
 
 use crate::client_telemetry::record_client_request;
@@ -72,7 +73,7 @@ type RequestRoute<S> = Box<
 type NotificationRoute<S> =
     Box<dyn Fn(Arc<S>, JSONRPCNotification) -> BoxFuture<Result<(), String>> + Send + Sync>;
 
-enum RpcCallTimeout {
+pub(crate) enum RpcCallTimeout {
     None,
     After(Duration),
 }
@@ -261,11 +262,12 @@ where
         );
     }
 
+    /// Return a result for normal delivery, or `None` when the handler sends its own reply.
     pub(crate) fn request_with_id<P, F, Fut>(&mut self, method: &'static str, handler: F)
     where
         P: DeserializeOwned + Send + 'static,
         F: Fn(Arc<S>, RequestId, P) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<(), JSONRPCErrorError>> + Send + 'static,
+        Fut: Future<Output = Result<Option<Value>, JSONRPCErrorError>> + Send + 'static,
     {
         self.request_routes.insert(
             method,
@@ -281,7 +283,10 @@ where
                         }
                     };
                     match response {
-                        Ok(()) => None,
+                        Ok(result) => result.map(|result| RpcServerOutboundMessage::Response {
+                            request_id,
+                            result,
+                        }),
                         Err(error) => Some(RpcServerOutboundMessage::Error { request_id, error }),
                     }
                 })
@@ -322,7 +327,14 @@ where
     }
 }
 
+#[derive(Default)]
+struct MissingWatch {
+    id: u64,
+    invalidated: Option<oneshot::Sender<()>>,
+}
+
 pub(crate) struct RpcClient {
+    missing_watch: Arc<StdMutex<MissingWatch>>,
     metrics: Option<MetricsClient>,
     write_tx: mpsc::Sender<JSONRPCMessage>,
     pending: Arc<StdMutex<HashMap<RequestId, PendingRequest>>>,
@@ -353,6 +365,8 @@ impl RpcClient {
         let closed = Arc::new(AtomicBool::new(false));
         let (event_tx, event_rx) = mpsc::channel(128);
 
+        let missing_watch = Arc::new(StdMutex::new(MissingWatch::default()));
+        let reader_watch = Arc::clone(&missing_watch);
         let pending_for_reader = Arc::clone(&pending);
         let closed_for_reader = Arc::clone(&closed);
         let transport_for_reader = transport.clone();
@@ -362,6 +376,25 @@ impl RpcClient {
                     break None;
                 };
                 match event {
+                    JsonRpcConnectionEvent::Message(JSONRPCMessage::Notification(notification))
+                        if notification.method == crate::protocol::FS_MISSING_CHANGED_METHOD =>
+                    {
+                        let changed = serde_json::from_value::<
+                            crate::protocol::FsMissingChangedNotification,
+                        >(
+                            notification.params.unwrap_or(Value::Null)
+                        );
+                        let mut watch = reader_watch
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if changed
+                            .as_ref()
+                            .map_or(true, |changed| changed.watch_id == watch.id)
+                            && let Some(invalidated) = watch.invalidated.take()
+                        {
+                            let _ = invalidated.send(());
+                        }
+                    }
                     JsonRpcConnectionEvent::Message(message) => {
                         if let Err(err) =
                             handle_server_message(&pending_for_reader, &event_tx, message).await
@@ -396,6 +429,11 @@ impl RpcClient {
                 }
             };
 
+            reader_watch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .invalidated
+                .take();
             closed_for_reader.store(true, Ordering::Release);
             drain_pending(&pending_for_reader);
             let _ = event_tx
@@ -409,6 +447,7 @@ impl RpcClient {
         (
             Self {
                 metrics: codex_otel::global(),
+                missing_watch,
                 write_tx,
                 pending,
                 inbound_request_ids: Arc::new(StdMutex::new(HashSet::new())),
@@ -516,12 +555,45 @@ impl RpcClient {
             .map_err(|_| RpcCallError::Closed)
     }
 
+    pub(crate) async fn watch_missing(
+        &self,
+        missing: Vec<codex_utils_path_uri::PathUri>,
+        present: Option<codex_utils_path_uri::PathUri>,
+    ) -> Result<Option<oneshot::Receiver<()>>, RpcCallError> {
+        let (tx, rx) = oneshot::channel();
+        let watch_id = {
+            let mut watch = self
+                .missing_watch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            watch.id += 1;
+            watch.invalidated = Some(tx);
+            watch.id
+        };
+        let response: crate::protocol::FsWatchMissingResponse = self
+            .call(
+                crate::protocol::FS_WATCH_MISSING_METHOD,
+                &crate::protocol::FsWatchMissingParams {
+                    watch_id,
+                    missing,
+                    present,
+                },
+            )
+            .await?;
+        Ok(response.watching.then_some(rx))
+    }
+
     pub(crate) fn is_disconnected(&self) -> bool {
         self.closed.load(Ordering::Acquire) || *self.disconnected_rx.borrow()
     }
 
     pub(crate) async fn close_transport(&self) {
         self.closed.store(true, Ordering::Release);
+        self.missing_watch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .invalidated
+            .take();
         self.transport.terminate();
         for task in &self.transport_tasks {
             task.abort();
@@ -540,6 +612,16 @@ impl RpcClient {
         })
     }
 
+    pub(crate) async fn call<P, T>(&self, method: &str, params: &P) -> Result<T, RpcCallError>
+    where
+        P: Serialize,
+        T: DeserializeOwned,
+    {
+        self.call_with_trace_fallback(method, params, /*trace_fallback*/ None)
+            .await
+    }
+
+    /// Uses the supplied carrier only when this process cannot create an active W3C span.
     #[tracing::instrument(
         name = "codex.exec_server.request",
         level = "info",
@@ -550,12 +632,20 @@ impl RpcClient {
             method,
         )
     )]
-    pub(crate) async fn call<P, T>(&self, method: &str, params: &P) -> Result<T, RpcCallError>
+    pub(crate) async fn call_with_trace_fallback<P, T>(
+        &self,
+        method: &str,
+        params: &P,
+        trace_fallback: Option<W3cTraceContext>,
+    ) -> Result<T, RpcCallError>
     where
         P: Serialize,
         T: DeserializeOwned,
     {
-        self.call_untraced(method, params).await
+        record_client_request(self.metrics.as_ref(), method);
+        let _call_slot = self.acquire_regular_call_slot()?;
+        self.call_inner(method, params, RpcCallTimeout::None, trace_fallback)
+            .await
     }
 
     /// Send one request without creating the standard request span.
@@ -573,7 +663,13 @@ impl RpcClient {
     {
         record_client_request(self.metrics.as_ref(), method);
         let _call_slot = self.acquire_regular_call_slot()?;
-        self.call_inner(method, params, RpcCallTimeout::None).await
+        self.call_inner(
+            method,
+            params,
+            RpcCallTimeout::None,
+            /*trace_fallback*/ None,
+        )
+        .await
     }
 
     pub(crate) async fn call_with_timeout<P, T>(
@@ -588,8 +684,13 @@ impl RpcClient {
     {
         record_client_request(self.metrics.as_ref(), method);
         let _call_slot = self.acquire_regular_call_slot()?;
-        self.call_inner(method, params, RpcCallTimeout::After(call_timeout))
-            .await
+        self.call_inner(
+            method,
+            params,
+            RpcCallTimeout::After(call_timeout),
+            /*trace_fallback*/ None,
+        )
+        .await
     }
 
     #[tracing::instrument(
@@ -606,6 +707,7 @@ impl RpcClient {
         &self,
         method: &str,
         params: &P,
+        call_timeout: RpcCallTimeout,
     ) -> Result<T, RpcCallError>
     where
         P: Serialize,
@@ -622,7 +724,8 @@ impl RpcClient {
                 }
             },
         };
-        self.call_inner(method, params, RpcCallTimeout::None).await
+        self.call_inner(method, params, call_timeout, /*trace_fallback*/ None)
+            .await
     }
 
     async fn call_inner<P, T>(
@@ -630,6 +733,7 @@ impl RpcClient {
         method: &str,
         params: &P,
         call_timeout: RpcCallTimeout,
+        trace_fallback: Option<W3cTraceContext>,
     ) -> Result<T, RpcCallError>
     where
         P: Serialize,
@@ -657,7 +761,14 @@ impl RpcClient {
         };
         let params = serde_json::to_value(params).map_err(RpcCallError::Json)?;
         let response = self
-            .send_request_and_wait(method, request_id, params, response_rx, call_timeout)
+            .send_request_and_wait(
+                method,
+                request_id,
+                params,
+                response_rx,
+                call_timeout,
+                trace_fallback,
+            )
             .await?;
         serde_json::from_value(response).map_err(RpcCallError::Json)
     }
@@ -672,14 +783,16 @@ impl RpcClient {
         params: Value,
         response_rx: oneshot::Receiver<RpcCompletion>,
         call_timeout: RpcCallTimeout,
+        trace_fallback: Option<W3cTraceContext>,
     ) -> Result<Value, RpcCallError> {
+        let enqueue_started = Instant::now();
         if self
             .write_tx
             .send(JSONRPCMessage::Request(JSONRPCRequest {
                 id: request_id.clone(),
                 method: method.to_string(),
                 params: Some(params),
-                trace: codex_otel::current_span_w3c_trace_context(),
+                trace: codex_otel::current_span_w3c_trace_context().or(trace_fallback),
             }))
             .await
             .is_err()
@@ -692,6 +805,9 @@ impl RpcClient {
             tracing::Level::INFO,
             event.name = "codex.exec_server.request_enqueued",
             rpc.method = method,
+            enqueue_wait_ms = enqueue_started.elapsed().as_millis() as u64,
+            outgoing_queue_depth = self.write_tx.max_capacity() - self.write_tx.capacity(),
+            outgoing_queue_capacity = self.write_tx.max_capacity(),
         );
         // Do not race in-flight requests directly against the transport-close
         // watch value. The connection reader receives JSON-RPC messages and
@@ -727,6 +843,11 @@ impl RpcClient {
 
 impl Drop for RpcClient {
     fn drop(&mut self) {
+        self.missing_watch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .invalidated
+            .take();
         self.transport.terminate();
         for task in &self.transport_tasks {
             task.abort();
@@ -923,6 +1044,7 @@ mod tests {
     use super::MAX_IN_FLIGHT_REGULAR_CALLS;
     use super::RESERVED_OUTBOUND_CONTROL_MESSAGES;
     use super::RpcCallError;
+    use super::RpcCallTimeout;
     use super::RpcClient;
     use super::RpcClientEvent;
     use super::RpcNotificationSender;
@@ -1283,7 +1405,7 @@ mod tests {
         calls.spawn(async move {
             let params = serde_json::json!({});
             cleanup_client
-                .call_for_cleanup::<_, serde_json::Value>("cleanup", &params)
+                .call_for_cleanup::<_, serde_json::Value>("cleanup", &params, RpcCallTimeout::None)
                 .await
         });
         timeout(Duration::from_secs(1), async {
@@ -1297,7 +1419,11 @@ mod tests {
         let cleanup_params = serde_json::json!({});
         let cleanup_overflow = timeout(
             Duration::from_secs(1),
-            client.call_for_cleanup::<_, serde_json::Value>("cleanup-overflow", &cleanup_params),
+            client.call_for_cleanup::<_, serde_json::Value>(
+                "cleanup-overflow",
+                &cleanup_params,
+                RpcCallTimeout::None,
+            ),
         )
         .await
         .expect("cleanup circuit breaker should not block");

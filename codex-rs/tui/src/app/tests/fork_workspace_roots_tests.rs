@@ -46,7 +46,7 @@ async fn check_fork_dispatch(mode: ThreadParamsMode) -> Result<()> {
         .build()
         .await?;
     let (server, requests, proxy) = match mode {
-        ThreadParamsMode::Remote => {
+        ThreadParamsMode::Remote | ThreadParamsMode::Cloud => {
             Box::pin(start_recording_remote_app_server(&server_config)).await?
         }
         ThreadParamsMode::Embedded => {
@@ -71,19 +71,68 @@ async fn check_fork_dispatch(mode: ThreadParamsMode) -> Result<()> {
         )
         .expect("create source rollout"),
     )?;
+    app.local_settings.notices.fast_default_opt_out = Some(true);
+    if mode == ThreadParamsMode::Remote {
+        app.harness_overrides.model = Some("gpt-5.5".into());
+    }
     let started = server
         .resume_thread(
             &app.local_settings,
             app.config.clone(),
             source_thread_id,
-            app.resume_model_settings(),
+            app.resume_model_settings(&app.config),
         )
         .await?;
-    let expected_roots = vec![remote_cwd, server_root];
-    assert_eq!(started.session.runtime_workspace_roots, expected_roots);
+    assert!(
+        recorded_params(&requests, "thread/resume")[0]
+            .get("serviceTier")
+            .is_none()
+    );
+    let mut expected_roots = vec![remote_cwd.clone(), server_root];
+    assert_eq!(
+        started.session.runtime_workspace_roots,
+        expected_roots
+            .iter()
+            .map(codex_utils_path_uri::PathUri::from_abs_path)
+            .collect::<Vec<_>>()
+    );
     app.enqueue_primary_thread_session(started.session, started.turns)
         .await?;
-    app.thread_event_listener_tasks
+    // A different client adds a root before the fork.
+    let addition = tempdir()?;
+    expected_roots.push(addition.path().canonicalize()?.abs());
+    let roots = codex_utils_path_uri::LegacyAppPathString::from_abs_paths(&expected_roots);
+    server
+        .thread_settings_update(codex_app_server_protocol::ThreadSettingsUpdateParams {
+            thread_id: source_thread_id.to_string(),
+            environments: Some(vec![codex_app_server_protocol::TurnEnvironmentParams {
+                environment_id: "local".into(),
+                cwd: remote_cwd.into(),
+                runtime_workspace_roots: Some(roots),
+            }]),
+            ..Default::default()
+        })
+        .await?;
+    let mut update = next_thread_settings_updated(&mut server, source_thread_id).await;
+    if mode == ThreadParamsMode::Embedded {
+        let envs = update
+            .thread_settings
+            .environments
+            .as_mut()
+            .expect("local environment");
+        let mut other = envs[0].clone();
+        other.environment_id = "other".into();
+        other.runtime_workspace_roots.clear();
+        envs.insert(0, other);
+    }
+    app.enqueue_thread_notification(
+        source_thread_id,
+        ServerNotification::ThreadSettingsUpdated(update),
+    )
+    .await?;
+    assert_eq!(app.chat_widget.config_ref().workspace_roots, expected_roots);
+    app.threads
+        .thread_event_listener_tasks
         .insert(source_thread_id, tokio::spawn(std::future::pending::<()>()));
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let pending = if mode == ThreadParamsMode::Remote {
@@ -93,8 +142,11 @@ async fn check_fork_dispatch(mode: ThreadParamsMode) -> Result<()> {
             "command",
             /*approval_id*/ None,
         );
-        app.enqueue_thread_request(source_thread_id, approval.clone())
-            .await?;
+        app.handle_app_server_event(
+            &server,
+            AppServerEvent::ServerRequest(Box::new(approval.clone())),
+        )
+        .await;
         app.drain_active_thread_events(&mut tui).await?;
         vec![approval]
     } else {
@@ -104,6 +156,7 @@ async fn check_fork_dispatch(mode: ThreadParamsMode) -> Result<()> {
     app.upsert_agent_picker_thread(
         child_id, /*agent_nickname*/ None, /*agent_role*/ None, /*is_closed*/ false,
     );
+    app.chat_widget.set_service_tier(Some("flex".into()));
     Box::pin(app.handle_event(
         &mut tui,
         &mut server,
@@ -113,18 +166,25 @@ async fn check_fork_dispatch(mode: ThreadParamsMode) -> Result<()> {
 
     assert_ne!(app.chat_widget.thread_id(), Some(source_thread_id));
     assert_eq!(app.chat_widget.config_ref().workspace_roots, expected_roots);
+    assert_eq!(
+        recorded_params(&requests, "thread/fork")[0]["serviceTier"],
+        "flex"
+    );
     let fork_roots: Vec<_> = recorded_params(&requests, "thread/fork")
         .into_iter()
         .map(|params| params["runtimeWorkspaceRoots"].clone())
         .collect();
     assert_eq!(fork_roots, vec![serde_json::json!(expected_roots)]);
     assert!(recorded_params(&requests, "thread/unsubscribe").is_empty());
-    assert!(!app.thread_event_listener_tasks[&source_thread_id].is_finished());
+    assert!(!app.threads.thread_event_listener_tasks[&source_thread_id].is_finished());
     assert_eq!(
-        app.agents_overview.dispatched_requests[&source_thread_id],
-        pending
+        app.threads.overview.dispatched_requests[&source_thread_id]
+            .iter()
+            .map(|pending| &pending.request)
+            .collect::<Vec<_>>(),
+        pending.iter().collect::<Vec<_>>()
     );
-    assert!(app.agents_overview.dispatched_requests[&child_id].is_empty());
+    assert!(app.threads.overview.dispatched_requests[&child_id].is_empty());
     let question = request_user_input_request(source_thread_id, "source-turn", "question");
     app.handle_app_server_event(
         &server,
@@ -132,14 +192,17 @@ async fn check_fork_dispatch(mode: ThreadParamsMode) -> Result<()> {
     )
     .await;
     assert_eq!(
-        app.agents_overview.dispatched_requests[&source_thread_id].last(),
+        app.threads.overview.dispatched_requests[&source_thread_id]
+            .last()
+            .map(|pending| &pending.request),
         Some(&question)
     );
     assert!(!app.chat_widget.has_active_view());
     Box::pin(app.select_agents_overview_thread(&mut tui, &mut server, source_thread_id)).await?;
     app.drain_active_thread_events(&mut tui).await?;
     assert!(
-        app.pending_app_server_requests
+        app.threads
+            .pending_app_server_requests
             .contains_server_request(&question)
     );
     app.discard_thread_local_state(source_thread_id).await;

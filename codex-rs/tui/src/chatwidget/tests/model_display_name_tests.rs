@@ -4,6 +4,25 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn model_command_popup_tracks_current_display_name() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(Some("provider-model")).await;
+    let mut preset = get_available_model(&chat, "gpt-5.5");
+    preset.model = "provider-model".to_string();
+    preset.display_name = "Custom Model".to_string();
+    set_test_model_catalog(&mut chat, vec![preset]);
+    chat.set_model("provider-model");
+    chat.bottom_pane
+        .set_composer_text("/m".into(), vec![], vec![]);
+    let popup = render_bottom_popup(&chat, /*width*/ 100);
+    assert!(popup.contains("Custom Model · choose model"), "{popup}");
+
+    chat.set_model("other-model");
+    let popup = render_bottom_popup(&chat, /*width*/ 100);
+    assert!(popup.contains("other-model · choose model"));
+    assert!(!popup.contains("Custom Model"));
+}
+
+#[tokio::test]
 async fn custom_model_display_name_in_pickers_preserves_selection_slug() {
     let slug = "us.openai.gpt-5.6-luna";
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some(slug)).await;
@@ -27,9 +46,9 @@ async fn custom_model_display_name_in_pickers_preserves_selection_slug() {
     auto.id = "codex-auto-fast".to_string();
     auto.model = auto.id.clone();
     auto.display_name = "Auto Fast".to_string();
-    chat.model_catalog = Arc::new(ModelCatalog::new(vec![auto, preset.clone()]));
+    set_test_model_catalog(&mut chat, vec![auto, preset.clone()]);
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
-    chat.open_model_popup_with_presets(chat.model_catalog.models.clone());
+    chat.open_model_popup_with_presets(chat.model_catalog.models().to_vec());
     assert_chatwidget_snapshot!(
         "custom_model_display_name_quick_picker",
         render_bottom_popup(&chat, /*width*/ 80)
@@ -56,6 +75,7 @@ async fn custom_model_display_name_in_pickers_preserves_selection_slug() {
         Ok(AppEvent::SelectSessionModel {
             model,
             effort: Some(ReasoningEffortConfig::High),
+            service_tier: None,
         }) if model == slug
     );
 }
@@ -71,8 +91,7 @@ async fn custom_model_display_name_in_status_line_and_fallback() {
     preset.model = slug.to_string();
     preset.display_name = "GPT-5.6 Luna".to_string();
     preset.show_in_picker = false;
-    chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset]));
-    // Elpis: the catalog's name, not the raw id, is what the footer and pickers show.
+    set_test_model_catalog(&mut chat, vec![preset]);
     assert_eq!(chat.model_display_name(), "GPT-5.6 Luna");
     chat.show_welcome_banner = false;
     chat.local_settings.tui.status_line = Some(vec![
@@ -92,7 +111,7 @@ async fn custom_model_display_name_in_status_line_and_fallback() {
         normalized_backend_snapshot(terminal.backend())
     );
 
-    Arc::make_mut(&mut chat.model_catalog).models.clear();
+    Arc::make_mut(&mut chat.model_catalog).set_models(Vec::new());
     assert_eq!(chat.model_display_name(), slug);
     chat.set_model(crate::model_catalog::LUNA_RESERVE_MODEL);
     assert_eq!(chat.model_display_name(), "Luna Reserve");

@@ -67,6 +67,17 @@ async fn locked_empty_pid_file_is_treated_as_active_reservation() {
         PidFileState::Starting
     );
     assert!(pid_file.exists());
+
+    tokio::fs::remove_file(&pid_file)
+        .await
+        .expect("remove pid file");
+    assert_eq!(
+        backend
+            .read_pid_file_state()
+            .await
+            .expect("read missing pid"),
+        PidFileState::Starting
+    );
 }
 
 #[tokio::test]
@@ -87,6 +98,115 @@ async fn unlocked_empty_pid_file_is_treated_as_stale_reservation() {
         PidFileState::Missing
     );
     assert!(!pid_file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn reservation_probe_releases_lock_with_duplicated_handle() {
+    #[derive(Debug, Clone, Copy)]
+    enum Probe {
+        Missing,
+        Empty,
+        ReadError,
+        Cancelled,
+    }
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(/*val*/ 1)
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        for case in [
+            Probe::Missing,
+            Probe::Empty,
+            Probe::ReadError,
+            Probe::Cancelled,
+        ] {
+            let temp_dir = TempDir::new().expect("temp dir");
+            let backend = PidBackend::new(
+                temp_dir.path().join("codex"),
+                temp_dir.path().join("app-server.pid"),
+                /*remote_control_enabled*/ false,
+            );
+            match case {
+                Probe::Missing => {}
+                Probe::Empty | Probe::Cancelled => {
+                    std::fs::write(&backend.pid_file, "").expect("empty pid file");
+                }
+                Probe::ReadError => {
+                    std::fs::create_dir(&backend.pid_file).expect("unreadable pid file");
+                }
+            }
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&backend.lock_file)
+                .expect("open pid lock file");
+            // Share the open file description as fork would, without inheriting
+            // unrelated descriptors from other tests.
+            let inherited = file.try_clone().expect("clone pid lock file");
+
+            let file = tokio::fs::File::from_std(file);
+            let mut cancellation = None;
+            let probe = match case {
+                Probe::Missing => super::probe_reservation_lock(file),
+                Probe::Empty | Probe::ReadError => {
+                    super::inspect_empty_pid_reservation_with_file(&backend.pid_file, file)
+                        .await
+                        .map(|state| state != super::EmptyPidReservation::Stale)
+                }
+                Probe::Cancelled => {
+                    // Occupy the sole blocking worker so the PID read cannot finish
+                    // before cancellation. No timing assumptions or sleeps are needed.
+                    let (started_tx, started_rx) = std::sync::mpsc::channel();
+                    let (release_tx, release_rx) = std::sync::mpsc::channel();
+                    let blocker = tokio::task::spawn_blocking(move || {
+                        started_tx.send(()).expect("worker started");
+                        release_rx.recv().expect("release worker");
+                    });
+                    started_rx.recv().expect("wait for worker");
+                    let mut inspection = Box::pin(super::inspect_empty_pid_reservation_with_file(
+                        &backend.pid_file,
+                        file,
+                    ));
+                    let pending = futures::poll!(&mut inspection).is_pending();
+                    let contender = tokio::fs::File::from_std(
+                        std::fs::OpenOptions::new()
+                            .write(true)
+                            .open(&backend.lock_file)
+                            .expect("open competing reservation"),
+                    );
+                    cancellation = Some((pending, try_lock_file(&contender)));
+                    drop(contender);
+                    drop(inspection);
+                    release_tx.send(()).expect("unblock PID read");
+                    blocker.await.expect("blocking worker");
+                    Ok(false)
+                }
+            };
+            if matches!(case, Probe::ReadError) {
+                std::fs::remove_dir(&backend.pid_file).expect("remove unreadable pid file");
+            }
+            let running = backend.is_starting_or_running().await;
+
+            drop(inherited);
+            match case {
+                Probe::ReadError => assert!(probe.is_err(), "{case:?}"),
+                Probe::Missing | Probe::Empty | Probe::Cancelled => {
+                    assert!(!probe.expect("probe reservation"), "{case:?}");
+                }
+            }
+            if let Some((pending, acquired)) = cancellation {
+                assert_eq!(
+                    (pending, acquired.expect("competing reservation")),
+                    (true, false)
+                );
+            }
+            assert!(!running.expect("read daemon status"), "{case:?}");
+        }
+    });
 }
 
 #[tokio::test]
@@ -152,6 +272,14 @@ async fn start_retries_stale_empty_pid_file_under_its_own_lock() {
     assert!(
         err.to_string()
             .starts_with("failed to spawn detached app-server process using ")
+    );
+    assert_eq!(
+        crate::telemetry::StartError::from(err).failure_tags(),
+        [
+            ("failure_reason", "spawn"),
+            ("failure_stage", "process_spawn"),
+            ("os_error_kind", "not_found"),
+        ]
     );
 }
 
@@ -357,7 +485,8 @@ async fn shutdown_grace_child() {
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("install shutdown handler");
     tokio::fs::write(&ready, "").await.expect("ready marker");
-    let _ = tokio::time::timeout(Duration::from_secs(8), async {
+    // Outlive the parent's stop deadline so this watchdog cannot look like a forced stop.
+    let _ = tokio::time::timeout(Duration::from_secs(/*secs*/ 30), async {
         #[cfg(unix)]
         terminate.recv().await;
         #[cfg(windows)]
@@ -433,11 +562,11 @@ async fn shutdown_grace_handles_process_exit() {
             pid_file,
             /*restore_release*/ None,
         );
-        let result = tokio::time::timeout(
-            Duration::from_secs(3),
-            backend.stop_with_grace(grace_seconds),
-        )
-        .await;
+        // Cover the backend's full stop budget, plus scheduling headroom on busy runners.
+        let stop_timeout =
+            super::STOP_FORCE_TIMEOUT + Duration::from_secs(u64::from(grace_seconds) + 5);
+        let result =
+            tokio::time::timeout(stop_timeout, backend.stop_with_grace(grace_seconds)).await;
         let still_running = backend
             .record_is_active(&record)
             .await
@@ -646,6 +775,7 @@ async fn read_stderr_log_tail_returns_recent_complete_lines() {
         Some(PidLogTail {
             path: log_file,
             contents: "recent error\nusage".to_string(),
+            child_failure: "unknown",
         })
     );
 }
@@ -721,7 +851,8 @@ async fn managed_children_launch_in_workdir_without_changing_private_state_direc
     let backends = [
         PidBackend::new(
             codex_bin.clone(),
-            state_dir.join("app-server.pid"),
+            // Exceed MAX_PATH for publication without lengthening the child's cwd.
+            state_dir.join(format!("{}.pid", "a".repeat(230))),
             /*remote_control_enabled*/ false,
         ),
         PidBackend::new_update_loop(
@@ -752,6 +883,80 @@ async fn managed_children_launch_in_workdir_without_changing_private_state_direc
             .await
             .expect("remove marker before next child launch");
     }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn fresh_launch_preserves_pid_file_created_before_publication() -> anyhow::Result<()> {
+    use crate::telemetry::StartFailure;
+
+    if is_elevated_test_process()? {
+        return Ok(());
+    }
+    let temp = TempDir::new()?;
+    let backend = PidBackend::new(
+        temp.path().join("codex.cmd"),
+        temp.path().join("state/app-server.pid"),
+        /*remote_control_enabled*/ false,
+    );
+    // The launcher waits for the help probe after reserving startup and before spawning.
+    tokio::fs::write(
+        &backend.codex_bin,
+        "@echo off\r\n\
+         if \"%~3\"==\"--help\" (\r\n\
+             >\"%~dp0state\\app-server.pid\" echo marker\r\n\
+             exit /b 1\r\n\
+         )\r\n\
+         for /l %%i in (1,1,10000000) do @rem\r\n",
+    )
+    .await?;
+
+    let err = backend.start().await.expect_err("PID file already exists");
+    assert!(
+        matches!(
+            err.downcast_ref::<StartFailure>(),
+            Some(StartFailure::Backend("pid_publish", _))
+        ),
+        "{err:#}"
+    );
+    assert_eq!(tokio::fs::read(&backend.pid_file).await?, b"marker\r\n");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn missing_pid_read_observes_publication_before_lock_probe() -> anyhow::Result<()> {
+    let temp = TempDir::new()?;
+    let backend = PidBackend::new(
+        temp.path().join("codex.exe"),
+        temp.path().join("daemon.pid"),
+        /*remote_control_enabled*/ false,
+    );
+    let record = PidRecord {
+        pid: 42,
+        process_start_time: "published".into(),
+        process_identity: None,
+        executable_identity: None,
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(/*val*/ 1)
+        .build()?
+        .block_on(async {
+            let lock = backend.acquire_reservation_lock().await?;
+            let mut read = Box::pin(backend.read_pid_file_state());
+            // Hold the sole blocking worker so the initial poll only queues the
+            // read. Drain it before publishing, then resume the reader's lock probe.
+            let (release, wait) = std::sync::mpsc::channel();
+            let blocker = tokio::task::spawn_blocking(move || wait.recv());
+            assert!(futures::poll!(&mut read).is_pending());
+            release.send(())?;
+            blocker.await??;
+            tokio::task::spawn_blocking(|| ()).await?;
+            std::fs::write(&backend.pid_file, serde_json::to_vec(&record)?)?;
+            drop(lock);
+            assert_eq!(read.await?, PidFileState::Running(record));
+            Ok(())
+        })
 }
 
 #[cfg(windows)]

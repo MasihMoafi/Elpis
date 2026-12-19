@@ -10,16 +10,21 @@ fn inbound_fallback_records_only_variant_names() {
     logger.open(path.clone()).expect("open session log");
     for event in [
         AppEvent::CopySelection {
+            feedback: None,
             text: Arc::from("private plan without parentheses"),
             label: "private label".to_string(),
             format: crate::clipboard_copy::CopyFormat::Markdown,
         },
         AppEvent::CopySelection {
+            feedback: None,
             text: Arc::from("private code(with parentheses)"),
             label: "private label".to_string(),
             format: crate::clipboard_copy::CopyFormat::PlainText,
         },
-        AppEvent::ConsolidateProposedPlan("private tuple payload".to_string()),
+        AppEvent::ConsolidateProposedPlan(crate::streaming::controller::FinalizedPlan {
+            source: "private tuple payload".to_string(),
+            emitted_cells: 1,
+        }),
         AppEvent::SettingsSelectionClosed,
     ] {
         log_inbound_app_event_with(&logger, &event);

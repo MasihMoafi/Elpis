@@ -36,8 +36,17 @@ pub use codex_history::RetainedContextEvent;
 pub use codex_history::RetainedInputSource;
 pub use codex_history::RolloutItem;
 pub use codex_history::RolloutLine;
+pub use codex_history::next_model_id_ordinals;
 pub use codex_history::resume_multi_agent_version;
+pub use codex_history::stamp_item_ordinals;
 pub(crate) use codex_protocol::protocol;
+
+/// Parse a single item without the timestamp and ordinal of a rollout line.
+/// Use this for history reads, imports and exports that need the complete record.
+pub fn parse_rollout_item(json: &str) -> serde_json::Result<RolloutItem> {
+    // Materialize numbers before decoding tagged enums, as in decode_rollout_line.
+    serde_json::from_str::<Value>(json).and_then(serde_json::from_value)
+}
 
 /// Decodes a persisted rollout record without Serde's flattened-envelope buffering.
 ///
@@ -100,6 +109,7 @@ pub use compression::RolloutLineReader;
 pub use compression::existing_rollout_path;
 pub use compression::open_rollout_line_reader;
 pub use compression::plain_rollout_path;
+pub use compression::read_rollout_lines;
 pub use compression::spawn_rollout_compression_worker;
 pub use seekable_reader::open_rollout_seekable_reader;
 pub use seekable_reader::read_rollout_prefix;
@@ -123,12 +133,16 @@ pub use list::ThreadSortKey;
 pub use list::ThreadsPage;
 pub use list::find_archived_thread_path_by_id_str;
 pub use list::find_rollout_path_by_rollout_id;
+pub use list::find_rollout_path_by_rollout_id_excluding;
+pub use list::find_rollout_paths_by_rollout_ids;
 pub use list::find_thread_path_by_id_str;
 #[deprecated(note = "use find_thread_path_by_id_str")]
 pub use list::find_thread_path_by_id_str as find_conversation_path_by_id_str;
 pub use list::get_threads;
 pub use list::get_threads_in_root;
+pub use list::matches_cwd_filters;
 pub use list::parse_cursor;
+pub use list::prefetch_sibling_rollout_paths;
 pub use list::read_head_for_summary;
 pub use list::read_session_meta_line;
 pub use list::read_thread_item_from_rollout;
@@ -138,29 +152,39 @@ pub use maintenance::try_acquire_rollout_maintenance_lock;
 pub use metadata::builder_from_items;
 pub use metadata::forked_from_ordinal_exclusive;
 pub use metadata::rollout_id_from_path;
+pub use metadata::thread_id_from_rollout_path;
 pub use model_context::ModelContextScan;
 pub use model_context::ModelContextScanProgress;
+pub use model_context::parse_model_context_item;
 pub use persistence_metrics::RolloutPersistenceBatchMeasurement;
 pub use persistence_metrics::RolloutPersistenceTelemetry;
 pub use persistence_metrics::measure_and_filter_rollout_items;
+pub use policy::PERSISTED_MCP_RESULT_MAX_BYTES;
 pub use policy::into_persisted_rollout_items;
 pub use policy::persisted_rollout_item;
 pub use policy::persisted_rollout_items;
 pub use policy::should_persist_response_item;
 pub use policy::should_persist_response_item_for_memories;
+pub use recorder::RolloutGitInfo;
 pub use recorder::RolloutRecorder;
 pub use recorder::RolloutRecorderParams;
 pub use recorder::append_rollout_item_to_path;
+pub use recorder::collect_session_git_info;
+pub use recorder::thread_item_from_state_metadata;
 pub use reverse_jsonl_scanner::ReverseJsonlScanner;
 pub use reverse_jsonl_scanner::ScanOutcome;
 pub use rollout_reference_index::RolloutReferenceIndex;
-pub use search::first_rollout_content_match_snippet;
+pub use search::RolloutSearchCandidate;
+pub use search::RolloutSearchMatches;
+pub use search::RolloutSnippetMatcher;
 pub use search::search_rollout_matches;
+pub use search::search_rollout_matches_with_progress;
 pub use search::search_rollout_paths;
 pub use session_index::append_thread_name;
 pub use session_index::find_thread_meta_by_name_str;
 pub use session_index::find_thread_meta_candidates_by_name_str;
 pub use session_index::find_thread_name_by_id;
+pub use session_index::find_thread_name_entries_by_ids;
 pub use session_index::find_thread_names_by_ids;
 pub use session_index::remove_thread_name_entries;
 pub use state_db::StateDbHandle;

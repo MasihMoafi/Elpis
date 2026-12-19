@@ -1,8 +1,8 @@
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
+use codex_otel::BlockingHttpService;
+use codex_otel::BlockingMetricsDestination;
 use codex_otel::EXEC_SERVER_CLIENT_REQUEST_COUNT_METRIC;
-use codex_otel::MetricsClient;
-use codex_otel::MetricsConfig;
 use codex_otel::OtelExporter;
 use codex_otel::OtelHttpProtocol;
 use codex_otel::OtelProvider;
@@ -14,11 +14,9 @@ use codex_protocol::protocol::W3cTraceContext;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::io::Read as _;
 use std::io::Write as _;
 use std::net::TcpListener;
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc;
 use std::thread;
@@ -26,7 +24,14 @@ use std::time::Duration;
 use std::time::Instant;
 use tracing_subscriber::layer::SubscriberExt;
 
+const MAX_BODY_PREFIX_CHARS: usize = 2000;
 static TRACE_CONTEXT_CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+#[path = "otel_headers_helper.rs"]
+mod otel_headers_helper;
+
+#[path = "otlp_managed_http.rs"]
+mod otlp_managed_http;
 
 struct CapturedRequest {
     path: String,
@@ -38,6 +43,12 @@ fn read_http_request(
     stream: &mut TcpStream,
 ) -> std::io::Result<(String, HashMap<String, String>, Vec<u8>)> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    read_http_request_body(stream)
+}
+
+fn read_http_request_body(
+    stream: &mut impl std::io::Read,
+) -> std::io::Result<(String, HashMap<String, String>, Vec<u8>)> {
     let deadline = Instant::now() + Duration::from_secs(2);
 
     let mut read_next = |buf: &mut [u8]| -> std::io::Result<usize> {
@@ -137,6 +148,14 @@ fn read_http_request(
     Ok((path, headers, body_bytes))
 }
 
+fn blocking_service() -> BlockingHttpService<'static> {
+    BlockingHttpService {
+        environment: "test",
+        name: "codex-cli",
+        version: env!("CARGO_PKG_VERSION"),
+    }
+}
+
 fn write_http_response(stream: &mut TcpStream, status: &str) -> std::io::Result<()> {
     let response = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     stream.write_all(response.as_bytes())?;
@@ -144,7 +163,7 @@ fn write_http_response(stream: &mut TcpStream, status: &str) -> std::io::Result<
 }
 
 #[test]
-fn otlp_http_exporter_honors_cumulative_temporality_env() -> Result<()> {
+fn otlp_http_exports_paired_histograms_with_cumulative_temporality() -> Result<()> {
     // Isolate the environment setting from other tests, including under Bazel/libtest.
     const CHILD_ENV: &str = "CODEX_OTEL_TEMPORALITY_TEST_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
@@ -176,85 +195,106 @@ fn otlp_http_exporter_honors_cumulative_temporality_env() -> Result<()> {
     let addr = listener.local_addr().expect("local_addr");
     listener.set_nonblocking(true).expect("set_nonblocking");
 
-    let (tx, rx) = mpsc::channel::<Vec<CapturedRequest>>();
     let server = thread::spawn(move || {
-        let mut captured = Vec::new();
+        let mut batches = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(3);
-
         while Instant::now() < deadline {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let result = read_http_request(&mut stream);
-                    let _ = write_http_response(&mut stream, "202 Accepted");
-                    if let Ok((path, headers, body)) = result {
-                        captured.push(CapturedRequest {
-                            path,
-                            content_type: headers.get("content-type").cloned(),
-                            body,
-                        });
-                    }
-                }
+            let mut stream = match listener.accept() {
+                Ok((stream, _)) => stream,
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(10));
+                    continue;
                 }
-                Err(_) => break,
+                Err(err) => panic!("accept OTLP request: {err}"),
+            };
+            let (path, headers, body) = read_http_request(&mut stream).expect("metrics request");
+            assert_eq!(path, "/v1/metrics");
+            assert!(headers["content-type"].starts_with("application/json"));
+            let payload: serde_json::Value = serde_json::from_slice(&body).expect("OTLP JSON");
+            let mut batch = BTreeMap::new();
+            for metric in payload["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+                .as_array()
+                .expect("metrics")
+            {
+                let name = metric["name"].as_str().expect("metric name");
+                assert!(
+                    batch.insert(name.to_owned(), metric.clone()).is_none(),
+                    "duplicate {name}"
+                );
             }
+            // Simulate a collector that rejects any batch containing exponential histograms.
+            let status = if batch
+                .values()
+                .any(|m| m["exponentialHistogram"].is_object())
+            {
+                "400 Bad Request"
+            } else {
+                "202 Accepted"
+            };
+            write_http_response(&mut stream, status).expect("respond to exporter");
+            batches.push(batch);
         }
-
-        let _ = tx.send(captured);
+        batches
     });
 
-    let metrics = MetricsClient::new(MetricsConfig::otlp(
-        "test",
-        "codex-cli",
-        env!("CARGO_PKG_VERSION"),
-        OtelExporter::OtlpHttp {
-            endpoint: format!("http://{addr}/v1/metrics"),
-            headers: HashMap::new(),
-            protocol: OtelHttpProtocol::Json,
-            tls: None,
-        },
-    ))?;
+    let provider = blocking_service()
+        .metrics(BlockingMetricsDestination::OtlpJson(&format!(
+            "http://{addr}/v1/metrics"
+        )))
+        .expect("set up a metrics-only provider")
+        .expect("metrics enabled");
+    assert!(provider.logger.is_none());
+    assert!(provider.tracer_provider.is_none());
+    let metrics = provider.metrics().expect("metrics client");
 
     metrics.counter("codex.turns", /*inc*/ 1, &[("source", "test")])?;
-    metrics.counter("codex.api_request", /*inc*/ 1, &[("status", "200")])?;
+    // Custom OTLP must retain names excluded from the built-in Statsig route.
+    let counters = [
+        "codex.api_request",
+        "codex.conversation.turn.count",
+        "codex.tool.call",
+    ];
+    for name in counters {
+        metrics.counter(name, /*inc*/ 1, &[])?;
+    }
     metrics.counter_with_description(
         EXEC_SERVER_CLIENT_REQUEST_COUNT_METRIC,
         "Client-side exec-server RPC attempts.",
         /*inc*/ 1,
         &[("method", "fs/readFile")],
     )?;
-    metrics.record_duration(
+    let durations = [
         "codex.api_request.duration_ms",
-        Duration::from_millis(100),
-        &[("status", "200")],
-    )?;
-    metrics.counter("codex.conversation.turn.count", /*inc*/ 1, &[])?;
-    metrics.record_duration(
         "codex.responses_api_engine_iapi_ttft.duration_ms",
-        Duration::from_millis(100),
-        &[],
-    )?;
-    metrics.record_duration(
         "codex.responses_api_engine_service_tbt.duration_ms",
-        Duration::from_millis(100),
-        &[],
-    )?;
-    metrics.record_duration(
         "codex.responses_api_engine_service_ttft.duration_ms",
-        Duration::from_millis(100),
+    ];
+    for name in durations {
+        metrics.record_duration(name, Duration::from_millis(100), &[])?;
+    }
+    for ms in [150, 165, 240] {
+        metrics.record_duration(
+            "codex.tool.call.duration_ms",
+            Duration::from_millis(ms),
+            &[("tool", "test")],
+        )?;
+    }
+    metrics.record_duration_seconds_with_description(
+        "exec_server_request_duration_seconds",
+        "Request duration.",
+        Duration::from_millis(125),
         &[],
-    )?;
-    metrics.counter("codex.tool.call", /*inc*/ 1, &[("tool", "test")])?;
-    metrics.record_duration(
-        "codex.tool.call.duration_ms",
-        Duration::from_millis(42),
-        &[("tool", "test")],
     )?;
     metrics.histogram(
         "codex.turn.token_usage",
         /*value*/ 100,
         &[("token_type", "total")],
+    )?;
+    metrics.histogram_with_boundaries(
+        "codex.payload_bytes",
+        /*value*/ 128,
+        &[64.0, 256.0, 1024.0],
+        &[("source", "test")],
     )?;
     metrics.gauge_with_description(
         "codex.active",
@@ -262,100 +302,97 @@ fn otlp_http_exporter_honors_cumulative_temporality_env() -> Result<()> {
         /*value*/ 1,
         &[("component", "test")],
     )?;
+    // Rejecting the v2 batch must not turn a successful legacy flush into an error.
     metrics.shutdown()?;
 
-    server.join().expect("server join");
-    let captured = rx.recv_timeout(Duration::from_secs(1)).expect("captured");
-
-    let request = captured
+    let batches = server.join().expect("collector");
+    // Independent readers can arrive in either order and repeat cumulative data at shutdown.
+    let original = batches
         .iter()
-        .find(|req| req.path == "/v1/metrics")
-        .expect("/v1/metrics request should be captured");
-    let content_type = request
-        .content_type
-        .as_deref()
-        .unwrap_or("<missing content-type>");
-    assert!(
-        content_type.starts_with("application/json"),
-        "unexpected content-type: {content_type}"
-    );
-
-    let payload: serde_json::Value = serde_json::from_slice(&request.body).expect("OTLP JSON");
-    let counter = payload["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
-        .as_array()
-        .expect("exported metrics")
+        .find(|batch| batch.contains_key("codex.turns"))
+        .expect("original batch");
+    let v2 = batches
         .iter()
-        .find(|metric| metric["name"] == "codex.turns")
-        .expect("exported counter");
+        .find(|batch| batch.contains_key("codex.tool.call.v2.duration_ms"))
+        .expect("v2 batch");
+    for name in counters
+        .into_iter()
+        .chain([EXEC_SERVER_CLIENT_REQUEST_COUNT_METRIC])
+    {
+        assert!(original[name]["sum"].is_object());
+    }
+    assert_eq!(original["codex.turns"]["sum"]["aggregationTemporality"], 2);
     assert_eq!(
-        counter["sum"]["aggregationTemporality"],
-        serde_json::json!(2)
+        original["codex.active"]["gauge"]["dataPoints"][0]["attributes"][0],
+        serde_json::json!({"key":"component","value":{"stringValue":"test"}})
     );
+    for name in durations {
+        assert!(original[name]["histogram"].is_object());
+    }
+    assert_eq!(
+        v2.len(),
+        original
+            .values()
+            .filter(|m| m["histogram"].is_object())
+            .count()
+    );
+    assert!(v2.values().all(|m| m["exponentialHistogram"].is_object()));
 
-    let body = String::from_utf8_lossy(&request.body);
-    assert!(
-        body.contains("codex.turns"),
-        "expected metric name not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+    fn cumulative_point(histogram: &serde_json::Value) -> &serde_json::Value {
+        assert_eq!(histogram["aggregationTemporality"], 2);
+        let [point] = histogram["dataPoints"]
+            .as_array()
+            .expect("histogram points")
+            .as_slice()
+        else {
+            panic!("expected one histogram point");
+        };
+        point
+    }
+
+    for (name, versioned) in [
+        ("codex.turn.token_usage", "codex.turn.v2.token_usage"),
+        ("codex.payload_bytes", "codex.v2.payload_bytes"),
+        (
+            "codex.tool.call.duration_ms",
+            "codex.tool.call.v2.duration_ms",
+        ),
+        (
+            "exec_server_request_duration_seconds",
+            "exec_server_request_v2_duration_seconds",
+        ),
+    ] {
+        let fixed = &original[name];
+        let copy = &v2[versioned];
+        assert_eq!(copy["unit"], fixed["unit"]);
+        assert_eq!(copy["description"], fixed["description"]);
+        let original_point = cumulative_point(&fixed["histogram"]);
+        let v2_point = cumulative_point(&copy["exponentialHistogram"]);
+        for key in ["attributes", "count", "sum"] {
+            assert_eq!(v2_point[key], original_point[key], "{name} {key}");
+        }
+    }
+    let payload = &original["codex.payload_bytes"]["histogram"]["dataPoints"][0];
+    assert_eq!(
+        payload["explicitBounds"],
+        serde_json::json!([64.0, 256.0, 1024.0])
     );
-    assert!(
-        body.contains("codex.active"),
-        "expected gauge not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("\"codex.api_request\""),
-        "expected API-request counter not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains(EXEC_SERVER_CLIENT_REQUEST_COUNT_METRIC),
-        "custom OTLP must retain the exec-server client counter excluded from built-in Statsig"
-    );
-    assert!(
-        body.contains("\"codex.api_request.duration_ms\""),
-        "expected API-request duration not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("\"codex.conversation.turn.count\""),
-        "expected conversation turn count not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("\"codex.responses_api_engine_iapi_ttft.duration_ms\""),
-        "expected engine IAPI TTFT duration not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("\"codex.responses_api_engine_service_tbt.duration_ms\""),
-        "expected engine service TBT duration not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("\"codex.responses_api_engine_service_ttft.duration_ms\""),
-        "expected engine service TTFT duration not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("\"codex.tool.call\""),
-        "expected tool-call counter not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("\"codex.turn.token_usage\""),
-        "expected turn-token histogram not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("\"codex.tool.call.duration_ms\""),
-        "expected tool-call duration not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
-    );
-    assert!(
-        body.contains("component") && body.contains("test"),
-        "expected gauge tag not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+    assert_eq!(payload["bucketCounts"], serde_json::json!([0, 1, 0, 0]));
+    let populated_buckets = |counts: &serde_json::Value| {
+        counts
+            .as_array()
+            .expect("bucket counts")
+            .iter()
+            .filter_map(serde_json::Value::as_u64)
+            .filter(|&count| count > 0)
+            .collect::<Vec<_>>()
+    };
+    let fixed = &original["codex.tool.call.duration_ms"]["histogram"]["dataPoints"][0];
+    let copy = &v2["codex.tool.call.v2.duration_ms"]["exponentialHistogram"]["dataPoints"][0];
+    assert_eq!(populated_buckets(&fixed["bucketCounts"]), vec![3]);
+    assert_eq!(
+        populated_buckets(&copy["positive"]["bucketCounts"]),
+        vec![1, 1, 1]
     );
 
     Ok(())
@@ -397,12 +434,13 @@ fn otlp_http_exporter_sends_logs_to_collector()
     });
 
     let otel = OtelProvider::try_new(&OtelSettings {
+        headers_helper: None,
         http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
         environment: "test".to_string(),
         service_name: "codex-cli".to_string(),
         service_version: env!("CARGO_PKG_VERSION").to_string(),
-        codex_home: PathBuf::from("."),
         exporter: OtelExporter::OtlpHttp {
+            auth: None,
             endpoint: format!("http://{addr}/v1/logs"),
             headers: HashMap::new(),
             protocol: OtelHttpProtocol::Json,
@@ -411,7 +449,7 @@ fn otlp_http_exporter_sends_logs_to_collector()
         trace_exporter: OtelExporter::None,
         metrics_exporter: OtelExporter::None,
         runtime_metrics: false,
-        span_attributes: BTreeMap::new(),
+        span_attributes: HashMap::new(),
         tracestate: BTreeMap::new(),
     })?
     .expect("otel provider");
@@ -449,7 +487,7 @@ fn otlp_http_exporter_sends_logs_to_collector()
     assert!(
         body.contains("codex.test.log_exported"),
         "expected exported log event not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
     Ok(())
 }
@@ -457,13 +495,14 @@ fn otlp_http_exporter_sends_logs_to_collector()
 #[test]
 fn otel_provider_rejects_header_unsafe_configured_tracestate() {
     let result = OtelProvider::try_new(&OtelSettings {
+        headers_helper: None,
         http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
         environment: "test".to_string(),
         service_name: "codex-cli".to_string(),
         service_version: env!("CARGO_PKG_VERSION").to_string(),
-        codex_home: PathBuf::from("."),
         exporter: OtelExporter::None,
         trace_exporter: OtelExporter::OtlpHttp {
+            auth: None,
             endpoint: "http://127.0.0.1:1/v1/traces".to_string(),
             headers: HashMap::new(),
             protocol: OtelHttpProtocol::Json,
@@ -471,7 +510,7 @@ fn otel_provider_rejects_header_unsafe_configured_tracestate() {
         },
         metrics_exporter: OtelExporter::None,
         runtime_metrics: false,
-        span_attributes: BTreeMap::new(),
+        span_attributes: HashMap::new(),
         tracestate: BTreeMap::from([(
             "example".to_string(),
             BTreeMap::from([("alpha".to_string(), "one\ntwo".to_string())]),
@@ -523,13 +562,14 @@ fn otlp_http_exporter_sends_traces_to_collector()
     });
 
     let otel = OtelProvider::try_new(&OtelSettings {
+        headers_helper: None,
         http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
         environment: "test".to_string(),
         service_name: "codex-cli".to_string(),
         service_version: env!("CARGO_PKG_VERSION").to_string(),
-        codex_home: PathBuf::from("."),
         exporter: OtelExporter::None,
         trace_exporter: OtelExporter::OtlpHttp {
+            auth: None,
             endpoint: format!("http://{addr}/v1/traces"),
             headers: HashMap::new(),
             protocol: OtelHttpProtocol::Json,
@@ -537,7 +577,7 @@ fn otlp_http_exporter_sends_traces_to_collector()
         },
         metrics_exporter: OtelExporter::None,
         runtime_metrics: false,
-        span_attributes: BTreeMap::from([(
+        span_attributes: HashMap::from([(
             "test.configured_attribute".to_string(),
             "configured-value".to_string(),
         )]),
@@ -609,22 +649,22 @@ fn otlp_http_exporter_sends_traces_to_collector()
     assert!(
         body.contains("trace-loopback"),
         "expected span name not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
     assert!(
         body.contains("codex-cli"),
         "expected service name not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
     assert!(
         body.contains("test.configured_attribute") && body.contains("configured-value"),
         "expected configured span attribute not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
     assert!(
         body.contains("codex.test.trace_event"),
         "expected trace event not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
 
     Ok(())
@@ -640,12 +680,38 @@ async fn otlp_http_exporter_sends_traces_to_collector_with_bounded_shutdown_in_t
     let addr = listener.local_addr().expect("local_addr");
     listener.set_nonblocking(true).expect("set_nonblocking");
 
+    let otel = OtelProvider::try_new(&OtelSettings {
+        headers_helper: None,
+        http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+        environment: "test".to_string(),
+        service_name: "codex-cli".to_string(),
+        service_version: env!("CARGO_PKG_VERSION").to_string(),
+        exporter: OtelExporter::None,
+        trace_exporter: OtelExporter::OtlpHttp {
+            auth: None,
+            endpoint: format!("http://{addr}/v1/traces"),
+            headers: HashMap::new(),
+            protocol: OtelHttpProtocol::Json,
+            tls: None,
+        },
+        metrics_exporter: OtelExporter::None,
+        runtime_metrics: false,
+        span_attributes: HashMap::new(),
+        tracestate: BTreeMap::new(),
+    })?
+    .expect("otel provider");
     let (tx, rx) = mpsc::channel::<Vec<CapturedRequest>>();
+    let (stop_tx, stop_rx) = mpsc::channel();
     let server = thread::spawn(move || {
         let mut captured = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(3);
 
         while Instant::now() < deadline {
+            match stop_rx.try_recv() {
+                Ok(()) | Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let result = read_http_request(&mut stream);
@@ -667,26 +733,6 @@ async fn otlp_http_exporter_sends_traces_to_collector_with_bounded_shutdown_in_t
 
         let _ = tx.send(captured);
     });
-
-    let otel = OtelProvider::try_new(&OtelSettings {
-        http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        environment: "test".to_string(),
-        service_name: "codex-cli".to_string(),
-        service_version: env!("CARGO_PKG_VERSION").to_string(),
-        codex_home: PathBuf::from("."),
-        exporter: OtelExporter::None,
-        trace_exporter: OtelExporter::OtlpHttp {
-            endpoint: format!("http://{addr}/v1/traces"),
-            headers: HashMap::new(),
-            protocol: OtelHttpProtocol::Json,
-            tls: None,
-        },
-        metrics_exporter: OtelExporter::None,
-        runtime_metrics: false,
-        span_attributes: BTreeMap::new(),
-        tracestate: BTreeMap::new(),
-    })?
-    .expect("otel provider");
     let tracing_layer = otel.tracing_layer().expect("tracing layer");
     let subscriber = tracing_subscriber::registry().with(tracing_layer);
 
@@ -701,12 +747,14 @@ async fn otlp_http_exporter_sends_traces_to_collector_with_bounded_shutdown_in_t
         let _guard = span.enter();
         tracing::info!("trace loopback event from tokio runtime");
     });
-    tokio::task::block_in_place(|| {
+    let shutdown_result = tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current()
             .block_on(otel.shutdown_with_timeout(Duration::from_secs(/*secs*/ 2)))
-    })?;
+    });
 
+    let _ = stop_tx.send(());
     server.join().expect("server join");
+    shutdown_result?;
     let captured = rx.recv_timeout(Duration::from_secs(1)).expect("captured");
 
     let request = captured
@@ -726,12 +774,12 @@ async fn otlp_http_exporter_sends_traces_to_collector_with_bounded_shutdown_in_t
     assert!(
         body.contains("trace-loopback-tokio"),
         "expected span name not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
     assert!(
         body.contains("codex-cli"),
         "expected service name not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
 
     Ok(())
@@ -763,13 +811,14 @@ fn otlp_http_exporter_times_out_when_collector_stalls_during_bounded_shutdown() 
         .expect("build tokio runtime");
     let (result, elapsed) = runtime.block_on(async move {
         let otel = OtelProvider::try_new(&OtelSettings {
+            headers_helper: None,
             http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
             environment: "test".to_string(),
             service_name: "codex-cli".to_string(),
             service_version: env!("CARGO_PKG_VERSION").to_string(),
-            codex_home: PathBuf::from("."),
             exporter: OtelExporter::None,
             trace_exporter: OtelExporter::OtlpHttp {
+                auth: None,
                 endpoint: format!("http://{addr}/v1/traces"),
                 headers: HashMap::new(),
                 protocol: OtelHttpProtocol::Json,
@@ -777,7 +826,7 @@ fn otlp_http_exporter_times_out_when_collector_stalls_during_bounded_shutdown() 
             },
             metrics_exporter: OtelExporter::None,
             runtime_metrics: false,
-            span_attributes: BTreeMap::new(),
+            span_attributes: HashMap::new(),
             tracestate: BTreeMap::new(),
         })
         .expect("build otel provider")
@@ -862,26 +911,9 @@ fn otlp_http_exporter_sends_traces_to_collector_in_current_thread_tokio_runtime(
             .expect("current-thread runtime");
 
         let result = runtime.block_on(async move {
-            let otel = OtelProvider::try_new(&OtelSettings {
-                http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-                environment: "test".to_string(),
-                service_name: "codex-cli".to_string(),
-                service_version: env!("CARGO_PKG_VERSION").to_string(),
-                codex_home: PathBuf::from("."),
-                exporter: OtelExporter::None,
-                trace_exporter: OtelExporter::OtlpHttp {
-                    endpoint: format!("http://{addr}/v1/traces"),
-                    headers: HashMap::new(),
-                    protocol: OtelHttpProtocol::Json,
-                    tls: None,
-                },
-                metrics_exporter: OtelExporter::None,
-                runtime_metrics: false,
-                span_attributes: BTreeMap::new(),
-                tracestate: BTreeMap::new(),
-            })
-            .map_err(|err| err.to_string())?
-            .expect("otel provider");
+            let otel = blocking_service()
+                .traces(&format!("http://{addr}/v1/traces"))
+                .map_err(|err| err.to_string())?;
             let tracing_layer = otel.tracing_layer().expect("tracing layer");
             let subscriber = tracing_subscriber::registry().with(tracing_layer);
 
@@ -928,13 +960,16 @@ fn otlp_http_exporter_sends_traces_to_collector_in_current_thread_tokio_runtime(
     assert!(
         body.contains("trace-loopback-current-thread"),
         "expected span name not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
     assert!(
         body.contains("codex-cli"),
         "expected service name not found; body prefix: {}",
-        &body.chars().take(2000).collect::<String>()
+        body.chars().take(MAX_BODY_PREFIX_CHARS).collect::<String>()
     );
 
     Ok(())
 }
+
+#[path = "gateway_oauth.rs"]
+mod gateway_oauth;

@@ -1,6 +1,8 @@
 use codex_extension_api::PreviousWorldStateSection;
 use codex_extension_api::RenderedWorldStateFragment;
 use codex_extension_api::WorldStateSectionContribution;
+use codex_protocol::models::ContentItemMetadata;
+use codex_protocol::models::input_text;
 use codex_protocol::protocol::SKILLS_INSTRUCTIONS_CLOSE_TAG;
 use codex_protocol::protocol::SKILLS_INSTRUCTIONS_OPEN_TAG;
 use serde::Serialize;
@@ -22,6 +24,21 @@ const NO_HOST_SKILLS_BODY: &str =
     "\n## Host skills update\nNo host skills are currently available.\n";
 const HIDDEN_HOST_SKILLS_BODY: &str = "\n## Host skills update\nHost skills are not listed automatically. Explicit skill mentions can still be resolved when available.\n";
 const OMITTED_HOST_SKILLS_BODY: &str = "\n## Host skills update\nHost skills are available but omitted from the model-visible skills list because the skills context budget was exceeded.\n";
+
+/// Status-only fragments do not establish a catalog or consume a listing budget.
+pub(crate) fn is_catalog_status(body: &str) -> bool {
+    [
+        NO_EXECUTOR_SKILLS_BODY,
+        HIDDEN_EXECUTOR_SKILLS_BODY,
+        NO_CLOUD_SKILLS_BODY,
+        HIDDEN_CLOUD_SKILLS_BODY,
+        NO_HOST_SKILLS_BODY,
+        HIDDEN_HOST_SKILLS_BODY,
+        OMITTED_HOST_SKILLS_BODY,
+    ]
+    .iter()
+    .any(|notice| body.trim() == notice.trim())
+}
 
 pub(crate) type CatalogRenderCallback = Box<dyn Fn() + Send + Sync>;
 
@@ -81,8 +98,8 @@ pub(crate) fn executor_skills_world_state_section(
                         Some(RenderedWorldStateFragment::new(
                             "developer",
                             (SKILLS_INSTRUCTIONS_OPEN_TAG, SKILLS_INSTRUCTIONS_CLOSE_TAG),
-                            "\n## Skills update\nThe previously listed selected-environment skills are available again.\n",
-                        )),
+                            input_text("\n## Skills update\nThe previously listed selected-environment skills are available again.\n".to_string()),
+                        ).with_metadata(ContentItemMetadata::skills())),
                     );
                 }
             }
@@ -101,8 +118,8 @@ pub(crate) fn executor_skills_world_state_section(
                 Some(RenderedWorldStateFragment::new(
                     "developer",
                     (SKILLS_INSTRUCTIONS_OPEN_TAG, SKILLS_INSTRUCTIONS_CLOSE_TAG),
-                    body,
-                )),
+                    input_text(body.to_string()),
+                ).with_metadata(ContentItemMetadata::skills())),
             )
     })
     .with_legacy_matcher(|role, text| {
@@ -187,11 +204,14 @@ fn skills_world_state_section(
 
         (
             Some(snapshot.clone()),
-            Some(RenderedWorldStateFragment::new(
-                "developer",
-                (SKILLS_INSTRUCTIONS_OPEN_TAG, SKILLS_INSTRUCTIONS_CLOSE_TAG),
-                body,
-            )),
+            Some(
+                RenderedWorldStateFragment::new(
+                    "developer",
+                    (SKILLS_INSTRUCTIONS_OPEN_TAG, SKILLS_INSTRUCTIONS_CLOSE_TAG),
+                    input_text(body.to_string()),
+                )
+                .with_metadata(ContentItemMetadata::skills()),
+            ),
         )
     });
     match retained_body {

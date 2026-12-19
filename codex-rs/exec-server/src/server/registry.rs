@@ -5,7 +5,9 @@ use opentelemetry::trace::TraceContextExt;
 use std::sync::Arc;
 
 use crate::local_file_system::resolve_existing_path;
+use crate::protocol::CAPABILITIES_DISCOVER_V2_METHOD;
 use crate::protocol::CAPABILITY_ROOTS_DISCOVER_METHOD;
+use crate::protocol::DiscoverV2CapabilitiesRequest;
 use crate::protocol::ENVIRONMENT_CONFIG_READ_METHOD;
 use crate::protocol::ENVIRONMENT_INFO_METHOD;
 use crate::protocol::ENVIRONMENT_STATUS_METHOD;
@@ -19,6 +21,7 @@ use crate::protocol::FS_CANONICALIZE_METHOD;
 use crate::protocol::FS_CLOSE_METHOD;
 use crate::protocol::FS_COPY_METHOD;
 use crate::protocol::FS_CREATE_DIRECTORY_METHOD;
+use crate::protocol::FS_GET_METADATA_BATCH_METHOD;
 use crate::protocol::FS_GET_METADATA_METHOD;
 use crate::protocol::FS_OPEN_METHOD;
 use crate::protocol::FS_READ_BLOCK_METHOD;
@@ -29,6 +32,7 @@ use crate::protocol::FS_WALK_METHOD;
 use crate::protocol::FS_WRITE_BLOCK_METHOD;
 use crate::protocol::FS_WRITE_FILE_METHOD;
 use crate::protocol::FsCloseParams;
+use crate::protocol::FsGetMetadataBatchParams;
 use crate::protocol::FsReadBlockParams;
 use crate::protocol::FsWriteBlockParams;
 use crate::protocol::HTTP_REQUEST_METHOD;
@@ -75,7 +79,8 @@ pub(crate) fn build_router() -> RpcRouter<ExecServerHandler> {
     router.request_with_id(
         HTTP_REQUEST_METHOD,
         |handler: Arc<ExecServerHandler>, request_id, params: HttpRequestParams| async move {
-            handler.http_request(request_id, params).await
+            handler.http_request(request_id, params).await?;
+            Ok(None)
         },
     );
     router.request_with_trace(
@@ -110,6 +115,12 @@ pub(crate) fn build_router() -> RpcRouter<ExecServerHandler> {
         },
     );
     router.request(
+        CAPABILITIES_DISCOVER_V2_METHOD,
+        |handler: Arc<ExecServerHandler>, params: DiscoverV2CapabilitiesRequest| async move {
+            handler.discover_capabilities_v2(params).await
+        },
+    );
+    router.request(
         EXEC_READ_METHOD,
         |handler: Arc<ExecServerHandler>, params: ReadParams| async move {
             handler.exec_read(params).await
@@ -127,10 +138,11 @@ pub(crate) fn build_router() -> RpcRouter<ExecServerHandler> {
             handler.signal(params).await
         },
     );
-    router.request(
+    router.request_with_id(
         EXEC_TERMINATE_METHOD,
-        |handler: Arc<ExecServerHandler>, params: TerminateParams| async move {
-            handler.terminate(params).await
+        |handler: Arc<ExecServerHandler>, request_id, params: TerminateParams| async move {
+            let response = handler.terminate(request_id, params).await?;
+            Ok(response.map(|response| serde_json::json!(response)))
         },
     );
     router.request(
@@ -142,9 +154,14 @@ pub(crate) fn build_router() -> RpcRouter<ExecServerHandler> {
     );
     router.request(
         FS_OPEN_METHOD,
-        |handler: Arc<ExecServerHandler>, params: WireFsOpenParams| async move {
-            let params = params.try_into_request(resolve_filesystem_sandbox)?;
-            handler.fs_open(params).await
+        |handler: Arc<ExecServerHandler>, params: WireFsOpenParams| {
+            // Route setup runs before admission, so a later close can cancel even a queued open.
+            let registration = handler.reserve_fs_open(&params.handle_id);
+            async move {
+                let registration = registration?;
+                let params = params.try_into_request(resolve_filesystem_sandbox)?;
+                handler.fs_open(params, registration).await
+            }
         },
     );
     router.request(
@@ -177,6 +194,18 @@ pub(crate) fn build_router() -> RpcRouter<ExecServerHandler> {
         |handler: Arc<ExecServerHandler>, params: WireFsCreateDirectoryParams| async move {
             let params = params.try_into_request(resolve_filesystem_sandbox)?;
             handler.fs_create_directory(params).await
+        },
+    );
+    router.request(
+        crate::protocol::FS_WATCH_MISSING_METHOD,
+        |handler: Arc<ExecServerHandler>, params: crate::protocol::FsWatchMissingParams| async move {
+            handler.fs_watch_missing(params).await
+        },
+    );
+    router.request(
+        FS_GET_METADATA_BATCH_METHOD,
+        |handler: Arc<ExecServerHandler>, params: FsGetMetadataBatchParams| async move {
+            handler.fs_get_metadata_batch(params).await
         },
     );
     router.request(

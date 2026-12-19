@@ -25,7 +25,7 @@ impl App {
         &mut self,
         notification: &ServerNotification,
     ) {
-        if let Some(primary_thread_id) = self.primary_thread_id
+        if let Some(primary_thread_id) = self.root_thread_id()
             && let ServerNotificationThreadTarget::Thread(thread_id) =
                 server_notification_thread_target(notification)
             && thread_id != primary_thread_id

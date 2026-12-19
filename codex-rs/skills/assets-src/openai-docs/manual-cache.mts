@@ -30,15 +30,6 @@ export const usableCacheDir = async (cacheDir: string | undefined) => {
     if (!cacheDir)
         return null;
     const resolved = path.resolve(cacheDir);
-    try {
-        const info = await stat(resolved);
-        if (!info.isDirectory())
-            return null;
-    }
-    catch (error) {
-        if (errorCode(error) !== "ENOENT")
-            return null;
-    }
     const parent = await nearestExistingParent(resolved);
     if (!parent)
         return null;

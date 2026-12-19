@@ -1,18 +1,44 @@
 # codex-exec-server
 
-`codex-exec-server` is the library backing `codex exec-server`, a small
+`codex-exec-server` is the library backing `codex exec-server` and the standalone
+`codex-exec-server` executable, a small
 JSON-RPC server for spawning and controlling subprocesses through
 `codex-utils-pty`.
 
 It provides:
 
-- a CLI entrypoint: `codex exec-server`
+- CLI entrypoints: `codex exec-server` and `codex-exec-server`
 - a Rust client: `ExecServerClient`
 - a small protocol module with shared request/response types
 
 This crate owns the transport, protocol, and filesystem/process handlers. The
-top-level `codex` binary owns hidden helper dispatch for sandboxed
-filesystem operations and `codex-linux-sandbox`.
+`codex-exec-server-cli` crate shares startup between the two executables. Both
+use `codex-arg0` for hidden filesystem, process, and platform sandbox dispatch.
+The standalone executable accepts the same executor arguments and `-c` config
+overrides, including `--listen stdio`. Build it with
+`cargo build -p codex-exec-server-cli --bin codex-exec-server`.
+Canonical packages place it in `bin/` beside the entrypoint, with platform
+sandbox resources in `codex-resources/`.
+
+## Command metadata
+
+Launches expose `metadata.threadId` as `CODEX_THREAD_ID` and `metadata.toolCallId`
+as `CODEX_TOOL_CALL_ID` in the initial child environment. `exec_command` supplies
+the originating execution call ID, unchanged by later input. Code-mode uses the
+nested execution call ID, not the outer cell ID.
+
+These reserved labels override inherited values, policy settings, overlays, and
+cached snapshots. Present metadata clears omitted fields; absent metadata preserves
+thread-only context and unsets the call ID. Snapshot capture and validation helpers
+keep available thread context but omit the call ID; newly captured snapshots exclude
+both ID exports.
+Call IDs are copied unchanged, including empty values; NUL-containing IDs are
+omitted. Platform process-environment size limits apply.
+
+Labels support correlation, not authorization. Shell startup, commands, and
+descendants can change or remove them; consumers must handle missing or unusable
+labels. These guarantees require an updated executor: older executors may ignore
+metadata or restore stale snapshot values.
 
 ## Transport
 
@@ -37,6 +63,12 @@ Tokens require `wss://` or a loopback destination, are redacted in diagnostics, 
 
 Remote mode registers the local exec-server with the environment registry,
 then reconnects to the service-provided rendezvous websocket as the environment.
+To supply registration credentials independently of Codex login, pass
+`--registration-bearer-stdin` and write one newline-terminated bearer to the
+executor's stdin. Exec-server reads it once and requires an HTTPS registry URL
+or an HTTP loopback address. For rotating credentials, use
+`--executor-credential-stdin`. Local configuration
+and plugins still come from the usual Codex home.
 Remote communication uses the Noise relay contract; the registry and harness
 must support it.
 Forward mode uses the same registration and Noise relay, but opens an independent
@@ -172,8 +204,13 @@ Each connection follows this sequence:
 3. Send `initialized`.
 4. Call process or filesystem RPCs.
 
-Requests run sequentially by default. Pass `--concurrent-requests <COUNT>` to
-enable concurrent processing.
+The CLI defaults to `--concurrent-requests 32` per connection. Pass
+`--concurrent-requests 1` for sequential processing.
+
+Filesystem mutations on the same connection run in arrival order, including
+`fs/open` in `replace` mode and individual `fs/writeBlock` requests. Reads and
+`fs/close` can still run concurrently. Wait for a write to finish before reading
+back its contents.
 
 If the server receives any notification other than `initialized`, it replies
 with an error using request id `-1`.
@@ -340,11 +377,16 @@ Response:
 Behavior notes:
 
 - Writes to an unknown `processId` are rejected.
+- On one connection, writes to the same process run in arrival order, even with concurrent dispatch.
 - Writes to a non-PTY process are rejected unless it started with `pipeStdin`.
 
 ### `process/terminate`
 
-Terminates a running managed process.
+Terminates a running managed process immediately by default. On Unix, set
+`graceful` to `true` to send the process group `SIGTERM` and give it 50 ms to
+clean up before sending `SIGKILL`. The server can handle other requests during
+that wait, even with sequential dispatch. It replies after the final kill
+attempt. Older servers ignore `graceful` and terminate immediately.
 
 Request params:
 
@@ -438,6 +480,7 @@ callers must convert them to `file:` URIs before sending requests:
   reads also back `ExecutorFileSystem::read_file_stream`)
 - `fs/writeFile`
 - `fs/createDirectory`
+- `fs/getMetadataBatch` (requires `fsMetadataBatch`, returns metadata or an error for each input path in the same order)
 - `fs/getMetadata`
 - `fs/canonicalize`
 - `fs/readDirectory`
@@ -447,6 +490,9 @@ callers must convert them to `file:` URIs before sending requests:
 `fs/open.mode` is `read` (default) or `replace` (create or truncate for writing).
 Writable handles require `fileWriteStreaming`; `fs/writeBlock` writes a nonempty
 base64 `chunk` of up to 1 MiB at an explicit `offset`.
+
+`fs/writeFile` requires a regular file. On Unix, `fs/copy` checks for an
+existing FIFO destination before starting a file copy.
 
 Path-based filesystem requests accept an optional `sandbox` object. When `sandbox`
 contains a `ReadOnly` or `WorkspaceWrite` policy, the operation runs in a
@@ -504,6 +550,27 @@ includes unset, malformed, or unsupported proxy settings. Setting
 Destination policy still applies to every route. Enforcing mandatory upstream routing
 would require a separate fail-closed mode. A connection failure after selecting an
 upstream proxy is returned as an error, without retrying directly.
+
+### Transparent TCP
+
+In managed `requirements.toml`, set `enabled = true` and `transparent_tcp = true` in the
+network policy table you already use (`[permissions.network]`, `[network_proxy]`, or
+`[experimental_network]`). Use one table. Managed SOCKS5 must be enabled.
+
+Capture defaults to off. When requested through configuration, the controller requires a Linux
+executor advertising `networkProxyTransparentTcp`. If the sandbox cannot open or configure
+`/dev/net/tun`, the launch fails before the command runs. To opt in at executor startup:
+
+```sh
+codex exec-server --linux-sandbox-transparent-tcp --tcp-upstream-proxy proxy:8088
+```
+
+The executor chooses the mandatory plaintext HTTP CONNECT next hop for opaque SOCKS traffic.
+HTTP clients retain their existing proxy configuration. A failed CONNECT never retries directly.
+The upstream resolves hostnames; named tunnels are refused if local binding is disabled or
+an IP deny/review rule requires local resolution. Private IP literals additionally require
+`--proxy-private-ips-via-upstream`; loopback, link-local and the upstream itself are rejected.
+The upstream must enforce policy on the address it dials. See the [Linux host requirements](../linux-sandbox/README.md#transparent-tcp).
 
 ## Example session
 

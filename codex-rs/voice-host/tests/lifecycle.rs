@@ -1,5 +1,8 @@
 //! Exercise the real helper protocol and bounded process I/O.
 
+mod common;
+
+use std::fs::File;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -8,18 +11,17 @@ use anyhow::Result;
 use codex_realtime_webrtc::Message;
 use codex_realtime_webrtc::decode_frame;
 use codex_realtime_webrtc::encode_frame;
-use codex_utils_cargo_bin::cargo_bin;
+use common::voice_host_command;
 use pretty_assertions::assert_eq;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Child;
-use tokio::process::Command;
 use tokio::time::timeout;
 
 const DEADLINE: Duration = Duration::from_secs(/*secs*/ 10);
 
 fn spawn() -> Result<Child> {
-    Ok(Command::new(cargo_bin("codex-voice-host")?)
+    Ok(voice_host_command()?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -30,7 +32,7 @@ fn spawn() -> Result<Child> {
 async fn build_commit() -> Result<String> {
     let output = timeout(
         DEADLINE,
-        Command::new(cargo_bin("codex-voice-host")?)
+        voice_host_command()?
             .arg("--build-commit")
             .kill_on_drop(true)
             .output(),
@@ -50,7 +52,11 @@ async fn handshake(child: &mut Child) -> Result<()> {
             build_commit: build_commit().await?,
         })?)
         .await?;
-    let expected = encode_frame(&Message::Ready {})?;
+    expect_reply(child, &Message::Ready {}).await
+}
+
+async fn expect_reply(child: &mut Child, message: &Message) -> Result<()> {
+    let expected = encode_frame(message)?;
     let mut reply = vec![0; expected.len()];
     timeout(
         DEADLINE,
@@ -96,12 +102,38 @@ async fn closes_after_acknowledgement_and_on_parent_pipe_loss() -> Result<()> {
 
 #[tokio::test]
 async fn parent_pipe_loss_cancels_transport_startup() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let lock_path = directory.path().join("voice.lock");
+    let owner = File::create(&lock_path)?;
+    owner.try_lock()?;
+
     let mut child = spawn()?;
     handshake(&mut child).await?;
     child
         .stdin
+        .as_mut()
+        .context("stdin")?
+        .write_all(&encode_frame(&Message::ClaimVoice {
+            lock_path: lock_path.into_os_string(),
+        })?)
+        .await?;
+    {
+        let claimed = Message::VoiceClaimed {};
+        let reply = expect_reply(&mut child, &claimed);
+        tokio::pin!(reply);
+        assert!(
+            timeout(Duration::from_millis(/*millis*/ 100), &mut reply)
+                .await
+                .is_err()
+        );
+        drop(owner);
+        reply.await?;
+    }
+
+    child
+        .stdin
         .take()
-        .unwrap()
+        .context("stdin")?
         .write_all(&encode_frame(&Message::StartTransport {})?)
         .await?;
     let output = timeout(Duration::from_secs(/*secs*/ 5), child.wait_with_output()).await??;

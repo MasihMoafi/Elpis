@@ -40,6 +40,38 @@ impl CredentialDestinationScheme {
 }
 
 impl CredentialDestination {
+    /// File rules authorize exact HTTPS origins and an optional path prefix.
+    pub(super) fn parse_file_route(value: &str) -> Result<Self> {
+        ensure!(
+            value.len() <= 2048,
+            "credential file route exceeds size limit"
+        );
+        let authority_and_path = value
+            .strip_prefix("https://")
+            .context("credential file routes require HTTPS")?;
+        let authority = authority_and_path.split('/').next().unwrap_or_default();
+        ensure!(
+            !authority.is_empty()
+                && !authority.contains(['*', '%', '@'])
+                && !authority_and_path.contains(['?', '#', '\\'])
+                && !authority_and_path
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace()),
+            "invalid credential file route"
+        );
+        let route =
+            Self::parse(value).map_err(|_| anyhow::anyhow!("invalid credential file route"))?;
+        let raw_path = authority_and_path
+            .strip_prefix(authority)
+            .unwrap_or_default();
+        ensure!(
+            (raw_path.is_empty() || raw_path == route.path_prefix)
+                && is_safe_for_authorization(raw_path),
+            "ambiguous credential file route path"
+        );
+        Ok(route)
+    }
+
     pub(super) fn parse(value: &str) -> Result<Self> {
         let value = value.trim();
         let (explicit_scheme, authority) = value
@@ -116,9 +148,10 @@ impl CredentialDestination {
     }
 
     pub(super) fn matches_host(&self, host: &str, port: u16) -> bool {
-        if self.port != port {
-            return false;
-        }
+        self.port == port && self.matches_hostname(host)
+    }
+
+    pub(super) fn matches_hostname(&self, host: &str) -> bool {
         if self.wildcard {
             host.strip_suffix(&self.host)
                 .is_some_and(|prefix| prefix.ends_with('.'))

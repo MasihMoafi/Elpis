@@ -23,6 +23,7 @@ use codex_protocol::protocol::MULTI_AGENT_MODE_OPEN_TAG;
 use codex_protocol::protocol::MultiAgentVersion;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_models_once;
 use core_test_support::responses::mount_sse_once;
@@ -57,7 +58,7 @@ fn spawn_agent_exposes_agent_type(body: &Value, namespace: &str) -> bool {
 
 fn resolved_root_usage_hint(config: &Config, request: &ResponsesRequest) -> String {
     if let Some(configured) = config.multi_agent_v2.root_agent_usage_hint_text.as_deref() {
-        return configured.to_string();
+        return format!("<multi_agent_role>{configured}</multi_agent_role>");
     }
 
     request
@@ -90,8 +91,9 @@ fn test_model_info(
         visibility,
         supported_in_api: true,
         input_modalities: default_input_modalities(),
-        used_fallback_model_metadata: false,
         supports_search_tool: false,
+        deferred_message_user_tools: false,
+        defer_environment_context: false,
         supports_experimental_context: false,
         use_responses_lite: false,
         supports_reasoning_effort_updates: false,
@@ -103,6 +105,10 @@ fn test_model_info(
         tool_mode: None,
         multi_agent_version: None,
         multi_agent_reasoning_effort: None,
+        multi_agent_tools_in_code_mode: None,
+        code_mode_all_tools_schema: None,
+        compress_skill_paths: None,
+        pathless_host_skills: None,
         priority: 1,
         additional_speed_tiers: Vec::new(),
         service_tiers,
@@ -110,6 +116,9 @@ fn test_model_info(
         available_access_programs: None,
         upgrade: None,
         model_messages: None,
+        skill_catalog_layout: None,
+        defer_skill_tools: None,
+        short_skill_tool_descriptions: None,
         include_skills_usage_instructions: false,
         include_plugin_usage_instructions: false,
         include_apps_usage_instructions: false,
@@ -150,17 +159,195 @@ async fn wait_for_model_available(manager: &SharedModelsManager, slug: &str) {
     }
 }
 
-#[test_case(MultiAgentVersion::V1, false; "v1_default")]
-#[test_case(MultiAgentVersion::V2, false; "v2_default")]
+#[test_case(MultiAgentVersion::V1, false; "v1_description")]
+#[test_case(MultiAgentVersion::V2, false; "v2_description")]
 #[test_case(MultiAgentVersion::V2, true; "v2_context")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_catalog_flag_controls_refresh(
     multi_agent_version: MultiAgentVersion,
     model_catalog_in_context: bool,
 ) -> Result<()> {
-    // The V1 opt-in case also snapshots the full request history in scenarios.rs.
+    // The V1 context case also snapshots the full request history in scenarios.rs.
     model_catalog_refresh_requests(multi_agent_version, model_catalog_in_context).await?;
     Ok(())
+}
+
+#[test_case(false, true; "schema")]
+#[test_case(true, false; "context")]
+#[test_case(true, true; "hidden")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expanded_spawn_model_catalog_and_error_preserve_the_visible_limit(
+    model_catalog_in_context: bool,
+    hide_model_catalog_in_context: bool,
+) -> Result<()> {
+    let server = start_mock_server().await;
+    let long_description = "x".repeat(300);
+    let mut models = (1..=17)
+        .map(|index| {
+            let slug = format!("picker-model-{index:02}");
+            let description = if index == 1 {
+                long_description.as_str()
+            } else {
+                "Picker model"
+            };
+            let mut model = test_model_info(
+                &slug,
+                &slug,
+                description,
+                ModelVisibility::List,
+                ReasoningEffort::Low,
+                Vec::new(),
+                Vec::new(),
+            );
+            model.priority = index;
+            model
+        })
+        .collect::<Vec<_>>();
+    let mut hidden = models[0].clone();
+    hidden.slug = "hidden-model".to_string();
+    hidden.visibility = ModelVisibility::Hide;
+    hidden.priority = -2;
+    let mut disabled = models[0].clone();
+    disabled.slug = "disabled-model".to_string();
+    disabled.multi_agent_version = Some(MultiAgentVersion::Disabled);
+    disabled.priority = -1;
+    models.extend([hidden, disabled]);
+    mount_models_once(&server, ModelsResponse { models }).await;
+
+    const CALL_ID: &str = "unknown-spawn-model";
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp1"),
+                ev_function_call_with_namespace(
+                    CALL_ID,
+                    MULTI_AGENT_V2_NAMESPACE,
+                    SPAWN_AGENT_TOOL_NAME,
+                    &serde_json::json!({
+                        "message": "Do the task",
+                        "task_name": "worker",
+                        "model": "missing-model",
+                    })
+                    .to_string(),
+                ),
+                ev_completed("resp1"),
+            ]),
+            sse(vec![ev_response_created("resp2"), ev_completed("resp2")]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_model("picker-model-01")
+        .with_config(move |config| {
+            config.features.enable(Feature::Collab).unwrap();
+            config.features.enable(Feature::MultiAgentV2).unwrap();
+            config
+                .features
+                .set_enabled(Feature::ModelCatalogInContext, model_catalog_in_context)
+                .unwrap();
+            config
+                .features
+                .set_enabled(
+                    Feature::HideModelCatalogInContext,
+                    hide_model_catalog_in_context,
+                )
+                .expect("configure world-state listing");
+            config.multi_agent_v2.hide_spawn_agent_metadata = false;
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    wait_for_model_available(&test.thread_manager.get_models_manager(), "picker-model-01").await;
+    test.submit_turn("hello").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let description = spawn_agent_description(&requests[0].body_json(), MULTI_AGENT_V2_NAMESPACE)
+        .expect("spawn_agent description");
+    let catalog = requests[0]
+        .message_input_texts("developer")
+        .into_iter()
+        .find(|message| message.starts_with("<model_catalog>"));
+    let show_catalog = model_catalog_in_context && !hide_model_catalog_in_context;
+    assert_eq!(catalog.is_some(), show_catalog);
+    assert_eq!(description.contains("<model_catalog>"), show_catalog);
+    let expected = (1..=16)
+        .map(|index| format!("picker-model-{index:02}"))
+        .collect::<Vec<_>>();
+    let listing = catalog.as_deref().unwrap_or(&description);
+    let listed = listing
+        .lines()
+        .filter_map(|line| line.strip_prefix("- `"))
+        .filter_map(|line| line.split_once('`').map(|(slug, _)| slug.to_string()))
+        .collect::<Vec<_>>();
+    if model_catalog_in_context && hide_model_catalog_in_context {
+        assert!(listed.is_empty());
+    } else {
+        assert_eq!(listed, expected);
+    }
+    if model_catalog_in_context {
+        assert!(!listing.contains(&"x".repeat(251)));
+    } else {
+        assert!(listing.contains(&long_description));
+    }
+
+    let (output, _) = requests[1]
+        .function_call_output_content_and_success(CALL_ID)
+        .expect("spawn_agent error output");
+    assert_eq!(
+        output,
+        Some(format!(
+            "Unknown model `missing-model` for spawn_agent. Available models: {}",
+            expected.join(", ")
+        ))
+    );
+    Ok(())
+}
+
+pub(super) fn spawn_model_catalog() -> ModelsResponse {
+    ModelsResponse {
+        models: vec![
+            test_model_info(
+                "visible-model",
+                "Visible Model",
+                "Fast and capable",
+                ModelVisibility::List,
+                ReasoningEffort::Medium,
+                vec![
+                    ReasoningEffortPreset {
+                        effort: ReasoningEffort::Low,
+                        description: "Quick scan".to_string(),
+                    },
+                    ReasoningEffortPreset {
+                        effort: ReasoningEffort::Medium,
+                        description: "Balanced".to_string(),
+                    },
+                    ReasoningEffortPreset {
+                        effort: ReasoningEffort::High,
+                        description: "Deep dive".to_string(),
+                    },
+                ],
+                vec![ModelServiceTier {
+                    id: "priority".to_string(),
+                    name: "Fast".to_string(),
+                    description: "1.5x speed, increased usage".to_string(),
+                }],
+            ),
+            test_model_info(
+                "hidden-model",
+                "Hidden Model",
+                "Should not be shown",
+                ModelVisibility::Hide,
+                ReasoningEffort::Low,
+                vec![ReasoningEffortPreset {
+                    effort: ReasoningEffort::Low,
+                    description: "Not visible".to_string(),
+                }],
+                Vec::new(),
+            ),
+        ],
+    }
 }
 
 pub(super) async fn model_catalog_refresh_requests(
@@ -168,52 +355,7 @@ pub(super) async fn model_catalog_refresh_requests(
     model_catalog_in_context: bool,
 ) -> Result<Vec<ResponsesRequest>> {
     let server = start_mock_server().await;
-    mount_models_once(
-        &server,
-        ModelsResponse {
-            models: vec![
-                test_model_info(
-                    "visible-model",
-                    "Visible Model",
-                    "Fast and capable",
-                    ModelVisibility::List,
-                    ReasoningEffort::Medium,
-                    vec![
-                        ReasoningEffortPreset {
-                            effort: ReasoningEffort::Low,
-                            description: "Quick scan".to_string(),
-                        },
-                        ReasoningEffortPreset {
-                            effort: ReasoningEffort::Medium,
-                            description: "Balanced".to_string(),
-                        },
-                        ReasoningEffortPreset {
-                            effort: ReasoningEffort::High,
-                            description: "Deep dive".to_string(),
-                        },
-                    ],
-                    vec![ModelServiceTier {
-                        id: "priority".to_string(),
-                        name: "Fast".to_string(),
-                        description: "1.5x speed, increased usage".to_string(),
-                    }],
-                ),
-                test_model_info(
-                    "hidden-model",
-                    "Hidden Model",
-                    "Should not be shown",
-                    ModelVisibility::Hide,
-                    ReasoningEffort::Low,
-                    vec![ReasoningEffortPreset {
-                        effort: ReasoningEffort::Low,
-                        description: "Not visible".to_string(),
-                    }],
-                    Vec::new(),
-                ),
-            ],
-        },
-    )
-    .await;
+    mount_models_once(&server, spawn_model_catalog()).await;
     let resp_mock = mount_sse_once(
         &server,
         sse(vec![ev_response_created("resp1"), ev_completed("resp1")]),
@@ -235,12 +377,18 @@ pub(super) async fn model_catalog_refresh_requests(
                     multi_agent_version == MultiAgentVersion::V2,
                 )
                 .expect("set multi-agent version");
-            if model_catalog_in_context {
-                config
-                    .features
-                    .enable(Feature::ModelCatalogInContext)
-                    .expect("enable context catalogs");
-            }
+            config
+                .features
+                .disable(Feature::ModelCatalogLookup)
+                .expect("disable model lookup");
+            config
+                .features
+                .disable(Feature::HideModelCatalogInContext)
+                .expect("show the inline catalog");
+            config
+                .features
+                .set_enabled(Feature::ModelCatalogInContext, model_catalog_in_context)
+                .expect("set inline catalog placement");
             config.multi_agent_v2.hide_spawn_agent_metadata = false;
             config.base_instructions = Some("Test model instructions.".to_string());
             config.include_environment_context = false;
@@ -254,7 +402,7 @@ pub(super) async fn model_catalog_refresh_requests(
     let body = request.body_json();
     let namespace = match multi_agent_version {
         MultiAgentVersion::V1 => MULTI_AGENT_V1_NAMESPACE,
-        MultiAgentVersion::V2 => MULTI_AGENT_V2_NAMESPACE,
+        MultiAgentVersion::V2 | MultiAgentVersion::V3 => MULTI_AGENT_V2_NAMESPACE,
         MultiAgentVersion::Disabled => unreachable!("this scenario requires spawning"),
     };
     let description = spawn_agent_description(&body, namespace)
@@ -543,11 +691,12 @@ async fn multi_agent_v2_cold_resume_refreshes_legacy_usage_hints_once(
     initial.submit_turn("before upgrading").await?;
 
     let initial_request = initial_response.single_request();
+    let tagged_legacy_hint = resolved_root_usage_hint(&initial.config, &initial_request);
     assert!(
         initial_request
             .message_input_text_groups("developer")
             .iter()
-            .any(|group| { group.len() == 1 && group[0] == legacy_root_agent_usage_hint_text }),
+            .any(|group| group.len() == 1 && group[0] == tagged_legacy_hint),
         "legacy usage hint should be its own developer message"
     );
     assert!(
@@ -569,6 +718,7 @@ async fn multi_agent_v2_cold_resume_refreshes_legacy_usage_hints_once(
     let mut removed_recorded_usage_hint = false;
     let mut removed_usage_hint_presence = false;
     let legacy_rollout = std::fs::read_to_string(&rollout_path)?
+        .replace(&tagged_legacy_hint, legacy_root_agent_usage_hint_text)
         .lines()
         .map(codex_rollout::parse_rollout_line)
         .collect::<std::result::Result<Vec<_>, _>>()?

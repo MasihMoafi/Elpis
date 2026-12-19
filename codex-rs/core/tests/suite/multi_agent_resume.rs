@@ -19,6 +19,7 @@ use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
+use core_test_support::responses::received_responses_requests;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
@@ -28,8 +29,6 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 use std::time::Duration;
-use tokio::time::Instant;
-use tokio::time::sleep;
 use wiremock::Mock;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
@@ -298,39 +297,25 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
     })
     .await;
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let worker_thread_id = loop {
-        if let Some(thread_id) = initial_child_request
-            .requests()
-            .into_iter()
-            .find_map(|request| {
-                let body = request.body_json();
-                if body["client_metadata"]["x-codex-parent-thread-id"] != json!(root_thread_id) {
-                    return None;
-                }
-                body["client_metadata"]["thread_id"]
-                    .as_str()
-                    .and_then(|thread_id| codex_protocol::ThreadId::from_string(thread_id).ok())
-            })
-        {
-            break thread_id;
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("timed out waiting for spawned worker");
-        }
-        sleep(Duration::from_millis(10)).await;
-    };
+    let initial_child = tokio::time::timeout(
+        Duration::from_secs(2),
+        initial_child_request.wait_for_request(/*index*/ 0),
+    )
+    .await?;
+    let metadata = &initial_child.body_json()["client_metadata"];
+    assert_eq!(metadata["x-codex-parent-thread-id"], json!(root_thread_id));
+    let worker_thread_id = codex_protocol::ThreadId::from_string(
+        metadata["thread_id"].as_str().expect("worker thread ID"),
+    )?;
     let worker_thread = initial.thread_manager.get_thread(worker_thread_id).await?;
     wait_for_event(worker_thread.as_ref(), |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
-    assert!(initial_child_request.requests().iter().any(|request| {
-        request.body_contains_text(INITIAL_TASK)
-            && request.body_contains_text(ROLE_DEVELOPER_INSTRUCTIONS)
-            && request.body_contains_text("<permission_profile type=\"disabled\">")
-            && !request.body_contains_text(SUBAGENT_DEVELOPER_INSTRUCTIONS)
-    }));
+    assert!(initial_child.body_contains_text(INITIAL_TASK));
+    assert!(initial_child.body_contains_text(ROLE_DEVELOPER_INSTRUCTIONS));
+    assert!(initial_child.body_contains_text("<permission_profile type=\"disabled\">"));
+    assert!(!initial_child.body_contains_text(SUBAGENT_DEVELOPER_INSTRUCTIONS));
     assert_eq!(
         worker_thread.config().await.model_provider,
         initial.codex.config().await.model_provider,
@@ -485,11 +470,7 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
     let resumed = resume_builder.restart(&server, &initial).await?;
     resumed
         .codex
-        .set_app_server_client_info(
-            Some("resume-test".to_string()),
-            Some("1.0.0".to_string()),
-            /*mcp_elicitations_auto_deny*/ false,
-        )
+        .set_app_server_client_info(Some("resume-test".to_string()), Some("1.0.0".to_string()))
         .await?;
     drop(initial);
     assert_eq!(
@@ -616,12 +597,11 @@ openai_base_url = "{redirected_base_url}"
             "created_at": worker_created_at,
         })]
     );
-    assert!(followup_child_request.requests().iter().any(|request| {
-        request.body_contains_text(FOLLOWUP_TASK)
-            && request.body_contains_text(ROLE_DEVELOPER_INSTRUCTIONS)
-            && request.body_contains_text("<permission_profile type=\"disabled\">")
-            && !request.body_contains_text(SUBAGENT_DEVELOPER_INSTRUCTIONS)
-    }));
+    let followup = followup_child_request.single_request();
+    assert!(followup.body_contains_text(FOLLOWUP_TASK));
+    assert!(followup.body_contains_text(ROLE_DEVELOPER_INSTRUCTIONS));
+    assert!(followup.body_contains_text("<permission_profile type=\"disabled\">"));
+    assert!(!followup.body_contains_text(SUBAGENT_DEVELOPER_INSTRUCTIONS));
     // The worker is loaded again, while its alphabetically earlier sibling remains unloaded.
     mount_sse_once(
         &server,
@@ -649,11 +629,8 @@ openai_base_url = "{redirected_base_url}"
   </subagents>"#
     ));
 
-    let requests = server
-        .received_requests()
-        .await
-        .expect("captured response requests");
-    assert!(!followup_child_request.requests().iter().any(|request| {
+    let requests = received_responses_requests(&server).await;
+    assert!(!requests.iter().any(|request| {
         request.body_json()["client_metadata"]["thread_id"] == json!(worker_thread_id)
             && request.body_contains_text(QUEUED_MESSAGE)
             && !request.body_contains_text(FOLLOWUP_TASK)
@@ -662,8 +639,8 @@ openai_base_url = "{redirected_base_url}"
         requests
             .iter()
             .find_map(|request| {
-                let body: Value = serde_json::from_slice(&decoded_body(request)?).ok()?;
-                (body_contains(request, text)
+                let body = request.body_json();
+                (request.body_contains_text(text)
                     && body["client_metadata"]["thread_id"] == json!(thread))
                 .then_some(body)
             })
@@ -814,5 +791,137 @@ openai_base_url = "{redirected_base_url}"
         "a changed role must not redirect resumed model requests",
     );
 
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cold_followups_inherit_environments_from_the_parent() -> Result<()> {
+    let server = start_mock_server().await;
+    let configure = |config: &mut codex_core::config::Config| {
+        config.model = Some(ROLE_MODEL.to_owned());
+        for feature in [Feature::Collab, Feature::MultiAgentV2, Feature::Sqlite] {
+            config
+                .features
+                .enable(feature)
+                .expect("enable test feature");
+        }
+        config.multi_agent_v2.max_concurrent_threads_per_session = 4;
+    };
+    let initial = test_codex()
+        .with_config(move |config| {
+            configure(config);
+            config.multi_agent_v2.expose_spawn_agent_environment_ids = true;
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let environment = initial
+        .executor_environment()
+        .selection()
+        .environment_id
+        .clone();
+
+    // Root -> worker -> two siblings. Only the second sibling has an executor.
+    for (prompt, call, tool, args) in [
+        (
+            "start the team",
+            "spawn-team",
+            "spawn_agent",
+            json!({"task_name": "worker", "message": "create siblings", "fork_turns": "none"}),
+        ),
+        (
+            "create siblings",
+            "spawn-first",
+            "spawn_agent",
+            json!({"task_name": "first", "message": "first task", "fork_turns": "none", "environment_ids": []}),
+        ),
+        (
+            "spawn-first",
+            "spawn-second",
+            "spawn_agent",
+            json!({"task_name": "second", "message": "second task", "fork_turns": "none", "environment_ids": [environment]}),
+        ),
+        (
+            "restart the team",
+            "wake-first",
+            "followup_task",
+            json!({"target": "/root/worker/first", "message": "wake your sibling"}),
+        ),
+        (
+            "wake your sibling",
+            "wake-second",
+            "followup_task",
+            json!({"target": "/root/worker/second", "message": "continue your task"}),
+        ),
+    ] {
+        mount_sse_once_match(
+            &server,
+            move |request: &wiremock::Request| {
+                // Match incoming messages and tool results, skipping the sender's tool arguments.
+                let body: Value =
+                    serde_json::from_slice(&decoded_body(request).expect("request body"))
+                        .expect("Responses request");
+                body["input"].as_array().is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item["type"] != "function_call" && item.to_string().contains(prompt)
+                    })
+                })
+            },
+            sse(vec![
+                ev_response_created(call),
+                ev_function_call_with_namespace(
+                    call,
+                    COLLABORATION_NAMESPACE,
+                    tool,
+                    &args.to_string(),
+                ),
+                ev_completed(call),
+            ]),
+        )
+        .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(sse_response(sse(vec![ev_completed("done")])))
+        .with_priority(/*p*/ 10)
+        .mount(&server)
+        .await;
+    let mut created = initial.thread_manager.subscribe_thread_created();
+    initial.submit_turn("start the team").await?;
+    let mut next_child =
+        async || tokio::time::timeout(Duration::from_secs(10), created.recv()).await;
+    let worker = next_child().await??;
+    let first = next_child().await??;
+    let second = next_child().await??;
+    for id in [first, second, worker] {
+        let child = initial.thread_manager.get_thread(id).await?;
+        wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+        child.shutdown_and_wait().await?;
+    }
+    let resumed = test_codex()
+        .with_config(configure)
+        .restart_with_auto_env(&server, &initial)
+        .await?;
+    assert_eq!(
+        resumed.thread_manager.list_thread_ids().await,
+        vec![resumed.session_configured.thread_id]
+    );
+
+    resumed.submit_turn("restart the team").await?;
+    let first = resumed.thread_manager.get_thread(first).await?;
+    wait_for_event(&first, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    assert!(first.environment_selections().await.is_empty());
+    let second = resumed.thread_manager.get_thread(second).await?;
+    let worker = resumed.thread_manager.get_thread(worker).await?;
+    assert_eq!(
+        second.environment_selections().await,
+        worker.environment_selections().await
+    );
+    assert_eq!(
+        second
+            .thread_settings_snapshot()
+            .await
+            .spawn_environment_ids,
+        Some(vec![environment])
+    );
     Ok(())
 }

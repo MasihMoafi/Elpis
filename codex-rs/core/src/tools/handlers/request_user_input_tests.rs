@@ -11,10 +11,7 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_guardian_context::RenderedVerifiedAnswers;
-use codex_protocol::ThreadId;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::SessionSource;
-use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::request_user_input::RequestUserInputAnswer;
 use codex_protocol::request_user_input::RequestUserInputResponse;
 use pretty_assertions::assert_eq;
@@ -25,15 +22,9 @@ use test_case::test_case;
 use tokio::sync::Mutex;
 
 #[tokio::test]
-async fn multi_agent_v2_request_user_input_rejects_subagent_threads() {
+async fn request_user_input_rejects_restricted_threads() {
     let (session, mut turn) = make_session_and_context().await;
-    turn.session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-        parent_thread_id: ThreadId::new(),
-        depth: 1,
-        agent_path: None,
-        agent_nickname: None,
-        agent_role: None,
-    });
+    turn.root_capabilities_restricted = true;
     let turn = Arc::new(turn);
 
     let result = RequestUserInputHandler {
@@ -42,12 +33,13 @@ async fn multi_agent_v2_request_user_input_rejects_subagent_threads() {
     .handle(ToolInvocation {
         session: Arc::new(session),
         step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
         source: crate::tools::context::ToolCallSource::Direct,
+        native_call: None,
+        environments: Default::default(),
         payload: ToolPayload::Function {
             arguments: json!({
                 "questions": [{
@@ -72,7 +64,7 @@ async fn multi_agent_v2_request_user_input_rejects_subagent_threads() {
     .await;
 
     let Err(err) = result else {
-        panic!("sub-agent request_user_input should fail");
+        panic!("restricted request_user_input should fail");
     };
     assert_eq!(
         err,
@@ -120,12 +112,13 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
             .handle(ToolInvocation {
                 session,
                 step_context: StepContext::for_test(Arc::clone(&turn)),
-                turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-                call_id: "call-1".to_string(),
+                call_id: "call-1".into(),
                 tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
                 source: crate::tools::context::ToolCallSource::Direct,
+                native_call: None,
+                environments: Default::default(),
                 payload: ToolPayload::Function {
                     arguments: json!({
                         "questions": [{
@@ -159,8 +152,8 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
     assert!(!request_event.is_blocking);
 
     session
-        .notify_user_input_response(
-            &request_event.turn_id,
+        .answer_question(
+            request_event.reply_id.unwrap(),
             RequestUserInputResponse {
                 answers: answer
                     .iter()
@@ -212,6 +205,7 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
     assert_eq!(
         evidence.authorization_version(history.as_ref()),
         GuardianAuthorizationVersion {
+            root_runtime_id: None,
             user_message_revision: original_history.user_message_revision() + u64::from(has_answer),
             retained_context_complete: expected.complete,
         },
@@ -241,12 +235,13 @@ async fn request_user_input_sets_blocking_from_turn_mode() {
             .handle(ToolInvocation {
                 session,
                 step_context: StepContext::for_test(Arc::clone(&turn)),
-                turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-                call_id: "call-1".to_string(),
+                call_id: "call-1".into(),
                 tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
                 source: crate::tools::context::ToolCallSource::Direct,
+                native_call: None,
+                environments: Default::default(),
                 payload: ToolPayload::Function {
                     arguments: json!({
                         "questions": [{
@@ -280,8 +275,8 @@ async fn request_user_input_sets_blocking_from_turn_mode() {
     assert!(request_event.is_blocking);
 
     session
-        .notify_user_input_response(
-            &request_event.turn_id,
+        .answer_question(
+            request_event.reply_id.unwrap(),
             RequestUserInputResponse {
                 answers: HashMap::new(),
             },

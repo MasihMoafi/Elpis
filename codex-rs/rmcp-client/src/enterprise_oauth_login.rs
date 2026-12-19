@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
+use codex_config::McpEmaTokenEndpointAuthMethod;
 use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::OAuthCredentialsStoreMode;
 use codex_exec_server::HttpClient;
@@ -24,11 +25,13 @@ use tracing::instrument::WithSubscriber;
 use url::Host;
 use url::Url;
 
+use crate::EmaErrorDetail;
 use crate::StoredOAuthTokens;
 use crate::ema_auth_policy::validate_ema_oauth_endpoint;
 use crate::ema_claims::validate_oidc_identity_assertion;
 use crate::ema_identity::resolve_ema_idp_authorization_manager;
 use crate::http_client_adapter::StreamableHttpRedirectMode;
+use crate::oauth::EnabledStoreMode;
 use crate::oauth::EnterpriseOAuthGeneration;
 use crate::oauth::EnterpriseOAuthGenerationFile;
 use crate::oauth::EnterpriseOAuthGenerationKind;
@@ -53,7 +56,21 @@ pub struct EnterpriseOAuthCredentialGuard {
 }
 
 impl EnterpriseOAuthCredentialGuard {
-    pub async fn acquire(
+    pub async fn acquire_for_logout(
+        credential_name: &str,
+        issuer: &str,
+        store_mode: OAuthCredentialsStoreMode,
+        keyring_backend: AuthKeyringBackendKind,
+    ) -> Result<Option<Self>> {
+        if store_mode == OAuthCredentialsStoreMode::Disabled {
+            return Ok(None);
+        }
+        Self::acquire(credential_name, issuer, keyring_backend)
+            .await
+            .map(Some)
+    }
+
+    async fn acquire(
         credential_name: &str,
         issuer: &str,
         keyring_backend: AuthKeyringBackendKind,
@@ -93,7 +110,7 @@ impl EnterpriseOAuthCredentialGuard {
                 &self._lock,
                 &self.credential_name,
                 &self.issuer,
-                OAuthCredentialsStoreMode::Keyring,
+                EnabledStoreMode::Keyring,
                 self.keyring_backend,
             )
         })
@@ -105,11 +122,20 @@ impl EnterpriseOAuthCredentialGuard {
 pub async fn delete_enterprise_oauth_tokens(
     credential_name: &str,
     issuer: &str,
+    store_mode: OAuthCredentialsStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<bool> {
-    EnterpriseOAuthCredentialGuard::acquire(credential_name, issuer, keyring_backend_kind)
-        .await?
-        .delete_tokens()
+    match EnterpriseOAuthCredentialGuard::acquire_for_logout(
+        credential_name,
+        issuer,
+        store_mode,
+        keyring_backend_kind,
+    )
+    .await?
+    {
+        Some(guard) => guard.delete_tokens(),
+        None => Ok(false),
+    }
 }
 
 /// A browser login with no detached persistence worker. Dropping this handle or
@@ -137,7 +163,7 @@ impl EnterpriseOAuthLoginHandle {
             .complete(/*emit_browser_url*/ false)
             .with_subscriber(tracing::subscriber::NoSubscriber::default())
             .await
-            .map_err(|_| anyhow!("enterprise IdP authorization failed"))?;
+            .map_err(|_| anyhow!(EmaErrorDetail::new("enterprise IdP authorization failed")))?;
         validate_enterprise_credentials(&stored)?;
         Ok(EnterpriseOAuthCredentials {
             stored,
@@ -170,26 +196,35 @@ impl EnterpriseOAuthCredentials {
             self.keyring_backend,
         )
         .await?;
-        let generation = guard
-            .generation_file
-            .current()
-            .map_err(|_| anyhow!("failed to read enterprise login generation"))?;
+        let generation = guard.generation_file.current().map_err(|_| {
+            anyhow!(EmaErrorDetail::new(
+                "failed to read enterprise login generation"
+            ))
+        })?;
         if generation.as_ref() != Some(&self.generation) {
-            bail!("enterprise sign-in was invalidated by logout");
+            bail!(EmaErrorDetail::new(
+                "enterprise sign-in was invalidated by logout"
+            ));
         }
         let Some(authority) = is_current().await else {
-            bail!("enterprise sign-in no longer matches the active account or configuration");
+            bail!(EmaErrorDetail::new(
+                "enterprise sign-in no longer matches the active account or configuration"
+            ));
         };
         tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
             save_oauth_tokens_with_lock_held(
                 &guard._lock,
                 &self.stored.server_name,
                 &self.stored,
-                OAuthCredentialsStoreMode::Keyring,
+                EnabledStoreMode::Keyring,
                 self.keyring_backend,
             )
         })
-        .map_err(|_| anyhow!("failed to store enterprise credentials"))?;
+        .map_err(|_| {
+            anyhow!(EmaErrorDetail::new(
+                "failed to store enterprise credentials"
+            ))
+        })?;
         Ok(authority)
     }
 }
@@ -199,6 +234,7 @@ impl EnterpriseOAuthCredentials {
 pub async fn perform_enterprise_oauth_login_return_url(
     request: EnterpriseOAuthLoginRequest<'_>,
 ) -> Result<EnterpriseOAuthLoginHandle> {
+    crate::ensure_oauth_storage_enabled(request.store_mode)?;
     let observed_generation = {
         let guard = EnterpriseOAuthCredentialGuard::acquire(
             request.credential_name,
@@ -225,6 +261,8 @@ pub async fn perform_enterprise_oauth_login_return_url(
         &["openid".to_string(), "offline_access".to_string()],
         Some(&codex_config::McpServerOAuthConfig {
             client_id: Some(request.client_id.to_string()),
+            client_secret: request.client_secret.map(Into::into),
+            token_endpoint_auth_method: request.token_endpoint_auth_method,
             ..Default::default()
         }),
         OAuthLoginPurpose::EnterpriseIdp,
@@ -238,7 +276,14 @@ pub async fn perform_enterprise_oauth_login_return_url(
     )
     .with_subscriber(tracing::subscriber::NoSubscriber::default())
     .await
-    .map_err(|_| anyhow!("failed to start enterprise IdP authorization"))?;
+    .map_err(|error| {
+        if error.downcast_ref::<EmaErrorDetail>().is_some() {
+            return EmaErrorDetail::from_error(&error);
+        }
+        EmaErrorDetail::from_error(&error.context(EmaErrorDetail::new(
+            "failed to start enterprise IdP authorization",
+        )))
+    })?;
     // Keep the current attempt valid until replacement setup succeeds. A logout
     // or another completed setup during this work must still invalidate this start.
     let generation = async {
@@ -310,9 +355,6 @@ pub(crate) fn enterprise_callback_settings(
 }
 
 fn validate_enterprise_credentials(stored: &StoredOAuthTokens) -> Result<()> {
-    if !stored.has_refresh_token() {
-        bail!("enterprise IdP login did not return a refresh token");
-    }
     let assertion = stored
         .token_response
         .0
@@ -332,12 +374,24 @@ fn validate_enterprise_credentials(stored: &StoredOAuthTokens) -> Result<()> {
 pub(crate) async fn resolve_enterprise_authorization_manager(
     issuer: &str,
     http_client: Arc<dyn OAuthHttpClient>,
+    client_secret: Option<&str>,
+    token_endpoint_auth_method: Option<McpEmaTokenEndpointAuthMethod>,
 ) -> Result<(AuthorizationManager, AuthorizationMetadata)> {
-    let (manager, metadata) = resolve_ema_idp_authorization_manager(
+    let (manager, mut metadata, _) = resolve_ema_idp_authorization_manager(
         issuer,
         Arc::new(EnterpriseOAuthHttpClient(http_client)),
+        client_secret,
+        token_endpoint_auth_method,
     )
     .await?;
+    if client_secret.is_some() {
+        // The SDK chooses Basic when both methods are advertised. Its login client
+        // must use the validated registration method, just like the EMA exchanges.
+        metadata.additional_fields.insert(
+            "token_endpoint_auth_methods_supported".to_owned(),
+            serde_json::json!([token_endpoint_auth_method.unwrap_or_default().as_str()]),
+        );
+    }
     validate_authorization_server_endpoints(&metadata)?;
     validate_ema_oauth_endpoint(
         &metadata.authorization_endpoint,
@@ -399,6 +453,9 @@ pub struct EnterpriseOAuthLoginRequest<'a> {
     pub credential_name: &'a str,
     pub issuer: &'a str,
     pub client_id: &'a str,
+    pub client_secret: Option<&'a str>,
+    pub token_endpoint_auth_method: Option<McpEmaTokenEndpointAuthMethod>,
+    pub store_mode: OAuthCredentialsStoreMode,
     pub keyring_backend_kind: AuthKeyringBackendKind,
     pub callback_port: Option<u16>,
     pub callback_url: Option<&'a str>,

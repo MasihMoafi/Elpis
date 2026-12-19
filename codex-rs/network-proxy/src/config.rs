@@ -1,11 +1,18 @@
+mod standalone;
+
+pub use codex_network_policy_types::NetworkDomainPermission;
+pub use codex_network_policy_types::NetworkDomainPermissionEntry;
+pub use codex_network_policy_types::NetworkDomainPermissions;
+pub use codex_network_policy_types::NetworkUnixSocketPermission;
+pub use codex_network_policy_types::NetworkUnixSocketPermissions;
+pub use standalone::StaticNetworkProxyConfig;
+
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
-use serde::Deserializer;
 use serde::Serialize;
-use serde::Serializer;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -17,104 +24,6 @@ use url::Url;
 use crate::Platform;
 use crate::mitm_hook::MitmHookConfig;
 use crate::policy::normalize_host;
-
-/// Variant order encodes effective precedence for duplicate patterns:
-/// `None < Allow < Deny`, so deny wins over allow when entries conflict.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
-pub enum NetworkDomainPermission {
-    None,
-    Allow,
-    Deny,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NetworkDomainPermissionEntry {
-    pub pattern: String,
-    pub permission: NetworkDomainPermission,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NetworkDomainPermissions {
-    pub entries: Vec<NetworkDomainPermissionEntry>,
-}
-
-impl Serialize for NetworkDomainPermissions {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        self.effective_entries()
-            .into_iter()
-            .map(|entry| (entry.pattern, entry.permission))
-            .collect::<BTreeMap<_, _>>()
-            .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for NetworkDomainPermissions {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let entries = BTreeMap::<String, NetworkDomainPermission>::deserialize(deserializer)?
-            .into_iter()
-            .map(|(pattern, permission)| NetworkDomainPermissionEntry {
-                pattern,
-                permission,
-            })
-            .collect();
-        Ok(Self { entries })
-    }
-}
-
-impl NetworkDomainPermissions {
-    fn effective_entries(&self) -> Vec<NetworkDomainPermissionEntry> {
-        let mut order = Vec::new();
-        let mut effective_permissions = BTreeMap::new();
-
-        for entry in &self.entries {
-            if !effective_permissions.contains_key(&entry.pattern) {
-                order.push(entry.pattern.clone());
-            }
-
-            let permission = effective_permissions
-                .entry(entry.pattern.clone())
-                .or_insert(entry.permission);
-            if entry.permission > *permission {
-                *permission = entry.permission;
-            }
-        }
-
-        order
-            .into_iter()
-            .filter_map(|pattern| {
-                effective_permissions.remove(&pattern).map(|permission| {
-                    NetworkDomainPermissionEntry {
-                        pattern,
-                        permission,
-                    }
-                })
-            })
-            .collect()
-    }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum NetworkUnixSocketPermission {
-    Allow,
-    Deny,
-}
-
-/// Socket policy keys are preserved across controller and executor hosts.
-/// Allow entries must be NUL-free and absolute according to the executor OS;
-/// Deny entries are retained without path validation or expansion.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct NetworkUnixSocketPermissions {
-    #[serde(flatten)]
-    pub entries: BTreeMap<String, NetworkUnixSocketPermission>,
-}
 
 /// A caller-provided MITM CA for trusted proxy configuration, not sandbox `config.toml`.
 /// The private key file is readable only by the proxy process.
@@ -133,6 +42,9 @@ pub struct NetworkProxyConfig {
     #[serde(default = "default_proxy_url")]
     pub proxy_url: String,
     pub enable_socks5: bool,
+    /// Route outbound TCP from managed Linux sandbox commands through the managed SOCKS5 proxy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transparent_tcp: bool,
     #[serde(default = "default_socks_url")]
     pub socks_url: String,
     pub enable_socks5_udp: bool,
@@ -146,6 +58,10 @@ pub struct NetworkProxyConfig {
     pub mode: NetworkMode,
     #[serde(default)]
     pub domains: Option<NetworkDomainPermissions>,
+    /// Managed host selectors routed through the existing approval flow before ordinary allows.
+    /// Direct proxy configuration cannot change these requirements-only selectors.
+    #[serde(skip)]
+    pub review_domains: Vec<String>,
     #[serde(default)]
     pub unix_sockets: Option<NetworkUnixSocketPermissions>,
     /// Omission is resolved for the selected sandbox; ordinary proxy execution defaults to false.
@@ -180,6 +96,7 @@ impl Default for NetworkProxyConfig {
             enabled: false,
             proxy_url: default_proxy_url(),
             enable_socks5: true,
+            transparent_tcp: false,
             socks_url: default_socks_url(),
             enable_socks5_udp: true,
             allow_upstream_proxy: true,
@@ -187,6 +104,7 @@ impl Default for NetworkProxyConfig {
             dangerously_allow_all_unix_sockets: None,
             mode: NetworkMode::default(),
             domains: None,
+            review_domains: Vec::new(),
             unix_sockets: None,
             allow_local_binding: None,
             mitm: false,
@@ -314,6 +232,30 @@ impl NetworkProxyConfig {
         self.set_domain_entries(denied_domains, NetworkDomainPermission::Deny);
     }
 
+    /// Applies valid saved denials even when a malformed batch invalidates its grants.
+    pub fn apply_saved_domain_rules(&mut self, allowed: Vec<String>, denied: &[String]) {
+        let valid_denials = crate::policy::compile_denylist(denied).is_ok();
+        if valid_denials && crate::policy::compile_allowlist(&allowed).is_ok() {
+            for host in allowed {
+                self.upsert_domain_permission(host, NetworkDomainPermission::Allow, normalize_host);
+            }
+        }
+        for host in denied {
+            if !valid_denials
+                && crate::policy::compile_denylist(std::slice::from_ref(host)).is_err()
+            {
+                continue;
+            }
+            // Managed constraints compare raw selectors case-insensitively. Preserve other aliases;
+            // the native and MCP domain matchers give this denial precedence over all of them.
+            self.upsert_domain_permission(
+                host.clone(),
+                NetworkDomainPermission::Deny,
+                str::to_ascii_lowercase,
+            );
+        }
+    }
+
     pub fn upsert_domain_permission(
         &mut self,
         host: String,
@@ -439,13 +381,13 @@ pub(crate) fn clamp_bind_addrs(
     socks_addr: SocketAddr,
     cfg: &NetworkProxyConfig,
 ) -> (SocketAddr, SocketAddr) {
-    let http_addr = clamp_non_loopback(
+    let mut http_addr = clamp_non_loopback(
         http_addr,
         cfg.dangerously_allow_non_loopback_proxy,
         "HTTP proxy",
         "dangerously_allow_non_loopback_proxy",
     );
-    let socks_addr = clamp_non_loopback(
+    let mut socks_addr = clamp_non_loopback(
         socks_addr,
         cfg.dangerously_allow_non_loopback_proxy,
         "SOCKS5 proxy",
@@ -465,16 +407,15 @@ pub(crate) fn clamp_bind_addrs(
         warn!(
             "unix socket proxying is enabled; ignoring dangerously_allow_non_loopback_proxy and clamping HTTP proxy to loopback"
         );
+        http_addr = SocketAddr::from(([127, 0, 0, 1], http_addr.port()));
     }
     if cfg.dangerously_allow_non_loopback_proxy && !socks_addr.ip().is_loopback() {
         warn!(
             "unix socket proxying is enabled; ignoring dangerously_allow_non_loopback_proxy and clamping SOCKS5 proxy to loopback"
         );
+        socks_addr = SocketAddr::from(([127, 0, 0, 1], socks_addr.port()));
     }
-    (
-        SocketAddr::from(([127, 0, 0, 1], http_addr.port())),
-        SocketAddr::from(([127, 0, 0, 1], socks_addr.port())),
-    )
+    (http_addr, socks_addr)
 }
 
 pub struct RuntimeConfig {
@@ -717,6 +658,7 @@ mod tests {
         assert_eq!(
             NetworkProxyConfig::default(),
             NetworkProxyConfig {
+                transparent_tcp: false,
                 enabled: false,
                 proxy_url: "http://127.0.0.1:3128".to_string(),
                 enable_socks5: true,
@@ -727,6 +669,7 @@ mod tests {
                 dangerously_allow_all_unix_sockets: None,
                 mode: NetworkMode::Full,
                 domains: None,
+                review_domains: Vec::new(),
                 unix_sockets: None,
                 allow_local_binding: None,
                 mitm: false,
@@ -1141,10 +1084,12 @@ mod tests {
         let http_addr = "0.0.0.0:3128".parse::<SocketAddr>().unwrap();
         let socks_addr = "0.0.0.0:8081".parse::<SocketAddr>().unwrap();
 
+        let ipv6 = "[::1]:3128".parse::<SocketAddr>().unwrap();
         let (http_addr, socks_addr) = clamp_bind_addrs(http_addr, socks_addr, &cfg);
 
         assert_eq!(http_addr, "127.0.0.1:3128".parse::<SocketAddr>().unwrap());
         assert_eq!(socks_addr, "127.0.0.1:8081".parse::<SocketAddr>().unwrap());
+        assert_eq!(clamp_bind_addrs(ipv6, socks_addr, &cfg), (ipv6, socks_addr));
     }
 
     #[test]

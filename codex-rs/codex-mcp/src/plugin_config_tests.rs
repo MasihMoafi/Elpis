@@ -1,5 +1,6 @@
 use super::PluginMcpConfigParseOutcome;
 use super::PluginMcpServerParseError;
+use super::normalize_executor_plugin_mcp_declarations;
 use super::parse_agent_plugin_mcp_config;
 use super::parse_executor_plugin_mcp_config;
 use super::parse_plugin_mcp_config;
@@ -540,6 +541,7 @@ fn stdio_server(
         tool_input_schema_max_bytes: None,
         omit_tools_from: None,
         disabled_reason: None,
+        upstream_url: None,
         startup_timeout_sec: None,
         tool_timeout_sec: None,
         default_tools_approval_mode: None,
@@ -569,6 +571,7 @@ fn declared_placement_preserves_local_plugin_normalization() {
             http_headers: None,
             env_http_headers: None,
             http_headers_helper: None,
+            http_headers_helper_env_vars: None,
         },
         environment_id: DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
         enabled: true,
@@ -578,6 +581,7 @@ fn declared_placement_preserves_local_plugin_normalization() {
         tool_input_schema_max_bytes: None,
         omit_tools_from: None,
         disabled_reason: None,
+        upstream_url: None,
         startup_timeout_sec: None,
         tool_timeout_sec: None,
         default_tools_approval_mode: None,
@@ -605,7 +609,7 @@ fn declared_placement_preserves_local_plugin_normalization() {
     else {
         unreachable!("expected HTTP transport");
     };
-    *http_headers_helper = Some("./auth.sh".to_string());
+    *http_headers_helper = Some(codex_config::McpHttpHeadersHelper::new("./auth.sh"));
 
     let outcome = parse_plugin_mcp_config(
         &plugin_root,
@@ -620,7 +624,7 @@ fn declared_placement_preserves_local_plugin_normalization() {
                 "url": "https://example.com/mcp",
                 "oauth": {"clientId": "client-id", "clientSecret": "plugin-client-secret", "callbackUrl": "http://127.0.0.1/callback/registered", "callbackPort": 9876}
             },
-            "helper": {"type":"http","url":"https://example.com/mcp","http_headers_helper":"./auth.sh"}
+            "helper": {"type":"http","url":"https://example.com/mcp","http_headers_helper":"./auth.sh","http_headers_helper_env_vars":["HTTPS_PROXY"]}
         }"#,
     )
     .expect("parse plugin MCP config");
@@ -750,6 +754,18 @@ fn executor_environment_placement_resolves_foreign_uri_cwd() {
         "executor-1",
     )
     .expect("parse plugin MCP config");
+
+    assert_eq!(
+        normalize_executor_plugin_mcp_declarations(
+            &plugin_root,
+            BTreeMap::from([(
+                "demo".to_string(),
+                serde_json::json!({"command": "demo-mcp", "cwd": "scripts"}),
+            )]),
+            "executor-1",
+        ),
+        outcome
+    );
 
     assert_eq!(
         outcome,
@@ -891,6 +907,7 @@ fn local_environment_placement_preserves_http_env_references() {
                             "ACCOUNT_ID".to_string(),
                         )])),
                         http_headers_helper: None,
+                        http_headers_helper_env_vars: None,
                     },
                     environment_id: DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
                     enabled: true,
@@ -900,6 +917,7 @@ fn local_environment_placement_preserves_http_env_references() {
                     tool_input_schema_max_bytes: None,
                     omit_tools_from: None,
                     disabled_reason: None,
+                    upstream_url: None,
                     startup_timeout_sec: None,
                     tool_timeout_sec: None,
                     default_tools_approval_mode: None,

@@ -4,27 +4,13 @@ use super::*;
 use crate::key_hint;
 use crate::shortcut_help::Group;
 use crate::shortcut_help::Shortcut;
-use crate::style::footer_hint_label_style;
-
-pub(super) fn hint_line(items: &[(String, String)]) -> Line<'static> {
-    let mut line = Line::default();
-    for (key, label) in items.iter().filter(|(key, _)| !key.is_empty()) {
-        if !line.spans.is_empty() {
-            line.spans.push("  ".dim());
-        }
-        line.spans.extend(key_hint::key_label_spans(key));
-        line.spans.push(Span::styled(
-            format!(" {label}"),
-            footer_hint_label_style().not_bold(),
-        ));
-    }
-    line
-}
 
 impl AgentsOverviewView {
     fn center_list_hint(&self, action: ListAction) -> Option<ShortcutHint> {
         self.keymap.primary_hint(action).filter(|hint| {
             !matches!(hint, ShortcutHint::Single(binding) if [
+                &self.agents_keymap.next_group,
+                &self.agents_keymap.previous_group,
                 &self.agents_keymap.resume,
                 &self.agents_keymap.search,
                 &self.agents_keymap.new_task,
@@ -66,8 +52,45 @@ impl AgentsOverviewView {
             (ListAction::Accept, "Open"),
             (ListAction::PageUp, "Page up"),
             (ListAction::PageDown, "Page down"),
+            (ListAction::JumpTop, "First item"),
+            (ListAction::JumpBottom, "Last item"),
         ] {
             navigate.push(self.center_list_hint(action), label);
+        }
+        for (action, bindings, list_action, label) in [
+            (
+                "next_group",
+                &self.agents_keymap.next_group,
+                ListAction::MoveDown,
+                "Next group",
+            ),
+            (
+                "previous_group",
+                &self.agents_keymap.previous_group,
+                ListAction::MoveUp,
+                "Previous group",
+            ),
+        ] {
+            let primary = self.agents_keymap.primary_hint(action, bindings);
+            let hint = match (self.center_list_hint(list_action), primary) {
+                (Some(ShortcutHint::Single(row)), Some(ShortcutHint::Single(group)))
+                    if matches!(
+                        group.parts(),
+                        (
+                            KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k'),
+                            KeyModifiers::SHIFT
+                        )
+                    ) && row.parts().1.is_empty() =>
+                {
+                    let shifted = key_hint::shift(row.parts().0);
+                    bindings
+                        .contains(&shifted)
+                        .then_some(shifted.into())
+                        .or(primary)
+                }
+                _ => primary,
+            };
+            navigate.push(hint, label);
         }
         navigate
             .entries
@@ -90,13 +113,18 @@ impl AgentsOverviewView {
             ("archive", &self.agents_keymap.archive, "Archive"),
             ("hide", &self.agents_keymap.hide, "Hide"),
             ("delete", &self.agents_keymap.delete, "Delete"),
-            ("toggle_pin", &self.agents_keymap.toggle_pin, "Pin/unpin"),
         ] {
-            if (action != "new_worktree" || self.worktrees_enabled)
-                && (action != "toggle_pin" || self.can_toggle_selected_pin())
-            {
+            if action != "new_worktree" || self.worktrees_enabled {
                 tasks.push(self.agents_keymap.primary_hint(action, bindings), label);
             }
+        }
+        if let Some(target) = self.selected_pin_target() {
+            let label = match target {
+                PinTarget::Shared | PinTarget::SharedAndDevice => "Pin/unpin",
+                PinTarget::Device => "Pin/unpin on this device",
+            };
+            let keys = &self.agents_keymap;
+            tasks.push(keys.primary_hint("toggle_pin", &keys.toggle_pin), label);
         }
         let mut view = Group {
             title: "View",
@@ -147,11 +175,16 @@ impl AgentsOverviewView {
                 })
                 .collect();
         }
-        if let Some(items) = &state.key_chord_hint {
-            return items.clone();
-        }
         let mut hints = Vec::new();
-        if !state.help
+        let help = state.help_top.is_some();
+        let hidden = !help && state.selection_offscreen;
+        if hidden
+            && let Some(hint) = self.center_list_hint(ListAction::Accept)
+            && self.editing_allows_hint(&state, hint)
+        {
+            hints.push((hint.display_label(), "show selection".into()));
+        }
+        if !help
             && !state.editing_metadata()
             && ![KeyModifiers::NONE, KeyModifiers::SHIFT]
                 .into_iter()
@@ -162,40 +195,57 @@ impl AgentsOverviewView {
         {
             hints.push(("?".into(), "help".into()));
         }
-        let cancel = if state.help {
+        if state.searching
+            && state.editor_target().is_none()
+            && state.connection_notice.is_none()
+            && self.search_sort_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+        {
+            hints.push((
+                "Tab".into(),
+                format!("sort ({})", state.effective_search_sort().label()),
+            ));
+        }
+        let cancel = if help {
             self.keymap.primary_hint(ListAction::Cancel)
-        } else {
+        } else if state.editing_metadata() || self.can_return_to_chat {
             self.center_list_hint(ListAction::Cancel)
+        } else {
+            None
         };
-        if let Some(hint) = cancel {
+        if let Some(hint) = cancel.filter(|hint| self.editing_allows_hint(&state, *hint)) {
             hints.push((hint.display_label(), "back".into()));
         }
-        if state.help {
-            return hints;
-        }
-        if !state.editing_metadata() {
+        if !state.editing_metadata() && (!help || state.scroll_limit > 0) {
             let navigation = [ListAction::MoveUp, ListAction::MoveDown]
                 .into_iter()
-                .filter_map(|action| self.center_list_hint(action))
+                .filter_map(|action| {
+                    if help {
+                        self.keymap.primary_hint(action)
+                    } else {
+                        self.center_list_hint(action)
+                    }
+                })
                 .map(ShortcutHint::display_label)
                 .collect::<Vec<_>>()
                 .join("/");
             if !navigation.is_empty() {
-                hints.push((navigation, "move".into()));
+                hints.push((navigation, if help { "scroll" } else { "move" }.into()));
             }
         }
-        if let Some(hint) = self.center_list_hint(ListAction::Accept) {
-            hints.push((
-                hint.display_label(),
-                if state.steer_target.is_some() {
-                    "send"
-                } else if state.rename_target.is_some() {
-                    "rename"
-                } else {
-                    "open"
-                }
-                .into(),
-            ));
+        if help || hidden {
+            return hints;
+        }
+        if let Some(hint) = self
+            .center_list_hint(ListAction::Accept)
+            .filter(|hint| self.editing_allows_hint(&state, *hint))
+        {
+            let action = match self.selected {
+                index if self.dot_row(index).is_some() => "open Dot",
+                _ if state.steer_target.is_some() => "send",
+                _ if state.rename_target.is_some() => "rename",
+                _ => "open",
+            };
+            hints.push((hint.display_label(), action.into()));
         }
         if !state.editing_metadata() {
             if !self

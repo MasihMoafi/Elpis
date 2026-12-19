@@ -7,11 +7,16 @@ use super::*;
 use std::collections::HashMap;
 
 impl ChatWidget {
-    pub(crate) fn open_config_panel(
+    pub(crate) fn open_elpis_config_panel(
         &mut self,
         request_handle: codex_app_server_client::AppServerRequestHandle,
         section: Option<&str>,
     ) {
+        // The connection can drop between command dispatch and delivery of the request handle.
+        if self.statusline_disconnected || self.thread_stream_disconnected {
+            self.open_config_panel();
+            return;
+        }
         let mut local_values = HashMap::new();
         local_values.insert("Model", self.current_model().to_string());
         local_values.insert(
@@ -109,10 +114,7 @@ impl ChatWidget {
                 |items| format!("{} items", items.len()),
             ),
         );
-        let cwd = self.current_cwd.as_ref().map_or_else(
-            || self.config.cwd.display().to_string(),
-            |cwd| cwd.display().to_string(),
-        );
+        let cwd = self.session_cwd().inferred_native_path_string();
         self.bottom_pane
             .show_view(Box::new(crate::bottom_pane::ConfigPanelView::new(
                 section,

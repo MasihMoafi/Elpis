@@ -3,6 +3,7 @@ use super::*;
 #[tokio::test]
 async fn elpis_delete_shortcut_opens_confirmation_without_deleting() {
     let mut state = PickerState::new(
+        BackendId::new(),
         FrameRequester::test_dummy(),
         Arc::new(|_| panic!("The prompt must not send a request")),
         ProviderFilter::Any,
@@ -11,6 +12,8 @@ async fn elpis_delete_shortcut_opens_confirmation_without_deleting() {
         SessionPickerAction::Resume,
     );
     state.all_rows = vec![Row {
+        backend_id: None,
+        history_mode: None,
         path: None,
         preview: "Saved answer".into(),
         thread_id: Some(ThreadId::new()),
@@ -51,9 +54,10 @@ fn delete_picker() -> (PickerState, Arc<Mutex<Vec<ThreadId>>>, ThreadId) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let sink = requests.clone();
     let mut state = PickerState::new(
+        BackendId::new(),
         FrameRequester::test_dummy(),
         Arc::new(move |request| {
-            if let PickerLoadRequest::Delete { thread_id } = request {
+            if let PickerLoadRequest::Delete { thread_id, .. } = request {
                 sink.lock().unwrap().push(thread_id);
             }
         }),
@@ -65,6 +69,7 @@ fn delete_picker() -> (PickerState, Arc<Mutex<Vec<ThreadId>>>, ThreadId) {
     let thread_id = ThreadId::new();
     state.ingest_page(PickerPage {
         rows: vec![delete_row(thread_id, "Harbor retrieval")],
+        read_states: HashMap::new(),
         history_modes: HashMap::new(),
         next_cursor: None,
         num_scanned_files: 1,
@@ -75,6 +80,8 @@ fn delete_picker() -> (PickerState, Arc<Mutex<Vec<ThreadId>>>, ThreadId) {
 
 fn delete_row(thread_id: ThreadId, label: &str) -> Row {
     Row {
+        backend_id: None,
+        history_mode: None,
         path: None,
         preview: "Saved answer".into(),
         thread_id: Some(thread_id),
@@ -148,6 +155,7 @@ async fn elpis_delete_yes_sends_once_and_keeps_target_until_server_success() {
     assert_eq!(state.filtered_rows.len(), 1);
     state
         .handle_background_event(BackgroundEvent::Delete {
+            backend_id: state.backend_id,
             thread_id,
             result: Ok(()),
         })
@@ -155,6 +163,85 @@ async fn elpis_delete_yes_sends_once_and_keeps_target_until_server_success() {
         .unwrap();
     assert!(state.filtered_rows.is_empty());
     assert_eq!(state.delete_state, DeleteState::Idle);
+}
+
+#[tokio::test]
+async fn elpis_delete_binds_confirmation_and_result_to_the_selected_backend() {
+    let (mut state, _, thread_id) = delete_picker();
+    let local = state.backend_id;
+    let other = BackendId::new();
+    let (tx, mut actions) = mpsc::unbounded_channel();
+    state.picker_loader = Arc::new(move |request| tx.send(request).unwrap());
+    state.launch_context = SessionPickerLaunchContext::ExistingSession {
+        current_thread_id: Some((local, thread_id)),
+    };
+    let mut row = delete_row(thread_id, "Other backend");
+    row.backend_id = Some(other);
+    state.ingest_page(PickerPage {
+        rows: vec![row],
+        read_states: HashMap::new(),
+        history_modes: HashMap::from([(thread_id, ThreadHistoryMode::Paginated)]),
+        next_cursor: None,
+        num_scanned_files: 1,
+        reached_scan_cap: false,
+    });
+    assert_eq!(state.filtered_rows.len(), 2);
+    state.selected = 1;
+    state.request_delete_for_selected_session();
+    state.handle_key(KeyEvent::from(KeyCode::Esc)).await.unwrap();
+    assert!(actions.try_recv().is_err());
+    assert_eq!(state.filtered_rows.len(), 2);
+
+    state.request_delete_for_selected_session();
+    state.selected = 0;
+    state
+        .handle_key(KeyEvent::from(KeyCode::Char('y')))
+        .await
+        .unwrap();
+    assert!(matches!(
+        actions.try_recv().unwrap(),
+        PickerLoadRequest::Delete { backend_id, thread_id: id }
+            if (backend_id, id) == (other, thread_id)
+    ));
+    state.handle_delete_result(local, thread_id, Ok(()));
+    assert!(matches!(state.delete_state, DeleteState::Pending { .. }));
+    assert_eq!(state.filtered_rows.len(), 2);
+    state.handle_delete_result(other, thread_id, Ok(()));
+    assert_eq!(state.delete_state, DeleteState::Idle);
+    assert_eq!(state.filtered_rows.len(), 1);
+    assert_eq!(state.filtered_rows[0].display_preview(), "Harbor retrieval");
+    assert_eq!(state.filtered_rows[0].history_mode, None);
+}
+
+#[tokio::test]
+async fn elpis_delete_never_falls_back_to_another_backend() {
+    let (mut state, _, thread_id) = delete_picker();
+    let (output, mut responses) = mpsc::unbounded_channel();
+    let (_events, source_responses) = mpsc::unbounded_channel();
+    let source = sources::Source {
+        backend_id: BackendId::new(),
+        initial_mode: PageLoadMode::StoreDefault,
+        loader: Arc::new(|_| panic!("delete reached an unrelated backend")),
+        events: source_responses,
+        task: tokio::spawn(async {}),
+    };
+    let PickerBackground { loader, task } = sources::spawn(vec![source], output);
+    state.picker_loader = loader;
+    state.request_delete_for_selected_session();
+    state
+        .handle_key(KeyEvent::from(KeyCode::Char('y')))
+        .await
+        .unwrap();
+    let response = tokio::time::timeout(std::time::Duration::from_secs(2), responses.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    state.handle_background_event(response).await.unwrap();
+    assert_eq!(state.delete_state, DeleteState::Idle);
+    assert_eq!(state.filtered_rows[0].thread_id, Some(thread_id));
+    assert!(state.inline_error.as_deref().unwrap().contains("unavailable"));
+    drop(state);
+    task.await.unwrap();
 }
 
 #[tokio::test]
@@ -167,6 +254,7 @@ async fn elpis_delete_failure_keeps_row_and_allows_retry() {
         .unwrap();
     state
         .handle_background_event(BackgroundEvent::Delete {
+            backend_id: state.backend_id,
             thread_id,
             result: Err(std::io::Error::other("thread has an active writer")),
         })
@@ -189,7 +277,7 @@ async fn elpis_delete_failure_keeps_row_and_allows_retry() {
 async fn elpis_delete_rejects_current_session_empty_rows_and_busy_archive() {
     let (mut state, requests, thread_id) = delete_picker();
     state.launch_context = SessionPickerLaunchContext::ExistingSession {
-        current_thread_id: Some(thread_id),
+        current_thread_id: Some((state.backend_id, thread_id)),
     };
     state.request_delete_for_selected_session();
     assert_eq!(state.delete_state, DeleteState::Idle);
@@ -201,7 +289,10 @@ async fn elpis_delete_rejects_current_session_empty_rows_and_busy_archive() {
             .contains("Close this session")
     );
     state.launch_context = SessionPickerLaunchContext::Startup;
-    state.archive_state = super::archive::ArchiveState::Pending { thread_id };
+    state.archive_state = super::archive::ArchiveState::Pending {
+        backend_id: state.backend_id,
+        thread_id,
+    };
     state.request_delete_for_selected_session();
     assert_eq!(state.delete_state, DeleteState::Idle);
     state.archive_state = super::archive::ArchiveState::Idle;
@@ -277,15 +368,16 @@ async fn elpis_delete_success_preserves_other_selection_and_rejects_stale_page()
         .handle_key(KeyEvent::from(KeyCode::Char('y')))
         .await
         .unwrap();
+    let key = (state.backend_id, thread_id);
     state
         .transcript_previews
-        .insert(thread_id, TranscriptPreviewState::Loaded(vec![]));
-    state
-        .thread_history_modes
-        .insert(thread_id, ThreadHistoryMode::Legacy);
-    state.expanded_thread_id = Some(thread_id);
+        .insert(key, TranscriptPreviewState::Loaded(vec![]));
+    state.all_rows[0].history_mode = Some(ThreadHistoryMode::Legacy);
+    state.unread.insert(key, "unread".into());
+    state.expanded_thread_id = Some(key);
     state
         .handle_background_event(BackgroundEvent::Delete {
+            backend_id: state.backend_id,
             thread_id,
             result: Ok(()),
         })
@@ -296,11 +388,12 @@ async fn elpis_delete_success_preserves_other_selection_and_rejects_stale_page()
         state.filtered_rows[state.selected].thread_id,
         Some(other_id)
     );
-    assert!(!state.transcript_previews.contains_key(&thread_id));
-    assert!(!state.thread_history_modes.contains_key(&thread_id));
+    assert!(!state.transcript_previews.contains_key(&key));
+    assert!(!state.unread.contains_key(&key));
     assert!(state.expanded_thread_id.is_none());
     state.ingest_page(PickerPage {
         rows: vec![delete_row(thread_id, "Harbor retrieval")],
+        read_states: HashMap::new(),
         history_modes: HashMap::new(),
         next_cursor: None,
         num_scanned_files: 1,
@@ -381,6 +474,7 @@ async fn elpis_delete_picker_uses_real_delete_rpc_and_preserves_other_chat()
         let other_path = rollout_path(home.path(), timestamp, &other_id);
         let other_bytes = std::fs::read(&other_path)?;
         let app_server = crate::start_embedded_app_server_for_picker(&config).await?;
+        let backend_id = app_server.backend_id();
         let handle = app_server.request_handle();
         let (tx, mut rx) = mpsc::unbounded_channel();
         let loader = spawn_app_server_page_loader(
@@ -393,8 +487,9 @@ async fn elpis_delete_picker_uses_real_delete_rpc_and_preserves_other_chat()
             tx,
         );
         let mut state = PickerState::new(
+            backend_id,
             FrameRequester::test_dummy(),
-            loader,
+            loader.loader.clone(),
             ProviderFilter::Any,
             true,
             None,
@@ -475,6 +570,7 @@ async fn elpis_delete_confirmation_keeps_original_target_when_page_changes() {
     assert_eq!(*requests.lock().unwrap(), vec![thread_id]);
     state
         .handle_background_event(BackgroundEvent::Delete {
+            backend_id: state.backend_id,
             thread_id: other_id,
             result: Ok(()),
         })
@@ -483,6 +579,7 @@ async fn elpis_delete_confirmation_keeps_original_target_when_page_changes() {
     assert_eq!(state.filtered_rows.len(), 2);
     state
         .handle_background_event(BackgroundEvent::Delete {
+            backend_id: state.backend_id,
             thread_id,
             result: Ok(()),
         })

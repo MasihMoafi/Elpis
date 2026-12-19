@@ -1,7 +1,7 @@
 //! Selected-thread conversation, bounded history, live activity and attention evidence.
 
 use super::*;
-use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 
 impl AgentsOverviewView {
     pub(in crate::app::agents_overview_view) fn render_details(
@@ -31,11 +31,14 @@ impl AgentsOverviewView {
             if has_parent { "unloaded parent" } else { "you" },
             AgentsOverviewRow::model_display_name,
         );
+        let title = row.label_style.render(
+            Line::from(display_title(&row.thread).to_string().bold()),
+            width.saturating_sub(2),
+        );
+        let mut title = title.spans;
+        title.insert(0, Span::styled("● ", own_style));
         let mut lines = vec![
-            Line::from(vec![
-                Span::styled("● ", own_style),
-                display_title(&row.thread).to_string().bold(),
-            ]),
+            Line::from(title),
             Line::from(vec![
                 Span::styled(row.model_label(), own_style),
                 format!(" · {} · asked by {asked_by}", Self::provider_label(row)).dim(),
@@ -59,7 +62,9 @@ impl AgentsOverviewView {
             .rows
             .iter()
             .filter(|child| {
-                child.thread.parent_thread_id.as_deref() == Some(row.thread.id.as_str())
+                child.backend_id == row.backend_id
+                    && child.archived == row.archived
+                    && child.thread.parent_thread_id.as_deref() == Some(row.thread.id.as_str())
             })
             .collect::<Vec<_>>();
         let mut relationships = vec![Line::from(parent_label.dim())];
@@ -89,20 +94,25 @@ impl AgentsOverviewView {
             .thread
             .turns
             .iter()
-            .flat_map(|turn| &turn.items)
-            .any(|item| matches!(item, ThreadItem::UserMessage { .. }));
+            .flat_map(|turn| turn.item_payloads())
+            .any(|item| matches!(item, ThreadItemPayload::UserMessage { .. }));
         let has_agent_message = row
             .thread
             .turns
             .iter()
-            .flat_map(|turn| &turn.items)
-            .any(|item| matches!(item, ThreadItem::AgentMessage { .. }));
+            .flat_map(|turn| turn.item_payloads())
+            .any(|item| matches!(item, ThreadItemPayload::AgentMessage { .. }));
         let activity_preview = row
             .details
             .lines
             .iter()
             .any(|line| line.to_string() == "Latest activity");
-        if !has_user && !row.thread.preview.trim().is_empty() {
+        let preview = row
+            .details
+            .latest_prompt
+            .as_deref()
+            .unwrap_or(&row.thread.preview);
+        if !has_user && !preview.trim().is_empty() {
             conversation.push(HyperlinkLine::new(
                 format!(
                     "{asked_by} → {}  {}",
@@ -112,9 +122,7 @@ impl AgentsOverviewView {
                 .into(),
             ));
             let mut prompt = crate::markdown_render::render_markdown_lines_with_width_and_cwd(
-                &super::super::super::agents_overview_details::preview_markdown(
-                    &row.thread.preview,
-                ),
+                &super::super::super::agents_overview_details::preview_markdown(preview),
                 Some(width),
                 Some(row.thread.cwd.as_path()),
             );
@@ -128,10 +136,10 @@ impl AgentsOverviewView {
         let mut agent_heading = false;
         let mut tools = ToolTally::default();
         for turn in &row.thread.turns {
-            for item in &turn.items {
+            for item in turn.item_payloads() {
                 let shows_agent = match item {
-                    ThreadItem::UserMessage { .. } => false,
-                    ThreadItem::Reasoning { summary, .. } => {
+                    ThreadItemPayload::UserMessage { .. } => false,
+                    ThreadItemPayload::Reasoning { summary, .. } => {
                         !activity_preview && summary.iter().any(|text| !text.trim().is_empty())
                     }
                     _ => true,
@@ -146,16 +154,16 @@ impl AgentsOverviewView {
                 }
                 let is_tool = matches!(
                     item,
-                    ThreadItem::CommandExecution { .. }
-                        | ThreadItem::McpToolCall { .. }
-                        | ThreadItem::DynamicToolCall { .. }
-                        | ThreadItem::FileChange { .. }
+                    ThreadItemPayload::CommandExecution { .. }
+                        | ThreadItemPayload::McpToolCall { .. }
+                        | ThreadItemPayload::DynamicToolCall { .. }
+                        | ThreadItemPayload::FileChange { .. }
                 );
                 if !is_tool {
                     tools.flush(&mut conversation);
                 }
                 match item {
-                    ThreadItem::UserMessage {
+                    ThreadItemPayload::UserMessage {
                         content, client_id, ..
                     } => {
                         let human_steer = client_id.as_deref().is_some_and(|id| {
@@ -200,7 +208,7 @@ impl AgentsOverviewView {
                         first_input = false;
                         agent_heading = false;
                     }
-                    ThreadItem::AgentMessage { text, .. } => {
+                    ThreadItemPayload::AgentMessage { text, .. } => {
                         conversation.extend(
                             crate::markdown_render::render_markdown_lines_with_width_and_cwd(
                                 text,
@@ -209,7 +217,7 @@ impl AgentsOverviewView {
                             ),
                         );
                     }
-                    ThreadItem::CommandExecution { status, .. } => match status {
+                    ThreadItemPayload::CommandExecution { status, .. } => match status {
                         codex_app_server_protocol::CommandExecutionStatus::InProgress => {
                             tools.running += 1
                         }
@@ -218,7 +226,7 @@ impl AgentsOverviewView {
                         }
                         _ => tools.commands += 1,
                     },
-                    ThreadItem::Reasoning { summary, .. } if !activity_preview => {
+                    ThreadItemPayload::Reasoning { summary, .. } if !activity_preview => {
                         for text in summary {
                             conversation.extend(
                                 crate::markdown_render::render_markdown_lines_with_width_and_cwd(
@@ -229,10 +237,10 @@ impl AgentsOverviewView {
                             );
                         }
                     }
-                    ThreadItem::McpToolCall { .. } | ThreadItem::DynamicToolCall { .. } => {
+                    ThreadItemPayload::McpToolCall { .. } | ThreadItemPayload::DynamicToolCall { .. } => {
                         tools.calls += 1
                     }
-                    ThreadItem::FileChange {
+                    ThreadItemPayload::FileChange {
                         changes, status, ..
                     } => {
                         if *status == codex_app_server_protocol::PatchApplyStatus::Completed
@@ -268,6 +276,21 @@ impl AgentsOverviewView {
                     ),
                 );
             }
+        }
+        conversation.push(HyperlinkLine::new(Line::from(vec![
+            "Project: ".dim(),
+            row.thread.cwd.to_string().into(),
+        ])));
+        if let Some(branch) = row
+            .thread
+            .git_info
+            .as_ref()
+            .and_then(|git| git.branch.as_ref())
+        {
+            conversation.push(HyperlinkLine::new(Line::from(vec![
+                "Branch: ".dim(),
+                branch.clone().into(),
+            ])));
         }
         let live_start = conversation.len();
         let (status, glyph) = Self::status(row);

@@ -48,13 +48,14 @@ async fn invocation_for_payload(payload: ToolPayload) -> ToolInvocation {
     ToolInvocation {
         session: session.into(),
         step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
-        call_id: "call-apply-patch".to_string(),
+        call_id: "call-apply-patch".into(),
         tool_name: codex_tools::ToolName::plain("apply_patch"),
         source: crate::tools::context::ToolCallSource::Direct,
         payload,
+        native_call: None,
+        environments: Default::default(),
     }
 }
 
@@ -89,8 +90,10 @@ async fn post_tool_use_payload_uses_patch_input_and_tool_output() {
     assert_eq!(
         handler.post_tool_use_payload(&invocation, &output),
         Some(PostToolUsePayload {
+            tool_cwd: None,
             tool_name: HookToolName::apply_patch(),
             tool_use_id: "call-apply-patch".to_string(),
+            parent_tool_use_id: None,
             tool_input: json!({ "command": patch }),
             tool_response: json!("Success. Updated files."),
         })
@@ -207,22 +210,6 @@ fn diff_consumer_sends_next_update_after_buffer_interval() {
                 content: "hello\n".to_string(),
             },
         )])
-    );
-}
-
-#[test]
-fn reconcile_environment_id_requires_selection_when_enabled() {
-    assert_eq!(
-        require_environment_id(Some("remote"), /*allow_environment_id*/ false),
-        Err(FunctionCallError::RespondToModel(
-            "apply_patch environment selection is unavailable for this turn".to_string(),
-        ))
-    );
-    assert_eq!(
-        require_environment_id(
-            /*parsed_environment_id*/ None, /*allow_environment_id*/ true
-        ),
-        Ok(None)
     );
 }
 

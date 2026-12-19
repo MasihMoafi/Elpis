@@ -4,6 +4,7 @@ mod execution_scope;
 mod managed_routing_tests;
 
 use crate::attribution::PROXY_ATTRIBUTION_TOKEN_ENV_KEY;
+use crate::certs::PlatformRoots;
 use crate::config;
 use crate::connection_lifecycle::ProxyListeners;
 use crate::credential_broker::BROKERED_CREDENTIALS_ENV_KEY;
@@ -12,8 +13,10 @@ use crate::http_proxy;
 use crate::network_policy::NetworkDecision;
 use crate::network_policy::NetworkDecisionSource;
 use crate::network_policy::NetworkPolicyDecider;
+use crate::remote_config::RemoteCredentialMasking;
 use crate::runtime::BlockedRequestObserver;
 use crate::runtime::ConfigState;
+use crate::runtime::HostAuthorization;
 use crate::runtime::HostBlockDecision;
 use crate::runtime::HostBlockReason;
 use crate::runtime::unix_socket_permissions_supported;
@@ -29,6 +32,7 @@ use anyhow::Context;
 use anyhow::Result;
 use clap::Parser;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use rama_tcp::server::TcpListener;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -135,12 +139,56 @@ pub enum ManagedProxyRouting {
     DedicatedListeners,
 }
 
+/// Policy state and the platform roots prepared for one managed proxy launch.
+pub struct ManagedProxyLaunch {
+    state: NetworkProxyState,
+    platform_roots: PlatformRoots,
+}
+
+impl ManagedProxyLaunch {
+    /// Compiles local policy, keeping its platform roots for the child trust bundle.
+    pub fn local(
+        config: config::NetworkProxyConfig,
+        constraints: crate::NetworkProxyConstraints,
+        audit_metadata: crate::NetworkProxyAuditMetadata,
+        local_binding_policy: crate::LocalBindingPolicy,
+    ) -> Result<Self> {
+        let platform_roots = PlatformRoots::new();
+        let state = ConfigState::with_platform_roots(
+            config,
+            constraints,
+            crate::Platform::native(),
+            &platform_roots,
+        )
+        .map_err(|err| anyhow::anyhow!("failed to build network proxy state: {err}"))?;
+        Ok(Self {
+            state: NetworkProxyState::from_static_config(
+                state,
+                audit_metadata,
+                local_binding_policy,
+            ),
+            platform_roots,
+        })
+    }
+}
+
+impl From<NetworkProxyState> for ManagedProxyLaunch {
+    fn from(state: NetworkProxyState) -> Self {
+        Self {
+            state,
+            platform_roots: PlatformRoots::new(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct NetworkProxyBuilder {
     state: Option<Arc<NetworkProxyState>>,
+    platform_roots: PlatformRoots,
     http_addr: Option<SocketAddr>,
     socks_addr: Option<SocketAddr>,
     managed_by_codex: bool,
+    reserve_listeners: bool,
     managed_proxy_routing: ManagedProxyRouting,
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     blocked_request_observer: Option<Arc<dyn BlockedRequestObserver>>,
@@ -150,9 +198,11 @@ impl Default for NetworkProxyBuilder {
     fn default() -> Self {
         Self {
             state: None,
+            platform_roots: PlatformRoots::new(),
             http_addr: None,
             socks_addr: None,
             managed_by_codex: true,
+            reserve_listeners: false,
             managed_proxy_routing: ManagedProxyRouting::default(),
             policy_decider: None,
             blocked_request_observer: None,
@@ -176,8 +226,18 @@ impl NetworkProxyBuilder {
         self
     }
 
+    #[deprecated(
+        note = "use build_for_executor() for executor hosting, build_standalone() for configured local addresses, or build() for managed listeners"
+    )]
     pub fn managed_by_codex(mut self, managed_by_codex: bool) -> Self {
         self.managed_by_codex = managed_by_codex;
+        self
+    }
+
+    /// Bind standalone listeners while building, so errors precede readiness and
+    /// address accessors report actual ports when zero was requested.
+    pub fn reserve_listeners(mut self) -> Self {
+        self.reserve_listeners = true;
         self
     }
 
@@ -215,12 +275,29 @@ impl NetworkProxyBuilder {
         self
     }
 
+    const MISSING_STATE: &str =
+        "NetworkProxyBuilder requires a state; supply one via builder.state(...)";
+
+    /// Keep policy and approval callbacks on the controller. Only the executor hosts listeners.
+    /// Use [`NetworkProxyState::from_executor_policy`] to avoid loading a CA on the controller.
+    pub fn build_for_executor(self) -> Result<NetworkProxy> {
+        Ok(NetworkProxy {
+            state: self.state.context(Self::MISSING_STATE)?,
+            policy_decider: self.policy_decider,
+            execution_scope: None,
+            local_runtime: None,
+        })
+    }
+
+    /// Build a local proxy at the configured addresses without reserving managed listeners.
+    pub async fn build_standalone(mut self) -> Result<NetworkProxy> {
+        self.managed_by_codex = false;
+        self.build().await
+    }
+
+    /// Build a local proxy with Codex-managed listeners by default.
     pub async fn build(self) -> Result<NetworkProxy> {
-        let state = self.state.ok_or_else(|| {
-            anyhow::anyhow!(
-                "NetworkProxyBuilder requires a state; supply one via builder.state(...)"
-            )
-        })?;
+        let state = self.state.context(Self::MISSING_STATE)?;
         state
             .set_blocked_request_observer(self.blocked_request_observer.clone())
             .await;
@@ -233,7 +310,8 @@ impl NetworkProxyBuilder {
                 unix_sockets: None,
                 ..current_cfg
             };
-            let runtime_settings = NetworkProxyRuntimeSettings::from_config(&current_cfg)?;
+            let runtime_settings =
+                NetworkProxyRuntimeSettings::from_config(&current_cfg, &self.platform_roots)?;
             (current_cfg, runtime_settings, None)
         };
         let (requested_http_addr, requested_socks_addr, reserved_listeners) = if self
@@ -285,6 +363,24 @@ impl NetworkProxyBuilder {
         // Reapply bind clamping for caller overrides so unix-socket proxying stays loopback-only.
         let (http_addr, socks_addr) =
             config::clamp_bind_addrs(requested_http_addr, requested_socks_addr, &current_cfg);
+        let (http_addr, socks_addr, reserved_listeners) = if self.reserve_listeners
+            && reserved_listeners.is_none()
+            && !self.managed_by_codex
+        {
+            let http = StdTcpListener::bind(http_addr).context("reserve HTTP proxy listener")?;
+            let socks = current_cfg
+                .enable_socks5
+                .then(|| StdTcpListener::bind(socks_addr).context("reserve SOCKS5 proxy listener"))
+                .transpose()?;
+            let reserved = ReservedListenerSet::new(http, socks);
+            (
+                reserved.http_addr()?,
+                reserved.socks_addr(socks_addr)?,
+                Some(reserved.into_reserved_listeners()),
+            )
+        } else {
+            (http_addr, socks_addr, reserved_listeners)
+        };
 
         #[cfg(target_os = "windows")]
         let windows_runtime = windows_ingress.map(|ingress| {
@@ -310,22 +406,25 @@ impl NetworkProxyBuilder {
         });
 
         #[cfg(not(target_os = "windows"))]
-        let runtime_settings = NetworkProxyRuntimeSettings::from_config(&current_cfg)?;
+        let runtime_settings =
+            NetworkProxyRuntimeSettings::from_config(&current_cfg, &self.platform_roots)?;
 
         Ok(NetworkProxy {
             state,
-            http_addr,
-            socks_addr,
-            socks_enabled: current_cfg.enable_socks5,
-            socks5_udp_enabled: current_cfg.enable_socks5_udp,
-            runtime_settings: Arc::new(RwLock::new(runtime_settings)),
-            reserved_listeners,
-            managed_proxy_routing: self.managed_proxy_routing,
             policy_decider: self.policy_decider,
-            environment_proxies: Arc::new(Mutex::new(HashMap::new())),
             execution_scope: None,
-            #[cfg(target_os = "windows")]
-            windows_runtime,
+            local_runtime: Some(Arc::new(LocalNetworkProxy {
+                http_addr,
+                socks_addr,
+                socks_enabled: current_cfg.enable_socks5,
+                socks5_udp_enabled: current_cfg.enable_socks5_udp,
+                runtime_settings: RwLock::new(runtime_settings),
+                reserved_listeners,
+                managed_proxy_routing: self.managed_proxy_routing,
+                environment_proxies: Arc::new(Mutex::new(HashMap::new())),
+                #[cfg(target_os = "windows")]
+                windows_runtime,
+            })),
         })
     }
 }
@@ -440,6 +539,7 @@ fn reserve_loopback_ephemeral_listener() -> Result<StdTcpListener> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NetworkProxyRuntimeSettings {
+    transparent_tcp: bool,
     allow_local_binding: bool,
     allow_unix_sockets: Arc<[String]>,
     dangerously_allow_all_unix_sockets: bool,
@@ -447,20 +547,25 @@ struct NetworkProxyRuntimeSettings {
 }
 
 impl NetworkProxyRuntimeSettings {
-    fn from_config(config: &config::NetworkProxyConfig) -> Result<Self> {
+    fn from_config(
+        config: &config::NetworkProxyConfig,
+        platform_roots: &PlatformRoots,
+    ) -> Result<Self> {
         let mitm_ca_trust_bundle = if config.mitm {
             let env = crate::certs::ca_env_from_process();
             Some(match config.mitm_ca.as_ref() {
                 Some(ca) => crate::certs::managed_ca_trust_bundle_for_external_cert_path(
                     std::path::Path::new(&ca.certificate_file),
                     &env,
+                    platform_roots,
                 )?,
-                None => crate::certs::managed_ca_trust_bundle(&env)?,
+                None => crate::certs::managed_ca_trust_bundle(&env, platform_roots)?,
             })
         } else {
             None
         };
         Ok(Self {
+            transparent_tcp: config.transparent_tcp,
             allow_local_binding: config.allow_local_binding(),
             allow_unix_sockets: if cfg!(target_os = "windows") {
                 Arc::default()
@@ -484,6 +589,9 @@ struct EnvironmentProxyAddrs {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedNetworkSandboxContext {
+    /// Route outbound TCP from managed Linux sandbox commands through the managed SOCKS5 proxy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transparent_tcp: bool,
     /// Loopback proxy ports that sandboxed commands may connect to.
     #[serde(default)]
     pub loopback_ports: Vec<u16>,
@@ -503,8 +611,61 @@ pub struct ManagedNetworkSandboxContext {
 pub struct PreparedManagedNetwork {
     /// Complete command environment with managed proxy variables applied.
     pub env: HashMap<String, String>,
-    /// Matching portable sandbox inputs for the command environment.
-    pub sandbox_context: ManagedNetworkSandboxContext,
+    /// Matching sandbox policy and executor-local CA grant.
+    pub sandbox_context: PreparedNetworkRoute,
+}
+
+/// Sandbox inputs captured together when the proxy prepares a command environment.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PreparedNetworkRoute {
+    /// Policy that can be sent to another executor.
+    pub portable: ManagedNetworkSandboxContext,
+    ca_bundle: CaBundleSource,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+enum CaBundleSource {
+    #[default]
+    None,
+    Prepared(AbsolutePathBuf),
+    ControllerEnvironment,
+}
+
+impl PreparedNetworkRoute {
+    /// Controller-supplied routes carry the generated CA in the command environment.
+    pub fn from_portable_context(portable: ManagedNetworkSandboxContext) -> Self {
+        Self {
+            portable,
+            ca_bundle: CaBundleSource::ControllerEnvironment,
+        }
+    }
+
+    /// Validate the CA when the sandbox grants access. A local proxy with no CA
+    /// must never pick up an unrelated bundle from the command environment.
+    pub fn into_sandbox_inputs(
+        self,
+        env: &HashMap<String, String>,
+    ) -> (ManagedNetworkSandboxContext, Option<AbsolutePathBuf>) {
+        let bundle = match self.ca_bundle {
+            CaBundleSource::None => None,
+            CaBundleSource::Prepared(path) => path
+                .to_str()
+                .is_some_and(crate::certs::is_managed_mitm_ca_trust_bundle_path)
+                .then_some(path),
+            CaBundleSource::ControllerEnvironment => crate::certs::managed_mitm_ca_from_env(env),
+        };
+        (self.portable, bundle)
+    }
+}
+
+impl From<ManagedNetworkSandboxContext> for PreparedNetworkRoute {
+    /// Portable sandbox inputs carry no executor-local file grant.
+    fn from(portable: ManagedNetworkSandboxContext) -> Self {
+        Self {
+            portable,
+            ca_bundle: CaBundleSource::None,
+        }
+    }
 }
 
 struct EnvironmentProxy {
@@ -567,16 +728,21 @@ struct WindowsSharedProxyRuntime {
 #[derive(Clone)]
 pub struct NetworkProxy {
     state: Arc<NetworkProxyState>,
+    policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
+    execution_scope: Option<Arc<ExecutionScope>>,
+    local_runtime: Option<Arc<LocalNetworkProxy>>,
+}
+
+/// Resources owned only by a process that hosts proxy listeners.
+pub struct LocalNetworkProxy {
     http_addr: SocketAddr,
     socks_addr: SocketAddr,
     socks_enabled: bool,
     socks5_udp_enabled: bool,
-    runtime_settings: Arc<RwLock<NetworkProxyRuntimeSettings>>,
+    runtime_settings: RwLock<NetworkProxyRuntimeSettings>,
     reserved_listeners: Option<Arc<ReservedListeners>>,
     managed_proxy_routing: ManagedProxyRouting,
-    policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
-    execution_scope: Option<Arc<ExecutionScope>>,
     #[cfg(target_os = "windows")]
     windows_runtime: Option<Arc<WindowsSharedProxyRuntime>>,
 }
@@ -586,13 +752,27 @@ impl std::fmt::Debug for NetworkProxy {
         // Avoid logging internal state (config contents, derived globsets, etc.) which can be noisy
         // and may contain sensitive paths.
         f.debug_struct("NetworkProxy")
-            .field("http_addr", &self.http_addr)
-            .field("socks_addr", &self.socks_addr())
+            .field(
+                "local",
+                &self
+                    .local_runtime()
+                    .map(|local| (local.http_addr(), local.socks_addr())),
+            )
             .finish_non_exhaustive()
     }
 }
 
 impl PartialEq for NetworkProxy {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.local_runtime, &other.local_runtime) {
+            (Some(left), Some(right)) => left == right,
+            (None, None) => Arc::ptr_eq(&self.state, &other.state),
+            _ => false,
+        }
+    }
+}
+
+impl PartialEq for LocalNetworkProxy {
     fn eq(&self, other: &Self) -> bool {
         self.http_addr == other.http_addr
             && self.socks_addr() == other.socks_addr()
@@ -602,6 +782,43 @@ impl PartialEq for NetworkProxy {
 }
 
 impl Eq for NetworkProxy {}
+
+impl LocalNetworkProxy {
+    pub fn http_addr(&self) -> SocketAddr {
+        self.http_addr
+    }
+
+    pub fn managed_proxy_routing(&self) -> ManagedProxyRouting {
+        self.managed_proxy_routing
+    }
+
+    pub fn socks_addr(&self) -> SocketAddr {
+        #[cfg(target_os = "windows")]
+        if let Some(runtime) = self.windows_runtime.as_ref() {
+            return runtime.ingress.socks_addr();
+        }
+        self.socks_addr
+    }
+
+    pub fn allow_local_binding(&self) -> bool {
+        self.runtime_settings().allow_local_binding
+    }
+
+    pub fn allow_unix_sockets(&self) -> Arc<[String]> {
+        self.runtime_settings().allow_unix_sockets
+    }
+
+    pub fn dangerously_allow_all_unix_sockets(&self) -> bool {
+        self.runtime_settings().dangerously_allow_all_unix_sockets
+    }
+
+    fn runtime_settings(&self) -> NetworkProxyRuntimeSettings {
+        self.runtime_settings
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
 
 pub const PROXY_URL_ENV_KEYS: &[&str] = &[
     "HTTP_PROXY",
@@ -681,7 +898,10 @@ pub fn is_managed_proxy_env_var(key: &str, value: &str) -> bool {
     if PROXY_ENV_KEYS.contains(&key) {
         return true;
     }
-    if crate::certs::CUSTOM_CA_ENV_KEYS.contains(&key) {
+    if key == crate::aws_sigv4::AWS_CA_BUNDLE
+        || crate::certs::CUSTOM_CA_ENV_KEYS.contains(&key)
+        || crate::certs::CHILD_ONLY_CA_ENV_KEYS.contains(&key)
+    {
         return crate::certs::is_managed_mitm_ca_trust_bundle_path(value);
     }
     #[cfg(target_os = "macos")]
@@ -876,6 +1096,11 @@ fn apply_proxy_env_overrides(
             }
             env.insert(key.to_string(), managed_path.clone());
         }
+        for key in crate::certs::CHILD_ONLY_CA_ENV_KEYS {
+            if crate::credential_broker::env_value(env, key).is_none() {
+                env.insert(key.to_string(), managed_path.clone());
+            }
+        }
     }
 }
 
@@ -884,34 +1109,58 @@ impl NetworkProxy {
         NetworkProxyBuilder::default()
     }
 
-    pub fn http_addr(&self) -> SocketAddr {
-        self.http_addr
-    }
-
-    pub fn managed_proxy_routing(&self) -> ManagedProxyRouting {
-        self.managed_proxy_routing
-    }
-
-    pub fn socks_addr(&self) -> SocketAddr {
-        #[cfg(target_os = "windows")]
-        if let Some(runtime) = self.windows_runtime.as_ref() {
-            return runtime.ingress.socks_addr();
+    /// Starts a Codex-managed proxy from resolved policy. Keep the handle for as long as
+    /// clients need the proxy. A disabled policy returns the proxy and an inactive handle.
+    pub async fn start_managed(
+        launch: ManagedProxyLaunch,
+        routing: ManagedProxyRouting,
+        policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
+        blocked_request_observer: Option<Arc<dyn BlockedRequestObserver>>,
+    ) -> Result<(Self, NetworkProxyHandle)> {
+        // Startup errors can cross the executor RPC boundary. Keep the stage and immediate cause.
+        let proxy = NetworkProxyBuilder {
+            state: Some(Arc::new(launch.state)),
+            platform_roots: launch.platform_roots,
+            managed_by_codex: true,
+            managed_proxy_routing: routing,
+            policy_decider,
+            blocked_request_observer,
+            ..Default::default()
         }
-        self.socks_addr
+        .build()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to build network proxy: {err}"))?;
+        let handle = proxy
+            .run()
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to run network proxy: {err}"))?;
+        Ok((proxy, handle))
+    }
+
+    /// Returns the listener resources and routing settings owned by this process.
+    /// Returns `None` on executor-only controllers.
+    pub fn local_runtime(&self) -> Option<&LocalNetworkProxy> {
+        self.local_runtime.as_deref()
+    }
+
+    fn require_local_runtime(&self) -> Result<&LocalNetworkProxy> {
+        self.local_runtime()
+            .context("network policy requires an executor-hosted proxy")
     }
 
     /// Returns the restricting SID that identifies this logical proxy route to the shared
     /// Windows ingress. Environment routes are available after their proxy settings are prepared.
     #[cfg(target_os = "windows")]
     pub fn network_proxy_restricting_sid(&self, environment_id: Option<&str>) -> Option<String> {
+        let local = self.local_runtime()?;
         match environment_id {
-            Some(environment_id) => self
+            Some(environment_id) => local
                 .environment_proxies
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(environment_id)
                 .and_then(|proxy| proxy.runtime.network_proxy_restricting_sid()),
-            None => self.windows_runtime.as_ref().and_then(|runtime| {
+            None => local.windows_runtime.as_ref().and_then(|runtime| {
                 runtime
                     .active_route
                     .lock()
@@ -926,19 +1175,47 @@ impl NetworkProxy {
         self.state.current_cfg().await
     }
 
+    /// Selects cached credentials for the startup environment without changing listeners or policy.
+    /// Restore any existing placeholders before binding, then prepare the environment for execution.
+    pub async fn bind_credential_broker_environment(
+        &self,
+        credential_brokers: &crate::RemoteCredentialBrokerCache,
+        environment: &HashMap<String, String>,
+    ) -> Result<()> {
+        self.state
+            .bind_credential_broker_environment(credential_brokers, environment)
+            .await
+    }
+
     /// Revision of credential configuration, excluding ordinary network policy changes.
     pub fn credential_broker_config_revision(&self) -> u64 {
         self.state.credential_broker_config_revision()
     }
 
     /// Captures the static inputs needed to launch a matching executor-local proxy.
+    /// Credential masking requires an explicit caller opt-in and a capable executor.
     pub async fn remote_launch_config(
         &self,
         local_binding_policy: crate::LocalBindingPolicy,
+        credential_masking: RemoteCredentialMasking,
     ) -> Result<crate::RemoteNetworkProxyLaunchConfig> {
         let (mut config, brokerage_created_default_allowlist, _) =
             self.state.current_cfg_with_brokerage_provenance().await?;
-        // Proxy enablement and credential brokerage remain controller-owned.
+        let credential_masking = config.enabled
+            && config.credential_broker
+            && match credential_masking {
+                RemoteCredentialMasking::Disabled => false,
+                RemoteCredentialMasking::BuiltInOnly => config.credential_providers.is_empty(),
+                RemoteCredentialMasking::WithConfiguredProviders => true,
+            };
+        anyhow::ensure!(
+            !credential_masking
+                || (!config.dangerously_allow_plaintext_credential_injection
+                    && config.mitm_hooks.is_empty()
+                    && config.mitm_ca.is_none()),
+            "executor credential masking does not support plaintext injection, MITM hooks, or external CAs"
+        );
+        // Legacy controller-only brokerage must not enable a remote proxy by itself.
         let mut broker_only_config = config::NetworkProxyConfig {
             enabled: config.enabled,
             allow_local_binding: config.allow_local_binding.filter(|binding| !binding),
@@ -972,7 +1249,7 @@ impl NetworkProxy {
             .as_ref()
             .and_then(|scope| scope.environment_policy.as_ref());
         if config.credential_broker {
-            config.enabled &= !broker_only;
+            config.enabled &= !broker_only || credential_masking;
             config.credential_broker = false;
             config.dangerously_allow_plaintext_credential_injection = false;
             if config.mitm && config.mitm_hooks.is_empty() && config.mitm_ca.is_none() {
@@ -980,7 +1257,7 @@ impl NetworkProxy {
             }
         }
         if let Some(policy) = environment_policy {
-            policy.apply_to(&mut config);
+            crate::apply_environment_policy(policy, &mut config);
         }
         config.allow_local_binding = Some(local_binding_policy.resolve(&config));
         anyhow::ensure!(
@@ -993,7 +1270,10 @@ impl NetworkProxy {
                 || config.allow_local_binding(),
             "MXC cannot enforce allow_local_binding=false: native host-loopback access is bidirectional; use true or a different sandbox backend"
         );
-        let proxy = crate::RemoteNetworkProxyConfig::from_effective_config(&config)?;
+        let mut proxy = crate::RemoteNetworkProxyConfig::from_effective_config(&config)?;
+        if credential_masking {
+            proxy.enable_credential_masking(config.credential_providers);
+        }
         tracing::debug!(network_config = ?proxy, "resolved remote execution network configuration");
         let (environment_id, execution_id) = self
             .execution_scope
@@ -1040,17 +1320,31 @@ impl NetworkProxy {
                         crate::NetworkDecision::deny(crate::reasons::REASON_NOT_ALLOWED)
                     }
                     decision = async {
-                        match state.host_blocked_with_local_binding(
+                        let host_decision = state.host_blocked_with_local_binding(
                             &request.host, request.port, Some(allow_local_binding),
-                        ).await {
+                            HostAuthorization::RequireAllowlist,
+                        ).await;
+                        let host_decision = match host_decision {
                             // Controller approval alone cannot bypass attachment policy.
                             Ok(HostBlockDecision::Allowed) if !environment_policy_applies => {
-                                NetworkDecision::Allow
+                                Ok(HostBlockDecision::Allowed)
                             }
                             Ok(HostBlockDecision::Allowed)
                             | Ok(HostBlockDecision::Blocked(HostBlockReason::NotAllowed)) => {
-                                decider.decide(request).await
+                                let decision = decider.decide(request.clone()).await;
+                                if !matches!(decision, NetworkDecision::Allow) {
+                                    return decision;
+                                }
+                                state.host_blocked_with_local_binding(
+                                    &request.host, request.port, Some(allow_local_binding),
+                                    HostAuthorization::Approved,
+                                ).await
                             }
+                            Ok(HostBlockDecision::Blocked(reason)) => Ok(HostBlockDecision::Blocked(reason)),
+                            Err(err) => Err(err),
+                        };
+                        match host_decision {
+                            Ok(HostBlockDecision::Allowed) => NetworkDecision::Allow,
                             Ok(HostBlockDecision::Blocked(reason)) => {
                                 NetworkDecision::deny_with_source(
                                     reason.as_str(),
@@ -1079,41 +1373,25 @@ impl NetworkProxy {
         self.state.add_denied_domain(host).await
     }
 
-    pub fn allow_local_binding(&self) -> bool {
-        self.runtime_settings().allow_local_binding
-    }
-
-    pub fn allow_unix_sockets(&self) -> Arc<[String]> {
-        self.runtime_settings().allow_unix_sockets
-    }
-
-    pub fn dangerously_allow_all_unix_sockets(&self) -> bool {
-        self.runtime_settings().dangerously_allow_all_unix_sockets
-    }
-
-    /// Returns the generated MITM CA bundle path child sandboxes should expose to TLS clients.
-    pub fn managed_mitm_ca_trust_bundle_path(&self) -> Option<AbsolutePathBuf> {
-        self.runtime_settings()
-            .mitm_ca_trust_bundle
-            .and_then(|bundle| {
-                AbsolutePathBuf::from_absolute_path(bundle.path)
-                    .map_err(|err| warn!("managed MITM CA trust bundle path is invalid: {err}"))
-                    .ok()
-            })
-    }
-
-    fn prepare_for_addrs(
+    fn prepare_for_client(
         &self,
-        mut env: HashMap<String, String>,
-        addrs: EnvironmentProxyAddrs,
-        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+        env: &mut HashMap<String, String>,
         client: EnvironmentProxyClient,
         environment_id: Option<&str>,
-    ) -> PreparedManagedNetwork {
+    ) -> Result<PreparedNetworkRoute> {
+        let local = self.require_local_runtime()?;
+        let addrs = match environment_id {
+            Some(id) => self.environment_proxy_addrs(local, id, client)?,
+            None => EnvironmentProxyAddrs {
+                http_addr: local.http_addr,
+                socks_addr: local.socks_addr,
+            },
+        };
         #[cfg(target_os = "windows")]
         let shared_socks_addr = (client == EnvironmentProxyClient::SandboxedProcess)
             .then(|| {
-                self.windows_runtime
+                local
+                    .windows_runtime
                     .as_ref()
                     .and_then(|runtime| runtime.ingress.active_socks_addr())
             })
@@ -1123,24 +1401,29 @@ impl NetworkProxy {
             socks_addr: shared_socks_addr.unwrap_or(addrs.socks_addr),
             ..addrs
         };
-        let runtime_settings = self.runtime_settings();
+        let runtime_settings = local.runtime_settings();
+        if client == EnvironmentProxyClient::SandboxedProcess {
+            self.state.mask_local_aws_credentials(
+                env,
+                runtime_settings
+                    .mitm_ca_trust_bundle
+                    .as_ref()
+                    .map(|bundle| bundle.path.as_path()),
+            );
+        }
         // Enforce proxying for child processes. Proxy endpoint values are always rewritten;
         // managed MITM CA vars preserve child-scoped overrides after proxy startup.
         apply_proxy_env_overrides(
-            &mut env,
+            env,
             addrs.http_addr,
             addrs.socks_addr,
-            self.socks_enabled,
+            local.socks_enabled,
             runtime_settings.allow_local_binding,
             runtime_settings.mitm_ca_trust_bundle.as_ref(),
         );
-        let credential_environment_id = environment_id.or_else(|| {
-            self.execution_scope
-                .as_ref()
-                .map(|scope| scope.environment_id.as_str())
-        });
+        let credential_environment_id = environment_id.or(self.credential_environment_id());
         self.state
-            .virtualize_child_credentials_for_environment(&mut env, credential_environment_id);
+            .virtualize_child_credentials_for_environment(env, credential_environment_id);
         if let Some(execution_scope) = self.execution_scope.as_ref() {
             env.insert(
                 PROXY_ATTRIBUTION_TOKEN_ENV_KEY.to_string(),
@@ -1149,7 +1432,7 @@ impl NetworkProxy {
         } else {
             env.remove(PROXY_ATTRIBUTION_TOKEN_ENV_KEY);
         }
-        let expose_socks_port = self.socks_enabled;
+        let expose_socks_port = local.socks_enabled;
         #[cfg(target_os = "windows")]
         let expose_socks_port = expose_socks_port || shared_socks_addr.is_some();
         let mut loopback_ports = [
@@ -1164,7 +1447,7 @@ impl NetworkProxy {
         loopback_ports.sort_unstable();
         loopback_ports.dedup();
         #[cfg(target_os = "windows")]
-        if client == EnvironmentProxyClient::SandboxedProcess && self.windows_runtime.is_some() {
+        if client == EnvironmentProxyClient::SandboxedProcess && local.windows_runtime.is_some() {
             env.insert(
                 WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY.to_string(),
                 loopback_ports
@@ -1176,54 +1459,37 @@ impl NetworkProxy {
         } else {
             env.remove(WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY);
         }
-        PreparedManagedNetwork {
-            env,
-            sandbox_context: ManagedNetworkSandboxContext {
+        Ok(PreparedNetworkRoute {
+            ca_bundle: runtime_settings
+                .mitm_ca_trust_bundle
+                .and_then(|bundle| {
+                    AbsolutePathBuf::from_absolute_path(bundle.path)
+                        .map_err(|err| warn!("managed MITM CA trust bundle path is invalid: {err}"))
+                        .ok()
+                })
+                .map_or(CaBundleSource::None, CaBundleSource::Prepared),
+            portable: ManagedNetworkSandboxContext {
                 loopback_ports,
+                transparent_tcp: runtime_settings.transparent_tcp,
                 allow_local_binding: runtime_settings.allow_local_binding,
                 allow_unix_sockets: runtime_settings.allow_unix_sockets.to_vec(),
                 dangerously_allow_all_unix_sockets: runtime_settings
                     .dangerously_allow_all_unix_sockets,
             },
-        }
+        })
     }
 
-    fn apply_to_env_for_addrs(
-        &self,
-        env: &mut HashMap<String, String>,
-        addrs: EnvironmentProxyAddrs,
-        environment_id: Option<&str>,
-    ) {
-        let prepared = self.prepare_for_addrs(
-            std::mem::take(env),
-            addrs,
-            EnvironmentProxyClient::SandboxedProcess,
-            environment_id,
-        );
-        *env = prepared.env;
-    }
-
-    pub fn apply_to_env(&self, env: &mut HashMap<String, String>) {
-        self.apply_to_env_for_addrs(
-            env,
-            EnvironmentProxyAddrs {
-                http_addr: self.http_addr,
-                socks_addr: self.socks_addr,
-            },
-            /*environment_id*/ None,
-        );
+    pub fn apply_to_env(&self, env: &mut HashMap<String, String>) -> Result<()> {
+        self.apply_to_env_for_optional_environment(env, /*environment_id*/ None)
     }
 
     /// Prepares a snapshot for redaction, retaining dummies even for destinations that bypass
     /// the proxy. Actual child execution must use `apply_to_env` instead.
-    pub fn apply_to_env_for_snapshot(&self, env: &mut HashMap<String, String>) {
-        self.apply_to_env(env);
-        let environment_id = self
-            .execution_scope
-            .as_ref()
-            .map(|scope| scope.environment_id.as_str());
+    pub fn apply_to_env_for_snapshot(&self, env: &mut HashMap<String, String>) -> Result<()> {
+        self.apply_to_env(env)?;
         self.state
-            .virtualize_snapshot_credentials(env, environment_id);
+            .virtualize_snapshot_credentials(env, self.credential_environment_id());
+        Ok(())
     }
 
     /// Checks a captured alias against registered child values, including scope-specific dummies
@@ -1271,6 +1537,73 @@ impl NetworkProxy {
         env: &HashMap<String, String>,
     ) -> bool {
         self.state.virtualize_brokered_text(text, env)
+    }
+
+    /// Masks one plaintext field using existing environment-scoped broker provider registrations.
+    /// An unscoped controller supplies the environment that owns the field. A scoped proxy
+    /// uses its own environment and refuses a conflicting caller-supplied identity.
+    /// A disabled broker passes text through for its own scope.
+    /// `None` means the entire field must be withheld, including on ambiguity or exceeded limits.
+    pub fn mask_context_text_for_environment<'a>(
+        &self,
+        text: &'a str,
+        environment_id: Option<&str>,
+    ) -> Option<std::borrow::Cow<'a, str>> {
+        let scope = self.credential_environment_id();
+        if let (Some(scope), Some(requested)) = (scope, environment_id)
+            && scope != requested
+        {
+            return None;
+        }
+        self.state.mask_context_text(text, scope.or(environment_id))
+    }
+
+    /// Checks adjacent text blocks both separately and joined, preserving block boundaries.
+    /// Withhold the entire run on `None`, including a scope conflict or an ambiguous match.
+    pub fn redact_context_blocks_for_environment(
+        &self,
+        blocks: &[&str],
+        environment_id: Option<&str>,
+    ) -> Option<Vec<String>> {
+        let scope = self.credential_environment_id();
+        if let (Some(scope), Some(requested)) = (scope, environment_id)
+            && scope != requested
+        {
+            return None;
+        }
+        self.state
+            .redact_context_blocks(blocks, scope.or(environment_id))
+    }
+
+    /// Reuses existing in-scope aliases and redacts other matches. Returns `None` for unchanged text.
+    /// Pass `None` for text that must be withheld regardless of its contents, such as partial output.
+    pub fn context_text_replacement(
+        &self,
+        text: Option<&str>,
+        environment_id: Option<&str>,
+    ) -> Option<String> {
+        let scope = self.credential_environment_id();
+        let conflicting = scope
+            .zip(environment_id)
+            .is_some_and(|(scope, id)| scope != id);
+        self.state
+            .context_text_replacement(text.filter(|_| !conflicting), scope.or(environment_id))
+    }
+
+    fn credential_environment_id(&self) -> Option<&str> {
+        self.execution_scope
+            .as_ref()
+            .map(|scope| scope.environment_id.as_str())
+            .or(self.state.environment_id())
+    }
+
+    /// Applies the selected failure mode to recognized credentials left unmasked after preparation.
+    pub fn handle_unmasked_credentials(
+        &self,
+        env: &mut HashMap<String, String>,
+        mode: crate::CredentialMaskingFailureMode,
+    ) -> anyhow::Result<()> {
+        self.state.handle_unmasked_credentials(env, mode)
     }
 
     /// Returns trusted provider metadata and active bindings for a child environment.
@@ -1323,10 +1656,7 @@ impl NetworkProxy {
         env: &mut HashMap<String, String>,
         environment_id: &str,
     ) -> Result<()> {
-        let addrs =
-            self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::SandboxedProcess)?;
-        self.apply_to_env_for_addrs(env, addrs, Some(environment_id));
-        Ok(())
+        self.apply_to_env_for_optional_environment(env, Some(environment_id))
     }
 
     pub fn apply_to_env_for_optional_environment(
@@ -1334,59 +1664,53 @@ impl NetworkProxy {
         env: &mut HashMap<String, String>,
         environment_id: Option<&str>,
     ) -> Result<()> {
-        match environment_id {
-            Some(environment_id) => self.apply_to_env_for_environment(env, environment_id),
-            None => {
-                self.apply_to_env(env);
-                Ok(())
-            }
-        }
+        self.prepare_for_client(
+            env,
+            EnvironmentProxyClient::SandboxedProcess,
+            environment_id,
+        )?;
+        Ok(())
     }
 
     /// Applies the environment-specific proxy settings and returns the matching portable sandbox
     /// projection from the same runtime configuration snapshot.
     pub fn prepare_for_optional_environment(
         &self,
-        env: HashMap<String, String>,
+        mut env: HashMap<String, String>,
         environment_id: Option<&str>,
     ) -> Result<PreparedManagedNetwork> {
-        let addrs = match environment_id {
-            Some(environment_id) => self.environment_proxy_addrs(
-                environment_id,
-                EnvironmentProxyClient::SandboxedProcess,
-            )?,
-            None => EnvironmentProxyAddrs {
-                http_addr: self.http_addr,
-                socks_addr: self.socks_addr,
-            },
-        };
-        Ok(self.prepare_for_addrs(
-            env,
-            addrs,
+        let sandbox_context = self.prepare_for_client(
+            &mut env,
             EnvironmentProxyClient::SandboxedProcess,
             environment_id,
-        ))
+        )?;
+        Ok(PreparedManagedNetwork {
+            env,
+            sandbox_context,
+        })
     }
 
     /// Prepares proxy settings for a remote executor whose connection reaches this process through
     /// the trusted proxy bridge rather than directly from a locally spawned sandbox process.
     pub fn prepare_for_remote_environment(
         &self,
-        env: HashMap<String, String>,
+        mut env: HashMap<String, String>,
         environment_id: &str,
     ) -> Result<PreparedManagedNetwork> {
-        let addrs =
-            self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::TrustedBridge)?;
-        Ok(self.prepare_for_addrs(
-            env,
-            addrs,
+        let sandbox_context = self.prepare_for_client(
+            &mut env,
             EnvironmentProxyClient::TrustedBridge,
             Some(environment_id),
-        ))
+        )?;
+        Ok(PreparedManagedNetwork {
+            env,
+            sandbox_context,
+        })
     }
 
     fn environment_proxy_addrs(
         &self,
+        local: &LocalNetworkProxy,
         environment_id: &str,
         #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
         client: EnvironmentProxyClient,
@@ -1399,14 +1723,14 @@ impl NetworkProxy {
             );
         }
 
-        let mut proxies = self
+        let mut proxies = local
             .environment_proxies
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(proxy) = proxies.get(environment_id) {
             #[cfg(target_os = "windows")]
             let uses_shared_ingress = client == EnvironmentProxyClient::SandboxedProcess
-                && self.windows_runtime.is_some();
+                && local.windows_runtime.is_some();
             #[cfg(target_os = "windows")]
             anyhow::ensure!(
                 matches!(
@@ -1421,7 +1745,7 @@ impl NetworkProxy {
 
         #[cfg(target_os = "windows")]
         if client == EnvironmentProxyClient::SandboxedProcess
-            && let Some(windows_runtime) = self.windows_runtime.as_ref()
+            && let Some(windows_runtime) = local.windows_runtime.as_ref()
         {
             let active_route = windows_runtime
                 .active_route
@@ -1437,18 +1761,18 @@ impl NetworkProxy {
                 self.policy_decider.clone(),
                 Some(environment_id.clone()),
             );
-            let socks = self.socks_enabled.then(|| {
+            let socks = local.socks_enabled.then(|| {
                 socks5::socks5_proxy_service(
                     Arc::clone(&self.state),
                     self.policy_decider.clone(),
                     Some(environment_id.clone()),
-                    self.socks5_udp_enabled,
+                    local.socks5_udp_enabled,
                 )
             });
             let route = Arc::new(windows_runtime.ingress.register_route(http, socks));
             let addrs = EnvironmentProxyAddrs {
-                http_addr: self.http_addr,
-                socks_addr: self.socks_addr,
+                http_addr: local.http_addr,
+                socks_addr: local.socks_addr,
             };
             proxies.insert(
                 environment_id,
@@ -1464,13 +1788,13 @@ impl NetworkProxy {
             format!("failed to create network proxy for environment `{environment_id}`")
         })?;
         let listeners =
-            reserve_loopback_ephemeral_listeners(self.socks_enabled).with_context(|| {
+            reserve_loopback_ephemeral_listeners(local.socks_enabled).with_context(|| {
                 format!("failed to reserve network proxy for environment `{environment_id}`")
             })?;
         let http_addr = listeners.http_addr().with_context(|| {
             format!("failed to read HTTP proxy address for environment `{environment_id}`")
         })?;
-        let socks_addr = listeners.socks_addr(self.socks_addr).with_context(|| {
+        let socks_addr = listeners.socks_addr(local.socks_addr).with_context(|| {
             format!("failed to read SOCKS proxy address for environment `{environment_id}`")
         })?;
         let addrs = EnvironmentProxyAddrs {
@@ -1498,13 +1822,13 @@ impl NetworkProxy {
             .await
         });
 
-        if self.socks_enabled
+        if local.socks_enabled
             && let Some(listener) = socks_listener
         {
             let socks_state = self.state.clone();
             let socks_decider = self.policy_decider.clone();
             let socks_environment_id = Some(environment_id.clone());
-            let socks5_udp_enabled = self.socks5_udp_enabled;
+            let socks5_udp_enabled = local.socks5_udp_enabled;
             listeners.spawn(move |guard| async move {
                 socks5::run_socks5_with_std_listener(
                     socks_state,
@@ -1528,35 +1852,60 @@ impl NetworkProxy {
         Ok(addrs)
     }
 
-    pub async fn replace_config_state(&self, new_state: ConfigState) -> Result<()> {
-        let current_cfg = self.state.current_cfg().await?;
+    /// Verifies that an in-place reload preserves the running proxy's listeners.
+    pub fn validate_config_update(
+        current_cfg: &config::NetworkProxyConfig,
+        next: &config::NetworkProxyConfig,
+    ) -> Result<()> {
         anyhow::ensure!(
-            new_state.config.enabled == current_cfg.enabled,
+            next.enabled == current_cfg.enabled,
             "cannot update network.enabled on a running proxy"
         );
         anyhow::ensure!(
-            new_state.config.proxy_url == current_cfg.proxy_url,
+            next.proxy_url == current_cfg.proxy_url,
             "cannot update network.proxy_url on a running proxy"
         );
         anyhow::ensure!(
-            new_state.config.socks_url == current_cfg.socks_url,
+            next.socks_url == current_cfg.socks_url,
             "cannot update network.socks_url on a running proxy"
         );
         anyhow::ensure!(
-            new_state.config.enable_socks5 == current_cfg.enable_socks5,
+            next.enable_socks5 == current_cfg.enable_socks5,
             "cannot update network.enable_socks5 on a running proxy"
         );
         anyhow::ensure!(
-            new_state.config.enable_socks5_udp == current_cfg.enable_socks5_udp,
+            next.enable_socks5_udp == current_cfg.enable_socks5_udp,
             "cannot update network.enable_socks5_udp on a running proxy"
         );
+        Ok(())
+    }
+
+    /// Recompile a session policy without changing the location of its listeners.
+    pub async fn replace_policy(
+        &self,
+        config: config::NetworkProxyConfig,
+        constraints: crate::NetworkProxyConstraints,
+        executor_os: crate::Platform,
+    ) -> Result<()> {
+        if self.local_runtime().is_none() {
+            let policy = crate::state::build_policy_state(config, constraints, executor_os)?;
+            return self.state.replace_config_state(policy).await;
+        }
+        self.replace_config_state(ConfigState::new(config, constraints, executor_os)?)
+            .await
+    }
+
+    pub async fn replace_config_state(&self, new_state: ConfigState) -> Result<()> {
+        let local = self.require_local_runtime()?;
+        let current_cfg = self.state.current_cfg().await?;
+        Self::validate_config_update(&current_cfg, &new_state.config)?;
         let config = self
             .state
             .local_binding_policy
             .resolved_config(&new_state.config);
-        let settings = NetworkProxyRuntimeSettings::from_config(&config)?;
+        let settings = NetworkProxyRuntimeSettings::from_config(&config, &PlatformRoots::new())?;
         self.state.replace_config_state(new_state).await?;
-        let mut guard = self
+        let mut guard = local
             .runtime_settings
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1564,14 +1913,8 @@ impl NetworkProxy {
         Ok(())
     }
 
-    fn runtime_settings(&self) -> NetworkProxyRuntimeSettings {
-        self.runtime_settings
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
     pub async fn run(&self) -> Result<NetworkProxyHandle> {
+        let local = self.require_local_runtime()?;
         anyhow::ensure!(
             self.execution_scope.is_none(),
             "execution-scoped network proxy is already running"
@@ -1589,7 +1932,7 @@ impl NetworkProxy {
         }
 
         #[cfg(target_os = "windows")]
-        if let Some(windows_runtime) = self.windows_runtime.as_ref() {
+        if let Some(windows_runtime) = local.windows_runtime.as_ref() {
             let mut active_route = windows_runtime
                 .active_route
                 .lock()
@@ -1605,24 +1948,35 @@ impl NetworkProxy {
             *active_route = Some(Arc::clone(&route));
             drop(active_route);
             return Ok(NetworkProxyHandle::windows_shared(
+                self.clone(),
                 route,
                 Arc::clone(&windows_runtime.active_route),
-                Arc::clone(&self.environment_proxies),
+                Arc::clone(&local.environment_proxies),
             ));
         }
 
-        let reserved_listeners = self.reserved_listeners.as_ref();
-        let http_listener = reserved_listeners.and_then(|listeners| listeners.take_http());
-        let socks_listener = reserved_listeners.and_then(|listeners| listeners.take_socks());
+        let reserved_listeners = local.reserved_listeners.as_ref();
+        // A supervisor can publish readiness as soon as run() returns. Register both
+        // reserved sockets with the runtime before starting either task.
+        let http_listener = reserved_listeners
+            .and_then(|listeners| listeners.take_http())
+            .map(TcpListener::try_from)
+            .transpose()
+            .context("convert reserved HTTP proxy listener")?;
+        let socks_listener = reserved_listeners
+            .and_then(|listeners| listeners.take_socks())
+            .map(TcpListener::try_from)
+            .transpose()
+            .context("convert reserved SOCKS5 proxy listener")?;
 
         let mut listeners = ProxyListeners::new();
         let http_state = self.state.clone();
         let http_decider = self.policy_decider.clone();
-        let http_addr = self.http_addr;
+        let http_addr = local.http_addr;
         listeners.spawn(move |guard| async move {
             match http_listener {
                 Some(listener) => {
-                    http_proxy::run_http_proxy_with_std_listener(
+                    http_proxy::run_http_proxy_with_listener(
                         http_state,
                         listener,
                         http_decider,
@@ -1647,12 +2001,12 @@ impl NetworkProxy {
         if current_cfg.enable_socks5 {
             let socks_state = self.state.clone();
             let socks_decider = self.policy_decider.clone();
-            let socks_addr = self.socks_addr;
+            let socks_addr = local.socks_addr;
             let enable_socks5_udp = current_cfg.enable_socks5_udp;
             listeners.spawn(move |guard| async move {
                 match socks_listener {
                     Some(listener) => {
-                        socks5::run_socks5_with_std_listener(
+                        socks5::run_socks5_with_listener(
                             socks_state,
                             listener,
                             socks_decider,
@@ -1679,7 +2033,8 @@ impl NetworkProxy {
 
         Ok(NetworkProxyHandle {
             runtime: Some(ProxyRuntime::Listeners(listeners)),
-            environment_proxies: Some(Arc::clone(&self.environment_proxies)),
+            proxy: Some(self.clone()),
+            environment_proxies: Some(Arc::clone(&local.environment_proxies)),
             #[cfg(target_os = "windows")]
             windows_active_route: None,
         })
@@ -1688,6 +2043,7 @@ impl NetworkProxy {
 
 pub struct NetworkProxyHandle {
     runtime: Option<ProxyRuntime>,
+    proxy: Option<NetworkProxy>,
     environment_proxies: Option<Arc<Mutex<HashMap<String, EnvironmentProxy>>>>,
     #[cfg(target_os = "windows")]
     windows_active_route: Option<Arc<Mutex<Option<Arc<WindowsProxyRoute>>>>>,
@@ -1697,6 +2053,7 @@ impl NetworkProxyHandle {
     fn noop() -> Self {
         Self {
             runtime: None,
+            proxy: None,
             environment_proxies: None,
             #[cfg(target_os = "windows")]
             windows_active_route: None,
@@ -1705,15 +2062,22 @@ impl NetworkProxyHandle {
 
     #[cfg(target_os = "windows")]
     fn windows_shared(
+        proxy: NetworkProxy,
         route: Arc<WindowsProxyRoute>,
         active_route: Arc<Mutex<Option<Arc<WindowsProxyRoute>>>>,
         environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
     ) -> Self {
         Self {
             runtime: Some(ProxyRuntime::SharedIngress { route }),
+            proxy: Some(proxy),
             environment_proxies: Some(environment_proxies),
             windows_active_route: Some(active_route),
         }
+    }
+
+    /// Returns the running proxy. Disabled proxy handles return `None`.
+    pub fn proxy(&self) -> Option<&NetworkProxy> {
+        self.proxy.as_ref()
     }
 
     pub async fn wait(mut self) -> Result<()> {
@@ -1816,6 +2180,7 @@ mod tests {
             });
             let handle = NetworkProxyHandle {
                 runtime: Some(ProxyRuntime::Listeners(listeners)),
+                proxy: None,
                 environment_proxies: Some(Arc::new(Mutex::new(HashMap::new()))),
                 #[cfg(target_os = "windows")]
                 windows_active_route: None,
@@ -1863,12 +2228,12 @@ mod tests {
         let (result, events) = crate::network_policy::test_support::capture_events(|| async {
             NetworkProxy::builder()
                 .state(state)
-                .managed_by_codex(/*managed_by_codex*/ false)
-                .build()
+                .build_standalone()
                 .await
         })
         .await;
         let proxy = result?;
+        let local = proxy.local_runtime().unwrap();
         let expected_bind_host = if cfg!(target_os = "windows") {
             "0.0.0.0"
         } else {
@@ -1876,13 +2241,13 @@ mod tests {
         };
 
         assert_eq!(
-            (proxy.http_addr, proxy.socks_addr),
+            (local.http_addr, local.socks_addr),
             (
                 format!("{expected_bind_host}:3128").parse::<SocketAddr>()?,
                 format!("{expected_bind_host}:8081").parse::<SocketAddr>()?,
             )
         );
-        let replacement = crate::state::build_config_state(
+        let replacement = ConfigState::new(
             config.clone(),
             Default::default(),
             crate::Platform::native(),
@@ -1894,16 +2259,18 @@ mod tests {
             vec!["/tmp/allowed.sock".to_string()]
         };
         assert_eq!(
-            proxy.allow_unix_sockets().as_ref(),
+            local.allow_unix_sockets().as_ref(),
             expected_unix_sockets.as_slice()
         );
         assert_eq!(
-            proxy.dangerously_allow_all_unix_sockets(),
+            local.dangerously_allow_all_unix_sockets(),
             !cfg!(target_os = "windows")
         );
         assert_eq!(proxy.current_cfg().await?, config);
 
-        let remote = proxy.remote_launch_config(DefaultFalse).await?;
+        let remote = proxy
+            .remote_launch_config(DefaultFalse, RemoteCredentialMasking::Disabled)
+            .await?;
         assert_eq!(
             (
                 remote.proxy.unix_sockets,
@@ -1927,6 +2294,7 @@ mod tests {
         let captured = Arc::new(Mutex::new(None));
         let captured_request = Arc::clone(&captured);
         let mut config = NetworkProxyConfig {
+            enabled: true,
             allow_local_binding: Some(true),
             ..NetworkProxyConfig::default()
         };
@@ -1946,14 +2314,12 @@ mod tests {
             });
         let proxy = NetworkProxy::builder()
             .state(Arc::new(network_proxy_state_for_policy(config)))
-            .managed_by_codex(/*managed_by_codex*/ false)
-            .build()
-            .await?;
+            .build_for_executor()?;
         let scoped = proxy.for_execution(
             "remote",
             "execution-1",
             "token-1".to_string(),
-            Some(crate::EnvironmentNetworkPolicy::from_config(
+            Some(crate::environment_policy_from_config(
                 &owner_config,
                 /*managed_allowed_domains_only*/ false,
             )),
@@ -2000,7 +2366,7 @@ mod tests {
         owner_config.set_denied_domains(vec!["denied.example".to_string()]);
         assert_eq!(
             scoped
-                .remote_launch_config(DefaultFalse)
+                .remote_launch_config(DefaultFalse, RemoteCredentialMasking::Disabled)
                 .await?
                 .proxy
                 .domains,
@@ -2010,7 +2376,7 @@ mod tests {
             "owner-environment",
             "execution-3",
             "token-3".to_string(),
-            Some(crate::EnvironmentNetworkPolicy::from_config(
+            Some(crate::environment_policy_from_config(
                 &owner_config,
                 /*managed_allowed_domains_only*/ true,
             )),
@@ -2041,9 +2407,7 @@ mod tests {
                     std::future::pending::<crate::NetworkDecision>().await
                 }
             })
-            .managed_by_codex(/*managed_by_codex*/ false)
-            .build()
-            .await?;
+            .build_for_executor()?;
         let scoped = proxy.for_execution(
             "remote",
             "execution-1",
@@ -2098,12 +2462,13 @@ mod tests {
             }
         };
 
-        assert!(proxy.http_addr.ip().is_loopback());
-        assert!(proxy.socks_addr.ip().is_loopback());
+        let local = proxy.local_runtime().unwrap();
+        assert!(local.http_addr.ip().is_loopback());
+        assert!(local.socks_addr.ip().is_loopback());
         #[cfg(target_os = "windows")]
         {
-            assert_eq!(proxy.http_addr, http_addr);
-            assert_eq!(proxy.socks_addr, socks_addr);
+            assert_eq!(local.http_addr, http_addr);
+            assert_eq!(local.socks_addr, socks_addr);
             assert_eq!(proxy.network_proxy_restricting_sid(None), None);
             let (result, events) =
                 crate::network_policy::test_support::capture_events(|| async { proxy.run().await })
@@ -2125,12 +2490,13 @@ mod tests {
                 .build()
                 .await
                 .expect("second proxy should share the stable ingress");
+            let second_local = second.local_runtime().unwrap();
             let second_handle = second
                 .run()
                 .await
                 .expect("start second stable ingress route");
-            assert_eq!(second.http_addr, proxy.http_addr);
-            assert_eq!(second.socks_addr, proxy.socks_addr);
+            assert_eq!(second_local.http_addr, local.http_addr);
+            assert_eq!(second_local.socks_addr, local.socks_addr);
             assert_ne!(
                 second.network_proxy_restricting_sid(None),
                 proxy.network_proxy_restricting_sid(None)
@@ -2148,14 +2514,15 @@ mod tests {
                 .build()
                 .await
                 .expect("different route config should share the stable ingress");
+            let third_local = third.local_runtime().unwrap();
             let third_handle = third
                 .run()
                 .await
                 .expect("start differently configured stable route");
-            assert_eq!(third.http_addr, proxy.http_addr);
-            assert_eq!(third.socks_addr, proxy.socks_addr);
-            assert!(third.allow_local_binding());
-            let replacement = crate::state::build_config_state(
+            assert_eq!(third_local.http_addr, local.http_addr);
+            assert_eq!(third_local.socks_addr, local.socks_addr);
+            assert!(third_local.allow_local_binding());
+            let replacement = ConfigState::new(
                 NetworkProxyConfig {
                     enabled: true,
                     proxy_url: format!("http://{http_addr}"),
@@ -2171,7 +2538,7 @@ mod tests {
                 .replace_config_state(replacement)
                 .await
                 .expect("live route should accept a local-binding policy change");
-            assert!(proxy.allow_local_binding());
+            assert!(local.allow_local_binding());
             third_handle
                 .shutdown()
                 .await
@@ -2185,8 +2552,8 @@ mod tests {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            assert_ne!(proxy.http_addr.port(), 0);
-            assert_ne!(proxy.socks_addr.port(), 0);
+            assert_ne!(local.http_addr.port(), 0);
+            assert_ne!(local.socks_addr.port(), 0);
         }
     }
 
@@ -2200,17 +2567,17 @@ mod tests {
         let state = Arc::new(network_proxy_state_for_policy(settings));
         let proxy = NetworkProxy::builder()
             .state(state)
-            .managed_by_codex(/*managed_by_codex*/ false)
-            .build()
+            .build_standalone()
             .await
             .unwrap();
+        let local = proxy.local_runtime().unwrap();
 
         assert_eq!(
-            proxy.http_addr,
+            local.http_addr,
             "127.0.0.1:43128".parse::<SocketAddr>().unwrap()
         );
         assert_eq!(
-            proxy.socks_addr,
+            local.socks_addr,
             "127.0.0.1:48081".parse::<SocketAddr>().unwrap()
         );
     }
@@ -2241,13 +2608,12 @@ mod tests {
         };
         let proxy = NetworkProxy::builder()
             .state(Arc::new(network_proxy_state_for_policy(config.clone())))
-            .managed_by_codex(/*managed_by_codex*/ false)
-            .build()
+            .build_standalone()
             .await?;
 
         for allow_all in [false, true] {
             config.dangerously_allow_all_unix_sockets = Some(allow_all);
-            let replacement = crate::state::build_config_state(
+            let replacement = ConfigState::new(
                 config.clone(),
                 Default::default(),
                 crate::Platform::native(),
@@ -2256,8 +2622,9 @@ mod tests {
             let prepared = proxy
                 .prepare_for_optional_environment(HashMap::new(), /*environment_id*/ None)?;
             assert_eq!(
-                prepared.sandbox_context,
+                prepared.sandbox_context.portable,
                 ManagedNetworkSandboxContext {
+                    transparent_tcp: false,
                     loopback_ports: vec![43128, 48081],
                     allow_local_binding: true,
                     allow_unix_sockets: if cfg!(target_os = "windows") {
@@ -2282,6 +2649,7 @@ mod tests {
             ..NetworkProxyConfig::default()
         }));
         let proxy = NetworkProxy::builder().state(state).build().await?;
+        let proxy_addr = proxy.local_runtime().unwrap().http_addr();
         let handle = proxy.run().await?;
 
         let base_env = HashMap::from([("PRESERVED".to_string(), "value".to_string())]);
@@ -2296,7 +2664,7 @@ mod tests {
         {
             assert_eq!(
                 local.env.get("HTTP_PROXY"),
-                Some(&format!("http://{}", proxy.http_addr()))
+                Some(&format!("http://{proxy_addr}"))
             );
             assert_ne!(local.env.get("HTTP_PROXY"), remote.env.get("HTTP_PROXY"));
             assert!(proxy.network_proxy_restricting_sid(Some("local")).is_some());
@@ -2307,11 +2675,11 @@ mod tests {
             assert_ne!(local.env.get("HTTP_PROXY"), remote.env.get("HTTP_PROXY"));
             assert_ne!(
                 local.env.get("HTTP_PROXY"),
-                Some(&format!("http://{}", proxy.http_addr()))
+                Some(&format!("http://{proxy_addr}"))
             );
             assert_ne!(
                 remote.env.get("HTTP_PROXY"),
-                Some(&format!("http://{}", proxy.http_addr()))
+                Some(&format!("http://{proxy_addr}"))
             );
         }
         for prepared in [&local, &remote] {
@@ -2333,7 +2701,7 @@ mod tests {
             expected_ports.sort_unstable();
             expected_ports.dedup();
             assert_eq!(
-                prepared.sandbox_context,
+                prepared.sandbox_context.portable,
                 ManagedNetworkSandboxContext {
                     loopback_ports: expected_ports,
                     allow_local_binding: false,
@@ -2365,6 +2733,13 @@ mod tests {
             .await?;
         let handle = proxy.run().await?;
         let real = "ghp-private-context-test";
+        let scoped = proxy.for_execution(
+            "snapshot-context",
+            "text-test",
+            "text-test-attribution".to_string(),
+            /*environment_policy*/ None,
+            /*fallback_policy_decider*/ None,
+        )?;
         for previous in [None, Some(""), Some("visible.example")] {
             let mut env = HashMap::from([("GH_ENTERPRISE_TOKEN".to_string(), real.to_string())]);
             if let Some(previous) = previous {
@@ -2379,6 +2754,24 @@ mod tests {
             assert_eq!(prepared.env.get("GH_HOST").map(String::as_str), previous);
             let dummy = &prepared.env["GH_ENTERPRISE_TOKEN"];
             assert_ne!(dummy, real);
+            assert_eq!(
+                scoped
+                    .mask_context_text_for_environment(real, /*environment_id*/ None)
+                    .as_deref(),
+                Some(dummy.as_str())
+            );
+            assert_eq!(
+                scoped.mask_context_text_for_environment(real, Some("sibling")),
+                None
+            );
+            assert_eq!(
+                proxy.mask_context_text_for_environment(dummy, Some("sibling")),
+                None
+            );
+            assert_eq!(
+                scoped.redact_context_blocks_for_environment(&[real, ""], Some("sibling")),
+                None
+            );
             for (host, expected) in [
                 ("private.enterprise.example", real),
                 ("visible.example", dummy.as_str()),
@@ -2403,6 +2796,14 @@ mod tests {
 
     #[tokio::test]
     async fn remote_launch_config_carries_execution_scope() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ca = crate::certs::ManagedMitmCa::for_test(dir.path())?;
+        crate::certs::TEST_MITM_CA
+            .scope(ca, check_remote_launch_config_execution_scope())
+            .await
+    }
+
+    async fn check_remote_launch_config_execution_scope() -> Result<()> {
         #[cfg(target_os = "windows")]
         let _permit = WINDOWS_INGRESS_TEST_LOCK.acquire().await.unwrap();
         let mut config = NetworkProxyConfig {
@@ -2417,7 +2818,7 @@ mod tests {
             "GH_HOST".to_string(),
             "local-github.example".to_string(),
         )]));
-        let state = Arc::new(network_proxy_state_for_policy(config));
+        let state = Arc::new(network_proxy_state_for_policy(config.clone()));
         let proxy = match NetworkProxy::builder().state(state).build().await {
             Ok(proxy) => proxy,
             Err(err) => {
@@ -2438,7 +2839,9 @@ mod tests {
             /*environment_policy*/ None,
             /*fallback_policy_decider*/ None,
         )?;
-        let launch = scoped.remote_launch_config(RequireTrue).await?;
+        let launch = scoped
+            .remote_launch_config(RequireTrue, RemoteCredentialMasking::Disabled)
+            .await?;
         let prepared = scoped.prepare_for_optional_environment(
             HashMap::from([(
                 PROXY_ATTRIBUTION_TOKEN_ENV_KEY.to_string(),
@@ -2450,6 +2853,69 @@ mod tests {
         assert_eq!(launch.environment_id.as_deref(), Some("remote-env"));
         assert_eq!(launch.execution_id.as_deref(), Some("execution-1"));
         assert!(!launch.proxy.enabled);
+        assert!(
+            scoped
+                .remote_launch_config(DefaultFalse, RemoteCredentialMasking::BuiltInOnly)
+                .await
+                .is_err()
+        );
+
+        config.credential_providers.insert(
+            "vendor".to_string(),
+            crate::CredentialProviderConfig {
+                env: vec!["VENDOR_TOKEN".to_string()],
+                patterns: vec!["vendor_[a-z]{8}".to_string()],
+                url_prefixes: vec!["https://api.vendor.example".to_string()],
+                auth: vec![crate::CredentialAuthMethod::Bearer],
+                ..crate::CredentialProviderConfig::default()
+            },
+        );
+        let custom_provider_proxy = NetworkProxy::builder()
+            .state(Arc::new(network_proxy_state_for_policy(config.clone())))
+            .build()
+            .await?;
+        assert_eq!(
+            custom_provider_proxy
+                .remote_launch_config(DefaultFalse, RemoteCredentialMasking::BuiltInOnly)
+                .await?
+                .proxy,
+            launch.proxy
+        );
+        assert!(
+            custom_provider_proxy
+                .remote_launch_config(
+                    DefaultFalse,
+                    RemoteCredentialMasking::WithConfiguredProviders
+                )
+                .await
+                .is_err()
+        );
+        config.dangerously_allow_plaintext_credential_injection = false;
+        let custom_provider_proxy = NetworkProxy::builder()
+            .state(Arc::new(network_proxy_state_for_policy(config.clone())))
+            .build()
+            .await?;
+        assert_eq!(
+            custom_provider_proxy
+                .remote_launch_config(DefaultFalse, RemoteCredentialMasking::Disabled)
+                .await?
+                .proxy,
+            launch.proxy
+        );
+        let custom_launch = custom_provider_proxy
+            .remote_launch_config(
+                DefaultFalse,
+                RemoteCredentialMasking::WithConfiguredProviders,
+            )
+            .await?;
+        assert!(custom_launch.proxy.credential_masking_enabled());
+        assert_eq!(
+            custom_launch
+                .proxy
+                .into_network_proxy_config()
+                .credential_providers,
+            config.credential_providers,
+        );
 
         let mut owner_config = NetworkProxyConfig::default();
         owner_config.set_allowed_domains(vec!["owner.example".to_string()]);
@@ -2457,7 +2923,7 @@ mod tests {
             "remote-env",
             "execution-2",
             "token-2".to_string(),
-            Some(crate::EnvironmentNetworkPolicy::from_config(
+            Some(crate::environment_policy_from_config(
                 &owner_config,
                 /*managed_allowed_domains_only*/ false,
             )),
@@ -2465,7 +2931,7 @@ mod tests {
         )?;
         assert!(
             owner_scoped
-                .remote_launch_config(DefaultFalse)
+                .remote_launch_config(DefaultFalse, RemoteCredentialMasking::Disabled)
                 .await
                 .is_err()
         );
@@ -2497,9 +2963,17 @@ mod tests {
                 .state(Arc::new(network_proxy_state_for_policy(config)))
                 .build()
                 .await?;
-            let launch = proxy.remote_launch_config(DefaultFalse).await?;
-            assert!(launch.proxy.enabled);
-            assert_eq!(launch.proxy.mode, mode);
+            for (credential_masking, expected_masking) in [
+                (RemoteCredentialMasking::Disabled, false),
+                (RemoteCredentialMasking::BuiltInOnly, true),
+            ] {
+                let launch = proxy
+                    .remote_launch_config(DefaultFalse, credential_masking)
+                    .await?;
+                assert!(launch.proxy.enabled);
+                assert_eq!(launch.proxy.mode, mode);
+                assert_eq!(launch.proxy.credential_masking_enabled(), expected_masking);
+            }
         }
         assert_eq!(
             prepared
@@ -2541,14 +3015,15 @@ mod tests {
             }
         };
 
-        assert!(proxy.http_addr.ip().is_loopback());
-        assert_ne!(proxy.http_addr.port(), 0);
-        assert_eq!(proxy.socks_addr, socks_addr);
+        let local = proxy.local_runtime().unwrap();
+        assert!(local.http_addr.ip().is_loopback());
+        assert_ne!(local.http_addr.port(), 0);
+        assert_eq!(local.socks_addr, socks_addr);
         #[cfg(target_os = "windows")]
         {
-            assert_eq!(proxy.http_addr, http_addr);
-            assert!(proxy.reserved_listeners.is_none());
-            assert!(proxy.windows_runtime.is_some());
+            assert_eq!(local.http_addr, http_addr);
+            assert!(local.reserved_listeners.is_none());
+            assert!(local.windows_runtime.is_some());
             assert_eq!(proxy.network_proxy_restricting_sid(None), None);
             let handle = proxy.run().await.expect("start HTTP-only stable route");
             assert!(proxy.network_proxy_restricting_sid(None).is_some());
@@ -2562,26 +3037,32 @@ mod tests {
                 )
                 .expect("prepare stable Windows proxy");
             assert_eq!(
-                prepared_before_upgrade.sandbox_context.loopback_ports,
-                vec![proxy.http_addr.port()]
+                prepared_before_upgrade
+                    .sandbox_context
+                    .portable
+                    .loopback_ports,
+                vec![local.http_addr.port()]
             );
             assert_eq!(
                 prepared_before_upgrade
                     .env
                     .get(WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY),
-                Some(&proxy.http_addr.port().to_string())
+                Some(&local.http_addr.port().to_string())
             );
             assert_eq!(
                 prepared_before_upgrade.env.get("ALL_PROXY"),
-                Some(&format!("http://{}", proxy.http_addr))
+                Some(&format!("http://{}", local.http_addr))
             );
             let environment_id = "cached-before-socks-upgrade";
             let environment_before_upgrade = proxy
                 .prepare_for_optional_environment(HashMap::new(), Some(environment_id))
                 .expect("prepare cached HTTP-only environment");
             assert_eq!(
-                environment_before_upgrade.sandbox_context.loopback_ports,
-                vec![proxy.http_addr.port()]
+                environment_before_upgrade
+                    .sandbox_context
+                    .portable
+                    .loopback_ports,
+                vec![local.http_addr.port()]
             );
 
             let requested_socks =
@@ -2600,18 +3081,19 @@ mod tests {
                 .build()
                 .await
                 .expect("upgrade stable ingress to SOCKS5");
-            let actual_socks_addr = socks_proxy.socks_addr();
-            assert_eq!(socks_proxy.http_addr(), proxy.http_addr());
+            let socks_proxy_local = socks_proxy.local_runtime().unwrap();
+            let actual_socks_addr = socks_proxy_local.socks_addr();
+            assert_eq!(socks_proxy_local.http_addr(), local.http_addr());
             assert!(actual_socks_addr.ip().is_loopback());
             assert_ne!(actual_socks_addr, requested_socks_addr);
             assert!(WINDOWS_MANAGED_SOCKS_PROXY_PORTS.contains(&actual_socks_addr.port()));
-            assert_eq!(proxy.socks_addr(), actual_socks_addr);
+            assert_eq!(local.socks_addr(), actual_socks_addr);
             let socks_handle = socks_proxy
                 .run()
                 .await
                 .expect("start SOCKS-enabled stable route");
 
-            let mut expected_ports = vec![proxy.http_addr.port(), actual_socks_addr.port()];
+            let mut expected_ports = vec![local.http_addr.port(), actual_socks_addr.port()];
             expected_ports.sort_unstable();
             let prepared_after_upgrade = proxy
                 .prepare_for_optional_environment(HashMap::new(), None)
@@ -2620,7 +3102,10 @@ mod tests {
                 .prepare_for_optional_environment(HashMap::new(), Some(environment_id))
                 .expect("re-prepare cached environment after SOCKS5 upgrade");
             for prepared in [&prepared_after_upgrade, &environment_after_upgrade] {
-                assert_eq!(prepared.sandbox_context.loopback_ports, expected_ports);
+                assert_eq!(
+                    prepared.sandbox_context.portable.loopback_ports,
+                    expected_ports
+                );
                 assert_eq!(
                     prepared.env.get(WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY),
                     Some(
@@ -2633,14 +3118,14 @@ mod tests {
                 );
                 assert_eq!(
                     prepared.env.get("ALL_PROXY"),
-                    Some(&format!("http://{}", proxy.http_addr))
+                    Some(&format!("http://{}", local.http_addr))
                 );
             }
             let socks_prepared = socks_proxy
                 .prepare_for_optional_environment(HashMap::new(), None)
                 .expect("prepare SOCKS-enabled route");
             assert_eq!(
-                socks_prepared.sandbox_context.loopback_ports,
+                socks_prepared.sandbox_context.portable.loopback_ports,
                 expected_ports
             );
             assert_eq!(
@@ -2656,7 +3141,7 @@ mod tests {
                     "remote",
                 )
                 .expect("prepare HTTP-only trusted bridge proxy");
-            assert_eq!(remote.sandbox_context.loopback_ports.len(), 1);
+            assert_eq!(remote.sandbox_context.portable.loopback_ports.len(), 1);
             assert_eq!(remote.env.get(WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY), None);
             assert_eq!(proxy.network_proxy_restricting_sid(Some("remote")), None);
             socks_handle
@@ -2671,7 +3156,7 @@ mod tests {
         }
         #[cfg(not(target_os = "windows"))]
         assert!(
-            proxy
+            local
                 .reserved_listeners
                 .as_ref()
                 .expect("managed builder should reserve listeners")
@@ -2912,7 +3397,11 @@ mod tests {
             Some(&mitm_ca_trust_bundle),
         );
 
-        for key in crate::certs::CUSTOM_CA_ENV_KEYS {
+        assert!(!env.contains_key("NIX_SSL_CERT_FILE"));
+        for key in crate::certs::CUSTOM_CA_ENV_KEYS
+            .into_iter()
+            .chain(["DENO_CERT", "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE"])
+        {
             assert_eq!(
                 env.get(key),
                 Some(&mitm_ca_trust_bundle_path.display().to_string())
@@ -2923,10 +3412,21 @@ mod tests {
     #[test]
     fn apply_proxy_env_overrides_preserves_command_scoped_mitm_ca_override() {
         let command_ca_bundle_path = "/tmp/command-ca.pem".to_string();
-        let mut env = HashMap::from([(
-            "REQUESTS_CA_BUNDLE".to_string(),
-            command_ca_bundle_path.clone(),
-        )]);
+        let mut env = HashMap::from([
+            (
+                "REQUESTS_CA_BUNDLE".to_string(),
+                command_ca_bundle_path.clone(),
+            ),
+            (
+                "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE".to_string(),
+                command_ca_bundle_path.clone(),
+            ),
+            ("DENO_CERT".to_string(), String::new()),
+            (
+                "NIX_SSL_CERT_FILE".to_string(),
+                command_ca_bundle_path.clone(),
+            ),
+        ]);
         let mitm_ca_trust_bundle_path = Path::new("/tmp/codex-proxy/ca-bundle.pem");
         let mitm_ca_trust_bundle = crate::certs::ManagedMitmCaTrustBundle {
             path: mitm_ca_trust_bundle_path.to_path_buf(),
@@ -2942,7 +3442,14 @@ mod tests {
             Some(&mitm_ca_trust_bundle),
         );
 
-        assert_eq!(env.get("REQUESTS_CA_BUNDLE"), Some(&command_ca_bundle_path));
+        for key in [
+            "REQUESTS_CA_BUNDLE",
+            "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE",
+            "NIX_SSL_CERT_FILE",
+        ] {
+            assert_eq!(env.get(key), Some(&command_ca_bundle_path));
+        }
+        assert_eq!(env.get("DENO_CERT").map(String::as_str), Some(""));
         assert_eq!(
             env.get("SSL_CERT_FILE"),
             Some(&mitm_ca_trust_bundle_path.display().to_string())

@@ -1,4 +1,5 @@
 //! Shared retry and transport fallback decisions for Responses requests.
+//! Required compaction shares sampling's retry policy. Optional post-turn work stays bounded.
 //! Content-filter guidance is recorded for sampling requests before retry decisions.
 //! Server advice controls timing without extending configured retry limits.
 
@@ -10,23 +11,73 @@ use crate::context::ContextualUserFragment;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
+use chrono::DurationRound;
+use chrono::TimeDelta;
+use chrono::Utc;
+use codex_analytics::CompactionPhase;
 use codex_client::RetryOperation;
 use codex_features::Feature;
 use codex_http_client::RetryAfter;
 use codex_protocol::error::CodexErr;
+use codex_protocol::error::CodexErrKind;
 use codex_protocol::error::CodexErrorDetails;
+use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::StreamErrorEvent;
 use codex_protocol::protocol::WarningEvent;
+use http::StatusCode;
 use tokio::time::Instant;
 use tracing::warn;
 
+const LONG_RETRY_WAIT: Duration = Duration::from_secs(10);
 const INITIAL_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(5);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
+const MAX_POST_TURN_REMOTE_COMPACTION_RETRIES: u64 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ResponsesStreamRequest {
     Sampling,
-    RemoteCompactionV2,
+    LocalCompaction(CompactionPhase),
+    RemoteCompactionV2(CompactionPhase),
+}
+
+pub(crate) fn terminal_error_event(err: &CodexErr, message_prefix: Option<String>) -> ErrorEvent {
+    let mut error_event = err.to_error_event(message_prefix);
+    if let CodexErrorDetails::RetryLimit(limit) = err.details()
+        && limit.status == StatusCode::TOO_MANY_REQUESTS
+    {
+        // This message is replayed on resume, so keep the deadline independent of display time.
+        if let Some(delay) = err.server_retry_delay().filter(|delay| !delay.is_zero())
+            && let Ok(delay) = TimeDelta::from_std(delay)
+            && let Some(deadline) = Utc::now().checked_add_signed(delay)
+            && let Ok(deadline) = deadline.duration_round_up(TimeDelta::seconds(1))
+        {
+            let retry_at = deadline.format("%Y-%m-%d %H:%M:%S UTC");
+            error_event
+                .message
+                .push_str(&format!(". Try again at {retry_at}."));
+        } else {
+            error_event.message.push_str(
+                ". Try again later. If this keeps happening, check your provider's rate limits.",
+            );
+        }
+    }
+    error_event
+}
+
+/// A new generation cannot repair a terminal provider response or settle the
+/// previous attempt's bill. Preserve these outcomes across transport retries,
+/// same-turn steering, and compaction's fallback to another model.
+pub(crate) fn is_terminal_sampling_outcome(error: &CodexErr) -> bool {
+    matches!(
+        error.details(),
+        CodexErrorDetails::ResponseIncomplete(_)
+            | CodexErrorDetails::UsageAccountingFailed(_)
+            | CodexErrorDetails::SessionBudgetExceeded
+            | CodexErrorDetails::APISpendLimitExceeded(_)
+            | CodexErrorDetails::GatewaySpendLimitExceeded { .. }
+            | CodexErrorDetails::InferenceHookDenied { .. }
+    )
 }
 
 pub(crate) struct ResponsesStreamRetryState {
@@ -54,9 +105,9 @@ pub(crate) struct ExhaustedResponseRetry {
 
 /// Returns `Ok(())` when the caller should retry the request loop, or the original error when
 /// it is terminal or the retry budget is exhausted.
+#[tracing::instrument(level = "trace", skip_all, fields(request = ?request))]
 pub(crate) async fn handle_response_stream_error(
     retry_state: &mut ResponsesStreamRetryState,
-    max_retries: u64,
     err: CodexErr,
     client_session: &mut ModelClientSession,
     sess: &Session,
@@ -85,9 +136,14 @@ pub(crate) async fn handle_response_stream_error(
         )
         .await;
     }
-    let operation = match request {
-        ResponsesStreamRequest::Sampling => RetryOperation::Sampling,
-        ResponsesStreamRequest::RemoteCompactionV2 => RetryOperation::RemoteCompactionV2,
+    let (operation, phase) = match request {
+        ResponsesStreamRequest::Sampling => (RetryOperation::Sampling, None),
+        ResponsesStreamRequest::LocalCompaction(phase) => {
+            (RetryOperation::LocalCompaction, Some(phase))
+        }
+        ResponsesStreamRequest::RemoteCompactionV2(phase) => {
+            (RetryOperation::RemoteCompactionV2, Some(phase))
+        }
     };
     let retry_count = retry_state.retries.saturating_add(1);
     let Some(delay) = err.retry_delay(retry_count) else {
@@ -95,11 +151,12 @@ pub(crate) async fn handle_response_stream_error(
     };
     let retry_after = err.retry_after();
 
+    let post_turn = matches!(phase, Some(CompactionPhase::PostTurn));
     if turn_context
         .config
         .features
         .enabled(Feature::UnboundedConnectionRetries)
-        && matches!(request, ResponsesStreamRequest::Sampling)
+        && !post_turn
         && matches!(err.details(), CodexErrorDetails::ConnectionFailed(_))
         && !turn_context.session_source.is_internal()
         && !turn_context.provider.info().is_amazon_bedrock()
@@ -122,12 +179,14 @@ pub(crate) async fn handle_response_stream_error(
         return Ok(());
     }
 
-    if retry_state.retries >= max_retries
-        && client_session.try_switch_fallback_transport(
-            &turn_context.session_telemetry,
-            turn_context.model_info(),
-        )
-    {
+    let mut max_retries = turn_context.provider.info().stream_max_retries();
+    if post_turn && matches!(request, ResponsesStreamRequest::RemoteCompactionV2(_)) {
+        max_retries = max_retries.min(MAX_POST_TURN_REMOTE_COMPACTION_RETRIES);
+    }
+    let requires_http_fallback = err.requires_http_fallback();
+    let switched = (requires_http_fallback || retry_state.retries >= max_retries)
+        && client_session.try_switch_fallback_transport(&turn_context.session_telemetry, &err);
+    if switched {
         // Changing transport must not bypass the server's retry deadline.
         if let Some(retry_after) = retry_after {
             tokio::time::sleep_until(retry_after.deadline()).await;
@@ -139,6 +198,9 @@ pub(crate) async fn handle_response_stream_error(
             }),
         )
         .await;
+    }
+    // Another request can already have switched this session to HTTP.
+    if switched || requires_http_fallback {
         retry_state.retries = 0;
         return Ok(());
     }
@@ -147,14 +209,23 @@ pub(crate) async fn handle_response_stream_error(
         retry_state.retries = retry_count;
         log_retry(request, turn_context, &err, retry_count, max_retries, delay);
 
-        // In release builds, hide the first websocket retry notification to reduce noisy
-        // transient reconnect messages. In debug builds, keep full visibility for diagnosis.
-        let report_error = retry_count > 1
-            || cfg!(debug_assertions)
-            || !sess.services.model_client.responses_websocket_enabled();
-        if report_error {
-            // Surface retry information to any UI/front-end so the user understands what is
-            // happening instead of staring at a seemingly frozen screen.
+        // Keep quick reconnects quiet. Explain long server-directed waits before sleeping.
+        let first_websocket_retry =
+            retry_count == 1 && sess.services.model_client.responses_websocket_enabled();
+        let long_first_wait =
+            first_websocket_retry && should_report_first_websocket_retry(&err, delay);
+        if long_first_wait && matches!(err.details(), CodexErrorDetails::ServerOverloaded) {
+            // The normal disconnect notice retains HTTP 429, but loses typed overloads.
+            sess.send_event(
+                turn_context,
+                EventMsg::StreamError(StreamErrorEvent {
+                    message: format!("Reconnecting... {retry_count}/{max_retries}"),
+                    codex_error_info: Some(err.to_codex_protocol_error()),
+                    additional_details: Some(err.to_string()),
+                }),
+            )
+            .await;
+        } else if !first_websocket_retry || long_first_wait || cfg!(debug_assertions) {
             sess.notify_stream_error(
                 turn_context,
                 format!("Reconnecting... {retry_count}/{max_retries}"),
@@ -180,6 +251,16 @@ pub(crate) async fn handle_response_stream_error(
     Err(err)
 }
 
+fn should_report_first_websocket_retry(err: &CodexErr, delay: Duration) -> bool {
+    err.retry_after().is_some()
+        && delay >= LONG_RETRY_WAIT
+        && match err.details() {
+            CodexErrorDetails::ServerOverloaded => true,
+            CodexErrorDetails::RetryLimit(limit) => limit.status == StatusCode::TOO_MANY_REQUESTS,
+            _ => false,
+        }
+}
+
 fn log_retry(
     request: ResponsesStreamRequest,
     turn_context: &TurnContext,
@@ -188,26 +269,17 @@ fn log_retry(
     max_retries: u64,
     delay: Duration,
 ) {
-    match request {
-        ResponsesStreamRequest::Sampling => {
-            warn!(
-                turn_id = %turn_context.sub_id,
-                retries,
-                max_retries,
-                sampling_error = %err,
-                "stream disconnected - retrying sampling request ({retries}/{max_retries} in {delay:?})...",
-            );
-        }
-        ResponsesStreamRequest::RemoteCompactionV2 => {
-            warn!(
-                turn_id = %turn_context.sub_id,
-                retries,
-                max_retries,
-                compact_error = %err,
-                "remote compaction v2 stream failed; retrying request after delay"
-            );
-        }
-    }
+    let error_kind: &'static str = CodexErrKind::from(err).into();
+    warn!(
+        turn_id = %turn_context.sub_id,
+        ?request,
+        retries,
+        max_retries,
+        ?delay,
+        error_kind,
+        http_status_code = err.http_status_code_value(),
+        "retrying response stream"
+    );
 }
 
 #[cfg(test)]

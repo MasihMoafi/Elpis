@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::net::IpAddr;
+use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 use std::string::String;
 use std::sync::Arc;
@@ -9,19 +11,26 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
+use codex_config::McpEmaTokenEndpointAuthMethod;
 use codex_config::McpServerOAuthConfig;
+use codex_exec_server::ExecServerError;
 use codex_exec_server::HttpClient;
+use codex_http_client::NetworkPolicyDenied;
 use codex_otel::auth_storage::AuthStorageOriginator;
+use http::StatusCode;
 use rmcp::transport::AuthorizationManager;
 use rmcp::transport::AuthorizationSession;
+use rmcp::transport::auth::AuthError;
 use rmcp::transport::auth::AuthorizationMetadata;
 use rmcp::transport::auth::OAuthClientConfig;
 use rmcp::transport::auth::OAuthHttpClient;
 use rmcp::transport::auth::OAuthState;
+use rmcp::transport::auth::ProtectedResourceMetadataInvalidReason;
 use tiny_http::Response;
 use tiny_http::Server;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
+use url::Host;
 use url::Url;
 use urlencoding::decode;
 
@@ -32,6 +41,7 @@ use crate::enterprise_oauth_login::enterprise_callback_settings;
 use crate::enterprise_oauth_login::resolve_enterprise_authorization_manager;
 use crate::http_client_adapter::StreamableHttpRedirectMode;
 use crate::oauth::compute_expires_at_millis;
+use crate::oauth::ensure_oauth_storage_enabled;
 use crate::oauth::validate_authorization_server_endpoints;
 use crate::oauth_callback::McpOAuthCallbackMode;
 use crate::oauth_callback::append_callback_id_to_redirect_uri;
@@ -44,6 +54,7 @@ use crate::oauth_client_registration::McpOAuthClientRegistration;
 use crate::oauth_client_registration::PreparedOAuthLogin;
 use crate::oauth_client_registration::start_authorization as start_client_registration;
 use crate::oauth_http_client::OAuthHttpClientAdapter;
+use crate::oauth_http_client::OAuthHttpClientAdapterError;
 use crate::save_oauth_tokens;
 use crate::utils::build_default_headers;
 use codex_config::types::AuthKeyringBackendKind;
@@ -280,6 +291,82 @@ pub async fn perform_oauth_login_return_url(
     Ok(OauthLoginHandle::new(authorization_url, completion))
 }
 
+// The CLI and auth-status logs print the entire error chain. Return a fresh
+// diagnostic for URL-bearing SDK errors so a signed URL cannot appear as a cause.
+pub(super) fn login_discovery_error(error: AuthError) -> anyhow::Error {
+    let source = match error {
+        AuthError::DiscoveryRequestFailed { source, .. } => source,
+        AuthError::ProtectedResourceMetadataInvalid { reason, .. } => {
+            // The reason itself can also contain a URL supplied by the server.
+            let message = match reason.as_ref() {
+                ProtectedResourceMetadataInvalidReason::MissingResource => "missing resource field",
+                ProtectedResourceMetadataInvalidReason::ResourceNotAUrl { .. } => {
+                    "invalid resource URL"
+                }
+                ProtectedResourceMetadataInvalidReason::ResourceHasFragment { .. } => {
+                    "resource URL contains a fragment"
+                }
+                ProtectedResourceMetadataInvalidReason::ResourceMismatch { .. } => {
+                    "resource mismatch"
+                }
+                _ => "invalid document",
+            };
+            return anyhow!("Invalid OAuth protected resource metadata: {message}");
+        }
+        AuthError::AuthorizationServersUnavailable { .. } => {
+            return anyhow!("No advertised OAuth authorization server published usable metadata");
+        }
+        AuthError::AuthorizationServerMismatch { .. } => {
+            return anyhow!("Authorization server issuer mismatch");
+        }
+        AuthError::AuthorizationServerMissingIssuer { .. } => {
+            return anyhow!("Authorization server response missing required issuer");
+        }
+        other => return other.into(),
+    };
+    if let Some(adapter_error) = source.downcast_ref::<OAuthHttpClientAdapterError>() {
+        // These adapter diagnostics contain only fixed text and numeric limits.
+        return anyhow!("OAuth metadata discovery failed: {adapter_error}");
+    }
+    let reason = match source.downcast_ref::<ExecServerError>() {
+        Some(
+            ExecServerError::RpcTimedOut { .. } | ExecServerError::WebSocketConnectTimeout { .. },
+        ) => "executor request timed out".to_string(),
+        Some(ExecServerError::ApplicationNetworkPolicy(denial)) => denial.to_string(),
+        // RouteAwareHttpClient flattens the policy denial into an HTTP error.
+        // Only restore its fixed diagnostic, never the arbitrary HTTP message.
+        Some(ExecServerError::HttpRequest(message))
+            if *message == format!("http/request failed: {}", NetworkPolicyDenied::Destination) =>
+        {
+            NetworkPolicyDenied::Destination.to_string()
+        }
+        Some(_) => "HTTP transport error".to_string(),
+        None => {
+            // rmcp's UnexpectedStatus type is private. Only expose a status
+            // reconstructed from the code, never the source's original text.
+            let detail = source.to_string();
+            if let Some(status) = detail
+                .strip_prefix("unexpected HTTP status ")
+                .and_then(|s| s.split_ascii_whitespace().next())
+                .and_then(|code| code.parse::<StatusCode>().ok())
+            {
+                format!("HTTP {status}")
+            } else if detail.starts_with("OAuth request exceeded ")
+                && detail.ends_with(" redirects")
+            {
+                "redirect limit exceeded".to_string()
+            } else if detail
+                .starts_with("OAuth discovery redirect to non-same-origin URL rejected:")
+            {
+                "cross-origin redirect rejected".to_string()
+            } else {
+                "HTTP transport error".to_string()
+            }
+        }
+    };
+    anyhow!("OAuth metadata discovery failed: {reason}")
+}
+
 fn spawn_callback_server(
     server: Arc<Server>,
     tx: oneshot::Sender<CallbackResult>,
@@ -458,33 +545,18 @@ pub(crate) struct OauthLoginFlow {
 }
 
 fn resolve_callback_port(callback_port: Option<u16>) -> Result<Option<u16>> {
-    if let Some(config_port) = callback_port {
-        if config_port == 0 {
-            bail!(
-                "invalid MCP OAuth callback port `{config_port}`: port must be between 1 and 65535"
-            );
-        }
-        return Ok(Some(config_port));
+    if callback_port == Some(0) {
+        bail!("invalid MCP OAuth callback port `0`: port must be between 1 and 65535");
     }
-
-    Ok(None)
+    Ok(callback_port)
 }
 
 fn local_redirect_uri(server: &Server) -> Result<String> {
-    match server.server_addr() {
-        tiny_http::ListenAddr::IP(std::net::SocketAddr::V4(addr)) => {
-            let ip = addr.ip();
-            let port = addr.port();
-            Ok(format!("http://{ip}:{port}/callback"))
-        }
-        tiny_http::ListenAddr::IP(std::net::SocketAddr::V6(addr)) => {
-            let ip = addr.ip();
-            let port = addr.port();
-            Ok(format!("http://[{ip}]:{port}/callback"))
-        }
-        #[cfg(not(target_os = "windows"))]
-        _ => Err(anyhow!("unable to determine callback address")),
-    }
+    let address = server
+        .server_addr()
+        .to_ip()
+        .context("unable to determine callback address")?;
+    Ok(format!("http://{address}/callback"))
 }
 
 fn resolve_redirect_uri(server: &Server, callback_url: Option<&str>) -> Result<String> {
@@ -500,8 +572,8 @@ fn resolve_redirect_uri(server: &Server, callback_url: Option<&str>) -> Result<S
     // servers to accept any request-time port for loopback IP redirects.
     // https://www.rfc-editor.org/rfc/rfc8252#section-7.3
     if parsed.scheme() == "http"
-        && parsed.host_str() == Some("127.0.0.1")
-        && parsed.port().is_none()
+        && loopback_ip(&parsed).is_some()
+        && explicit_callback_port(callback_url, &parsed).is_none()
     {
         let listener_port = server
             .server_addr()
@@ -523,18 +595,45 @@ fn callback_path_from_redirect_uri(redirect_uri: &str) -> Result<String> {
     Ok(parsed.path().to_string())
 }
 
-fn callback_bind_host(callback_url: Option<&str>) -> &'static str {
-    let Some(callback_url) = callback_url else {
-        return "127.0.0.1";
+fn explicit_callback_port(raw: &str, url: &Url) -> Option<u16> {
+    // Url normalizes away :80, which can be the port of a forwarding proxy.
+    url.port()
+        .or_else(|| raw.parse::<http::Uri>().ok()?.port_u16())
+}
+
+fn loopback_ip(url: &Url) -> Option<IpAddr> {
+    let ip = match url.host()? {
+        Host::Ipv4(ip) => IpAddr::V4(ip),
+        Host::Ipv6(ip) => IpAddr::V6(ip),
+        // Custom schemes can expose a numeric host as a domain.
+        Host::Domain(host) => host.parse().ok()?,
+    };
+    ip.is_loopback().then_some(ip)
+}
+
+fn callback_bind_ip(callback_url: Option<&str>, listener_port: Option<u16>) -> IpAddr {
+    let local = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let Some(raw) = callback_url else {
+        return local;
+    };
+    let Ok(url) = Url::parse(raw) else {
+        return local;
+    };
+    let Some(ip) = loopback_ip(&url) else {
+        return match url.host_str() {
+            Some("localhost") | None => local,
+            Some(_) => Ipv4Addr::UNSPECIFIED.into(),
+        };
     };
 
-    let Ok(parsed) = Url::parse(callback_url) else {
-        return "127.0.0.1";
-    };
-
-    match parsed.host_str() {
-        Some("localhost" | "127.0.0.1" | "::1") | None => "127.0.0.1",
-        Some(_) => "0.0.0.0",
+    // Codex serves plain HTTP. A different scheme or advertised port needs a
+    // forwarder, which can still reach the listener on IPv4 loopback.
+    if url.scheme() == "http"
+        && explicit_callback_port(raw, &url).is_none_or(|port| Some(port) == listener_port)
+    {
+        ip
+    } else {
+        local
     }
 }
 
@@ -558,6 +657,8 @@ impl OauthLoginFlow {
         timeout_secs: Option<i64>,
     ) -> Result<Self> {
         const DEFAULT_OAUTH_TIMEOUT_SECS: i64 = 300;
+
+        ensure_oauth_storage_enabled(store_mode)?;
 
         let credentials = OAuthClientCredentials::resolve(oauth_config)?;
         let oauth_client_id = credentials.client_id.as_deref();
@@ -609,8 +710,17 @@ impl OauthLoginFlow {
             )?);
         let registered_authorization = if oauth_client_id.is_some() {
             Some(
-                resolve_authorization_manager(server_url, Arc::clone(&oauth_http_client), purpose)
-                    .await?,
+                resolve_authorization_manager(
+                    server_url,
+                    Arc::clone(&oauth_http_client),
+                    purpose,
+                    credentials
+                        .client_secret
+                        .as_ref()
+                        .map(|secret| secret.secret().as_str()),
+                    oauth_config.and_then(|config| config.token_endpoint_auth_method),
+                )
+                .await?,
             )
         } else {
             None
@@ -639,10 +749,8 @@ impl OauthLoginFlow {
             callback_url
         };
 
-        let bind_ip = match enterprise_bind_ip {
-            Some(ip) => ip,
-            None => callback_bind_host(callback_url).parse()?,
-        };
+        let bind_ip =
+            enterprise_bind_ip.unwrap_or_else(|| callback_bind_ip(callback_url, callback_port));
         // Port zero asks the OS for a free ephemeral port; the resolved
         // redirect receives that port after the listener has been bound.
         let bind_addr = SocketAddr::new(bind_ip, callback_port.unwrap_or(0));
@@ -865,15 +973,35 @@ async fn resolve_authorization_manager(
     server_url: &str,
     http_client: Arc<dyn OAuthHttpClient>,
     purpose: OAuthLoginPurpose,
+    client_secret: Option<&str>,
+    token_endpoint_auth_method: Option<McpEmaTokenEndpointAuthMethod>,
 ) -> Result<(AuthorizationManager, AuthorizationMetadata)> {
     if matches!(purpose, OAuthLoginPurpose::EnterpriseIdp) {
-        return resolve_enterprise_authorization_manager(server_url, http_client).await;
+        return resolve_enterprise_authorization_manager(
+            server_url,
+            http_client,
+            client_secret,
+            token_endpoint_auth_method,
+        )
+        .await;
     }
+    let (manager, metadata) = resolve_mcp_authorization_manager(server_url, http_client).await?;
+    validate_authorization_server_endpoints(&metadata)?;
+    Ok((manager, metadata))
+}
+
+pub(super) async fn resolve_mcp_authorization_manager(
+    server_url: &str,
+    http_client: Arc<dyn OAuthHttpClient>,
+) -> Result<(AuthorizationManager, AuthorizationMetadata)> {
     let mut auth_manager =
         AuthorizationManager::new_with_oauth_http_client(server_url, http_client).await?;
     auth_manager.set_allow_missing_issuer(true);
-    let metadata = auth_manager.resolve_metadata().await?.metadata;
-    validate_authorization_server_endpoints(&metadata)?;
+    let metadata = auth_manager
+        .resolve_metadata()
+        .await
+        .map_err(login_discovery_error)?
+        .metadata;
     Ok((auth_manager, metadata))
 }
 
@@ -962,9 +1090,16 @@ mod tests {
     use http::HeaderMap;
     use oauth2::TokenResponse;
     use pretty_assertions::assert_eq;
+    use rmcp::transport::auth::AuthError;
+    use rmcp::transport::auth::ProtectedResourceMetadataInvalidReason;
     use serde_json::json;
     use tokio::net::TcpListener;
     use url::Url;
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+
+    use wiremock::matchers::path;
 
     use super::CallbackOutcome;
     use super::McpOAuthClientRegistration;
@@ -978,6 +1113,7 @@ mod tests {
     use super::append_query_param;
     use super::callback_id_from_server_url;
     use super::callback_path_from_redirect_uri;
+    use super::login_discovery_error;
     use super::parse_oauth_callback;
     use super::perform_oauth_login;
     use super::perform_oauth_login_silent;
@@ -1182,6 +1318,8 @@ mod tests {
                     &format!("{base_url}/mcp"),
                 )),
                 OAuthLoginPurpose::Mcp,
+                /*client_secret*/ None,
+                /*token_endpoint_auth_method*/ None,
             )
             .await
             .expect("resolve pre-registered OAuth metadata");
@@ -1292,6 +1430,8 @@ mod tests {
                     &format!("{issuer}/mcp"),
                 )),
                 OAuthLoginPurpose::Mcp,
+                /*client_secret*/ None,
+                /*token_endpoint_auth_method*/ None,
             )
             .await
             .expect("resolve issuer-aware authorization metadata");
@@ -1350,11 +1490,91 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn interactive_oauth_login_uses_supplied_http_client() {
+    async fn disabled_oauth_store_rejects_login_before_binding_callback() -> anyhow::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
         let http_client = Arc::new(RecordingHttpClient::default());
-        perform_oauth_login(
+        let error = perform_oauth_login(
             "configured-client",
             "http://127.0.0.1:1/mcp",
+            OAuthCredentialsStoreMode::Disabled,
+            AuthKeyringBackendKind::default(),
+            /*http_headers*/ None,
+            /*env_http_headers*/ None,
+            &[],
+            /*oauth_config*/ None,
+            McpOAuthClientRegistration::Auto,
+            /*oauth_resource*/ None,
+            Some(listener.local_addr()?.port()),
+            /*callback_url*/ None,
+            /*global_callback_url*/ None,
+            http_client.clone(),
+        )
+        .await
+        .expect_err("local login should be disabled");
+        assert_eq!(
+            error.to_string(),
+            "local MCP OAuth credential storage is disabled by `mcp_oauth_credentials_store`"
+        );
+        assert_eq!(http_client.requests.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn login_discovery_errors_omit_metadata_and_issuer_urls() {
+        let url = Url::parse("https://example.com/metadata?key=private").unwrap();
+        for (cause, expected) in [
+            (
+                AuthError::ProtectedResourceMetadataInvalid {
+                    url: url.clone(),
+                    reason: Box::new(ProtectedResourceMetadataInvalidReason::MissingResource),
+                },
+                "Invalid OAuth protected resource metadata: missing resource field",
+            ),
+            (
+                AuthError::ProtectedResourceMetadataInvalid {
+                    url: url.clone(),
+                    reason: Box::new(ProtectedResourceMetadataInvalidReason::ResourceNotAUrl {
+                        resource: "private resource".to_string(),
+                    }),
+                },
+                "Invalid OAuth protected resource metadata: invalid resource URL",
+            ),
+            (
+                AuthError::AuthorizationServersUnavailable {
+                    resource_metadata_url: url,
+                    authorization_servers: vec![
+                        "https://issuer.example.com/?key=private".to_string(),
+                    ],
+                },
+                "No advertised OAuth authorization server published usable metadata",
+            ),
+            (
+                AuthError::AuthorizationServerMismatch {
+                    expected_issuer: "https://issuer.example.com/?key=private".to_string(),
+                    received_issuer: "https://issuer.example.com/".to_string(),
+                },
+                "Authorization server issuer mismatch",
+            ),
+            (
+                AuthError::AuthorizationServerMissingIssuer {
+                    expected_issuer: "https://issuer.example.com/?key=private".to_string(),
+                },
+                "Authorization server response missing required issuer",
+            ),
+        ] {
+            let error = login_discovery_error(cause);
+            assert_eq!(error.to_string(), expected);
+            assert!(!format!("{error:?}").contains("private"));
+            assert_eq!(format!("{error:#}"), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn interactive_oauth_login_uses_supplied_http_client() {
+        let http_client = Arc::new(RecordingHttpClient::default());
+        let error = perform_oauth_login(
+            "configured-client",
+            "http://127.0.0.1:1/mcp?key=private",
             OAuthCredentialsStoreMode::default(),
             AuthKeyringBackendKind::default(),
             /*http_headers*/ None,
@@ -1371,7 +1591,65 @@ mod tests {
         .await
         .expect_err("OAuth metadata discovery should fail through the supplied client");
 
+        assert!(!format!("{error:?}").contains("private"));
+        assert_eq!(
+            format!("{error:#}"),
+            "OAuth metadata discovery failed: HTTP transport error"
+        );
         assert!(http_client.requests.load(Ordering::SeqCst) > 0);
+    }
+
+    #[tokio::test]
+    async fn silent_login_omits_signed_metadata_urls_for_both_registration_modes() {
+        let server = MockServer::start().await;
+        let challenge = format!(
+            r#"Bearer resource_metadata="{}/metadata?key=private""#,
+            server.uri()
+        );
+        Mock::given(path("/mcp"))
+            .respond_with(ResponseTemplate::new(401).insert_header("WWW-Authenticate", challenge))
+            .mount(&server)
+            .await;
+        Mock::given(path("/metadata"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "authorization_servers": [server.uri()]
+            })))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let config = McpServerOAuthConfig {
+            client_id: Some("test-client".to_string()),
+            ..Default::default()
+        };
+        for oauth_config in [None, Some(&config)] {
+            let error = perform_oauth_login_silent(
+                "plugin-login",
+                &format!("{}/mcp", server.uri()),
+                OAuthCredentialsStoreMode::File,
+                AuthKeyringBackendKind::default(),
+                /*http_headers*/ None,
+                /*env_http_headers*/ None,
+                &[],
+                oauth_config,
+                McpOAuthClientRegistration::Auto,
+                /*oauth_resource*/ None,
+                /*callback_port*/ None,
+                /*callback_url*/ None,
+                /*global_callback_url*/ None,
+                Arc::new(RouteAwareHttpClient::new(HttpClientFactory::new(
+                    OutboundProxyPolicy::ReqwestDefault,
+                ))),
+                StreamableHttpRedirectMode::Legacy,
+            )
+            .await
+            .expect_err("the metadata document has no resource");
+            assert_eq!(
+                error.to_string(),
+                "Invalid OAuth protected resource metadata: missing resource field"
+            );
+            assert!(!format!("{error:?}").contains("private"));
+            assert!(!format!("{error:#}").contains("private"));
+        }
     }
 
     #[tokio::test]
@@ -1521,22 +1799,23 @@ mod tests {
 
     #[test]
     fn portless_loopback_callbacks_use_the_active_listener_port() {
-        let server = tiny_http::Server::http("127.0.0.1:0").expect("start callback listener");
-        let listener_port = server
-            .server_addr()
-            .to_ip()
-            .expect("resolve callback listener address")
-            .port();
-
-        for path in ["/callback", "/callback/callback-id", "/custom/callback"] {
-            let callback = format!("http://127.0.0.1{path}");
+        for callback in [
+            "http://127.0.0.1/callback",
+            "http://127.0.0.1/callback/callback-id",
+            "http://[::1]/custom/callback",
+        ] {
+            let ip = super::callback_bind_ip(Some(callback), /*listener_port*/ None);
+            let server = tiny_http::Server::http((ip, 0)).expect("start callback listener");
+            let listener = server.server_addr().to_ip().expect("callback address");
+            let path = callback_path_from_redirect_uri(callback).expect("callback path");
             assert_eq!(
-                super::resolve_redirect_uri(&server, Some(&callback))
+                super::resolve_redirect_uri(&server, Some(callback))
                     .expect("insert active listener port"),
-                format!("http://127.0.0.1:{listener_port}{path}")
+                format!("http://{listener}{path}")
             );
         }
 
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("start callback listener");
         for callback in [
             "http://localhost/callback",
             "http://127.0.0.1:3080/callback",
@@ -1549,6 +1828,31 @@ mod tests {
                 callback
             );
         }
+    }
+
+    #[test]
+    fn forwarded_loopback_callbacks_keep_their_registered_origin() -> anyhow::Result<()> {
+        for callback in [
+            "https://[::1]/callback",
+            "myapp://127.0.0.1/callback",
+            "http://[::1]:80/callback",
+            "http://127.0.0.2:80/callback",
+            "http://[::1]:3080/callback",
+        ] {
+            let ip = super::callback_bind_ip(Some(callback), /*listener_port*/ None);
+            let server = tiny_http::Server::http((ip, 0)).expect("start callback listener");
+            let address = server.server_addr().to_ip().expect("callback address");
+            assert_eq!(address.ip(), std::net::Ipv4Addr::LOCALHOST);
+            assert_eq!(
+                super::resolve_redirect_uri(&server, Some(callback))?,
+                callback
+            );
+        }
+        assert_eq!(
+            super::callback_bind_ip(Some("http://[::1]:3080/callback"), Some(3080)),
+            std::net::Ipv6Addr::LOCALHOST
+        );
+        Ok(())
     }
 
     #[test]

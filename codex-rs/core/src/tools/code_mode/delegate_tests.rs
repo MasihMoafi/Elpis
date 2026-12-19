@@ -8,6 +8,7 @@ use codex_code_mode::CellId;
 use codex_code_mode::CodeModeNestedToolCall;
 use codex_code_mode::CodeModeSessionDelegate;
 use codex_code_mode::CodeModeToolKind;
+use codex_code_mode::CodeModeToolResult;
 use codex_tools::ToolName;
 use pretty_assertions::assert_eq;
 use tokio_util::sync::CancellationToken;
@@ -48,11 +49,25 @@ impl Visit for DispatchFields {
 }
 
 type DispatchRecords = Arc<Mutex<Vec<(BTreeMap<String, String>, bool)>>>;
+type RouterParents = Arc<Mutex<Vec<Option<&'static str>>>>;
 
-struct DispatchCapture(DispatchRecords);
+struct DispatchCapture {
+    dispatch_records: DispatchRecords,
+    router_parents: RouterParents,
+}
 
 impl Layer<Registry> for DispatchCapture {
     fn on_new_span(&self, attributes: &Attributes<'_>, id: &Id, context: Context<'_, Registry>) {
+        if attributes.metadata().target() == "codex_core::tools::router"
+            && attributes.metadata().name() == "dispatch_tool_call_with_state"
+        {
+            let parent = context
+                .span(id)
+                .and_then(|span| span.parent())
+                .map(|parent| parent.metadata().name());
+            self.router_parents.lock().unwrap().push(parent);
+            return;
+        }
         if attributes.metadata().target() != "codex_core::tools::parallel"
             || attributes.metadata().name() != "dispatch_tool_call_with_code_mode_result"
         {
@@ -66,7 +81,10 @@ impl Layer<Registry> for DispatchCapture {
                     && ancestor.metadata().name() == "turn"
             })
         });
-        self.0.lock().unwrap().push((fields.0, has_turn_ancestor));
+        self.dispatch_records
+            .lock()
+            .unwrap()
+            .push((fields.0, has_turn_ancestor));
     }
 }
 
@@ -88,10 +106,7 @@ impl ToolExecutor<ToolInvocation> for TestHandler {
         })
     }
 
-    fn handle<'a>(&'a self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async {
             Ok(Box::new(FunctionToolOutput::from_text(
                 "audit-probe-ok".to_string(),
@@ -122,9 +137,13 @@ async fn detached_code_mode_callback_keeps_thread_id_on_dispatch_span() -> anyho
         /*executed_tool_calls*/ Default::default(),
     ));
     let cell_id = CellId::new("audit-cell".to_string());
-    broker.mark_cell_ready_for_dispatch(&cell_id, /*originating_call*/ None);
+    let _starting = broker.mark_cell_ready_for_dispatch(&cell_id, /*originating_call*/ None);
     let records = DispatchRecords::default();
-    let subscriber = tracing_subscriber::registry().with(DispatchCapture(Arc::clone(&records)));
+    let router_parents = RouterParents::default();
+    let subscriber = tracing_subscriber::registry().with(DispatchCapture {
+        dispatch_records: Arc::clone(&records),
+        router_parents: Arc::clone(&router_parents),
+    });
     let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _subscriber = tracing::subscriber::set_default(subscriber);
     let delegate = CodeModeCellDelegate {
@@ -137,6 +156,7 @@ async fn detached_code_mode_callback_keeps_thread_id_on_dispatch_span() -> anyho
         Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
     );
     // Process-owned code-mode callbacks run on a fresh task without a turn span.
+    let cell_id = cell_id.clone();
     let result = tokio::spawn(async move {
         delegate
             .invoke_tool(
@@ -153,7 +173,10 @@ async fn detached_code_mode_callback_keeps_thread_id_on_dispatch_span() -> anyho
     })
     .await?
     .map_err(anyhow::Error::msg)?;
-    assert_eq!(result, serde_json::json!("audit-probe-ok"));
+    assert_eq!(
+        result,
+        CodeModeToolResult::from(serde_json::json!("audit-probe-ok"))
+    );
     let records = records.lock().unwrap();
     let [(fields, has_turn_ancestor)] = records.as_slice() else {
         panic!("expected one nested dispatch span, got {records:?}");
@@ -171,6 +194,10 @@ async fn detached_code_mode_callback_keeps_thread_id_on_dispatch_span() -> anyho
         .strip_prefix("exec-")
         .expect("nested call ID must belong to code mode");
     uuid::Uuid::parse_str(uuid)?;
+    assert_eq!(
+        router_parents.lock().unwrap().as_slice(),
+        [Some("dispatch_tool_call_with_code_mode_result")]
+    );
     Ok(())
 }
 
@@ -221,7 +248,7 @@ async fn dropped_tool_callbacks_release_the_origin_before_dispatch() {
     };
     *queued_response = response_tx;
     broker.dispatch_tx.send(message).await.unwrap();
-    broker.mark_cell_ready_for_dispatch(&cell_id, /*originating_call*/ None);
+    let _starting = broker.mark_cell_ready_for_dispatch(&cell_id, /*originating_call*/ None);
     let _worker = broker.start_turn_worker(
         Arc::clone(&session),
         StepContext::for_test(Arc::clone(&turn)),
@@ -232,4 +259,46 @@ async fn dropped_tool_callbacks_release_the_origin_before_dispatch() {
         response.unwrap(),
         Err("code mode nested tool call cancelled".to_string()),
     );
+}
+
+#[tokio::test]
+async fn closing_before_a_buffered_yield_balances_timing_without_reopening_dispatch() {
+    use codex_extension_api::CodeModeCellTiming;
+    use codex_extension_api::ExtensionRegistryBuilder;
+    use codex_extension_api::ToolLifecycleContributor;
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<CodeModeCellTiming>>);
+    impl ToolLifecycleContributor for Events {
+        fn on_code_mode_cell_timing(&self, _: &str, _: &str, _: &str, timing: CodeModeCellTiming) {
+            self.0.lock().unwrap().push(timing);
+        }
+    }
+
+    let (mut session, _) = make_session_and_context().await;
+    let events = Arc::new(Events::default());
+    let mut registry = ExtensionRegistryBuilder::new();
+    registry.tool_lifecycle_contributor(events.clone());
+    session.services.extensions = Arc::new(registry.build());
+    let session = Arc::new(session);
+    let broker = &session.services.code_mode_service.dispatch_broker;
+    let id = CellId::new("1".to_string());
+    let start = broker.mark_cell_ready_for_dispatch(&id, /*originating_call*/ None);
+    broker.close_cell(&id);
+    start.record_yield(&session, "exec");
+    assert!(broker.active_cell_ids().is_empty());
+    assert!(matches!(
+        events.0.lock().unwrap().as_slice(),
+        [
+            CodeModeCellTiming::ExecYielded,
+            CodeModeCellTiming::CellUnavailable
+        ]
+    ));
+
+    let next = CellId::new("g2:1".to_string());
+    let pending = broker.mark_cell_ready_for_dispatch(&next, /*originating_call*/ None);
+    broker.close_cell(&id);
+    assert_eq!(broker.active_cell_ids(), vec![next.clone()]);
+    drop(pending);
+    assert!(broker.active_cell_ids().is_empty());
 }

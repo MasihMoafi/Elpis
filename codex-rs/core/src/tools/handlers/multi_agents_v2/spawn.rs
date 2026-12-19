@@ -1,24 +1,15 @@
 use super::*;
-use crate::agent::api::AgentInput;
-use crate::agent::api::SpawnRequest;
-use crate::agent::child_config::SpawnConfigOptions;
-use crate::agent::child_config::SpawnConfigVersion;
-use crate::agent::child_config::prepare_agent_spawn_config;
-use crate::agent::next_thread_spawn_depth;
 use crate::agent::role::DEFAULT_ROLE_NAME;
-use crate::agent::types::MessageDeliveryMode;
 use crate::agent::types::SpawnAgentForkMode;
-use crate::agent::types::SpawnAgentOptions;
 use crate::codex_thread::ThreadConfigSnapshot;
-use crate::session::multi_agents::resolve_usage_hints;
+use crate::thread_spawn::ThreadSpawnError;
+use crate::thread_spawn::ThreadSpawnRequest;
 use crate::tools::handlers::multi_agents::collab_tool_call_status;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::create_spawn_agent_tool_v2;
 use crate::tools::handlers::multi_agents_v2::message_tool::message_content;
 use crate::turn_timing::now_unix_timestamp_ms;
-use codex_prompts::ResolvedModelMessages;
 use codex_protocol::ThreadId;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_tools::ToolSpec;
 use std::num::NonZeroUsize;
 
@@ -49,15 +40,12 @@ impl ToolExecutor<ToolInvocation> for Handler {
         create_spawn_agent_tool_v2(self.options.clone(), self.description_override.as_deref())
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let analytics = invocation.session.services.analytics_events_client.clone();
             let sender_thread_id = invocation.session.thread_id;
             let turn_id = invocation.step_context.turn.sub_id.clone();
-            let call_id = invocation.call_id.clone();
+            let call_id = invocation.call_id.to_string();
             let started_at_ms = now_unix_timestamp_ms();
             let result = handle_spawn_agent(invocation).await;
             let completed_at_ms = now_unix_timestamp_ms();
@@ -94,7 +82,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
                 completed_at_ms,
             );
 
-            result.map(|(output, _, _, _)| boxed_tool_output(output))
+            result.map(|(output, _, _, _)| agent_tool_output("spawn_agent", output))
         })
     }
 }
@@ -121,6 +109,16 @@ async fn handle_spawn_agent(
     let turn = &step_context.turn;
     let arguments = function_arguments(payload)?;
     let args: SpawnAgentArgs = parse_arguments(&arguments)?;
+    if args.environment_ids.is_some()
+        && !turn
+            .config
+            .multi_agent_v2
+            .expose_spawn_agent_environment_ids
+    {
+        return Err(FunctionCallError::RespondToModel(
+            "environment_ids is disabled".to_string(),
+        ));
+    }
     let fork_mode = args.fork_mode()?;
     let message = message_content(args.message)?;
     let role_name = args
@@ -129,84 +127,25 @@ async fn handle_spawn_agent(
         .map(str::trim)
         .filter(|role| !role.is_empty());
 
-    let session_source = turn.session_source.clone();
-    let child_depth = next_thread_spawn_depth(&session_source);
-    let prepared = prepare_agent_spawn_config(
+    let spawned = crate::thread_spawn::spawn(
         &session,
-        step_context.as_ref(),
-        SpawnConfigOptions {
-            version: SpawnConfigVersion::V2,
-            full_history_fork: matches!(fork_mode, Some(SpawnAgentForkMode::FullHistory)),
-            role_name,
-            model: args.model.as_deref(),
-            reasoning_effort: args.reasoning_effort.clone(),
+        &step_context,
+        &call_id,
+        ThreadSpawnRequest {
+            task_name: args.task_name,
+            message: agent_message_from_tool(message, &source),
+            fork_mode: fork_mode.clone(),
+            agent_type: args.agent_type.clone(),
+            model: args.model,
+            reasoning_effort: args.reasoning_effort,
+            service_tier: args.service_tier,
         },
+        args.environment_ids,
     )
     .await
-    .map_err(FunctionCallError::RespondToModel)?;
-    let config = prepared.config;
-    let is_full_history_fork = matches!(fork_mode, Some(SpawnAgentForkMode::FullHistory));
-    let spawn_source = thread_spawn_source(
-        session.thread_id,
-        &turn.session_source,
-        child_depth,
-        prepared.role_name.as_deref(),
-        Some(args.task_name.clone()),
-    )?;
-    let new_agent_path = spawn_source.get_agent_path().ok_or_else(|| {
-        FunctionCallError::RespondToModel(
-            "spawned agent is missing a canonical task name".to_string(),
-        )
-    })?;
-    let multi_agent_v2_usage_hints =
-        if is_full_history_fork && turn.multi_agent_version == MultiAgentVersion::V2 {
-            let child_model_info = match config.model.as_deref() {
-                Some(model) if model != turn.model_info().slug => Some(
-                    session
-                        .services
-                        .models_manager
-                        .get_model_info(model, &config.to_models_manager_config())
-                        .await,
-                ),
-                _ => None,
-            };
-            let child_multi_agent_messages = ResolvedModelMessages::from_model(
-                child_model_info.as_ref().unwrap_or(turn.model_info()),
-            )
-            .multi_agent();
-            Some(resolve_usage_hints(
-                &config.multi_agent_v2,
-                child_multi_agent_messages,
-                !config.update_plan_enabled && config.model_catalog.is_none(),
-            ))
-        } else {
-            None
-        };
-    let (spawned_agent, agent_snapshot) = session
-        .services
-        .agent_control
-        .spawn(SpawnRequest {
-            caller: session.thread_id,
-            config,
-            input: AgentInput::Message {
-                message: agent_message_from_tool(message, &source),
-                mode: MessageDeliveryMode::TriggerTurn,
-            },
-            source: spawn_source,
-            options: SpawnAgentOptions {
-                fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id.clone()),
-                fork_mode: fork_mode.clone(),
-                parent_thread_id: Some(session.thread_id),
-                parent_turn_id: Some(turn.sub_id.clone()),
-                root_turn_id: turn.turn_metadata_state.root_turn_id(),
-                turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-                environments: Some(step_context.environments.clone()),
-                multi_agent_v2_usage_hints,
-                cyber_access_program: turn.cyber_access_program,
-            },
-        })
-        .await
-        .map_err(|err| {
+    .map_err(|err| match err {
+        ThreadSpawnError::Preparation(message) => FunctionCallError::RespondToModel(message),
+        ThreadSpawnError::Backend(err) => {
             record_collab_spawn_failure(
                 &turn.session_telemetry,
                 turn.config.apps_mcp_product_sku.as_deref(),
@@ -214,10 +153,14 @@ async fn handle_spawn_agent(
                 &call_id,
                 &turn.sub_id,
                 fork_mode.as_ref(),
-                MultiAgentVersion::V2,
+                turn.multi_agent_version,
             );
             collab_spawn_error(err)
-        })?;
+        }
+    })?;
+    let spawned_agent = spawned.agent;
+    let agent_snapshot = spawned.config;
+    let new_agent_path = spawned.task_name;
     let new_thread_id = spawned_agent.thread_id;
     let agent_status = spawned_agent.status;
     let nickname = agent_snapshot
@@ -230,7 +173,7 @@ async fn handle_spawn_agent(
         SubAgentActivityItem {
             model: Some(agent_snapshot.model.clone()),
             reasoning_effort: agent_snapshot.reasoning_effort.clone(),
-            id: call_id,
+            id: call_id.into(),
             agent_thread_id: new_thread_id,
             agent_path: new_agent_path.clone(),
             kind: SubAgentActivityKind::Started,
@@ -271,8 +214,18 @@ struct SpawnAgentArgs {
     agent_type: Option<String>,
     model: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,
+    service_tier: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_environment_ids")]
+    environment_ids: Option<Vec<String>>,
     fork_turns: Option<String>,
     fork_context: Option<bool>,
+}
+
+// Reject explicit null instead of silently falling back to unrestricted inheritance.
+fn deserialize_environment_ids<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
 }
 
 impl SpawnAgentArgs {
@@ -314,22 +267,4 @@ pub(crate) enum SpawnAgentResult {
     HiddenMetadata {
         task_name: String,
     },
-}
-
-impl ToolOutput for SpawnAgentResult {
-    fn log_output(&self) -> String {
-        tool_output_json_text(self, "spawn_agent")
-    }
-
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-
-    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        tool_output_response_item(call_id, payload, self, Some(true), "spawn_agent")
-    }
-
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
-        tool_output_code_mode_result(self, "spawn_agent")
-    }
 }

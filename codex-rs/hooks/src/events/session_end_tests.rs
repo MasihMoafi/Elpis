@@ -43,6 +43,9 @@ fn session_end_ignores_successful_output() {
     let completed = parse_completed(
         &handler(/*matcher*/ None),
         HandlerRunResult {
+            encrypted_context: Vec::new(),
+            structured_content: None,
+            context_metadata: codex_protocol::models::ContentItemMetadata::harness(),
             started_at: 1,
             completed_at: 2,
             duration_ms: 1,
@@ -61,11 +64,14 @@ fn session_end_ignores_successful_output() {
 fn handler(matcher: Option<&str>) -> ConfiguredHandler {
     ConfiguredHandler {
         builtin: false,
+        plugin_trust: None,
         event_name: HookEventName::SessionEnd,
         matcher: matcher
             .map(|pattern| crate::engine::HookMatcher::new(pattern).expect("valid matcher")),
         timeout_sec: 2,
         status_message: None,
+        on_failure: Default::default(),
+        include_workspace_roots: false,
         additional_context_limit: Default::default(),
         source_path: test_path_buf("/tmp/hooks.json").abs().into(),
         source: HookSource::User,

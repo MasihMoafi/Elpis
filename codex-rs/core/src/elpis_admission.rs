@@ -29,6 +29,7 @@ use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadStartInput;
 use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
+use codex_protocol::models::input_text;
 use codex_protocol::protocol::SessionSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::json;
@@ -182,7 +183,7 @@ pub(crate) fn continuity_section(body: Option<String>) -> WorldStateSectionContr
             None => body.clone(),
         };
         let fragment =
-            text.map(|text| RenderedWorldStateFragment::new("developer", ("", ""), text));
+            text.map(|text| RenderedWorldStateFragment::new("developer", ("", ""), input_text(text)));
         (snapshot, fragment)
     })
     .with_retained_fragment_matcher(is_elpis_continuity_fragment)

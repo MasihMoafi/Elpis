@@ -1,8 +1,12 @@
 use crate::JsonSchema;
 use crate::TS;
+use base64::Engine;
+use base64::display::Base64Display;
+use base64::engine::general_purpose::STANDARD;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
 use serde::Serialize;
+use serde::Serializer;
 
 /// Read a file from the host filesystem.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
@@ -20,6 +24,26 @@ pub struct FsReadFileParams {
 pub struct FsReadFileResponse {
     /// File contents encoded as base64.
     pub data_base64: String,
+}
+
+/// Outgoing `fs/readFile` payload that encodes the file as base64 during serialization.
+#[derive(Serialize, Debug, Clone)]
+pub struct FsReadFileBytes {
+    #[serde(rename = "dataBase64", serialize_with = "serialize_file_data")]
+    pub data: Vec<u8>,
+}
+
+fn serialize_file_data<S: Serializer>(data: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    // serde_json writes Display fragments directly into the JSON string.
+    serializer.collect_str(&Base64Display::new(data, &STANDARD))
+}
+
+impl From<FsReadFileBytes> for FsReadFileResponse {
+    fn from(file: FsReadFileBytes) -> Self {
+        Self {
+            data_base64: STANDARD.encode(file.data),
+        }
+    }
 }
 
 /// Write a file on the host filesystem.
@@ -57,6 +81,35 @@ pub struct FsCreateDirectoryParams {
 #[ts(export_to = "v2/")]
 pub struct FsCreateDirectoryResponse {}
 
+/// Claim a new directory at the preferred path, adding a suffix on collision.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct FsCreateUniqueDirectoryParams {
+    /// Preferred absolute path. Missing ancestors are created. The final component can
+    /// be up to 218 UTF-8 bytes. Collisions try `-2` through `-100`, then UUID suffixes.
+    pub path: std::path::PathBuf,
+    /// Absolute ancestor of `path` through which symlinks may be resolved.
+    /// By default, all components are traversed without following symlinks.
+    #[ts(optional = nullable)]
+    pub resolve_symlinks_through: Option<std::path::PathBuf>,
+    /// Up to 16 distinct immediate child directories to create after claiming the name.
+    #[ts(optional = nullable)]
+    pub subdirectories: Option<Vec<String>>,
+}
+
+/// Result of `fs/createUniqueDirectory`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct FsCreateUniqueDirectoryResponse {
+    /// Absolute path of the newly claimed directory under the resolved parent.
+    pub path: AbsolutePathBuf,
+    /// True if all requested children were created, including when none were requested.
+    /// On partial failure, the directory and any successful children are retained.
+    pub subdirectories_created: bool,
+}
+
 /// Request metadata for an absolute path.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -83,6 +136,9 @@ pub struct FsGetMetadataResponse {
     /// File modification time in Unix milliseconds when available, otherwise `0`.
     #[ts(type = "number")]
     pub modified_at_ms: i64,
+    /// Size in bytes if the path resolves to a regular file, otherwise null. Older servers omit this field.
+    #[ts(type = "number | null", optional)]
+    pub size_bytes: Option<u64>,
 }
 
 /// List direct child names for a directory.

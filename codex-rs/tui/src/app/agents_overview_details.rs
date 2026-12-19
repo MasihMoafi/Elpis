@@ -6,16 +6,18 @@ use super::App;
 use super::ThreadBufferedEvent;
 use super::ThreadEventAttachment;
 use super::agents_overview_view::AgentsOverviewGroup;
+use crate::chatwidget::ChatWidget;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::McpServerElicitationRequest;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadActiveFlag;
-use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadHistoryMode;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadStatus;
 use codex_protocol::ThreadId;
-use codex_utils_absolute_path::AbsolutePathBuf;
+use codex_utils_path_uri::LegacyAppPathString;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use std::collections::HashMap;
@@ -32,8 +34,8 @@ pub(super) fn retain_conversation(turns: &mut Vec<codex_app_server_protocol::Tur
         if turn.items.len() > 32 {
             turn.items.drain(..turn.items.len() - 32);
         }
-        turn.items.retain_mut(|item| match item {
-            ThreadItem::UserMessage { content, .. } => {
+        turn.items.retain_mut(|item| match &mut item.payload {
+            ThreadItemPayload::UserMessage { content, .. } => {
                 content.truncate(8);
                 for input in content {
                     let display = crate::chatwidget::ChatWidget::user_message_display_from_inputs(
@@ -47,20 +49,24 @@ pub(super) fn retain_conversation(turns: &mut Vec<codex_app_server_protocol::Tur
                 }
                 true
             }
-            ThreadItem::AgentMessage { text, .. } => {
+            ThreadItemPayload::AgentMessage { text, .. } => {
                 *text = preview_markdown(text);
                 true
             }
-            ThreadItem::CommandExecution {
+            ThreadItemPayload::CommandExecution {
                 command,
+                command_actions,
                 aggregated_output,
                 ..
             } => {
-                *command = preview_text(command);
-                *aggregated_output = aggregated_output.as_deref().map(preview_markdown);
+                // The overview counts commands by status. Leave command lines
+                // and output in the source conversation.
+                *command = String::new();
+                *command_actions = Vec::new();
+                *aggregated_output = None;
                 true
             }
-            ThreadItem::Reasoning {
+            ThreadItemPayload::Reasoning {
                 summary, content, ..
             } => {
                 summary.truncate(2);
@@ -70,12 +76,13 @@ pub(super) fn retain_conversation(turns: &mut Vec<codex_app_server_protocol::Tur
                 content.clear();
                 true
             }
-            ThreadItem::McpToolCall {
+            ThreadItemPayload::McpToolCall {
                 arguments,
                 result,
                 error,
                 app_context,
                 mcp_app_ui,
+                mcp_app_resource_uri,
                 ..
             } => {
                 *arguments = serde_json::Value::Null;
@@ -83,9 +90,10 @@ pub(super) fn retain_conversation(turns: &mut Vec<codex_app_server_protocol::Tur
                 *error = None;
                 *app_context = None;
                 *mcp_app_ui = None;
+                *mcp_app_resource_uri = None;
                 true
             }
-            ThreadItem::DynamicToolCall {
+            ThreadItemPayload::DynamicToolCall {
                 arguments,
                 content_items,
                 ..
@@ -94,10 +102,10 @@ pub(super) fn retain_conversation(turns: &mut Vec<codex_app_server_protocol::Tur
                 *content_items = None;
                 true
             }
-            ThreadItem::FileChange { changes, .. } => {
+            ThreadItemPayload::FileChange { changes, .. } => {
                 changes.truncate(8);
                 for change in changes {
-                    change.diff.clear();
+                    change.diff = String::new();
                 }
                 true
             }
@@ -119,9 +127,10 @@ pub(super) fn preview_markdown(text: &str) -> String {
 
 #[derive(Clone, Default)]
 pub(super) struct AgentsOverviewDetails {
+    pub(super) latest_prompt: Option<String>,
     pub(super) lines: Vec<Line<'static>>,
     pub(super) usage_lines: Vec<Line<'static>>,
-    pub(super) last_message: Option<(String, AbsolutePathBuf)>,
+    pub(super) last_message: Option<(String, LegacyAppPathString)>,
 }
 
 pub(super) fn preview_text(text: &str) -> String {
@@ -134,8 +143,9 @@ pub(super) fn preview_text(text: &str) -> String {
 
 #[derive(Default)]
 pub(super) struct AgentsOverviewActivity {
+    pub(super) latest_prompt: Option<String>,
     reasoning: Option<ReasoningPreview>,
-    last_message: Option<String>,
+    pub(super) last_message: Option<String>,
 }
 
 struct ReasoningPreview {
@@ -152,7 +162,7 @@ impl App {
         thread_id: ThreadId,
         notification: &ServerNotification,
     ) {
-        let Some(Some(thread)) = self.agents_overview.threads.get_mut(&thread_id) else {
+        let Some(Some(thread)) = self.threads.overview.threads.get_mut(&thread_id) else {
             return;
         };
         match notification {
@@ -185,6 +195,7 @@ impl App {
                 if !thread.turns.iter().any(|turn| turn.id == *turn_id) {
                     thread.turns.push(codex_app_server_protocol::Turn {
                         id: turn_id.clone(),
+                        client_turn_id: None,
                         root_turn_id: None,
                         items: Vec::new(),
                         items_view: Default::default(),
@@ -219,10 +230,26 @@ impl App {
         thread_id: ThreadId,
         notification: &ServerNotification,
     ) {
-        if !self.agents_overview.threads.contains_key(&thread_id) {
+        if !self.threads.overview.threads.contains_key(&thread_id) {
             return;
         }
-        let activity = self.agents_overview.activity.entry(thread_id).or_default();
+        // An unopened Cloud stream can deliver text before the worker validates selection.
+        if let Some(owner) = self.backend_registry.owner(thread_id)
+            && self.backend_registry.is_cloud(owner)
+        {
+            let key = owner.thread(thread_id);
+            let channel = self.threads.thread_event_channels.get(&thread_id);
+            let view = self.thread_views.get(key);
+            let attached = channel.is_some_and(|c| match c.backend_id {
+                Some(id) => id == owner,
+                None => view.is_some_and(|v| v.receives_from(&c.store)),
+            });
+            if !attached && !self.threads.parked_stores.contains_key(&key) {
+                return;
+            }
+        }
+        self.track_agents_overview_conversation(thread_id, notification);
+        let activity = self.threads.overview.activity.entry(thread_id).or_default();
         let changed = match notification {
             ServerNotification::ReasoningSummaryTextDelta(delta) => {
                 let had_header = activity
@@ -255,7 +282,27 @@ impl App {
                 had_header || reasoning.header.is_some()
             }
             ServerNotification::ItemCompleted(ItemCompletedNotification {
-                item: ThreadItem::AgentMessage { text, .. },
+                item:
+                    codex_app_server_protocol::ThreadItem {
+                        payload: ThreadItemPayload::UserMessage { content, .. },
+                        ..
+                    },
+                ..
+            }) if self.threads.overview.threads[&thread_id]
+                .as_ref()
+                .is_some_and(|thread| thread.history_mode == ThreadHistoryMode::Legacy) =>
+            {
+                activity.latest_prompt = Some(preview_markdown(
+                    &ChatWidget::user_message_display_from_inputs(content).message,
+                ));
+                true
+            }
+            ServerNotification::ItemCompleted(ItemCompletedNotification {
+                item:
+                    codex_app_server_protocol::ThreadItem {
+                        payload: ThreadItemPayload::AgentMessage { text, .. },
+                        ..
+                    },
                 ..
             }) => {
                 activity.last_message = Some(preview_agent_message(text));
@@ -286,15 +333,17 @@ impl App {
         let mut lines = Vec::new();
         // Urgency comes first; on ties, prefer available current detail over history.
         let priority = |thread: &Thread| {
-            let group = AgentsOverviewGroup::for_status(&thread.status);
+            let group = AgentsOverviewGroup::for_thread(thread);
             let has_detail = ThreadId::from_string(&thread.id).is_ok_and(|id| match group {
                 AgentsOverviewGroup::NeedsYou => self.agents_overview_request_preview(id).is_some(),
                 AgentsOverviewGroup::Working => {
-                    self.thread_event_channels
+                    self.threads
+                        .thread_event_channels
                         .get(&id)
                         .is_none_or(|channel| channel.attachment() == ThreadEventAttachment::Live)
                         && self
-                            .agents_overview
+                            .threads
+                            .overview
                             .activity
                             .get(&id)
                             .and_then(|activity| activity.reasoning.as_ref())
@@ -318,7 +367,7 @@ impl App {
         let Ok(thread_id) = ThreadId::from_string(&source.id) else {
             return AgentsOverviewDetails::default();
         };
-        let channel = self.thread_event_channels.get(&thread_id);
+        let channel = self.threads.thread_event_channels.get(&thread_id);
         let is_child = source.id != root.id;
         if is_child {
             let name = source
@@ -329,7 +378,7 @@ impl App {
             lines.push(Line::default());
             lines.push(vec!["Agent: ".dim(), preview_text(name).into()].into());
         }
-        if AgentsOverviewGroup::for_status(&source.status) == AgentsOverviewGroup::NeedsYou {
+        if AgentsOverviewGroup::for_thread(source) == AgentsOverviewGroup::NeedsYou {
             if !is_child {
                 lines.extend([Line::default(), "Needs attention".red().into()]);
             }
@@ -350,7 +399,7 @@ impl App {
                 ThreadStatus::NotLoaded | ThreadStatus::Idle => {}
             }
         }
-        let activity = self.agents_overview.activity.get(&thread_id).filter(|_| {
+        let activity = self.threads.overview.activity.get(&thread_id).filter(|_| {
             channel.is_none_or(|channel| channel.attachment() == ThreadEventAttachment::Live)
         });
         if matches!(source.status, ThreadStatus::Active { .. })
@@ -363,36 +412,54 @@ impl App {
             }
             lines.extend(["Latest activity".dim().into(), header.clone().into()]);
         }
-        let own_activity = ThreadId::from_string(&root.id)
-            .ok()
-            .and_then(|id| self.agents_overview.activity.get(&id));
+        let root_id = ThreadId::from_string(&root.id).ok();
+        let own_activity = root_id.and_then(|id| self.threads.overview.activity.get(&id));
         let last_message = own_activity
             .and_then(|activity| activity.last_message.as_ref())
-            .or_else(|| {
-                ThreadId::from_string(&root.id)
-                    .ok()
-                    .and_then(|id| self.agents_overview.last_messages.get(&id))
-            })
+            .or_else(|| root_id.and_then(|id| self.threads.overview.last_messages.get(&id)))
             .filter(|message| !message.trim().is_empty())
             .map(|message| (message.clone(), root.cwd.clone()));
         AgentsOverviewDetails {
+            latest_prompt: root_id.and_then(|id| {
+                self.threads
+                    .overview
+                    .activity
+                    .get(&id)?
+                    .latest_prompt
+                    .clone()
+            }),
             lines,
-            usage_lines: ThreadId::from_string(&root.id)
-                .ok()
-                .and_then(|id| self.agents_overview.usage.get(&id))
-                .map(super::agents_overview_usage::usage_lines)
+            usage_lines: root_id
+                .filter(|id| {
+                    self.backend_registry
+                        .owner(*id)
+                        .is_none_or(|owner| self.selected_backend_id() == owner)
+                })
+                .and_then(|id| self.threads.overview.usage.get(&id))
+                .map(|usage| {
+                    super::agents_overview_usage::usage_lines(
+                        usage,
+                        self.chat_widget.current_plan_type(),
+                    )
+                })
                 .unwrap_or_default(),
             last_message,
         }
     }
 
     fn agents_overview_request_preview(&self, thread_id: ThreadId) -> Option<String> {
-        self.agents_overview
+        self.threads
+            .overview
             .dispatched_requests
             .get(&thread_id)
-            .and_then(|requests| requests.iter().find_map(request_preview))
+            .and_then(|requests| {
+                requests
+                    .iter()
+                    .find_map(|request| request_preview(&request.request))
+            })
             .or_else(|| {
                 let channel = self
+                    .threads
                     .thread_event_channels
                     .get(&thread_id)
                     .filter(|channel| channel.attachment() == ThreadEventAttachment::Live)?;

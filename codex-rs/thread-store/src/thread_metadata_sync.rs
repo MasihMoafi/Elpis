@@ -4,8 +4,6 @@ use std::time::Instant;
 use chrono::DateTime;
 use chrono::NaiveDateTime;
 use chrono::Utc;
-use codex_git_utils::collect_git_info;
-use codex_git_utils::get_git_repo_root;
 use codex_protocol::ThreadId;
 use codex_protocol::items::TurnItem;
 use codex_protocol::protocol::EventMsg;
@@ -55,18 +53,13 @@ pub(crate) struct PendingThreadMetadataPatch {
 }
 
 impl ThreadMetadataSync {
-    pub(crate) async fn for_create(params: &CreateThreadParams) -> Self {
+    pub(crate) async fn for_create(
+        params: &CreateThreadParams,
+        inherited_preview: Option<&str>,
+    ) -> (Self, Option<GitInfo>) {
         let created_at = Utc::now();
         let cwd = params.metadata.cwd.clone().unwrap_or_default();
-        let git_info = if get_git_repo_root(cwd.as_path()).is_some() {
-            collect_git_info(cwd.as_path()).await.map(|info| GitInfo {
-                commit_hash: info.commit_hash,
-                branch: info.branch,
-                repository_url: info.repository_url,
-            })
-        } else {
-            None
-        };
+        let git_info = codex_rollout::collect_session_git_info(&cwd).await;
         let guardian_review = codex_state::is_guardian_review_source(&params.source);
         let update = ThreadMetadataPatch {
             name: (guardian_review && params.history_mode == ThreadHistoryMode::Paginated)
@@ -86,14 +79,15 @@ impl ThreadMetadataSync {
             agent_path: Some(params.source.get_agent_path().map(Into::into)),
             cwd: Some(cwd.clone()),
             cli_version: Some(env!("CARGO_PKG_VERSION").to_string()),
-            git_info: git_info.map(git_info_patch_from_observation),
+            git_info: git_info.clone().map(git_info_patch_from_observation),
             memory_mode: Some(params.metadata.memory_mode),
             ..Default::default()
         };
-        Self {
+        let sync = Self {
             thread_id: params.thread_id,
             cwd_seen: !cwd.as_os_str().is_empty(),
-            preview_seen: guardian_review,
+            preview_seen: guardian_review
+                || inherited_preview.is_some_and(|preview| !preview.is_empty()),
             first_user_message_seen: guardian_review,
             title_seen: guardian_review,
             pending_update: Some(update),
@@ -101,7 +95,8 @@ impl ThreadMetadataSync {
             last_touch_persisted_at: None,
             defer_create_update_until_history_exists: true,
             defer_resume_update_until_append: false,
-        }
+        };
+        (sync, git_info)
     }
 
     pub(crate) fn for_resume(
@@ -185,9 +180,15 @@ impl ThreadMetadataSync {
         let affects_metadata = items
             .iter()
             .any(codex_state::rollout_item_affects_thread_metadata);
-        let advances_recency = items
-            .iter()
-            .any(|item| matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(_))));
+        let advances_recency = items.iter().any(|item| {
+            matches!(
+                item,
+                RolloutItem::EventMsg {
+                    event: EventMsg::TurnStarted(_),
+                    ..
+                }
+            )
+        });
         let mut update = if affects_metadata {
             self.observe_items(items)?
         } else {
@@ -293,12 +294,18 @@ impl ThreadMetadataSync {
                     update.model = Some(turn_ctx.model.clone());
                     update.reasoning_effort = Some(turn_ctx.effort.clone());
                     update.approval_mode = Some(turn_ctx.approval_policy);
-                    update.permission_profile = Some(turn_ctx.permission_profile());
+                    update.permission_profile = Some(turn_ctx.permission_profile.clone());
                 }
-                RolloutItem::EventMsg(EventMsg::UserMessage(user)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::UserMessage(user),
+                    ..
+                } => {
                     self.observe_user_message(user, &mut update);
                 }
-                RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(event),
+                    ..
+                } => {
                     if let TurnItem::UserMessage(user) = &event.item
                         && (!self.first_user_message_seen || !self.preview_seen || !self.title_seen)
                     {
@@ -314,12 +321,18 @@ impl ThreadMetadataSync {
                         update.preview = Some(preview);
                     }
                 }
-                RolloutItem::EventMsg(EventMsg::TokenCount(token_count)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::TokenCount(token_count),
+                    ..
+                } => {
                     if let Some(info) = token_count.info.as_ref() {
                         update.token_usage = Some(info.total_token_usage.clone());
                     }
                 }
-                RolloutItem::EventMsg(EventMsg::ThreadGoalUpdated(event)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadGoalUpdated(event),
+                    ..
+                } => {
                     if !self.preview_seen {
                         let objective = event.goal.objective.trim();
                         if !objective.is_empty() {
@@ -328,7 +341,10 @@ impl ThreadMetadataSync {
                         }
                     }
                 }
-                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(event),
+                    ..
+                } => {
                     let settings = &event.thread_settings;
                     self.cwd_seen = true;
                     update.model = Some(settings.model.clone());
@@ -338,8 +354,9 @@ impl ThreadMetadataSync {
                     update.approval_mode = Some(settings.approval_policy);
                     update.permission_profile = Some(settings.permission_profile.clone());
                 }
-                RolloutItem::SessionMeta(_)
-                | RolloutItem::EventMsg(_)
+                RolloutItem::DynamicToolsUpdated { .. }
+                | RolloutItem::SessionMeta(_)
+                | RolloutItem::EventMsg { .. }
                 | RolloutItem::ResponseItem(_)
                 | RolloutItem::InterAgentCommunication(_)
                 | RolloutItem::InterAgentCommunicationMetadata { .. }
@@ -484,7 +501,8 @@ mod tests {
     #[tokio::test]
     async fn create_metadata_records_originator_without_project() {
         let thread_id = ThreadId::new();
-        let sync = ThreadMetadataSync::for_create(&CreateThreadParams {
+        let params = CreateThreadParams {
+            attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
             session_id: thread_id.into(),
@@ -501,16 +519,18 @@ mod tests {
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Legacy,
             history_base: None,
+            last_inherited_turn_id: None,
+            inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
-            initial_window_id: uuid::Uuid::now_v7().to_string(),
+            initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
             metadata: ThreadPersistenceMetadata {
                 cwd: None,
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
             },
-        })
-        .await;
+        };
+        let (sync, _) = ThreadMetadataSync::for_create(&params, /*inherited_preview*/ None).await;
 
         let update = sync.take_pending_update().expect("pending metadata update");
         assert_eq!(
@@ -536,6 +556,7 @@ mod tests {
                 thread_id,
                 vec![RolloutItem::EventMsg(EventMsg::ItemCompleted(
                     ItemCompletedEvent {
+                        content_token_count: None,
                         thread_id,
                         turn_id: "turn-1".to_string(),
                         item: TurnItem::UserMessage(UserMessageItem::new(&[UserInput::Text {
@@ -563,7 +584,7 @@ mod tests {
         let mut sync = resume_sync(
             thread_id,
             vec![
-                RolloutItem::SessionMeta(session_meta(thread_id)),
+                RolloutItem::SessionMeta(Box::new(session_meta(thread_id))),
                 RolloutItem::EventMsg(EventMsg::UserMessage(user_message("hello metadata"))),
             ],
         );
@@ -648,6 +669,7 @@ mod tests {
         let update = sync
             .observe_appended_items(&[RolloutItem::EventMsg(EventMsg::ItemCompleted(
                 ItemCompletedEvent {
+                    content_token_count: None,
                     thread_id,
                     turn_id: "turn-1".to_string(),
                     item: TurnItem::UserMessage(UserMessageItem::new(&[UserInput::Text {
@@ -672,7 +694,7 @@ mod tests {
     fn metadata_irrelevant_items_coalesce_updated_at_touches() {
         let thread_id = ThreadId::new();
         let mut sync = resume_sync(thread_id, Vec::new());
-        let item = RolloutItem::Compacted(CompactedItem {
+        let item = RolloutItem::Compacted(Box::new(CompactedItem {
             message: "compacted".to_string(),
             replacement_history: None,
             retained_context: None,
@@ -685,7 +707,7 @@ mod tests {
             compaction_response_id: None,
             latest_token_usage_record: None,
             resume_metadata: None,
-        });
+        }));
 
         let first = sync
             .observe_appended_items(std::slice::from_ref(&item))
@@ -714,6 +736,7 @@ mod tests {
                 TurnStartedEvent {
                     turn_attribution: None,
                     turn_id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     trace_id: None,
                     started_at: None,
@@ -740,12 +763,16 @@ mod tests {
             ThreadSettingsAppliedEvent {
                 thread_id: None,
                 thread_settings: ThreadSettingsSnapshot {
+                    spawn_environment_ids: None,
+                    spawn_service_tier_override: None,
                     disabled_plugin_ids: Vec::new(),
+                    guardian_retention: None,
                     model: "gpt-5.2-codex".to_string(),
                     model_provider_id: "updated-provider".to_string(),
                     service_tier: None,
                     approval_policy: AskForApproval::Never,
                     approvals_reviewer: ApprovalsReviewer::User,
+                    requested_approvals_reviewer: None,
                     permission_profile: permission_profile.clone(),
                     active_permission_profile: None,
                     cwd: cwd.clone().try_into().expect("absolute settings cwd"),
@@ -782,7 +809,11 @@ mod tests {
         assert_eq!(update.patch.approval_mode, Some(AskForApproval::Never));
         assert_eq!(update.patch.permission_profile, Some(permission_profile));
 
-        let RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) = &mut item else {
+        let RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(event),
+            ..
+        } = &mut item
+        else {
             panic!("thread settings applied item");
         };
         event.thread_settings.reasoning_effort = None;
@@ -804,7 +835,7 @@ mod tests {
         let mut sync = resume_sync(
             thread_id,
             vec![
-                RolloutItem::SessionMeta(session_meta(thread_id)),
+                RolloutItem::SessionMeta(Box::new(session_meta(thread_id))),
                 RolloutItem::EventMsg(EventMsg::UserMessage(user_message("hello metadata"))),
             ],
         );
@@ -836,7 +867,7 @@ mod tests {
         let sync = resume_sync(
             thread_id,
             vec![
-                RolloutItem::SessionMeta(meta),
+                RolloutItem::SessionMeta(Box::new(meta)),
                 RolloutItem::EventMsg(EventMsg::UserMessage(user_message("hello metadata"))),
             ],
         );

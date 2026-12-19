@@ -25,7 +25,8 @@ fn persistent_instructions_follow_mode_and_catalog_updates_without_duplicates() 
         world_state.add_section(PersistentModeState::new(
             enabled,
             instructions,
-            /*send_user_message_async_available*/ false,
+            /*approval_request_tool*/ None,
+            "functions.send_user_message_async",
         ));
         let (snapshot, fragments) =
             world_state.render_history_fragment_diff(previous.as_ref(), &history);
@@ -50,6 +51,43 @@ fn persistent_instructions_follow_mode_and_catalog_updates_without_duplicates() 
 }
 
 #[test]
+fn fresh_window_restores_full_instructions_with_the_renewed_deadline() {
+    use crate::context_manager::updates::merge_world_state_updates;
+
+    let state = |deadline: &str| {
+        let mut world = WorldState::default();
+        world.add_section(PersistentTurnBudgetState::Active {
+            turn_id: "turn".into(),
+            instructions: "Check the report.".into(),
+            deadline_message: deadline.into(),
+        });
+        world
+    };
+    let previous = state("Finish Monday.").render_full().0;
+    let renewed = state("Finish Tuesday.");
+    let (after_update, _) = renewed.render_history_diff(Some(&previous), &[]);
+    let (after_compaction, updates) = renewed.render_full();
+    assert_eq!(after_update, after_compaction);
+    assert_eq!(
+        merge_world_state_updates(updates),
+        vec![message_from_parts(
+            "developer",
+            vec![AnnotatedContent::text(
+                "<developer_instructions>Check the report.</developer_instructions>\n\nFinish Tuesday.",
+                ContentItemKind("persistent_mode.turn_budget".into()),
+                ContentItemMetadata::harness(),
+            )],
+        )]
+    );
+    assert!(
+        renewed
+            .render_history_diff(Some(&after_compaction), &[])
+            .1
+            .is_empty()
+    );
+}
+
+#[test]
 fn retained_persistent_instructions_are_replaced_or_retired_without_a_snapshot() {
     let retained = ContextualUserFragment::into(PersistentModeState {
         instructions: "previous instructions".to_string(),
@@ -65,7 +103,8 @@ fn retained_persistent_instructions_are_replaced_or_retired_without_a_snapshot()
         world_state.add_section(PersistentModeState::new(
             enabled,
             "current instructions",
-            /*send_user_message_async_available*/ false,
+            /*approval_request_tool*/ None,
+            "functions.send_user_message_async",
         ));
         assert_eq!(
             world_state

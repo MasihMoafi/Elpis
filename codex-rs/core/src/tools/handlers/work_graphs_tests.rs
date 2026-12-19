@@ -112,9 +112,8 @@ async fn task_provider_routes_retain_managed_provider_requirements() {
     );
 }
 
-fn model_offering(levels: &[ReasoningEffort], known: bool) -> ModelInfo {
+fn model_offering(levels: &[ReasoningEffort], known: bool) -> CatalogModel {
     let mut info = codex_models_manager::model_info::model_info_from_slug("effort-model");
-    info.used_fallback_model_metadata = !known;
     info.supported_reasoning_levels = levels
         .iter()
         .map(|effort| ReasoningEffortPreset {
@@ -122,7 +121,14 @@ fn model_offering(levels: &[ReasoningEffort], known: bool) -> ModelInfo {
             description: effort.to_string(),
         })
         .collect();
-    info
+    CatalogModel {
+        model: Arc::new(info),
+        origin: if known {
+            ModelOrigin::Provider
+        } else {
+            ModelOrigin::Synthetic
+        },
+    }
 }
 
 #[test]
@@ -744,6 +750,52 @@ fn worker_prompt_removes_graph_and_merge_authority() {
     assert!(prompt.contains("Do not merge, rebase, push"));
     assert!(prompt.contains("Do not delegate or spawn another agent"));
     assert!(prompt.contains("report_agent_work_task"));
+}
+
+#[tokio::test]
+async fn worker_binding_intersects_owner_permissions_before_spawn() -> anyhow::Result<()> {
+    let (_session, turn) = crate::session::tests::make_session_and_context().await;
+    let workspace = tempfile::tempdir()?;
+    let cwd = AbsolutePathBuf::from_absolute_path(workspace.path().canonicalize()?)?;
+    let allowed = cwd.join("src");
+    let other = cwd.join("other");
+    std::fs::create_dir(allowed.as_path())?;
+    std::fs::create_dir(other.as_path())?;
+    let requested = scoped_permission_profile(
+        &cwd,
+        &["src".to_string()],
+        &PermissionProfile::Disabled,
+    )?;
+    let bind = |authority| -> anyhow::Result<_> {
+        let mut inherited = turn.initial_environments.clone();
+        let [TurnEnvironmentState::Ready(owner)] = inherited.environments.as_mut_slice() else {
+            panic!("expected one ready environment");
+        };
+        owner.config_origin = EnvironmentConfigOrigin::Owner;
+        retarget_selection(&mut owner.selection, &PathUri::from_abs_path(&cwd));
+        owner.config_mut().allow_login_shell = false;
+        owner.config_mut().permission_profile = PermissionProfileSnapshot::legacy(authority);
+        let id = owner.selection.environment_id.clone();
+        let bindings = scoped_worker_bindings(&inherited, &id, None, requested.clone())?;
+        let requests = bindings.inheritable_requests();
+        let EnvironmentConfigState::Ready(config) = &requests[0].config else {
+            panic!("the worker must keep its owner's environment settings");
+        };
+        assert!(!config.allow_login_shell);
+        Ok(config.permission_profile.permission_profile().file_system_sandbox_policy())
+    };
+
+    let scoped = bind(PermissionProfile::Disabled)?;
+    assert!(scoped.can_write_local_path_with_cwd(allowed.as_path(), cwd.as_path()));
+    assert!(!scoped.can_write_local_path_with_cwd(other.as_path(), cwd.as_path()));
+    let limited = bind(PermissionProfile::read_only())?;
+    assert!(!limited.can_write_local_path_with_cwd(allowed.as_path(), cwd.as_path()));
+    let error = bind(PermissionProfile::External {
+        network: codex_protocol::permissions::NetworkSandboxPolicy::Restricted,
+    })
+    .expect_err("external enforcement cannot be safely intersected");
+    assert!(error.to_string().contains("externally enforced"));
+    Ok(())
 }
 
 #[test]

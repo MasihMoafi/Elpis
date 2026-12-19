@@ -323,7 +323,7 @@ fn luna_catalog(chat: &mut ChatWidget, max: bool) {
             },
         )
         .collect();
-    Arc::make_mut(&mut chat.model_catalog).models = vec![model];
+    Arc::make_mut(&mut chat.model_catalog).set_models(vec![model]);
 }
 
 #[tokio::test]
@@ -435,7 +435,7 @@ async fn a108_missing_catalog_unoffered_max_and_cancelled_or_failed_reads_never_
     for (width, height) in LEDGER_SCREENS {
         let (mut chat, mut rx, _ops) = make_chatwidget_manual(None).await;
         show_context_ledger(&mut chat);
-        Arc::make_mut(&mut chat.model_catalog).models.clear();
+        Arc::make_mut(&mut chat.model_catalog).set_models(Vec::new());
         ledger_screen(&chat, width, height);
         chat.open_pruner_model_popup();
         assert!(chat.bottom_pane.no_modal_or_popup_active());
@@ -612,14 +612,16 @@ async fn status_during_ledger_load(has_agents: bool) -> anyhow::Result<()> {
         has_agents,
     );
     chat.bind_manual_memory_loading(target.clone(), false, None);
-    let cell = chat.status_output_cell(false, None);
-    assert!(lines_to_single_string(&cell.display_lines(1_000)).contains("admitted: <none>"));
+    chat.show_status(/*quota_request*/ None);
+    let report = chat.active_status.upgrade().expect("open usage report");
+    chat.handle_key_event(KeyCode::Right.into());
+    assert!(render_bottom_popup(&chat, /*width*/ 160).contains("admitted: <none>"));
     assert!(chat.apply_manual_memory_status_completion(
         &target,
         ManualMemoryStatusCompletion::Ready { status, sources },
     ));
     // Inspect the same card that was opened while its sources were still loading.
-    let rendered = lines_to_single_string(&cell.display_lines(1_000));
+    let rendered = render_bottom_popup(&chat, /*width*/ 160);
     let agents = rendered
         .lines()
         .find(|line| line.contains("Agents.md"))
@@ -630,13 +632,7 @@ async fn status_during_ledger_load(has_agents: bool) -> anyhow::Result<()> {
     } else {
         assert!(agents.contains("admitted: <none>"), "{agents}");
     }
-    let copied = chat
-        .transcript
-        .last_status_copy_targets
-        .as_ref()
-        .unwrap()
-        .handle
-        .copy_text();
+    let copied = report.copy_text();
     let expected = if has_agents {
         "admitted: AGENTS.md"
     } else {

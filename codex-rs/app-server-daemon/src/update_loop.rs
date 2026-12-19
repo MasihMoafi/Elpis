@@ -1,6 +1,7 @@
 //! Owns scheduled and manual installs, daemon restarts, and updater replacement.
 
 use std::collections::VecDeque;
+use std::io::Write;
 use std::path::Path;
 #[cfg(unix)]
 use std::process::Command as StdCommand;
@@ -45,6 +46,79 @@ mod manual_update;
 #[path = "migration.rs"]
 mod migration;
 
+/// A managed stable installation eligible for an update alongside the CLI.
+pub struct CliUpdate(Daemon);
+
+impl CliUpdate {
+    pub async fn pending() -> Result<Option<Self>> {
+        let daemon = Daemon::from_environment();
+        if let Err(err) = &daemon
+            && let Some(io) = err.downcast_ref::<std::io::Error>()
+            && io.kind() == std::io::ErrorKind::NotFound
+        {
+            return Ok(None);
+        }
+        let daemon = daemon?;
+        if !Self::allowed(&daemon).await? {
+            return Ok(None);
+        }
+        crate::ensure_supported_platform()?;
+        #[cfg(windows)]
+        if crate::backend::windows::is_elevated()? {
+            eprintln!(
+                "Skipping the background server update. Run it from a non-elevated terminal."
+            );
+            return Ok(None);
+        }
+        Ok(Some(Self(daemon)))
+    }
+
+    async fn allowed(daemon: &Daemon) -> Result<bool> {
+        let reason = if !daemon.is_stable_standalone_release()? {
+            if !manual_update::is_managed_release(daemon)? {
+                return Ok(false);
+            }
+            "the installed version is pinned or outside the stable channel"
+        } else if !daemon.load_settings().await?.auto_update_enabled {
+            "automatic updates are disabled"
+        } else if !crate::update_policy::allowed(daemon).await? {
+            "managed policy disables updates"
+        } else {
+            return Ok(true);
+        };
+        daemon.diagnostic(format_args!(
+            "Skipping the background server update because {reason}."
+        ));
+        Ok(false)
+    }
+
+    pub async fn run(self, factory: HttpClientFactory) -> Result<Option<crate::UpdateOutput>> {
+        let http =
+            RouteAwareClientPool::new_without_request_logging(factory, ClientRouteClass::Other);
+        match self.run_with_http(&http).await {
+            Err(err) if err.is::<CliUpdateSkipped>() => Ok(None),
+            result => result.map(Some),
+        }
+    }
+
+    async fn run_with_http(&self, http: &impl InstallerHttp) -> Result<crate::UpdateOutput> {
+        let daemon = &self.0;
+        if daemon.pid_file.ends_with(crate::LEGACY_PID_FILE_NAME) {
+            return migration::run(http, daemon, UpdateTrigger::Cli).await;
+        }
+        // The manual update socket can restore pins. Run the same installer locally.
+        {
+            let _lock = daemon.acquire_operation_lock().await?;
+            anyhow::ensure!(
+                daemon.current_installation()?.pid_file == daemon.pid_file,
+                "daemon installation changed during the update"
+            );
+            ensure_allowed(daemon, UpdateTrigger::Cli).await?;
+        }
+        manual_update::run(http, daemon, foreground_cancellation()?, UpdateTrigger::Cli).await
+    }
+}
+
 pub(crate) async fn request_manual_update(
     daemon: &Daemon,
     http_client_factory: HttpClientFactory,
@@ -59,9 +133,90 @@ pub(crate) async fn request_manual_update(
             http_client_factory,
             ClientRouteClass::Other,
         );
-        return migration::run(&http, daemon).await;
+        return migration::run(&http, daemon, UpdateTrigger::Manual).await;
     }
     manual_update::request(daemon).await
+}
+
+// Same frame length as "update\n". Older workers discard unknown requests.
+const CHECK_REQUEST: &[u8; 7] = b"check?\n";
+
+/// Ensure the managed updater is running and ask it to advance its first scheduled check.
+/// Shutdown cancels waits but lets an in-progress launch finish publishing its PID.
+pub async fn request_background_update_check(shutdown: impl Future<Output = ()>) -> Result<()> {
+    request_background_update_check_for(&Daemon::from_environment()?, shutdown).await
+}
+
+async fn request_background_update_check_for(
+    daemon: &Daemon,
+    shutdown: impl Future<Output = ()>,
+) -> Result<()> {
+    tokio::pin!(shutdown);
+    let mut launched_updater = false;
+    let mut delay = crate::START_POLL_INTERVAL;
+    let mut deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let lock = tokio::select! {
+            biased;
+            _ = &mut shutdown => return Ok(()),
+            _ = sleep_until(deadline) => return Ok(()),
+            lock = daemon.acquire_operation_lock() => lock?,
+        };
+        let selected = daemon.current_installation()?;
+        let settings = selected.load_settings().await?;
+        if !settings.auto_update_enabled
+            || !selected.is_stable_standalone_release()?
+            || selected.running_backend(&settings).await?.is_none()
+        {
+            return Ok(());
+        }
+        // Leave an existing worker (including a one-shot manual update) alone.
+        // Never cancel a launch during stale PID cleanup, publication or Windows readiness.
+        // A worker can exit before binding. Retry liveness checks, but launch at most once.
+        if !launched_updater
+            && !crate::backend::pid_update_loop_backend(selected.backend_paths(&settings))
+                .is_starting_or_running()
+                .await?
+        {
+            if shutdown.as_mut().now_or_never().is_some()
+                || !selected.ensure_managed_updater(&settings).await?
+            {
+                return Ok(());
+            }
+            launched_updater = true;
+            // Unix workers verify their executable before binding the listener.
+            deadline = Instant::now() + Duration::from_secs(30);
+        }
+        let socket = selected.manual_update_socket_path();
+        let send = async {
+            let mut connection = codex_uds::UnixStream::connect(&socket).await?;
+            #[cfg(windows)]
+            connection.ensure_non_elevated_peer()?;
+            connection.write_all(CHECK_REQUEST).await
+        };
+        let result = tokio::select! {
+            biased;
+            _ = &mut shutdown => return Ok(()),
+            _ = sleep_until(deadline) => return Ok(()),
+            result = send => result,
+        };
+        match result {
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                drop(lock);
+                tokio::select! {
+                    _ = &mut shutdown => return Ok(()),
+                    _ = sleep(delay) => {}
+                }
+                delay = (delay * 2).min(Duration::from_secs(1));
+            }
+            result => return result.map_err(Into::into),
+        }
+    }
 }
 
 const INITIAL_UPDATE_DELAY: Duration = Duration::from_secs(5 * 60);
@@ -79,13 +234,15 @@ pub(crate) async fn run(
     http_client_factory: HttpClientFactory,
     restore_release: Option<String>,
 ) -> Result<()> {
+    let daemon = Daemon::from_environment()?;
+    crate::backend::stderr_log::start(daemon.update_pid_file.with_extension("stderr.log"));
     let http = RouteAwareClientPool::new_without_request_logging(
         http_client_factory,
         ClientRouteClass::Other,
     );
     run_with_http(
         &http,
-        &Daemon::from_environment()?,
+        &daemon,
         &current_updater_identity().await?,
         restore_release,
     )
@@ -130,10 +287,17 @@ async fn run_with_http(
             .context("updater socket has no parent")?,
     )
     .await?;
-    if socket_path.exists() {
-        tokio::fs::remove_file(&socket_path).await?;
-    }
-    let mut listener = Some(codex_uds::UnixListener::bind(&socket_path).await?);
+    #[cfg(unix)]
+    let (listener, _socket_guard) =
+        codex_app_server_transport::bind_private_daemon_socket(&socket_path).await?;
+    #[cfg(windows)]
+    let listener = {
+        if socket_path.exists() {
+            tokio::fs::remove_file(&socket_path).await?;
+        }
+        codex_uds::UnixListener::bind(&socket_path).await?
+    };
+    let mut listener = Some(listener);
     #[cfg(windows)]
     updater.mark_ready().await?;
     let needs_managed_handoff =
@@ -147,11 +311,13 @@ async fn run_with_http(
         .await
         .map(|settings| settings.auto_update_enabled)
         .unwrap_or(true);
+    let mut initial_delay =
+        restore_release.is_none() && !needs_managed_handoff && auto_update_enabled;
     let mut next_check = Instant::now()
-        + if restore_release.is_some() || needs_managed_handoff || !auto_update_enabled {
-            Duration::from_secs(15)
-        } else {
+        + if initial_delay {
             INITIAL_UPDATE_DELAY
+        } else {
+            Duration::from_secs(15)
         };
     let mut manual_handoff_pending = needs_managed_handoff;
     loop {
@@ -162,9 +328,13 @@ async fn run_with_http(
                 let connection = connection.context("failed to accept updater request")?;
                 // Only a manual CLI launch under the operation lock supplies this
                 // single-use authority. Ordinary socket requests cannot undo a pin.
-                let restoration = restore_release.take();
-                let trigger = restoration.as_deref().map_or(UpdateTrigger::Manual, UpdateTrigger::RestoreProduction);
-                let disposition = match manual_update::handle_request(connection, http, daemon, running_updater_identity, &mut terminate, trigger).await {
+                let disposition = match manual_update::handle_request(connection, http, daemon, &mut terminate, &mut restore_release).await {
+                    Ok(manual_update::RequestDisposition::Check) => {
+                        if initial_delay {
+                            next_check = Instant::now();
+                        }
+                        continue;
+                    }
                     Ok(manual_update::RequestDisposition::Stop) => return Ok(()),
                     Ok(disposition) => disposition,
                     Err(_) => manual_update::RequestDisposition::Continue,
@@ -180,6 +350,7 @@ async fn run_with_http(
                 if matches!(disposition, manual_update::RequestDisposition::Unchanged) {
                     continue;
                 }
+                initial_delay = false;
                 manual_handoff_pending = true;
                 next_check = Instant::now();
             }
@@ -187,6 +358,17 @@ async fn run_with_http(
                 // The authorizing CLI may have exited before sending its request.
                 if restore_release.is_some() {
                     return Ok(());
+                }
+                // Later launches must respect both the configured interval and retry backoff.
+                initial_delay = false;
+                match crate::update_policy::allowed(daemon).await {
+                    Ok(false) => return Ok(()),
+                    Err(_) => {
+                        daemon.diagnostic(format_args!("warning: daemon update policy is unavailable; retrying"));
+                        next_check = Instant::now() + Duration::from_secs(60);
+                        continue;
+                    }
+                    Ok(true) => {}
                 }
                 match UpdaterSettings::load(&daemon.settings_file).await {
                     Ok(settings) if !settings.auto_update_enabled => return Ok(()),
@@ -221,14 +403,14 @@ async fn run_with_http(
                             if listener.is_none() {
                                 return Err(err);
                             }
-                            eprintln!("warning: failed to refresh managed updater: {err:#}");
+                            let _ = crate::stderr_writer().write_all(format!("warning: failed to refresh managed updater: {err:#}\n").as_bytes());
                             next_check = Instant::now() + Duration::from_secs(30);
                         }
                     }
                     continue;
                 }
                 let started = std::time::Instant::now();
-                match update_once(http, daemon, running_updater_identity, &mut terminate, UpdateTrigger::Scheduled).await {
+                match update_once(http, daemon, running_updater_identity, terminate.recv(), UpdateTrigger::Scheduled).await {
                     Ok((UpdateLoopControl::Continue, Some(_))) => {
                         manual_handoff_pending = true;
                         next_check = Instant::now();
@@ -302,13 +484,6 @@ async fn adopt_managed_updater(
     }
 }
 
-async fn sleep_or_terminate(duration: Duration, terminate: &mut Signal) -> bool {
-    tokio::select! {
-        _ = sleep(duration) => false,
-        _ = terminate.recv() => true,
-    }
-}
-
 enum UpdateLoopControl {
     Continue,
     Stop,
@@ -317,17 +492,54 @@ enum UpdateLoopControl {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UpdateTrigger<'a> {
     Scheduled,
+    Cli,
     Manual,
     RestoreProduction(&'a str),
+}
+
+// Preserve a reported skip across both installer paths without masking real failures.
+#[derive(Debug)]
+struct CliUpdateSkipped;
+
+impl std::fmt::Display for CliUpdateSkipped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("daemon update skipped")
+    }
+}
+
+async fn ensure_allowed(daemon: &Daemon, trigger: UpdateTrigger<'_>) -> Result<()> {
+    if trigger == UpdateTrigger::Cli {
+        anyhow::ensure!(CliUpdate::allowed(daemon).await?, CliUpdateSkipped);
+        return Ok(());
+    }
+    crate::update_policy::ensure_allowed(daemon).await
+}
+
+// Keep one listener through download, installation and restart retries.
+fn foreground_cancellation() -> Result<impl Future<Output = Option<()>>> {
+    #[cfg(unix)]
+    let mut terminate = signal(SignalKind::terminate())?;
+    #[cfg(windows)]
+    let mut interrupt = tokio::signal::windows::ctrl_c()?;
+    Ok(async move {
+        #[cfg(unix)]
+        tokio::select! {
+            signal = terminate.recv() => signal,
+            _ = tokio::signal::ctrl_c() => Some(()),
+        }
+        #[cfg(windows)]
+        interrupt.recv().await
+    })
 }
 
 async fn update_once(
     http: &impl InstallerHttp,
     daemon: &Daemon,
     running_updater_identity: &ExecutableIdentity,
-    terminate: &mut Signal,
+    cancellation: impl Future<Output = Option<()>>,
     trigger: UpdateTrigger<'_>,
 ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
+    ensure_allowed(daemon, trigger).await?;
     if trigger == UpdateTrigger::Scheduled
         && !UpdaterSettings::load(&daemon.settings_file)
             .await?
@@ -362,9 +574,10 @@ async fn update_once(
             )
         };
     let started = std::time::Instant::now();
+    let mut cancellation = std::pin::pin!(cancellation);
     let script = tokio::select! {
         result = fetch_installer_script(http) => crate::diagnostics::result("installer_fetch", started, result)?,
-        _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+        _ = &mut cancellation => return Ok((UpdateLoopControl::Stop, None)),
     };
     anyhow::ensure!(
         script
@@ -380,6 +593,7 @@ async fn update_once(
             "installer does not support daemon-owned packages"
         );
     }
+    ensure_allowed(daemon, trigger).await?;
     if trigger == UpdateTrigger::Scheduled
         && !UpdaterSettings::load(&daemon.settings_file)
             .await?
@@ -400,7 +614,14 @@ async fn update_once(
         crate::diagnostics::result(
             "installer_run",
             started,
-            run_installer_script(&script, installer_mode, &package_root, terminate.recv()).await
+            run_installer_script(
+                &script,
+                installer_mode,
+                trigger,
+                &package_root,
+                &mut cancellation
+            )
+            .await
         )?,
         UpdateLoopControl::Stop
     ) {
@@ -408,8 +629,8 @@ async fn update_once(
     }
     #[cfg(windows)]
     tokio::select! {
-        result = run_installer_script(&script, installer_mode, &package_root) => { crate::diagnostics::result("installer_run", started, result)?; },
-        _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+        result = run_installer_script(&script, installer_mode, trigger, &package_root) => { crate::diagnostics::result("installer_run", started, result)?; },
+        _ = &mut cancellation => return Ok((UpdateLoopControl::Stop, None)),
     }
     anyhow::ensure!(
         trigger == UpdateTrigger::Scheduled || daemon.is_stable_standalone_release()?,
@@ -429,7 +650,7 @@ async fn update_once(
         }),
     );
     let restart_mode = match trigger {
-        UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => {
+        UpdateTrigger::Cli | UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => {
             RestartMode::IfBinaryOrVersionChanged
         }
         // Updater adoption does not imply daemon replacement.
@@ -442,16 +663,17 @@ async fn update_once(
     };
 
     loop {
-        if terminate.recv().now_or_never().flatten().is_some() {
+        if cancellation.as_mut().now_or_never().is_some() {
             return Ok((UpdateLoopControl::Stop, None));
         }
         match daemon
-            .try_restart_if_running(restart_mode, &managed_codex_bin)
+            .try_restart_if_running(restart_mode, &managed_codex_bin, &package_root)
             .await?
         {
             RestartIfRunningOutcome::Busy => {
-                if sleep_or_terminate(RESTART_RETRY_INTERVAL, terminate).await {
-                    return Ok((UpdateLoopControl::Stop, None));
+                tokio::select! {
+                    _ = sleep(RESTART_RETRY_INTERVAL) => {},
+                    _ = &mut cancellation => return Ok((UpdateLoopControl::Stop, None)),
                 }
             }
             RestartIfRunningOutcome::Restarted => {
@@ -566,6 +788,7 @@ enum InstallerMode<'a> {
 async fn run_installer_script(
     script: &[u8],
     mode: InstallerMode<'_>,
+    trigger: UpdateTrigger<'_>,
     package_root: &Path,
     #[cfg(unix)] terminate: impl std::future::Future<Output = Option<()>>,
 ) -> Result<UpdateLoopControl> {
@@ -578,7 +801,12 @@ async fn run_installer_script(
     };
     #[cfg(windows)]
     let mut command = {
-        let mut command = Command::new("powershell.exe");
+        let system_root = std::path::PathBuf::from(
+            std::env::var_os("SystemRoot").context("SystemRoot is not set")?,
+        );
+        anyhow::ensure!(system_root.is_absolute(), "SystemRoot must be absolute");
+        let mut command =
+            Command::new(system_root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); try { Invoke-Expression ([Console]::In.ReadToEnd()) } catch { Write-Error $_; exit 1 }"])
             .kill_on_drop(true);
@@ -589,6 +817,20 @@ async fn run_installer_script(
         InstallerMode::RestoreProduction(release) => ("0", "1", release, "0"),
         InstallerMode::Migration => ("0", "0", "", "1"),
     };
+    // Isolate codex update from the project without changing other installers’ relative paths.
+    let installer_dir;
+    if trigger == UpdateTrigger::Cli {
+        installer_dir = tempfile::tempdir()?;
+        crate::background_command::set_working_directory(
+            command.as_std_mut(),
+            installer_dir.path(),
+        )?;
+        #[cfg(unix)]
+        // TMPDIR can be inside the checkout. Resolve relative PATH entries from /.
+        command
+            .current_dir("/")
+            .env("TMPDIR", std::path::absolute(installer_dir.path())?);
+    }
     let mut child = command
         .env(
             "CODEX_HOME",

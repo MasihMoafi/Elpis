@@ -62,6 +62,7 @@ fn goal_accounting_ignores_plan_mode_turns() {
 #[test]
 fn empty_continuations_require_three_turns_without_activity_or_goal_changes() {
     let empty_final = TurnItem::AgentMessage(AgentMessageItem {
+        moderation: None,
         id: "empty".into(),
         content: vec![AgentMessageContent::Text { text: " \n".into() }],
         phase: Some(MessagePhase::FinalAnswer),
@@ -77,6 +78,10 @@ fn empty_continuations_require_three_turns_without_activity_or_goal_changes() {
         ("reset", 6),
         ("missing final", 6),
         ("partial answer", 6),
+        ("abort", 3),
+        ("mixed", 3),
+        ("tool after abort", 6),
+        ("user after abort", 6),
     ] {
         let state = GoalAccountingState::default();
         for turn in 1..=blocking_turn {
@@ -88,20 +93,27 @@ fn empty_continuations_require_three_turns_without_activity_or_goal_changes() {
             };
             state.start_turn(&id, ModeKind::Default, &TokenUsage::default());
             state.mark_turn_goal_active(&id, goal_id, "objective");
+            let aborted = matches!(
+                interruption,
+                "abort" | "tool after abort" | "user after abort"
+            ) || (interruption == "mixed" && turn == 2);
             if turn == 3 && interruption == "partial answer" {
                 let mut partial = empty_final.clone();
                 if let TurnItem::AgentMessage(message) = &mut partial {
                     message.phase = Some(MessagePhase::PartialAnswer);
                 }
                 state.record_item(&id, &partial);
-            } else if !(turn == 3 && interruption == "missing final") {
+            } else if !(aborted || turn == 3 && interruption == "missing final") {
                 state.record_item(&id, &empty_final);
             }
-            // Admission can finish after output arrives, but before turn-stop evaluation.
-            if !(turn == 3 && interruption == "user") {
+            if aborted {
+                state.interrupt_turn(&id);
+            }
+            // Admission can finish even after abort, but before idle evaluation.
+            if !(turn == 3 && matches!(interruption, "user" | "user after abort")) {
                 state.mark_goal_continuation(id.clone());
             }
-            if turn == 3 && interruption == "tool" {
+            if turn == 3 && matches!(interruption, "tool" | "tool after abort") {
                 state.record_tool_outcome(
                     &id,
                     &ToolName::plain("shell"),
@@ -119,6 +131,43 @@ fn empty_continuations_require_three_turns_without_activity_or_goal_changes() {
             state.finish_turn(&id);
         }
     }
+}
+
+#[test]
+fn interrupted_continuation_cannot_recover_or_update_a_goal_after_cancellation() {
+    let state = GoalAccountingState::default();
+    for id in ["one", "two", "cancelled"] {
+        state.start_turn(id, ModeKind::Default, &TokenUsage::default());
+        state.mark_turn_goal_active(id, "goal", "objective");
+        state.mark_goal_continuation(id.to_string());
+        let goal = state
+            .active_goal_for_turn(id, /*include_interrupted*/ false)
+            .expect("active goal");
+        state.set_pending_recovery(id, goal);
+        state.interrupt_turn(id);
+        assert!(state.take_pending_recovery().is_none());
+        assert!(
+            state
+                .active_goal_for_turn(id, /*include_interrupted*/ false)
+                .is_none()
+        );
+        if id == "cancelled" {
+            state.invalidate_continuation();
+            assert!(state.interrupted_turn_id().is_none());
+        }
+        assert_eq!(None, state.empty_response_goal(id));
+        state.finish_turn(id);
+    }
+}
+
+#[test]
+fn starting_a_tool_prevents_capacity_recovery_even_before_its_result() {
+    let state = GoalAccountingState::default();
+    state.start_turn("turn", ModeKind::Default, &TokenUsage::default());
+    state.mark_turn_goal_active("turn", "goal", "objective");
+    assert!(state.can_recover_capacity_rejection("turn"));
+    state.record_tool_start("turn");
+    assert!(!state.can_recover_capacity_rejection("turn"));
 }
 
 #[test]

@@ -1,0 +1,17 @@
+---
+source: tui/src/app/tests.rs
+expression: panel_text(&tui)
+---
+─ f12 · Conversation ───────────────────────────────────────────────────────────────────────────────
+
+  Panes                                            This pane
+  c       Main composer                            [       Select transcript
+  s       Sidebar content                          p       Presets ›
+  t       Open in sidebar                          z       Zoom pane
+  a       Command Center                           =       Equal widths
+  o       Conversation only                        r       Resize panes
+                                                   ,       Minimum width
+  Move                                             .       Maximum width
+  → / l   Pane right
+
+  Esc cancel

@@ -21,7 +21,39 @@ pub struct TokenData {
 
     pub refresh_token: String,
 
+    /// OAuth authority recorded when this refresh token was issued. Older records have no
+    /// provenance; never infer authority from unverified token claims.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_provenance: Option<AccountOAuthProvenance>,
+
+    /// Identifies one completed login; token rotation preserves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_owner_id: Option<String>,
+
     pub account_id: Option<String>,
+}
+
+impl TokenData {
+    /// Stable across refreshes and workspace changes, including logins that predate login_owner_id.
+    pub(crate) fn managed_session_id(&self) -> Option<&str> {
+        let user_id = self
+            .id_token
+            .chatgpt_user_id
+            .as_deref()
+            .filter(|id| !id.is_empty())?;
+        Some(
+            self.login_owner_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .unwrap_or(user_id),
+        )
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct AccountOAuthProvenance {
+    pub issuer: String,
+    pub client_id: String,
 }
 
 /// Flat subset of useful claims in id_token from auth.json.
@@ -126,7 +158,7 @@ pub enum IdTokenInfoError {
     Json(#[from] serde_json::Error),
 }
 
-fn decode_jwt_payload<T: DeserializeOwned>(jwt: &str) -> Result<T, IdTokenInfoError> {
+pub(crate) fn decode_jwt_payload<T: DeserializeOwned>(jwt: &str) -> Result<T, IdTokenInfoError> {
     // JWT format: header.payload.signature
     let mut parts = jwt.split('.');
     let (_header_b64, payload_b64, _sig_b64) = match (parts.next(), parts.next(), parts.next()) {
@@ -149,7 +181,8 @@ pub fn parse_jwt_expiration(jwt: &str) -> Result<Option<DateTime<Utc>>, IdTokenI
 // Keep membership parsing separate from ordinary auth claims: a malformed optional
 // membership must disable local verification without breaking an otherwise valid login.
 // Both paths share decode_jwt_payload for the JWT envelope.
-pub(crate) fn parse_chatgpt_account_user_id(
+/// Reads the membership claim only when the access token identifies the selected account.
+pub fn parse_chatgpt_account_user_id(
     jwt: &str,
     account_id: &str,
 ) -> Result<Option<String>, IdTokenInfoError> {

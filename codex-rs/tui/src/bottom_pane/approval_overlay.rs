@@ -1,11 +1,11 @@
 //! Approval modal rendering and decision routing for high-risk operations.
 //!
-//! This module converts agent approval requests (exec/apply-patch/MCP
-//! elicitation) into a list-selection view with action-specific options and
-//! shortcuts. It owns two important contracts:
+//! This module presents command, patch, permission and MCP elicitation requests
+//! in a selection list with action-specific options and shortcuts.
 //!
 //! 1. Selection always emits an explicit decision event back to the app.
-//! 2. MCP elicitation keeps `Esc` mapped to `Cancel`, even with custom
+//! 2. Denying permissions answers only the current request.
+//! 3. MCP elicitation keeps `Esc` mapped to `Cancel`, even with custom
 //!    keybindings, so dismissal never silently becomes "continue without info".
 //!
 //! This module does not evaluate whether an action is safe to run; it only
@@ -96,10 +96,28 @@ pub(crate) struct ExecApprovalRequest {
 pub(crate) struct PermissionsApprovalRequest {
     pub thread_id: ThreadId,
     pub thread_label: Option<String>,
-    pub call_id: String,
+    pub request_id: RequestId,
     pub environment_id: Option<String>,
     pub reason: Option<String>,
     pub permissions: RequestPermissionProfile,
+}
+
+impl PermissionsApprovalRequest {
+    pub(crate) fn from_params(
+        thread_label: Option<String>,
+        request_id: RequestId,
+        params: codex_app_server_protocol::PermissionsRequestApprovalParams,
+    ) -> std::io::Result<Self> {
+        Ok(Self {
+            thread_id: ThreadId::from_string(&params.thread_id)
+                .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?,
+            thread_label,
+            request_id,
+            environment_id: params.environment_id,
+            reason: params.reason,
+            permissions: params.permissions.try_into()?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,14 +132,28 @@ pub(crate) struct ApplyPatchApprovalRequest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct McpElicitationApprovalRequest {
+    pub has_required_fields: bool,
     pub thread_id: ThreadId,
     pub thread_label: Option<String>,
     pub server_name: String,
+    pub environment_id: Option<String>,
     pub request_id: RequestId,
     pub message: String,
 }
 
 impl ApprovalRequest {
+    pub(super) fn program_status_blocked_kind(
+        &self,
+    ) -> crate::terminal_program_status::ProgramStatusKind {
+        use crate::terminal_program_status::ProgramStatusKind;
+        match self {
+            Self::Exec(_) | Self::Permissions(_) | Self::ApplyPatch(_) => {
+                ProgramStatusKind::Permission
+            }
+            Self::McpElicitation(_) => ProgramStatusKind::Question,
+        }
+    }
+
     pub(super) fn thread_id(&self) -> ThreadId {
         match self {
             ApprovalRequest::Exec(request) => request.thread_id,
@@ -148,8 +180,11 @@ impl ApprovalRequest {
             ) => request.thread_id.to_string() == *thread_id && request.id == *id,
             (
                 ApprovalRequest::Permissions(request),
-                ResolvedAppServerRequest::PermissionsApproval { thread_id, id },
-            ) => request.thread_id.to_string() == *thread_id && request.call_id == *id,
+                ResolvedAppServerRequest::PermissionsApproval {
+                    thread_id,
+                    request_id,
+                },
+            ) => request.thread_id.to_string() == *thread_id && request.request_id == *request_id,
             (
                 ApprovalRequest::ApplyPatch(request),
                 ResolvedAppServerRequest::FileChangeApproval { thread_id, id },
@@ -176,7 +211,7 @@ pub(crate) struct ApprovalOverlay {
     app_event_tx: AppEventSender,
     list: ListSelectionView,
     options: Vec<ApprovalOption>,
-    current_complete: bool,
+    queued_prompt_needs_draw: bool,
     done: bool,
     features: Features,
     approval_keymap: ApprovalKeymap,
@@ -197,7 +232,7 @@ impl ApprovalOverlay {
             app_event_tx: app_event_tx.clone(),
             list: ListSelectionView::new(Default::default(), app_event_tx, list_keymap.clone()),
             options: Vec::new(),
-            current_complete: false,
+            queued_prompt_needs_draw: false,
             done: false,
             features,
             approval_keymap,
@@ -222,7 +257,6 @@ impl ApprovalOverlay {
             .as_ref()
             .is_some_and(|current_request| current_request.matches_resolved_request(request))
         {
-            self.current_complete = true;
             self.advance_queue();
             return true;
         }
@@ -231,7 +265,6 @@ impl ApprovalOverlay {
     }
 
     fn set_current(&mut self, request: ApprovalRequest) {
-        self.current_complete = false;
         let header = build_header(&request);
         let (options, params) = Self::build_options(
             &request,
@@ -292,8 +325,14 @@ impl ApprovalOverlay {
                 "Would you like to make the following edits?".to_string(),
             ),
             ApprovalRequest::McpElicitation(request) => (
-                elicitation_options(approval_keymap),
-                format!("{} needs your approval.", request.server_name),
+                elicitation_options(approval_keymap, request.has_required_fields),
+                format!(
+                    "Codex cannot display this form from {}.",
+                    crate::app_server_approval_conversions::mcp_server_label(
+                        &request.server_name,
+                        request.environment_id.as_deref()
+                    )
+                ),
             ),
         };
 
@@ -309,7 +348,13 @@ impl ApprovalOverlay {
             .iter()
             .map(|opt| SelectionItem {
                 name: opt.label.clone(),
-                display_shortcut: approval_keymap.hint_for_bindings(&opt.shortcuts),
+                display_shortcut: match opt.decision {
+                    // Esc is reserved for Cancel and was filtered out of these bindings.
+                    ApprovalDecision::McpElicitation(McpServerElicitationAction::Decline) => {
+                        approval_keymap.primary_hint("decline", &opt.shortcuts)
+                    }
+                    _ => approval_keymap.hint_for_bindings(&opt.shortcuts),
+                },
                 dismiss_on_select: false,
                 ..Default::default()
             })
@@ -328,7 +373,7 @@ impl ApprovalOverlay {
     }
 
     fn apply_selection(&mut self, actual_idx: usize) {
-        if self.current_complete {
+        if self.done {
             return;
         }
         let Some(option) = self.options.get(actual_idx) else {
@@ -343,11 +388,7 @@ impl ApprovalOverlay {
                     ApprovalRequest::Permissions(request),
                     ApprovalDecision::Permissions(decision),
                 ) => {
-                    self.handle_permissions_decision(
-                        &request.call_id,
-                        &request.permissions,
-                        *decision,
-                    );
+                    self.handle_permissions_decision(request, *decision);
                 }
                 (ApprovalRequest::ApplyPatch(request), ApprovalDecision::FileChange(decision)) => {
                     self.handle_patch_decision(&request.id, decision.clone());
@@ -366,7 +407,6 @@ impl ApprovalOverlay {
             }
         }
 
-        self.current_complete = true;
         self.advance_queue();
     }
 
@@ -411,17 +451,13 @@ impl ApprovalOverlay {
 
     fn handle_permissions_decision(
         &self,
-        call_id: &str,
-        permissions: &RequestPermissionProfile,
+        request: &PermissionsApprovalRequest,
         decision: PermissionsDecision,
     ) {
-        let Some(request) = self.current_request.as_ref() else {
-            return;
-        };
         let granted_permissions = match decision {
             PermissionsDecision::GrantForTurn
             | PermissionsDecision::GrantForTurnWithStrictAutoReview
-            | PermissionsDecision::GrantForSession => permissions.clone(),
+            | PermissionsDecision::GrantForSession => request.permissions.clone(),
             PermissionsDecision::Deny => Default::default(),
         };
         let scope = if matches!(decision, PermissionsDecision::GrantForSession) {
@@ -433,24 +469,9 @@ impl ApprovalOverlay {
             decision,
             PermissionsDecision::GrantForTurnWithStrictAutoReview
         );
-        if request.thread_label().is_none() {
-            let message = if granted_permissions.is_empty() {
-                "You did not grant additional permissions"
-            } else if strict_auto_review {
-                "You granted additional permissions with strict auto review"
-            } else if matches!(scope, PermissionGrantScope::Session) {
-                "You granted additional permissions for this session"
-            } else {
-                "You granted additional permissions"
-            };
-            self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
-                crate::history_cell::PlainHistoryCell::new(vec![message.into()]),
-            )));
-        }
-        let thread_id = request.thread_id();
         self.app_event_tx.request_permissions_response(
-            thread_id,
-            call_id.to_string(),
+            request.thread_id,
+            request.request_id.clone(),
             codex_protocol::request_permissions::RequestPermissionsResponse {
                 permissions: granted_permissions,
                 scope,
@@ -496,6 +517,8 @@ impl ApprovalOverlay {
 
     fn advance_queue(&mut self) {
         if let Some(next) = self.queue.pop() {
+            self.queued_prompt_needs_draw |=
+                matches!(self.current_request, Some(ApprovalRequest::Permissions(_)));
             self.set_current(next);
         } else {
             self.done = true;
@@ -506,9 +529,7 @@ impl ApprovalOverlay {
         if self.done {
             return;
         }
-        if !self.current_complete
-            && let Some(request) = self.current_request.as_ref()
-        {
+        if let Some(request) = self.current_request.as_ref() {
             match request {
                 ApprovalRequest::Exec(request) => {
                     self.handle_exec_decision(
@@ -518,11 +539,10 @@ impl ApprovalOverlay {
                     );
                 }
                 ApprovalRequest::Permissions(request) => {
-                    self.handle_permissions_decision(
-                        &request.call_id,
-                        &request.permissions,
-                        PermissionsDecision::Deny,
-                    );
+                    self.handle_permissions_decision(request, PermissionsDecision::Deny);
+                    // Denying permissions answers just this request. Other prompts stay live.
+                    self.advance_queue();
+                    return;
                 }
                 ApprovalRequest::ApplyPatch(request) => {
                     self.handle_patch_decision(&request.id, FileChangeApprovalDecision::Cancel);
@@ -583,6 +603,14 @@ impl ApprovalOverlay {
 }
 
 impl BottomPaneView for ApprovalOverlay {
+    fn queued_prompt_needs_draw(&self) -> bool {
+        self.queued_prompt_needs_draw
+    }
+
+    fn pre_draw_tick(&mut self, _now: std::time::Instant) -> bool {
+        std::mem::take(&mut self.queued_prompt_needs_draw)
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::Approval)
             .with(crate::keymap::KeymapContext::List)
@@ -614,6 +642,13 @@ impl BottomPaneView for ApprovalOverlay {
         self.done
     }
 
+    fn current_patch_approval(&self) -> Option<&ApplyPatchApprovalRequest> {
+        let ApprovalRequest::ApplyPatch(patch) = self.current_request.as_ref()? else {
+            return None;
+        };
+        Some(patch)
+    }
+
     fn try_consume_approval_request(
         &mut self,
         request: ApprovalRequest,
@@ -628,6 +663,14 @@ impl BottomPaneView for ApprovalOverlay {
 
     fn terminal_title_requires_action(&self) -> bool {
         true
+    }
+
+    fn program_status_blocked_kind(
+        &self,
+    ) -> Option<crate::terminal_program_status::ProgramStatusKind> {
+        self.current_request
+            .as_ref()
+            .map(ApprovalRequest::program_status_blocked_kind)
     }
 }
 
@@ -785,7 +828,14 @@ fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
                 lines.push(Line::from(""));
             }
             lines.extend([
-                Line::from(vec!["Server: ".into(), request.server_name.clone().bold()]),
+                Line::from(vec![
+                    "Server: ".into(),
+                    crate::app_server_approval_conversions::mcp_server_label(
+                        &request.server_name,
+                        request.environment_id.as_deref(),
+                    )
+                    .bold(),
+                ]),
                 Line::from(""),
                 Line::from(request.message.clone()),
             ]);
@@ -1010,6 +1060,9 @@ fn special_path_label(value: &FileSystemSpecialPath) -> String {
         FileSystemSpecialPath::ProjectRoots { subpath } => path_label(":workspace_roots", subpath),
         FileSystemSpecialPath::Tmpdir => ":tmpdir".to_string(),
         FileSystemSpecialPath::SlashTmp => "/tmp".to_string(),
+        FileSystemSpecialPath::InheritedMetadata { source } => {
+            format!("no writes to {}", source.display())
+        }
         FileSystemSpecialPath::Unknown { path, subpath } => path_label(path, subpath),
     }
 }
@@ -1082,7 +1135,7 @@ fn permissions_options(keymap: &ApprovalKeymap) -> Vec<ApprovalOption> {
 /// dismissal remains a safe abort path and never silently maps to "continue
 /// without requested info." Any decline/cancel overlap is removed from the
 /// decline option in elicitation mode to preserve this invariant.
-fn elicitation_options(keymap: &ApprovalKeymap) -> Vec<ApprovalOption> {
+fn elicitation_options(keymap: &ApprovalKeymap, has_required_fields: bool) -> Vec<ApprovalOption> {
     let mut cancel_shortcuts = vec![key_hint::plain(KeyCode::Esc)];
     for shortcut in &keymap.cancel {
         if !cancel_shortcuts.contains(shortcut) {
@@ -1097,14 +1150,17 @@ fn elicitation_options(keymap: &ApprovalKeymap) -> Vec<ApprovalOption> {
         .filter(|shortcut| !cancel_shortcuts.contains(shortcut))
         .collect();
 
-    vec![
-        ApprovalOption {
-            label: "Yes, provide the requested info".to_string(),
+    let mut options = Vec::new();
+    if !has_required_fields {
+        options.push(ApprovalOption {
+            label: "Accept without optional fields".to_string(),
             decision: ApprovalDecision::McpElicitation(McpServerElicitationAction::Accept),
             shortcuts: keymap.approve.clone(),
-        },
+        });
+    }
+    options.extend([
         ApprovalOption {
-            label: "No, but continue without it".to_string(),
+            label: "Decline and continue".to_string(),
             decision: ApprovalDecision::McpElicitation(McpServerElicitationAction::Decline),
             shortcuts: decline_shortcuts,
         },
@@ -1113,7 +1169,8 @@ fn elicitation_options(keymap: &ApprovalKeymap) -> Vec<ApprovalOption> {
             decision: ApprovalDecision::McpElicitation(McpServerElicitationAction::Cancel),
             shortcuts: cancel_shortcuts,
         },
-    ]
+    ]);
+    options
 }
 
 #[cfg(test)]
@@ -1195,8 +1252,8 @@ mod tests {
             request,
             app_event_tx,
             features,
-            keymap.approval,
-            keymap.list,
+            keymap.approval.clone(),
+            keymap.list.clone(),
         )
     }
 
@@ -1238,7 +1295,7 @@ mod tests {
         ApprovalRequest::Permissions(PermissionsApprovalRequest {
             thread_id: ThreadId::new(),
             thread_label: None,
-            call_id: "test".to_string(),
+            request_id: RequestId::String("test".to_string()),
             environment_id: None,
             reason: Some("need workspace access".to_string()),
             permissions: RequestPermissionProfile {
@@ -1255,12 +1312,53 @@ mod tests {
 
     fn make_elicitation_request() -> ApprovalRequest {
         ApprovalRequest::McpElicitation(McpElicitationApprovalRequest {
+            has_required_fields: false,
+            environment_id: None,
             thread_id: ThreadId::new(),
             thread_label: None,
             server_name: "test-server".to_string(),
             request_id: RequestId::String("request-1".to_string()),
             message: "Need more information".to_string(),
         })
+    }
+
+    #[test]
+    fn permission_prompt_rejects_malformed_thread_and_relative_grants() {
+        let mut params = codex_app_server_protocol::PermissionsRequestApprovalParams {
+            thread_id: "invalid".into(),
+            turn_id: "turn".into(),
+            item_id: "item".into(),
+            environment_id: None,
+            started_at_ms: 0,
+            cwd: absolute_path("/tmp").into(),
+            reason: None,
+            permissions: codex_app_server_protocol::RequestPermissionProfile {
+                network: None,
+                file_system: None,
+            },
+        };
+        let convert = |params| {
+            PermissionsApprovalRequest::from_params(
+                /*thread_label*/ None,
+                RequestId::Integer(1),
+                params,
+            )
+        };
+        assert_eq!(
+            convert(params.clone()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        params.thread_id = ThreadId::new().to_string();
+        params.permissions.file_system = Some(AdditionalFileSystemPermissions {
+            read: None,
+            write: Some(vec![LegacyAppPathString::from_string("relative")]),
+            glob_scan_max_depth: None,
+            entries: None,
+        });
+        assert_eq!(
+            convert(params).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]
@@ -1330,7 +1428,7 @@ mod tests {
     fn configured_list_cancel_aborts_exec_approval() {
         let (tx_raw, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
-        let mut keymap = crate::keymap::RuntimeKeymap::defaults();
+        let mut keymap = (*crate::keymap::RuntimeKeymap::defaults()).clone();
         keymap.list.cancel = vec![key_hint::plain(KeyCode::Char('q'))];
         let mut view = make_overlay_with_keymap(
             make_exec_request(),
@@ -1361,7 +1459,7 @@ mod tests {
     fn configured_list_cancel_cancels_mcp_elicitation() {
         let (tx_raw, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
-        let mut keymap = crate::keymap::RuntimeKeymap::defaults();
+        let mut keymap = (*crate::keymap::RuntimeKeymap::defaults()).clone();
         keymap.list.cancel = vec![key_hint::plain(KeyCode::Char('q'))];
         let mut view = make_overlay_with_keymap(
             make_elicitation_request(),
@@ -1371,6 +1469,10 @@ mod tests {
             keymap.list,
         );
 
+        assert_snapshot!(
+            "unsupported_optional_form",
+            render_overlay_lines(&view, /*width*/ 80)
+        );
         view.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
 
         assert!(view.is_complete());
@@ -1647,7 +1749,7 @@ mod tests {
         let (tx, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx);
         let thread_id = ThreadId::new();
-        let mut keymap = crate::keymap::RuntimeKeymap::defaults();
+        let mut keymap = (*crate::keymap::RuntimeKeymap::defaults()).clone();
         keymap.approval.open_thread = vec![key_hint::plain(KeyCode::Char('x'))];
         let mut view = make_overlay_with_keymap(
             ApprovalRequest::Exec(ExecApprovalRequest {
@@ -2031,29 +2133,23 @@ mod tests {
 
         view.handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
 
-        let mut saw_op = false;
-        while let Ok(ev) = rx.try_recv() {
-            if let AppEvent::SubmitThreadOp {
-                op: Op::RequestPermissionsResponse { response, .. },
-                ..
-            } = ev
-            {
-                assert_eq!(response.scope, PermissionGrantScope::Session);
-                saw_op = true;
-                break;
-            }
-        }
-        assert!(
-            saw_op,
-            "expected permission approval decision to emit a session-scoped response"
-        );
+        let Ok(AppEvent::SubmitThreadOp {
+            op: Op::RequestPermissionsResponse { id, response },
+            ..
+        }) = rx.try_recv()
+        else {
+            panic!("expected a permission response");
+        };
+        assert_eq!(id, RequestId::String("test".into()));
+        assert_eq!(response.scope, PermissionGrantScope::Session);
+        assert!(rx.try_recv().is_err(), "history waits for a live reply");
     }
 
     #[test]
     fn permissions_deny_shortcut_uses_deny_keymap() {
         let (tx, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx);
-        let mut keymap = crate::keymap::RuntimeKeymap::defaults();
+        let mut keymap = (*crate::keymap::RuntimeKeymap::defaults()).clone();
         keymap.approval.deny = vec![key_hint::plain(KeyCode::Char('x'))];
         keymap.approval.decline = Vec::new();
         let mut view = make_overlay_with_keymap(
@@ -2262,8 +2358,8 @@ mod tests {
             request,
             tx,
             Features::with_defaults(),
-            keymap.approval,
-            keymap.list,
+            keymap.approval.clone(),
+            keymap.list.clone(),
         );
         let rendered = render_overlay_lines(&view, /*width*/ 120);
         assert!(rendered.contains("Thread: Banach [worker]"));
@@ -2484,8 +2580,17 @@ mod tests {
     fn esc_cancels_mcp_elicitation() {
         let (tx_raw, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
-        let mut view = make_overlay(make_elicitation_request(), tx, Features::with_defaults());
+        let mut request = make_elicitation_request();
+        if let ApprovalRequest::McpElicitation(form) = &mut request {
+            form.has_required_fields = true;
+        }
+        let mut view = make_overlay(request, tx, Features::with_defaults());
 
+        assert_snapshot!(
+            "unsupported_required_form",
+            render_overlay_lines(&view, /*width*/ 80)
+        );
+        view.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
         view.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
         let mut decision = None;
@@ -2506,7 +2611,7 @@ mod tests {
     fn esc_still_cancels_elicitation_with_custom_overlap() {
         let (tx_raw, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
-        let mut keymap = crate::keymap::RuntimeKeymap::defaults();
+        let mut keymap = (*crate::keymap::RuntimeKeymap::defaults()).clone();
         keymap.approval.decline = vec![
             key_hint::plain(KeyCode::Esc),
             key_hint::plain(KeyCode::Char('n')),
@@ -2537,7 +2642,7 @@ mod tests {
 
         let (tx_raw, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
-        let mut keymap = crate::keymap::RuntimeKeymap::defaults();
+        let mut keymap = (*crate::keymap::RuntimeKeymap::defaults()).clone();
         keymap.approval.decline = vec![
             key_hint::plain(KeyCode::Esc),
             key_hint::plain(KeyCode::Char('n')),
@@ -2550,6 +2655,21 @@ mod tests {
             Features::with_defaults(),
             keymap.approval,
             keymap.list,
+        );
+        let ambiguous = toml::from_str("[approval]\napprove = 'т'").unwrap();
+        assert!(crate::keymap::RuntimeKeymap::from_config(&ambiguous).is_err());
+        assert!(render_overlay_lines(&view, /*width*/ 80).contains("Decline and continue (n)"));
+        // Plain UTF-8 has no physical-key metadata: Russian N must not approve.
+        view.handle_key_event(KeyEvent::new(KeyCode::Char('т'), KeyModifiers::NONE));
+        assert!(!view.is_complete());
+        assert!(
+            !std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
+                event,
+                AppEvent::SubmitThreadOp {
+                    op: Op::ResolveElicitation { .. },
+                    ..
+                }
+            ))
         );
         view.handle_key_event(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
         let mut n_decision = None;

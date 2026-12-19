@@ -2,33 +2,19 @@
 
 use super::*;
 use crate::legacy_core::config::edit::ConfigEdit;
-use codex_app_server_protocol::ClientRequest;
-use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ThreadRealtimeListVoicesParams;
-use codex_app_server_protocol::ThreadRealtimeListVoicesResponse;
+use codex_app_server_protocol::AccountVoiceOption;
+use codex_app_server_protocol::AccountVoiceSettingsWriteParams;
+use codex_app_server_protocol::AccountVoiceSettingsWriteResponse;
 use codex_config::config_toml::MicrophoneChannels;
-use codex_protocol::protocol::RealtimeVoice;
-use codex_protocol::protocol::RealtimeVoicesList;
 use codex_realtime_webrtc::AudioDeviceKind;
-use uuid::Uuid;
 
-/// Unknown voices belong to newer servers; omit the override instead of blocking audio.
-/// An unset preference explicitly selects the V1/V3 server default, not a stale thread preference.
-fn configured_voice(
-    config: &codex_app_server_protocol::Config,
-    default_voice: RealtimeVoice,
-) -> Result<Option<RealtimeVoice>> {
-    let value = config
-        .additional
-        .get("realtime")
-        .and_then(|realtime| realtime.get("voice"));
-    match value {
-        None | Some(serde_json::Value::Null) => Ok(Some(default_voice)),
-        Some(value @ serde_json::Value::String(_)) => {
-            Ok(serde_json::from_value(value.clone()).ok())
-        }
-        Some(value) => Ok(Some(serde_json::from_value(value.clone())?)),
-    }
+const VOICE_SETTINGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+async fn voice_settings_request<T: serde::de::DeserializeOwned>(
+    handle: AppServerRequestHandle,
+    request: ClientRequest,
+) -> anyhow::Result<T> {
+    Ok(tokio::time::timeout(VOICE_SETTINGS_TIMEOUT, handle.request_typed(request)).await??)
 }
 
 impl App {
@@ -105,18 +91,7 @@ impl App {
                 .add_error_message(format!("Failed to save audio setting: {error}"));
             return;
         }
-        match crate::legacy_core::config::load_config_toml_with_layer_stack(
-            self.local_settings.codex_home.as_path(),
-            /*cwd*/ None,
-            self.cli_kv_overrides.clone(),
-            codex_config::ConfigLoadOptions {
-                loader_overrides: self.loader_overrides.clone(),
-                cloud_config_bundle: self.cloud_config_bundle.clone(),
-                ..Default::default()
-            },
-        )
-        .await
-        {
+        match self.load_local_config(/*cwd*/ None).await {
             Ok(config) => {
                 self.config.config_layer_stack = self
                     .config
@@ -151,7 +126,7 @@ impl App {
 
     pub(super) fn list_realtime_devices(&self, kind: AudioDeviceKind) {
         let tx = self.app_event_tx.clone();
-        let origin = self.active_thread_id;
+        let origin = self.active_thread_id();
         tokio::spawn(async move {
             let result = async {
                 let package = codex_install_context::InstallContext::current()
@@ -179,107 +154,47 @@ impl App {
         });
     }
 
-    pub(super) async fn realtime_voices(
-        &self,
-        app_server: &AppServerSession,
-    ) -> Result<RealtimeVoicesList> {
-        let response = app_server
-            .request_handle()
-            .request_typed::<ThreadRealtimeListVoicesResponse>(
-                ClientRequest::ThreadRealtimeListVoices {
-                    request_id: RequestId::String(format!("tui-voice-list-{}", Uuid::new_v4())),
-                    params: ThreadRealtimeListVoicesParams {},
-                },
-            )
-            .await?;
-        Ok(response.voices)
+    pub(super) async fn ensure_voice_account(&mut self) -> bool {
+        if let Err(error) = self.realtime_call_client.voice_provider(&self.config).await {
+            self.chat_widget.add_error_message(error.to_string());
+            return false;
+        }
+        true
     }
 
-    pub(super) async fn effective_realtime_voice(
-        &self,
-        app_server: &AppServerSession,
-        voices: &RealtimeVoicesList,
-    ) -> Result<Option<RealtimeVoice>> {
-        // Session setup installs the active conversation cwd for both server modes.
-        let config = crate::config_update::read_effective_config_if_supported(
-            app_server.request_handle(),
-            &self.chat_widget.config_ref().cwd,
-        )
-        .await?;
-        config
-            .as_ref()
-            .map(|config| configured_voice(&config.config, voices.default_v1))
-            .transpose()
-            .map(Option::flatten)
-    }
-
-    pub(super) async fn open_realtime_voices(&mut self, app_server: &AppServerSession) {
-        let voices = match self.realtime_voices(app_server).await {
-            Ok(voices) => voices,
-            Err(error) => {
-                self.chat_widget
-                    .add_error_message(format!("Failed to list voices: {error}"));
-                return;
-            }
+    pub(super) fn load_realtime_voices(&mut self, app_server: &mut AppServerSession) {
+        self.voice_settings_pending = true;
+        let origin = self.active_thread_id();
+        let handle = app_server.request_handle();
+        let request = ClientRequest::AccountVoiceSettingsRead {
+            request_id: app_server.next_request_id(),
+            params: None,
         };
-        match self.effective_realtime_voice(app_server, &voices).await {
-            Ok(voice) => self.chat_widget.open_realtime_voices(voice, voices),
-            Err(error) => self
-                .chat_widget
-                .add_error_message(format!("Failed to read voice settings: {error}")),
-        }
+        let tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let result = voice_settings_request(handle, request).await;
+            tx.send(AppEvent::RealtimeVoicesLoaded { origin, result });
+        });
     }
 
-    pub(super) async fn persist_realtime_voice(
+    pub(super) fn persist_realtime_voice(
         &mut self,
-        app_server: &AppServerSession,
-        voice: RealtimeVoice,
+        app_server: &mut AppServerSession,
+        voice: AccountVoiceOption,
     ) {
-        match crate::config_update::write_config_batch(
-            app_server.request_handle(),
-            vec![crate::config_update::replace_config_value(
-                "realtime.voice",
-                serde_json::json!(voice),
-            )],
-        )
-        .await
-        {
-            Ok(response) => {
-                let voices = match self.realtime_voices(app_server).await {
-                    Ok(voices) => voices,
-                    Err(error) => {
-                        self.chat_widget.add_error_message(format!(
-                            "Voice preference was saved, but the effective voice could not be confirmed: {error}"
-                        ));
-                        return;
-                    }
-                };
-                let effective = crate::config_update::read_effective_config_if_supported(
-                    app_server.request_handle(), &self.chat_widget.config_ref().cwd,
-                ).await.and_then(|config| match config.as_ref() {
-                    Some(config) => configured_voice(&config.config, voices.default_v1),
-                    None if response.status == codex_app_server_protocol::WriteStatus::OkOverridden => Err(color_eyre::eyre::eyre!("the saved voice is overridden, but this server cannot read effective settings")),
-                    None => Ok(Some(voice)),
-                });
-                match effective {
-                    Ok(effective_voice) => {
-                        self.config.realtime.voice = effective_voice;
-                        self.chat_widget.set_realtime_voice(effective_voice);
-                        if effective_voice == Some(voice) {
-                            self.chat_widget.on_realtime_voice_saved(voice);
-                        } else {
-                            self.chat_widget.add_error_message(format!(
-                                "Voice preference was saved but not applied: {}",
-                                super::config_persistence::overridden_write_message(&response),
-                            ));
-                        }
-                    }
-                    Err(error) => self.chat_widget.add_error_message(format!("Voice preference was saved, but effective settings could not be read: {error}")),
-                }
-            }
-            Err(error) => self
-                .chat_widget
-                .add_error_message(format!("Failed to save voice: {error}")),
-        }
+        self.voice_settings_pending = true;
+        let origin = self.active_thread_id();
+        let handle = app_server.request_handle();
+        let request = ClientRequest::AccountVoiceSettingsWrite {
+            request_id: app_server.next_request_id(),
+            params: AccountVoiceSettingsWriteParams { voice: voice.voice },
+        };
+        let tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let result = voice_settings_request(handle, request)
+                .await
+                .map(|_: AccountVoiceSettingsWriteResponse| voice.name);
+            tx.send(AppEvent::RealtimeVoiceSaved { origin, result });
+        });
     }
 }

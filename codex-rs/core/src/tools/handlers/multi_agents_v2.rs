@@ -17,16 +17,15 @@ use codex_protocol::items::CollabAgentToolCallItem;
 use codex_protocol::items::CollabAgentToolCallStatus;
 use codex_protocol::items::SubAgentActivityItem;
 use codex_protocol::items::TurnItem;
-use codex_protocol::models::ResponseInputItem;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::SubAgentActivityKind;
 use codex_tools::ToolName;
 use serde::Deserialize;
 use serde::Serialize;
-use serde_json::Value as JsonValue;
 
 pub(crate) use followup_task::Handler as FollowupTaskHandler;
-pub(crate) use interrupt_agent::Handler as InterruptAgentHandler;
+pub(crate) use interrupt_agent::Handler::Interrupt as InterruptAgentHandler;
+pub(crate) use interrupt_agent::Handler::Stop as StopAgentHandler;
 pub(crate) use list_agents::Handler as ListAgentsHandler;
 pub(crate) use send_message::Handler as SendMessageHandler;
 pub(crate) use spawn::Handler as SpawnAgentHandler;
@@ -58,6 +57,7 @@ fn agent_message_from_tool(
     if matches!(
         source,
         crate::tools::context::ToolCallSource::DirectPlaintextMessage
+            | crate::tools::context::ToolCallSource::CodeMode { .. }
     ) {
         AgentMessage::Plaintext(message)
     } else {

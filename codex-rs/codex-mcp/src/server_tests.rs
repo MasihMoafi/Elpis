@@ -76,6 +76,7 @@ fn connection_identity(
         &Ok(None),
         runtime_context,
         /*runtime_auth_provider*/ None,
+        /*runtime_auth_mode*/ None,
         /*auth*/ None,
         /*codex_apps_cache_identity*/ None,
         ElicitationCapability::default(),
@@ -118,6 +119,42 @@ fn connection_identity_does_not_reuse_connections_across_credential_policies() {
     assert!(!executor_identity.has_same_connection_config(&host_identity));
 }
 
+/// Replacing in-process credentials must discard a cached connection to the same URL.
+#[test]
+fn connection_identity_tracks_the_request_auth_provider() -> anyhow::Result<()> {
+    struct TestAuth;
+    impl crate::McpRequestAuth for TestAuth {
+        fn owner_key(&self) -> Result<String, codex_api::AuthError> {
+            Ok("test-owner".to_owned())
+        }
+
+        fn add_auth_headers(
+            &self,
+            _headers: &mut http::HeaderMap,
+        ) -> Result<String, codex_api::AuthError> {
+            self.owner_key()
+        }
+    }
+
+    let context = runtime_context();
+    let config = serde_json::from_value(serde_json::json!({"url": "https://example.com/mcp"}))?;
+    let server = EffectiveMcpServer::from_host_config(config);
+    let provider = crate::McpRequestAuthProvider::new(Arc::new(TestAuth));
+    let with_provider = server
+        .clone()
+        .with_request_auth_provider(Some(provider.clone()));
+    let same_provider = server.clone().with_request_auth_provider(Some(provider));
+    let different_provider = server
+        .clone()
+        .with_request_auth_provider(Some(crate::McpRequestAuthProvider::new(Arc::new(TestAuth))));
+    let identity = connection_identity(&with_provider, &context);
+
+    assert!(identity == connection_identity(&same_provider, &context));
+    assert!(identity != connection_identity(&different_provider, &context));
+    assert!(identity != connection_identity(&server, &context));
+    Ok(())
+}
+
 #[test]
 fn executor_connection_identity_does_not_capture_host_environment_values() {
     let runtime_context = runtime_context();
@@ -145,34 +182,39 @@ fn executor_connection_identity_does_not_capture_host_environment_values() {
 }
 
 #[test]
-fn tool_catalog_cache_does_not_reuse_catalogs_across_credential_policies() {
+fn http_tool_catalog_cache_isolates_credential_policies_and_upstreams() {
     let runtime_context = runtime_context();
     let host_server = explicit_authorization_server();
     let executor_server = EffectiveMcpServer::from_config_with_policy(
         host_server.config().clone(),
         McpCredentialPolicy::ExecutorOnly,
     );
-    let host_identity = connection_identity(&host_server, &runtime_context);
-    let executor_identity = connection_identity(&executor_server, &runtime_context);
     let cache = McpToolCatalogCache::default();
-    let context = |identity| {
+    let context = |server: &EffectiveMcpServer| {
+        let identity = connection_identity(server, &runtime_context);
         cache
             .context(
                 "docs",
-                host_server.config(),
+                server.config(),
                 &runtime_context,
                 /*resolved_environment*/ None,
                 (
                     &ElicitationCapability::default(),
                     &ClientMcpExtensions::default(),
                 ),
-                Some((identity, McpProtocolMode::Legacy, false)),
+                Some((&identity, McpProtocolMode::Legacy, false)),
             )
             .expect("explicit authorization permits catalog caching")
     };
-    let host_context = context(&host_identity);
-    host_context.publish_if_newest(host_context.begin_fetch(), &[]);
+    let mut first = host_server.clone();
+    first.config.upstream_url = Some("https://docs.example.com/first".into());
+    let mut second = host_server.clone();
+    second.config.upstream_url = Some("https://docs.example.com/second".into());
 
-    assert_eq!(context(&host_identity).current_tools(), Some(Vec::new()));
-    assert_eq!(context(&executor_identity).current_tools(), None);
+    for server in [first, second, host_server, executor_server] {
+        let catalog = context(&server);
+        assert_eq!(catalog.current_tools(), None);
+        catalog.publish_if_newest(catalog.begin_fetch(), &[], /*meta*/ None);
+        assert_eq!(context(&server).current_tools(), Some(Vec::new()));
+    }
 }

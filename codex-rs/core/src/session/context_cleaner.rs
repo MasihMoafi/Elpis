@@ -3,7 +3,7 @@
 //! Copied from v0.3.0 `core/src/context_cleaner.rs` and its `Session` method. The reasoning
 //! item must remain available across every model/tool sampling step of the active turn. The
 //! exact item remains in the durable rollout; only model-visible working history changes.
-//! `tasks/regular.rs` calls this when a turn ends with an answer and no queued input.
+//! `Session::on_task_finished` calls this after its final check for queued input.
 
 use codex_protocol::models::ResponseItem;
 

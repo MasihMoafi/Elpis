@@ -1246,7 +1246,7 @@ async fn run_model_admission(
         )
         .await;
     let model_slug = model_info.slug.clone();
-    let prompt = optimizer_prompt(input.clone(), instructions);
+    let prompt = Arc::new(optimizer_prompt(input.clone(), instructions));
     let metadata = turn_context.turn_metadata_state.to_responses_metadata(
         sess.installation_id.clone(),
         "smart-prune".to_string(),
@@ -1300,6 +1300,8 @@ async fn run_model_admission(
 fn optimizer_prompt(input: String, instructions: &str) -> Prompt {
     Prompt {
         input: vec![ResponseItem::Message {
+            encrypted_content: None,
+            status: None,
             id: None,
             role: "user".to_string(),
             content: vec![ContentItem::InputText { text: input }],
@@ -1336,7 +1338,7 @@ impl StandaloneOptimizer {
         config: Arc<crate::config::Config>,
         auth_manager: Arc<codex_login::AuthManager>,
     ) -> Self {
-        let models_manager = crate::build_models_manager(&config, Arc::clone(&auth_manager));
+        let models_manager = crate::build_models_manager(&config, Arc::clone(&auth_manager), /*runtime*/ None);
         Self {
             config,
             auth_manager,
@@ -1387,10 +1389,13 @@ impl StandaloneOptimizer {
         let session_source = codex_protocol::protocol::SessionSource::Exec;
         let originator = codex_login::default_client::originator().value;
         let model_client = crate::ModelClient::new(
-            Some(Arc::clone(&self.auth_manager)),
+            codex_model_provider::create_model_provider(
+                optimizer_provider_with_timeouts(provider, ADMISSION_TIMEOUT),
+                Some(Arc::clone(&self.auth_manager)),
+            ),
             codex_login::AgentIdentityAuthPolicy::JwtOnly,
             self.thread_id,
-            optimizer_provider_with_timeouts(provider, ADMISSION_TIMEOUT),
+            codex_thread_context_ids::ThreadContextIds::for_thread(),
             session_source.clone(),
             originator.clone(),
             config.model_verbosity,
@@ -1400,6 +1405,7 @@ impl StandaloneOptimizer {
             config.features.enabled(Feature::RuntimeMetrics),
             /*beta_features_header*/ None,
             /*concurrent_reasoning_summaries_enabled*/ false,
+            /*output_token_replay_enabled*/ false,
             /*attestation_provider*/ None,
             config.http_client_factory(),
             config.workspace_routing_context(),
@@ -1427,7 +1433,7 @@ impl StandaloneOptimizer {
                 format!("{thread_id}:0"),
             )
         };
-        let prompt = optimizer_prompt(input, instructions);
+        let prompt = Arc::new(optimizer_prompt(input, instructions));
         let mut client_session = model_client.new_session();
         let mut stream = tokio::time::timeout(
             ADMISSION_TIMEOUT,
@@ -2092,6 +2098,8 @@ mod tests {
     fn optimizer_completed_event() -> ResponseEvent {
         ResponseEvent::Completed {
             response_id: "optimizer-completed".to_string(),
+            engine_timing: None,
+            reasoning_removals: None,
             token_usage: None,
             usage_metadata: None,
             end_turn: Some(true),

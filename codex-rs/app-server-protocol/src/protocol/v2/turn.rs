@@ -9,6 +9,7 @@ use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
+use codex_protocol::models::AudioReference as CoreAudioReference;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::ImageDetail;
 use codex_protocol::models::ImageReference as CoreImageReference;
@@ -42,7 +43,9 @@ pub enum TurnStatus {
 /// Unsupported fields are rejected rather than silently ignored.
 /// Any live task kind may accept publication. Child sessions and consumers of
 /// frozen initial settings are unchanged.
-#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, JsonSchema, TS)]
+#[derive(
+    Serialize, Deserialize, Debug, Default, Clone, PartialEq, JsonSchema, TS, ExperimentalApi,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export_to = "v2/")]
 pub struct TurnSettingsUpdateParams {
@@ -52,6 +55,11 @@ pub struct TurnSettingsUpdateParams {
     /// Already captured steps and pending approvals retain their original reviewer.
     #[ts(optional = nullable)]
     pub approvals_reviewer: Option<ApprovalsReviewer>,
+    /// Replace the environments for subsequent steps of this turn, not future turns.
+    /// Omitted/null preserves the selection; [] clears it. An already-started step is unchanged.
+    #[experimental("turn/settings/update.environments")]
+    #[ts(optional = nullable)]
+    pub environments: Option<Vec<TurnEnvironmentParams>>,
     /// Omission or `null` leaves the model unchanged.
     #[ts(optional = nullable)]
     pub model: Option<String>,
@@ -116,6 +124,9 @@ pub enum AdditionalContextKind {
 pub struct AdditionalContextEntry {
     pub value: String,
     pub kind: AdditionalContextKind,
+    /// Optional name for untrusted context, used to label its tool output.
+    #[ts(optional = nullable)]
+    pub name: Option<String>,
 }
 
 /// Requested cyber treatment for an OpenAI model turn.
@@ -157,6 +168,9 @@ pub struct TurnToolOutput {
     pub name: String,
     pub namespace: Option<String>,
     pub output: FunctionCallOutputBody,
+    /// Requests retention of this output in the thread's model history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retain: bool,
 }
 
 #[derive(
@@ -195,24 +209,35 @@ pub struct TurnStartParams {
     #[ts(optional = nullable)]
     pub tool_output: Option<Box<TurnToolOutput>>,
     /// Optional metadata to enrich Codex's ResponsesAPI turn metadata.
+    /// Replaces unprotected client-provided entries when supplied; an empty map clears them.
     ///
-    /// Entries are flattened into the JSON string sent as
-    /// `client_metadata["x-codex-turn-metadata"]` on ResponsesAPI HTTP and websocket requests.
+    /// Ordinary entries are flattened into the JSON string sent as
+    /// `client_metadata["x-codex-turn-metadata"]` on Responses API HTTP and WebSocket requests.
+    /// Reserved keys such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.
     ///
-    /// They are not sent as top-level ResponsesAPI `client_metadata` keys, and reserved keys
-    /// such as `session_id`, `thread_id`, `turn_id`, and `window_id` cannot be overridden.
+    /// `ws_request_header_oai_client_session` supplies client-session attribution when this request
+    /// starts a turn. Core forwards it as a top-level `client_metadata` entry on eligible Responses
+    /// API WebSocket requests. If both metadata maps supply the key, the patch value wins.
     #[experimental("turn/start.responsesapiClientMetadata")]
     #[ts(optional = nullable)]
     pub responsesapi_client_metadata: Option<HashMap<String, String>>,
-    /// Optional client-provided context fragments keyed by an opaque source identifier.
+    /// Merge entries into the ResponsesAPI turn metadata without removing existing entries.
+    /// Applied after `responsesapiClientMetadata` if both are provided.
+    /// The same reserved-key rules and turn-start session attribution exception apply.
+    #[experimental("turn/start.responsesapiClientMetadataPatch")]
+    #[ts(optional = nullable)]
+    pub responsesapi_client_metadata_patch: Option<HashMap<String, String>>,
+    /// Client-provided context fragments keyed by an opaque source identifier.
+    /// Omit this field or pass `null` to keep the current set. Pass a map to
+    /// replace the set when the input is delivered, or `{}` to clear it.
+    /// Clearing the set leaves previously recorded messages in the conversation history.
     #[experimental("turn/start.additionalContext")]
     #[ts(optional = nullable)]
     pub additional_context: Option<HashMap<String, AdditionalContextEntry>>,
     /// Optional environments for this turn and subsequent turns.
     ///
     /// Omitted uses the thread sticky environments. Empty disables
-    /// environment access for this turn. Non-empty selects the first
-    /// environment as the current turn environment for this turn.
+    /// environment access for this turn. Only a sole selection is the default.
     #[experimental("turn/start.environments")]
     #[ts(optional = nullable)]
     pub environments: Option<Vec<TurnEnvironmentParams>>,
@@ -311,6 +336,7 @@ pub struct TurnSteerParams {
     pub client_user_message_id: Option<String>,
     pub input: Vec<UserInput>,
     /// Optional metadata to enrich Codex's ResponsesAPI turn metadata.
+    /// Replaces unprotected client-provided entries when supplied; an empty map clears them.
     ///
     /// Entries are flattened into the JSON string sent as
     /// `client_metadata["x-codex-turn-metadata"]` on ResponsesAPI HTTP and websocket requests.
@@ -320,7 +346,15 @@ pub struct TurnSteerParams {
     #[experimental("turn/steer.responsesapiClientMetadata")]
     #[ts(optional = nullable)]
     pub responsesapi_client_metadata: Option<HashMap<String, String>>,
-    /// Optional client-provided context fragments keyed by an opaque source identifier.
+    /// Merge entries into the ResponsesAPI turn metadata without removing existing entries.
+    /// Applied after `responsesapiClientMetadata` if both are provided; reserved keys remain protected.
+    #[experimental("turn/steer.responsesapiClientMetadataPatch")]
+    #[ts(optional = nullable)]
+    pub responsesapi_client_metadata_patch: Option<HashMap<String, String>>,
+    /// Client-provided context fragments keyed by an opaque source identifier.
+    /// Omit this field or pass `null` to keep the current set. Pass a map to
+    /// replace the set when the input is delivered, or `{}` to clear it.
+    /// Clearing the set leaves previously recorded messages in the conversation history.
     #[experimental("turn/steer.additionalContext")]
     #[ts(optional = nullable)]
     pub additional_context: Option<HashMap<String, AdditionalContextEntry>>,
@@ -451,6 +485,21 @@ pub enum ImageReference {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(untagged)]
+#[ts(untagged)]
+#[ts(export_to = "v2/")]
+pub enum AudioReference {
+    Inline {
+        url: String,
+    },
+    File {
+        #[serde(rename = "fileId")]
+        #[ts(rename = "fileId")]
+        file_id: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 #[ts(tag = "type")]
 #[ts(export_to = "v2/")]
@@ -475,7 +524,8 @@ pub enum UserInput {
         path: PathBuf,
     },
     Audio {
-        url: String,
+        #[serde(flatten)]
+        audio: AudioReference,
     },
     LocalAudio {
         path: PathBuf,
@@ -508,7 +558,12 @@ impl UserInput {
                 detail,
             },
             UserInput::LocalImage { path, detail } => CoreUserInput::LocalImage { path, detail },
-            UserInput::Audio { url } => CoreUserInput::Audio { audio_url: url },
+            UserInput::Audio { audio } => CoreUserInput::Audio {
+                audio: match audio {
+                    AudioReference::Inline { url } => CoreAudioReference::Inline { audio_url: url },
+                    AudioReference::File { file_id } => CoreAudioReference::File { file_id },
+                },
+            },
             UserInput::LocalAudio { path } => CoreUserInput::LocalAudio { path },
             UserInput::Skill { name, path } => CoreUserInput::Skill { name, path },
             UserInput::Mention { name, path } => CoreUserInput::Mention { name, path },
@@ -536,7 +591,14 @@ impl From<CoreUserInput> for UserInput {
                 detail,
             },
             CoreUserInput::LocalImage { path, detail } => UserInput::LocalImage { path, detail },
-            CoreUserInput::Audio { audio_url } => UserInput::Audio { url: audio_url },
+            CoreUserInput::Audio { audio } => UserInput::Audio {
+                audio: match audio {
+                    CoreAudioReference::Inline { audio_url } => {
+                        AudioReference::Inline { url: audio_url }
+                    }
+                    CoreAudioReference::File { file_id } => AudioReference::File { file_id },
+                },
+            },
             CoreUserInput::LocalAudio { path } => UserInput::LocalAudio { path },
             CoreUserInput::Skill { name, path } => UserInput::Skill { name, path },
             CoreUserInput::Mention { name, path } => UserInput::Mention { name, path },

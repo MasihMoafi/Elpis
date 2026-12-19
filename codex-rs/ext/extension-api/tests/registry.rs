@@ -22,7 +22,6 @@ use codex_extension_api::ResponseItem;
 use codex_extension_api::SkillInvocationContributor;
 use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::TokenUsageContributor;
-use codex_extension_api::ToolCall;
 use codex_extension_api::ToolContributor;
 use codex_extension_api::ToolExecutor;
 use codex_extension_api::ToolLifecycleContributor;
@@ -31,6 +30,7 @@ use codex_extension_api::TurnInputContext;
 use codex_extension_api::TurnInputContributor;
 use codex_extension_api::TurnItemContributor;
 use codex_extension_api::TurnLifecycleContributor;
+use codex_guardian_context::CachedApprovalContext;
 use codex_protocol::items::HookPromptItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -38,6 +38,7 @@ use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
+use codex_protocol::protocol::TurnEnvironmentRequest;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::WarningEvent;
 use codex_utils_path_uri::PathUri;
@@ -59,6 +60,7 @@ fn mcp_contribution_context_identifies_the_running_thread() {
         "codex_work_cca",
         &[],
         /*executor_capability_discovery*/ None,
+        /*executor_capability_discovery_v2*/ None,
     )
     .with_session_source(&session_source);
 
@@ -73,20 +75,24 @@ fn mcp_contribution_context_identifies_the_running_thread() {
 fn mcp_context_preserves_selected_executor_order_and_unavailability() {
     let config = ();
     let environments = vec![
-        TurnEnvironmentSelection {
-            environment_id: "starting-primary".to_owned(),
-            cwd: PathUri::parse("file:///workspace").expect("workspace URI"),
-            workspace_roots: Vec::new(),
-            config: EnvironmentConfigState::Pending,
-            selected_capability_roots: Default::default(),
-        },
-        TurnEnvironmentSelection {
-            environment_id: "ready-secondary".to_owned(),
-            cwd: PathUri::parse("file:///other").expect("workspace URI"),
-            workspace_roots: Vec::new(),
-            config: EnvironmentConfigState::FromThread,
-            selected_capability_roots: Default::default(),
-        },
+        TurnEnvironmentSelection::new(
+            TurnEnvironmentRequest {
+                environment_id: "starting-primary".to_owned(),
+                cwd: PathUri::parse("file:///workspace").expect("workspace URI"),
+                workspace_roots: Vec::new(),
+                config: EnvironmentConfigState::Pending,
+            },
+            &[],
+        ),
+        TurnEnvironmentSelection::new(
+            TurnEnvironmentRequest {
+                environment_id: "ready-secondary".to_owned(),
+                cwd: PathUri::parse("file:///other").expect("workspace URI"),
+                workspace_roots: Vec::new(),
+                config: EnvironmentConfigState::FromThread,
+            },
+            &[],
+        ),
     ];
     let context = McpServerContributionContext::global(&config);
     assert_eq!(context.selected_environments(), None);
@@ -109,6 +115,7 @@ impl ContextContributor for AllContributors {
         &'a self,
         _session_store: &'a ExtensionData,
         _thread_store: &'a ExtensionData,
+        _step_store: &'a ExtensionData,
     ) -> ExtensionFuture<'a, Vec<PromptFragment>> {
         Box::pin(std::future::ready(Vec::new()))
     }
@@ -172,7 +179,7 @@ impl ToolContributor for AllContributors {
         &self,
         _session_store: &ExtensionData,
         _thread_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         Vec::new()
     }
 }
@@ -206,7 +213,7 @@ impl codex_extension_api::SynchronousApprovalReviewer for AllContributors {
     fn review<'a>(
         &'a self,
         _reason: codex_protocol::approvals::GuardianReviewReason,
-        _async_approval: Option<codex_extension_api::ExtensionFuture<'a, ()>>,
+        _async_approval: Option<codex_extension_api::ExtensionFuture<'a, CachedApprovalContext>>,
     ) -> ExtensionFuture<'a, Option<codex_protocol::protocol::ReviewDecision>> {
         Box::pin(std::future::ready(Some(
             codex_protocol::protocol::ReviewDecision::Approved,
@@ -243,12 +250,14 @@ async fn build_round_trips_every_contributor_category() {
     assert_eq!(registry.turn_item_contributors().len(), 1);
     let thread_store = ExtensionData::new("thread");
     let input = codex_extension_api::ApprovalDecisionInput {
+        serving_assessment: None,
         permissions: Some(&Default::default()),
         approval_id: "approval-1",
         tool_call_id: None,
         action: &serde_json::Value::Null,
         thread_id: codex_protocol::ThreadId::new(),
         thread_store: &thread_store,
+        turn_store: &thread_store,
         category: codex_protocol::openai_models::GuardianScope::Shell,
         approval_policy: codex_protocol::protocol::AskForApproval::OnRequest,
         approvals_reviewer: codex_protocol::config_types::ApprovalsReviewer::AutoReview,
@@ -285,6 +294,7 @@ impl ContextContributor for NamedContextContributor {
         &'a self,
         _session_store: &'a ExtensionData,
         _thread_store: &'a ExtensionData,
+        _step_store: &'a ExtensionData,
     ) -> ExtensionFuture<'a, Vec<PromptFragment>> {
         Box::pin(std::future::ready(vec![PromptFragment::developer_policy(
             self.0,
@@ -349,12 +359,13 @@ async fn contributors_preserve_registration_order() {
     let session_store = ExtensionData::new("session");
     let thread_store = ExtensionData::new("thread");
     let turn_store = ExtensionData::new("turn");
+    let step_store = ExtensionData::new("step");
 
     let mut fragments = Vec::new();
     for contributor in registry.context_contributors() {
         fragments.extend(
             contributor
-                .contribute_thread_context(&session_store, &thread_store)
+                .contribute_thread_context(&session_store, &thread_store, &step_store)
                 .await,
         );
     }

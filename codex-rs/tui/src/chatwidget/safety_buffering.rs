@@ -76,6 +76,12 @@ impl ChatWidget {
             .is_some_and(|active| !active.agent_message_started)
     }
 
+    // A faster-model retry is not consent to turn on Daybreak.
+    pub(crate) fn can_retry_with_model(&self, model: &str) -> bool {
+        !self.catalog_requires_daybreak(model)
+            || (self.daybreak_enabled && self.daybreak_account_eligible())
+    }
+
     pub(crate) fn can_retry_safety_buffered_turn(&self, turn_id: &str) -> bool {
         self.turn_lifecycle.agent_turn_running
             && self
@@ -92,7 +98,12 @@ impl ChatWidget {
         self.input_queue.user_turn_pending_start = true;
     }
 
-    pub(crate) fn commit_safety_buffered_retry_submission(&mut self, display: UserMessageDisplay) {
+    pub(crate) fn commit_safety_buffered_retry_submission(
+        &mut self,
+        display: UserMessageDisplay,
+        client_id: String,
+    ) {
+        self.transcript.cloud_prompt_id = Some(client_id);
         self.on_user_message_display(display);
     }
 
@@ -114,6 +125,7 @@ impl ChatWidget {
         } = notification;
         if matches!(replay_kind, Some(ReplayKind::ResumeInitialMessages))
             || !self.turn_lifecycle.agent_turn_running
+            || self.safety_recourse.is_some()
             || self.turn_lifecycle.last_turn_id.as_deref() != Some(turn_id.as_str())
             || self
                 .safety_buffering
@@ -138,6 +150,7 @@ impl ChatWidget {
             return;
         }
 
+        let faster_model = faster_model.filter(|model| self.can_retry_with_model(model));
         let retry_turn = if self.side_conversation_active() {
             None
         } else {
@@ -244,7 +257,10 @@ impl ChatWidget {
         turn: AppCommand,
         prompt: UserMessage,
     ) {
-        if self.thread_id != Some(thread_id) || !self.can_retry_safety_buffered_turn(&turn_id) {
+        if self.thread_id != Some(thread_id)
+            || !self.can_retry_safety_buffered_turn(&turn_id)
+            || !self.can_retry_with_model(&model)
+        {
             return;
         }
 

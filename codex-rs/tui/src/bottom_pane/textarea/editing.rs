@@ -7,9 +7,9 @@ use super::*;
 
 /// The selection to replace, or an empty range at the insertion cursor.
 /// Vim Replace without a selection computes its overwrite span as it inserts each grapheme.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct EditTarget {
-    range: Range<usize>,
+    pub(super) range: Range<usize>,
 }
 
 impl EditTarget {
@@ -35,6 +35,9 @@ impl TextArea {
     }
 
     pub fn insert_str(&mut self, text: &str) {
+        if !text.is_empty() && self.keymap_context() == KeymapContext::VimNormal {
+            self.cancel_vim_count();
+        }
         self.insert_str_at_target(self.edit_target(), text);
     }
 

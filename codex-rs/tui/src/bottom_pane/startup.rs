@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use crossterm::event::KeyEvent;
+use crossterm::event::KeyEventKind;
 
 use super::BottomPane;
 use super::ComposerDraftSnapshot;
@@ -19,9 +20,19 @@ impl BottomPane {
         self.keymap.composer.submit.is_pressed(key_event)
     }
 
+    /// Share handoff paste/search handling before recording a Cloud submission intent.
+    pub(crate) fn handle_draft_handoff_key(&mut self, key: KeyEvent, allow_submit: bool) -> bool {
+        let confirmed = self.composer.handle_draft_handoff_key(key, allow_submit);
+        if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            self.record_composer_activity_at(Instant::now());
+        }
+        self.request_redraw();
+        confirmed
+    }
+
     /// Consume a confirmed startup draft only after its caller has checked submission readiness.
-    pub(crate) fn prepare_startup_submission(&mut self) -> super::InputResult {
-        self.composer.prepare_startup_submission()
+    pub(crate) fn prepare_startup_submission(&mut self, should_queue: bool) -> super::InputResult {
+        self.composer.prepare_startup_submission(should_queue)
     }
 
     /// Return whether a key would submit, queue, or search outside the startup draft.
@@ -86,7 +97,7 @@ impl BottomPane {
         self.composer.set_disable_paste_burst(disabled);
     }
 
-    /// Capture draft content together with the activity timestamp used by delayed approvals.
+    /// Capture draft content together with the activity timestamp used by delayed prompts.
     pub(crate) fn composer_draft_snapshot(&self) -> ComposerDraftSnapshot {
         let mut draft = self.composer.draft_snapshot();
         draft.last_composer_activity_at = self.last_composer_activity_at;
@@ -102,6 +113,14 @@ impl BottomPane {
     pub(crate) fn set_composer_cursor(&mut self, cursor: usize) {
         self.composer.set_current_cursor(cursor);
         self.composer.sync_popups();
+    }
+
+    pub(crate) fn startup_undo_draft(&mut self) -> Option<super::chat_composer::ComposerDraft> {
+        self.composer.capture_startup_undo()
+    }
+
+    pub(crate) fn record_startup_undo(&mut self, destination: super::chat_composer::ComposerDraft) {
+        self.composer.record_startup_undo(destination);
     }
 
     /// Preserve startup-local history and the newest protected-prompt activity timestamp.
@@ -122,9 +141,21 @@ impl BottomPane {
         }
     }
 
-    /// Return whether an approval is waiting to become visible after typing stops.
-    pub(crate) fn has_pending_approval(&self) -> bool {
-        !self.delayed_approval_requests.is_empty()
+    /// Return whether a prompt is waiting to become visible after typing stops.
+    pub(crate) fn has_delayed_prompt(&self) -> bool {
+        !self.delayed_approval_requests.is_empty() || self.delayed_user_input.is_some()
+    }
+
+    pub(crate) fn composer_paste_deadline(&self) -> Option<Instant> {
+        self.composer.paste_handoff_deadline()
+    }
+
+    pub(crate) fn has_startup_paste_window(&self, now: Instant) -> bool {
+        self.composer.has_paste_window(now)
+    }
+
+    pub(crate) fn flush_handoff_paste_if_due(&mut self) -> bool {
+        self.composer.flush_paste_burst_if_due()
     }
 
     /// Preserve buffered composer input before its owner or input mode changes.

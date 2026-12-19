@@ -8,7 +8,7 @@ use std::path::Path;
 
 impl App {
     pub(super) fn preview_document(&mut self, path: &str, width: u16) {
-        let Some(thread_id) = self.active_thread_id else {
+        let Some(thread_id) = self.active_thread_id() else {
             return;
         };
         if crate::uses_remote_workspace_or_environment(

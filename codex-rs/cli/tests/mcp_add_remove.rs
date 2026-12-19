@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Result;
 use codex_config::types::McpServerTransportConfig;
+use codex_core::config::edit::ConfigEditsBuilder;
 use codex_core::config::load_global_mcp_servers;
 use predicates::str::contains;
 use pretty_assertions::assert_eq;
@@ -117,6 +119,71 @@ async fn npm_server_names_round_trip_through_cli() -> Result<()> {
         .assert()
         .success();
     assert!(load_global_mcp_servers(codex_home.path()).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn disabled_oauth_store_skips_local_login_and_reports_skipped_logout() -> Result<()> {
+    let home = TempDir::new()?;
+    std::fs::write(
+        home.path().join("config.toml"),
+        "mcp_oauth_credentials_store = 'disabled'",
+    )?;
+    let server = MockServer::start().await;
+    let url = format!("{}/mcp", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/.well-known/oauth-authorization-server/mcp"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "issuer": url,
+            "authorization_endpoint": format!("{}/authorize", server.uri()),
+            "token_endpoint": format!("{}/token", server.uri()),
+            "authorization_response_iss_parameter_supported": true,
+        })))
+        .mount(&server)
+        .await;
+
+    codex_command(home.path())?
+        .args(["mcp", "add", "hosted", "--url", &url])
+        .assert()
+        .success();
+    assert!(
+        load_global_mcp_servers(home.path())
+            .await?
+            .contains_key("hosted")
+    );
+    codex_command(home.path())?
+        .args(["mcp", "login", "hosted"])
+        .assert()
+        .failure()
+        .stderr(contains("local MCP OAuth credential storage is disabled"));
+    codex_command(home.path())?
+        .args(["mcp", "logout", "hosted"])
+        .assert()
+        .success()
+        .stdout(contains("Skipped deleting OAuth credentials for 'hosted' because local MCP OAuth storage is disabled."));
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // A pre-registered client still needs its issuer-bound callback saved.
+    let mut add = codex_command(home.path())?;
+    add.args([
+        "mcp",
+        "add",
+        "registered",
+        "--url",
+        &url,
+        "--oauth-client-id",
+        "client",
+    ]);
+    let output = tokio::task::spawn_blocking(move || add.output()).await??;
+    assert_cmd::assert::Assert::new(output).success();
+    let servers = load_global_mcp_servers(home.path()).await?;
+    assert_eq!(
+        servers["registered"]
+            .oauth
+            .as_ref()
+            .and_then(|oauth| oauth.callback_url.as_deref()),
+        Some("http://127.0.0.1/callback")
+    );
     Ok(())
 }
 
@@ -479,16 +546,20 @@ async fn add_persists_issuer_bound_callback_before_starting_oauth() -> Result<()
         "authorization_response_iss_parameter_supported": true,
     });
     let concurrent_codex_home = codex_home.path().to_path_buf();
+    let concurrent_servers = BTreeMap::from([(
+        "concurrent".to_string(),
+        toml::from_str("command = \"echo\"\nargs = [\"concurrent\"]")?,
+    )]);
     let concurrent_add = std::sync::Once::new();
     Mock::given(method("GET"))
         .and(path("/.well-known/oauth-authorization-server/mcp"))
         .respond_with(move |_: &wiremock::Request| {
             concurrent_add.call_once(|| {
-                codex_command(&concurrent_codex_home)
-                    .expect("create concurrent MCP add command")
-                    .args(["mcp", "add", "concurrent", "--", "echo", "concurrent"])
-                    .assert()
-                    .success();
+                // Edit during discovery without starting another CLI inside the HTTP timeout.
+                ConfigEditsBuilder::new(&concurrent_codex_home)
+                    .replace_mcp_servers(&concurrent_servers)
+                    .apply_blocking()
+                    .expect("persist concurrent MCP server during discovery");
             });
             ResponseTemplate::new(200).set_body_json(metadata.clone())
         })
@@ -507,10 +578,10 @@ async fn add_persists_issuer_bound_callback_before_starting_oauth() -> Result<()
     ]);
     let output = tokio::task::spawn_blocking(move || add_cmd.output()).await??;
 
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8(output.stdout)?.contains("OAuth callback URL: http://127.0.0.1/callback")
-    );
+    assert_cmd::assert::Assert::new(output)
+        .failure()
+        .stdout(contains("OAuth callback URL: http://127.0.0.1/callback"))
+        .stderr(contains("OAuth authorization endpoint must be a valid URL"));
     let servers = load_global_mcp_servers(codex_home.path()).await?;
     assert!(servers.contains_key("concurrent"));
     assert_eq!(

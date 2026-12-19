@@ -31,8 +31,6 @@ use crate::bottom_pane::SelectionViewParams;
 use crate::bottom_pane::popup_consts::picker_hint_line_for_keymap;
 use crate::elpis_app_event::ElpisAppEvent;
 use crate::elpis_background_model::BackgroundModelChoice;
-use crate::history_cell::HistoryCell;
-use crate::history_cell::PlainHistoryCell;
 use crate::legacy_core::pressure_compaction::PressureCompaction;
 use crate::slash_command::SlashCommand;
 use ratatui::text::Line;
@@ -124,7 +122,9 @@ pub(crate) fn unlisted(cmd: SlashCommand) -> bool {
             | SlashCommand::Cd
             | SlashCommand::Daemon
             | SlashCommand::Export
+            | SlashCommand::Presets
             | SlashCommand::Pwd
+            | SlashCommand::Rc
             | SlashCommand::Recap
             | SlashCommand::Tui
             | SlashCommand::Warnings
@@ -245,25 +245,11 @@ impl ChatWidget {
         }
     }
 
-    /// Bare `/usage`: v0.3.0's session card — model, provider, directory, permissions, session
-    /// id and token usage — for every login, as an overlay Escape closes. A ChatGPT login also
-    /// refreshes its limits into the card, as `/status` does.
+    /// The session report opens for every login and refreshes the active provider's quota.
     pub(super) fn open_usage_card(&mut self) {
-        let request_id = self.should_prefetch_rate_limits().then(|| {
-            let request_id = self.next_status_refresh_request_id;
-            self.next_status_refresh_request_id = request_id.wrapping_add(1);
-            request_id
-        });
-        let mut card = self.status_output_cell(request_id.is_some(), request_id);
-        // v0.3.0 headed the card with the command that opened it.
-        if let Some(header) = card.parts.first_mut() {
-            let usage: Box<dyn HistoryCell> =
-                Box::new(PlainHistoryCell::new(vec!["/usage".magenta().into()]));
-            *header = usage;
-        }
-        self.app_event_tx
-            .send(AppEvent::Elpis(ElpisAppEvent::OpenUsage(Box::new(card))));
-        if let Some(request_id) = request_id {
+        let quota_request = self.rate_limit_source().map(|_| uuid::Uuid::new_v4());
+        self.show_status(quota_request);
+        if let Some(request_id) = quota_request {
             self.app_event_tx.send(AppEvent::RefreshRateLimits {
                 origin: RateLimitRefreshOrigin::StatusCommand { request_id },
             });

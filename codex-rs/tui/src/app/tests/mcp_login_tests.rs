@@ -16,6 +16,7 @@ async fn overlapping_mcp_login_preserves_first_start() {
     app.pending_mcp_login_start = Some(PendingMcpLoginStart {
         request_id: "first".into(),
         name: "enterprise".into(),
+        environment_id: None,
         thread_id,
         completions: Vec::new(),
     });
@@ -24,6 +25,7 @@ async fn overlapping_mcp_login_preserves_first_start() {
         &mut server,
         AppEvent::StartMcpLogin {
             name: "typo".into(),
+            environment_id: None,
             thread_id,
         },
     )
@@ -44,7 +46,7 @@ async fn overlapping_mcp_login_preserves_first_start() {
     )
     .await
     .unwrap();
-    let snapshot = app.thread_event_channels[&thread_id]
+    let snapshot = app.threads.thread_event_channels[&thread_id]
         .store
         .lock()
         .await
@@ -66,19 +68,29 @@ async fn mcp_login_retry_suppresses_old_completion_and_late_browser_open() {
         .unwrap();
     let mut tui = crate::tui::test_support::make_test_tui().unwrap();
     let thread_id = ThreadId::new();
-    app.primary_thread_id = Some(thread_id);
-    app.active_thread_id = Some(thread_id);
-    app.active_mcp_login_ids
-        .insert("enterprise".into(), "old".into());
-    app.active_mcp_login_ids
-        .insert("other".into(), "other-login".into());
+    app.bind_task_root(thread_id);
+    app.bind_thread_view(Some(thread_id));
+    app.active_mcp_login_ids = HashMap::from([
+        ("old".into(), ("enterprise".into(), Some("env-a".into()))),
+        (
+            "early-peer".into(),
+            ("enterprise".into(), Some("env-b".into())),
+        ),
+        (
+            "late-peer".into(),
+            ("enterprise".into(), Some("env-c".into())),
+        ),
+        ("other-login".into(), ("other".into(), None)),
+    ]);
     app.pending_mcp_login_start = Some(PendingMcpLoginStart {
         request_id: "retry".into(),
         name: "enterprise".into(),
+        environment_id: Some("env-a".into()),
         thread_id,
         completions: Vec::new(),
     });
-    for (login_id, success) in [("old", false), ("new", true)] {
+    // A same-named environment's completion is buffered alongside the retry's completion.
+    for (login_id, success) in [("old", false), ("new", true), ("early-peer", true)] {
         app.handle_app_server_event(
             &server,
             codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
@@ -109,19 +121,19 @@ async fn mcp_login_retry_suppresses_old_completion_and_late_browser_open() {
     )
     .await
     .unwrap();
-    let snapshot = app.thread_event_channels[&thread_id]
+    let snapshot = app.threads.thread_event_channels[&thread_id]
         .store
         .lock()
         .await
         .snapshot();
-    assert_eq!(snapshot.events.len(), 1);
+    assert_eq!(snapshot.events.len(), 2);
     for event in snapshot.events {
         app.handle_thread_event_replay(event);
+        assert_eq!(
+            next_history_message(&mut events),
+            "• Signed in to enterprise."
+        );
     }
-    assert_eq!(
-        next_history_message(&mut events),
-        "• Signed in to enterprise."
-    );
     assert!(events.try_recv().is_err());
     // A cancellation delivered after the replacement response is stale as well.
     app.handle_app_server_event(
@@ -140,39 +152,46 @@ async fn mcp_login_retry_suppresses_old_completion_and_late_browser_open() {
     )
     .await;
     assert_eq!(
-        app.thread_event_channels[&thread_id]
+        app.threads.thread_event_channels[&thread_id]
             .store
             .lock()
             .await
             .snapshot()
             .events
             .len(),
-        1
+        2
     );
-    // Retrying one server must not discard a different server's outstanding OAuth result.
-    app.handle_app_server_event(
-        &server,
-        codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
-            ServerNotification::McpServerOauthLoginCompleted(
-                McpServerOauthLoginCompletedNotification {
-                    name: "other".into(),
-                    thread_id: Some(thread_id.to_string()),
-                    login_id: Some("other-login".into()),
-                    success: true,
-                    error: None,
-                },
-            ),
-        )),
-    )
-    .await;
-    let snapshot = app.thread_event_channels[&thread_id]
-        .store
-        .lock()
-        .await
-        .snapshot();
-    assert_eq!(snapshot.events.len(), 2);
-    app.handle_thread_event_replay(snapshot.events.last().unwrap().clone());
-    assert!(next_history_message(&mut events).contains("Signed in to other."));
+    // Both differently named servers and same-named environments retain later completions.
+    for (name, login_id, expected_events) in
+        [("other", "other-login", 3), ("enterprise", "late-peer", 4)]
+    {
+        app.handle_app_server_event(
+            &server,
+            codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
+                ServerNotification::McpServerOauthLoginCompleted(
+                    McpServerOauthLoginCompletedNotification {
+                        name: name.into(),
+                        thread_id: Some(thread_id.to_string()),
+                        login_id: Some(login_id.into()),
+                        success: true,
+                        error: None,
+                    },
+                ),
+            )),
+        )
+        .await;
+        let snapshot = app.threads.thread_event_channels[&thread_id]
+            .store
+            .lock()
+            .await
+            .snapshot();
+        assert_eq!(snapshot.events.len(), expected_events);
+        app.handle_thread_event_replay(snapshot.events.last().unwrap().clone());
+        assert_eq!(
+            next_history_message(&mut events),
+            format!("• Signed in to {name}.")
+        );
+    }
     server.shutdown().await.unwrap();
 }
 
@@ -185,10 +204,10 @@ async fn mcp_login_results_survive_thread_switch_and_session_refresh() {
             .await
             .unwrap();
         let origin = ThreadId::new();
-        app.primary_thread_id = Some(origin);
-        app.active_thread_id = Some(ThreadId::new());
+        app.bind_task_root(origin);
+        app.bind_thread_view(Some(ThreadId::new()));
         app.active_mcp_login_ids
-            .insert("enterprise".into(), "login".into());
+            .insert("login".into(), ("enterprise".into(), None));
         app.handle_app_server_event(
             &server,
             codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
@@ -206,12 +225,15 @@ async fn mcp_login_results_survive_thread_switch_and_session_refresh() {
         .await;
         assert!(events.try_recv().is_err());
         let snapshot = {
-            let mut store = app.thread_event_channels[&origin].store.lock().await;
+            let mut store = app.threads.thread_event_channels[&origin]
+                .store
+                .lock()
+                .await;
             store.rebase_buffer_after_session_refresh();
             store.snapshot()
         };
         assert_eq!(snapshot.events.len(), 1);
-        app.active_thread_id = Some(origin);
+        app.bind_thread_view(Some(origin));
         for event in snapshot.events {
             app.handle_thread_event_replay(event);
         }
@@ -232,13 +254,14 @@ async fn rejected_mcp_login_retry_preserves_previous_result() {
         .unwrap();
     let mut tui = crate::tui::test_support::make_test_tui().unwrap();
     let thread_id = ThreadId::new();
-    app.primary_thread_id = Some(thread_id);
-    app.active_thread_id = Some(thread_id);
+    app.bind_task_root(thread_id);
+    app.bind_thread_view(Some(thread_id));
     app.active_mcp_login_ids
-        .insert("enterprise".into(), "old".into());
+        .insert("old".into(), ("enterprise".into(), None));
     app.pending_mcp_login_start = Some(PendingMcpLoginStart {
         request_id: "typo".into(),
         name: "typo".into(),
+        environment_id: None,
         thread_id,
         completions: Vec::new(),
     });
@@ -259,7 +282,7 @@ async fn rejected_mcp_login_retry_preserves_previous_result() {
     .await;
     // The other server's result is already retained while this start is still pending.
     assert_eq!(
-        app.thread_event_channels[&thread_id]
+        app.threads.thread_event_channels[&thread_id]
             .store
             .lock()
             .await
@@ -278,7 +301,7 @@ async fn rejected_mcp_login_retry_preserves_previous_result() {
     )
     .await
     .unwrap();
-    let snapshot = app.thread_event_channels[&thread_id]
+    let snapshot = app.threads.thread_event_channels[&thread_id]
         .store
         .lock()
         .await

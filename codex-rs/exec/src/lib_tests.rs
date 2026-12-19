@@ -1,5 +1,7 @@
 use super::*;
 use codex_app_server_protocol::AuthRecoveryNotification;
+use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload as AppServerThreadItemPayload;
 use codex_otel::set_parent_from_w3c_trace_context;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::models::ActivePermissionProfile;
@@ -264,6 +266,26 @@ fn lagged_event_warning_message_is_explicit() {
 }
 
 #[test]
+fn goal_updates_take_effect_in_turn_completion_order() {
+    let mut goal = GoalUpdates::default();
+    goal.update(Some("first"), ThreadGoalStatus::Active);
+    goal.update(Some("second"), ThreadGoalStatus::Complete);
+
+    goal.complete_turn("first");
+    assert!(goal.active);
+    // A stop notification can also arrive while waiting for the next turn.
+    goal.update(Some("first"), ThreadGoalStatus::BudgetLimited);
+    assert!(!goal.active);
+    goal.update(Some("first"), ThreadGoalStatus::Active);
+    assert!(goal.active);
+    goal.complete_turn("second");
+    assert!(!goal.active);
+    // A prompt submitted after an automatic resume turn inherits its result.
+    goal.complete_turn("prompt");
+    assert!(!goal.active);
+}
+
+#[test]
 fn runtime_warnings_are_filtered_to_the_primary_thread() {
     let primary_thread_id = "thread-1";
     let turn_id = "turn-1";
@@ -286,6 +308,7 @@ fn runtime_warnings_are_filtered_to_the_primary_thread() {
             &ServerNotification::Warning(warning),
             primary_thread_id,
             turn_id,
+            /*cloud_turn_started*/ None,
         )
     });
 
@@ -309,9 +332,33 @@ fn runtime_warnings_are_filtered_to_the_primary_thread() {
             ..recovery
         }),
     ]
-    .map(|notification| should_process_notification(&notification, primary_thread_id, turn_id));
+    .map(|notification| {
+        should_process_notification(
+            &notification,
+            primary_thread_id,
+            turn_id,
+            /*cloud_turn_started*/ None,
+        )
+    });
 
     assert_eq!(outcomes, [true, true, false, false]);
+}
+
+#[test]
+fn cloud_exec_emits_only_the_first_start_for_the_admitted_turn() {
+    let mut started = false;
+    let emitted = ["other", "admitted", "admitted"].map(|id| {
+        let event = serde_json::from_value(serde_json::json!({
+            "method": "turn/started",
+            "params": {
+                "threadId": "thread",
+                "turn": {"id": id, "items": [], "itemsView": "notLoaded", "status": "inProgress"}
+            }
+        }))
+        .unwrap();
+        should_process_notification(&event, "thread", "admitted", Some(&mut started))
+    });
+    assert_eq!(emitted, [false, true, false]);
 }
 
 #[tokio::test]
@@ -356,6 +403,7 @@ fn turn_items_for_thread_returns_matching_turn_items() {
         extra: None,
         session_id: "thread-1".to_string(),
         forked_from_id: None,
+        attached_to_thread_id: None,
         parent_thread_id: None,
         preview: String::new(),
         ephemeral: false,
@@ -363,6 +411,7 @@ fn turn_items_for_thread_returns_matching_turn_items() {
         section_entered_at: None,
         project_id: None,
         daybreak_enabled: None,
+        daybreak_program_propagation_enrolled: None,
         history_mode: Default::default(),
         model_provider: "openai".to_string(),
         model: None,
@@ -372,7 +421,7 @@ fn turn_items_for_thread_returns_matching_turn_items() {
         recency_at: Some(0),
         status: codex_app_server_protocol::ThreadStatus::Idle,
         path: None,
-        cwd: test_path_buf("/tmp/project").abs(),
+        cwd: test_path_buf("/tmp/project").abs().into(),
         cli_version: "0.0.0-test".to_string(),
         originator: None,
         source: codex_app_server_protocol::SessionSource::Exec,
@@ -385,16 +434,20 @@ fn turn_items_for_thread_returns_matching_turn_items() {
         turns: vec![
             codex_app_server_protocol::Turn {
                 id: "turn-1".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
-                items: vec![AppServerThreadItem::AgentMessage {
-                    id: "msg-1".to_string(),
-                    text: "hello".to_string(),
-                    phase: None,
-                    memory_citation: None,
-                    delivery: None,
-                    questions: None,
-                }],
+                items: vec![ThreadItem::untimed(
+                    AppServerThreadItemPayload::AgentMessage {
+                        moderation: None,
+                        id: "msg-1".to_string(),
+                        text: "hello".to_string(),
+                        phase: None,
+                        memory_citation: None,
+                        delivery: None,
+                        questions: None,
+                    },
+                )],
                 status: codex_app_server_protocol::TurnStatus::Completed,
                 error: None,
                 started_at: None,
@@ -403,12 +456,13 @@ fn turn_items_for_thread_returns_matching_turn_items() {
             },
             codex_app_server_protocol::Turn {
                 id: "turn-2".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
-                items: vec![AppServerThreadItem::Plan {
+                items: vec![ThreadItem::untimed(AppServerThreadItemPayload::Plan {
                     id: "plan-1".to_string(),
                     text: "ship it".to_string(),
-                }],
+                })],
                 status: codex_app_server_protocol::TurnStatus::Completed,
                 error: None,
                 started_at: None,
@@ -420,14 +474,17 @@ fn turn_items_for_thread_returns_matching_turn_items() {
 
     assert_eq!(
         turn_items_for_thread(&thread, "turn-1"),
-        Some(vec![AppServerThreadItem::AgentMessage {
-            id: "msg-1".to_string(),
-            text: "hello".to_string(),
-            phase: None,
-            memory_citation: None,
-            delivery: None,
-            questions: None,
-        }])
+        Some(vec![ThreadItem::untimed(
+            AppServerThreadItemPayload::AgentMessage {
+                moderation: None,
+                id: "msg-1".to_string(),
+                text: "hello".to_string(),
+                phase: None,
+                memory_citation: None,
+                delivery: None,
+                questions: None,
+            }
+        )])
     );
     assert_eq!(turn_items_for_thread(&thread, "missing-turn"), None);
 }
@@ -439,6 +496,7 @@ fn should_backfill_turn_completed_items_backfills_persisted_summaries_only() {
             thread_id: "thread-1".to_string(),
             turn: codex_app_server_protocol::Turn {
                 id: "turn-1".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Summary,
                 items: Vec::new(),
@@ -462,7 +520,14 @@ fn should_backfill_turn_completed_items_backfills_persisted_summaries_only() {
 
 #[test]
 fn canceled_mcp_server_elicitation_response_uses_cancel_action() {
-    let value = canceled_mcp_server_elicitation_response()
+    let request = serde_json::from_value(serde_json::json!({
+        "mode": "form",
+        "message": "Allow the tool call?",
+        "requestedSchema": { "type": "object", "properties": {} },
+        "_meta": { APPROVAL_KIND_KEY: APPROVAL_KIND_MCP_TOOL_CALL },
+    }))
+    .expect("valid MCP tool approval request");
+    let value = canceled_mcp_server_elicitation_response(&request)
         .expect("mcp elicitation cancel response should serialize");
     let response: McpServerElicitationRequestResponse =
         serde_json::from_value(value).expect("cancel response should deserialize");
@@ -472,7 +537,9 @@ fn canceled_mcp_server_elicitation_response_uses_cancel_action() {
         McpServerElicitationRequestResponse {
             action: McpServerElicitationAction::Cancel,
             content: None,
-            meta: None,
+            meta: Some(serde_json::json!({
+                CANCELLATION_REASON_KEY: McpApprovalCancellationReason::NonInteractive,
+            })),
         }
     );
 }
@@ -530,12 +597,14 @@ async fn thread_start_params_include_review_policy_when_auto_review_is_enabled()
 }
 
 #[tokio::test]
-async fn thread_resume_params_only_include_explicit_review_policy_override() {
+async fn thread_resume_params_only_include_explicit_approval_overrides() {
     let codex_home = tempdir().expect("create temp codex home");
     let cwd = tempdir().expect("create temp cwd");
     let config = ConfigBuilder::default()
         .codex_home(codex_home.path().to_path_buf())
+        .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
         .harness_overrides(ConfigOverrides {
+            approval_policy: Some(AskForApproval::Never),
             approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
             ..Default::default()
         })
@@ -547,14 +616,25 @@ async fn thread_resume_params_only_include_explicit_review_policy_override() {
     let params_without_override = thread_resume_params_from_config(
         &config,
         "thread-id".to_string(),
-        /*approvals_reviewer_override*/ None,
-    );
+        &ConfigOverrides::default(),
+    )
+    .expect("build resume params");
     let params_with_override = thread_resume_params_from_config(
         &config,
         "thread-id".to_string(),
-        Some(codex_app_server_protocol::ApprovalsReviewer::AutoReview),
-    );
+        &ConfigOverrides {
+            approval_policy: Some(AskForApproval::Never),
+            approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
+            ..Default::default()
+        },
+    )
+    .expect("build resume params");
 
+    assert_eq!(params_without_override.approval_policy, None);
+    assert_eq!(
+        params_with_override.approval_policy,
+        Some(codex_app_server_protocol::AskForApproval::Never)
+    );
     assert_eq!(params_without_override.approvals_reviewer, None);
     assert_eq!(
         params_with_override.approvals_reviewer,
@@ -563,17 +643,20 @@ async fn thread_resume_params_only_include_explicit_review_policy_override() {
 }
 
 #[tokio::test]
-async fn build_exec_config_retries_without_invalid_headless_policy_for_auto_review() {
+async fn named_and_legacy_permissions_preserve_managed_fallbacks() {
     let codex_home = tempdir().expect("create temp codex home");
     let cwd = tempdir().expect("create temp cwd");
-    std::fs::write(
-        codex_home.path().join("config.toml"),
-        r#"
+    let config_path = codex_home.path().join("config.toml");
+    let config_toml = r#"
+default_permissions = "dev"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"
-"#,
-    )
-    .expect("write config");
+
+[permissions.dev.filesystem]
+":root" = "write"
+":workspace_roots" = "deny"
+"#;
+    std::fs::write(&config_path, config_toml).expect("write config");
     let requirements_path = codex_home.path().join("requirements.toml");
     std::fs::write(
         &requirements_path,
@@ -585,67 +668,92 @@ allowed_sandbox_modes = ["read-only", "workspace-write"]
     .expect("write requirements");
     let mut loader_overrides = LoaderOverrides::without_managed_config_for_tests();
     loader_overrides.system_requirements_path = Some(requirements_path);
-    let overrides = ConfigOverrides {
+    let resume_overrides = ConfigOverrides {
         cwd: Some(cwd.path().to_path_buf()),
-        approval_policy: Some(AskForApproval::Never),
         sandbox_mode: Some(SandboxMode::DangerFullAccess),
         ..Default::default()
     };
-    let build_config = |overrides| {
+    let builder = |overrides| {
         ConfigBuilder::default()
             .codex_home(codex_home.path().to_path_buf())
             .loader_overrides(loader_overrides.clone())
             .harness_overrides(overrides)
-            .build()
     };
-
-    let error = build_config(overrides.clone())
+    let config = builder(resume_overrides.clone())
+        .build()
         .await
-        .expect_err("synthetic headless approval policy should fail");
-    assert!(
-        error
-            .to_string()
-            .contains("`approval_policy = \"never\"` cannot be used")
-    );
+        .expect("preflight with on-request allows managed downgrade");
+    let legacy = thread_resume_params_from_config(&config, "thread-id".into(), &resume_overrides)
+        .expect("build legacy resume params");
 
-    let config = build_exec_config(
-        overrides,
-        /*preserve_headless_approval_policy*/ false,
-        build_config,
-    )
-    .await
-    .expect("auto-review config should retry without the synthetic approval policy");
-
-    assert_eq!(
-        config.permissions.approval_policy.value(),
-        AskForApproval::OnRequest
-    );
-    assert_eq!(config.approvals_reviewer, ApprovalsReviewer::AutoReview);
-}
-
-#[tokio::test]
-async fn build_exec_config_preserves_headless_error_when_retry_fails() {
-    let overrides = ConfigOverrides {
-        approval_policy: Some(AskForApproval::Never),
-        ..Default::default()
+    let resume_overrides = ConfigOverrides {
+        sandbox_mode: None,
+        ..resume_overrides
     };
-
-    let error = build_exec_config(
-        overrides,
-        /*preserve_headless_approval_policy*/ false,
-        |overrides| async move {
-            let message = if overrides.approval_policy == Some(AskForApproval::Never) {
-                "headless error"
-            } else {
-                "retry error"
-            };
-            Err(std::io::Error::other(message))
-        },
+    let restricted = builder(resume_overrides.clone())
+        .build()
+        .await
+        .expect("load constrained profile");
+    // The default can change while exec waits for stdin.
+    std::fs::write(
+        &config_path,
+        config_toml.replace("\"dev\"", "\":workspace\""),
     )
+    .unwrap();
+    let start = thread_start_params_from_config(&restricted, &ThreadSource::User);
+    let fork = inherited_thread_permissions(&restricted, &resume_overrides).unwrap();
+    assert_eq!(
+        (start.sandbox, start.permissions.as_deref()),
+        (None, Some("dev"))
+    );
+    assert_eq!(
+        (fork.sandbox, fork.permissions.as_deref()),
+        (None, Some("dev"))
+    );
+    let reloaded = builder(ConfigOverrides {
+        default_permissions: fork.permissions,
+        ..resume_overrides.clone()
+    })
+    .build()
     .await
-    .expect_err("failed speculative retry should preserve the original error");
+    .unwrap();
+    assert_eq!(
+        reloaded.permissions.effective_permission_profile(),
+        restricted.permissions.effective_permission_profile()
+    );
+    let named_config = builder(resume_overrides.clone())
+        .cli_overrides(vec![(
+            "default_permissions".into(),
+            ":danger-full-access".into(),
+        )])
+        .build()
+        .await
+        .expect("preflight with on-request allows managed downgrade");
+    let named =
+        thread_resume_params_from_config(&named_config, "thread-id".into(), &resume_overrides)
+            .expect("build named resume params");
+    assert_eq!(named.permissions.as_deref(), Some(":danger-full-access"));
 
-    assert_eq!(error.to_string(), "headless error");
+    // As on cold resume, validate the transmitted selector against the saved policy.
+    for params in [legacy, named] {
+        assert_eq!(params.approval_policy, None);
+        let error = builder(ConfigOverrides {
+            approval_policy: Some(AskForApproval::Never),
+            sandbox_mode: params
+                .sandbox
+                .map(codex_app_server_protocol::SandboxMode::to_core),
+            default_permissions: params.permissions,
+            ..resume_overrides.clone()
+        })
+        .build()
+        .await
+        .expect_err("saved Never must reject a managed downgrade of full access");
+        assert!(
+            error
+                .to_string()
+                .contains("`approval_policy = \"never\"` cannot be used")
+        );
+    }
 }
 
 #[tokio::test]
@@ -701,8 +809,9 @@ async fn thread_lifecycle_params_preserve_hook_trust_bypass() {
     let resume_params = thread_resume_params_from_config(
         &config,
         "thread-id".to_string(),
-        /*approvals_reviewer_override*/ None,
-    );
+        &ConfigOverrides::default(),
+    )
+    .expect("build resume params");
 
     assert_eq!(start_params.config, expected_config);
     assert_eq!(resume_params.config, expected_config);
@@ -737,8 +846,12 @@ async fn thread_lifecycle_params_include_legacy_sandbox_when_no_active_profile()
     let resume_params = thread_resume_params_from_config(
         &config,
         "thread-id".to_string(),
-        /*approvals_reviewer_override*/ None,
-    );
+        &ConfigOverrides {
+            sandbox_mode: Some(SandboxMode::DangerFullAccess),
+            ..Default::default()
+        },
+    )
+    .expect("build resume params");
 
     assert_eq!(config.permissions.active_permission_profile(), None);
     assert_eq!(
@@ -753,20 +866,13 @@ async fn thread_lifecycle_params_include_legacy_sandbox_when_no_active_profile()
     assert_eq!(resume_params.permissions, None);
 }
 
-#[tokio::test]
-async fn session_configured_from_thread_response_uses_review_policy_from_response() {
-    let codex_home = tempdir().expect("create temp codex home");
-    let cwd = tempdir().expect("create temp cwd");
-    let config = ConfigBuilder::default()
-        .codex_home(codex_home.path().to_path_buf())
-        .fallback_cwd(Some(cwd.path().to_path_buf()))
-        .build()
-        .await
-        .expect("build config");
+#[test]
+fn session_configured_from_thread_response_uses_live_permissions_and_review_policy() {
     let response = sample_thread_start_response();
 
-    let event = session_configured_from_thread_start_response(&response, &config)
-        .expect("build bootstrap session configured event");
+    let event =
+        session_configured_from_thread_start_response(&response, PermissionProfile::read_only())
+            .expect("build bootstrap session configured event");
 
     assert_eq!(
         event.session_id.to_string(),
@@ -777,43 +883,16 @@ async fn session_configured_from_thread_response_uses_review_policy_from_respons
         "67e55044-10b1-426f-9247-bb680e5fe0c8"
     );
     assert_eq!(event.approvals_reviewer, ApprovalsReviewer::AutoReview);
+    assert_eq!(event.permission_profile, PermissionProfile::read_only());
 }
 
-#[tokio::test]
-async fn session_configured_from_thread_response_uses_permission_profile_from_config() {
-    let codex_home = tempdir().expect("create temp codex home");
-    let cwd = tempdir().expect("create temp cwd");
-    let config = ConfigBuilder::default()
-        .codex_home(codex_home.path().to_path_buf())
-        .fallback_cwd(Some(cwd.path().to_path_buf()))
-        .build()
-        .await
-        .expect("build config");
+#[test]
+fn session_configured_from_thread_response_preserves_thread_source() {
     let response = sample_thread_start_response();
 
-    let event = session_configured_from_thread_start_response(&response, &config)
-        .expect("build bootstrap session configured event");
-
-    assert_eq!(
-        event.permission_profile,
-        config.permissions.effective_permission_profile()
-    );
-}
-
-#[tokio::test]
-async fn session_configured_from_thread_response_preserves_thread_source() {
-    let codex_home = tempdir().expect("create temp codex home");
-    let cwd = tempdir().expect("create temp cwd");
-    let config = ConfigBuilder::default()
-        .codex_home(codex_home.path().to_path_buf())
-        .fallback_cwd(Some(cwd.path().to_path_buf()))
-        .build()
-        .await
-        .expect("build config");
-    let response = sample_thread_start_response();
-
-    let event = session_configured_from_thread_start_response(&response, &config)
-        .expect("build bootstrap session configured event");
+    let event =
+        session_configured_from_thread_start_response(&response, PermissionProfile::read_only())
+            .expect("build bootstrap session configured event");
 
     assert_eq!(
         event.thread_source,
@@ -821,24 +900,17 @@ async fn session_configured_from_thread_response_preserves_thread_source() {
     );
 }
 
-#[tokio::test]
-async fn session_configured_from_thread_response_preserves_parent_thread_id() {
-    let codex_home = tempdir().expect("create temp codex home");
-    let cwd = tempdir().expect("create temp cwd");
-    let config = ConfigBuilder::default()
-        .codex_home(codex_home.path().to_path_buf())
-        .fallback_cwd(Some(cwd.path().to_path_buf()))
-        .build()
-        .await
-        .expect("build config");
+#[test]
+fn session_configured_from_thread_response_preserves_parent_thread_id() {
     let parent_thread_id = ThreadId::new();
     let forked_from_id = ThreadId::new();
     let mut response = sample_thread_start_response();
     response.thread.parent_thread_id = Some(parent_thread_id.to_string());
     response.thread.forked_from_id = Some(forked_from_id.to_string());
 
-    let event = session_configured_from_thread_start_response(&response, &config)
-        .expect("build bootstrap session configured event");
+    let event =
+        session_configured_from_thread_start_response(&response, PermissionProfile::read_only())
+            .expect("build bootstrap session configured event");
 
     assert_eq!(event.parent_thread_id, Some(parent_thread_id));
     assert_eq!(event.forked_from_id, Some(forked_from_id));
@@ -846,6 +918,7 @@ async fn session_configured_from_thread_response_preserves_parent_thread_id() {
 
 fn sample_thread_start_response() -> ThreadStartResponse {
     ThreadStartResponse {
+        isolated_dynamic_tools: false,
         disabled_plugin_ids: Vec::new(),
         thread: codex_app_server_protocol::Thread {
             originator: None,
@@ -854,6 +927,7 @@ fn sample_thread_start_response() -> ThreadStartResponse {
             extra: None,
             session_id: "67e55044-10b1-426f-9247-bb680e5fe0c7".to_string(),
             forked_from_id: None,
+            attached_to_thread_id: None,
             parent_thread_id: None,
             preview: String::new(),
             ephemeral: false,
@@ -861,6 +935,7 @@ fn sample_thread_start_response() -> ThreadStartResponse {
             section_entered_at: None,
             project_id: None,
             daybreak_enabled: None,
+            daybreak_program_propagation_enrolled: None,
             history_mode: Default::default(),
             model_provider: "openai".to_string(),
             model: None,
@@ -870,7 +945,7 @@ fn sample_thread_start_response() -> ThreadStartResponse {
             recency_at: Some(0),
             status: codex_app_server_protocol::ThreadStatus::Idle,
             path: Some(PathBuf::from("/tmp/rollout.jsonl")),
-            cwd: test_path_buf("/tmp").abs(),
+            cwd: test_path_buf("/tmp").abs().into(),
             cli_version: "0.0.0".to_string(),
             source: codex_app_server_protocol::SessionSource::Cli,
             can_accept_direct_input: None,
@@ -884,7 +959,7 @@ fn sample_thread_start_response() -> ThreadStartResponse {
         model: "gpt-5.4".to_string(),
         model_provider: "openai".to_string(),
         service_tier: None,
-        cwd: test_path_buf("/tmp").abs(),
+        cwd: test_path_buf("/tmp").abs().into(),
         runtime_workspace_roots: Vec::new(),
         instruction_sources: Vec::new(),
         approval_policy: codex_app_server_protocol::AskForApproval::OnRequest,

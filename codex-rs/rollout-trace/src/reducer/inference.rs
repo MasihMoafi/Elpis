@@ -5,12 +5,14 @@
 
 use anyhow::Result;
 use anyhow::bail;
+use anyhow::ensure;
 
 use super::TraceReducer;
 use crate::model::ExecutionStatus;
 use crate::model::ExecutionWindow;
 use crate::model::InferenceCall;
 use crate::model::InferenceCallId;
+use crate::payload::RawPayloadKind;
 use crate::payload::RawPayloadRef;
 use crate::raw_event::RawEventSeq;
 use crate::raw_event::RawTraceEventPayload;
@@ -26,6 +28,9 @@ pub(super) struct StartedInferenceCall {
     pub(super) model: String,
     pub(super) provider_name: String,
     pub(super) request_payload: RawPayloadRef,
+    pub(super) prepared_prompt_payload: RawPayloadRef,
+    pub(super) warmup_context_payload: Option<RawPayloadRef>,
+    pub(super) stripped_tool_output_ids: Vec<(usize, String)>,
 }
 
 impl TraceReducer {
@@ -50,10 +55,25 @@ impl TraceReducer {
             );
         }
 
+        ensure!(
+            started.request_payload.kind == RawPayloadKind::InferenceRequest
+                && started.prepared_prompt_payload.kind == RawPayloadKind::PreparedPrompt
+                && started
+                    .warmup_context_payload
+                    .as_ref()
+                    .is_none_or(|p| p.kind == RawPayloadKind::WarmupContext),
+            "inference {} has mislabeled request evidence",
+            started.inference_call_id
+        );
         let inference_call_id = started.inference_call_id.clone();
         let thread_id = started.thread_id.clone();
         let codex_turn_id = started.codex_turn_id.clone();
-        let request_payload = started.request_payload.clone();
+        // A warmup has no inference row to follow. Preserve its formatted context for
+        // the transcript while keeping the actual (often empty) delta available for mocks.
+        let context = started
+            .warmup_context_payload
+            .as_ref()
+            .unwrap_or(&started.request_payload);
         let Some(turn) = self.rollout.codex_turns.get(&codex_turn_id) else {
             bail!(
                 "inference start {inference_call_id} referenced unknown codex turn {codex_turn_id}"
@@ -72,10 +92,13 @@ impl TraceReducer {
             &inference_call_id,
             &thread_id,
             &codex_turn_id,
-            &request_payload,
+            context,
+            started.stripped_tool_output_ids,
         )?;
 
         self.thread_mut(&thread_id)?;
+        self.latest_inference_by_thread
+            .insert(thread_id.clone(), inference_call_id.clone());
 
         self.rollout.inference_calls.insert(
             inference_call_id.clone(),
@@ -99,6 +122,7 @@ impl TraceReducer {
                 tool_call_ids_started_by_response: Vec::new(),
                 usage: None,
                 raw_request_payload_id: started.request_payload.raw_payload_id,
+                prepared_prompt_payload_id: started.prepared_prompt_payload.raw_payload_id,
                 raw_response_payload_id: None,
             },
         );
@@ -196,11 +220,12 @@ impl TraceReducer {
                 self.reduce_inference_response(wall_time_unix_ms, &inference_call_id, payload)
             })
             .transpose()?;
-        {
+        let (thread_id, previous_response_id) = {
             let Some(inference) = self.rollout.inference_calls.get_mut(&inference_call_id) else {
                 bail!("inference call {inference_call_id} disappeared during response reduction");
             };
-            inference.response_id = response_id;
+            let previous_response_id =
+                std::mem::replace(&mut inference.response_id, response_id.clone());
             // Turn-end cleanup can close a stream before the async mapper observes
             // cancellation. Preserve that terminal status while still retaining any
             // late partial response evidence from the mapper.
@@ -220,6 +245,24 @@ impl TraceReducer {
             }
             if let Some(response_item_ids) = response_item_ids {
                 inference.response_item_ids = response_item_ids;
+            }
+            (inference.thread_id.clone(), previous_response_id)
+        };
+        if previous_response_id != response_id {
+            let by_response = self
+                .inference_calls_by_response
+                .entry(thread_id)
+                .or_default();
+            if let Some(id) = previous_response_id
+                && let Some(calls) = by_response.get_mut(&id)
+            {
+                calls.remove(&inference_call_id);
+                if calls.is_empty() {
+                    by_response.remove(&id);
+                }
+            }
+            if let Some(id) = response_id {
+                by_response.entry(id).or_default().insert(inference_call_id);
             }
         }
         Ok(())

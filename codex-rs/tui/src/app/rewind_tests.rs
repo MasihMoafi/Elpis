@@ -12,6 +12,7 @@ fn running_notification(thread_id: ThreadId) -> ServerNotification {
         thread_id: thread_id.to_string(),
         turn: codex_app_server_protocol::Turn {
             id: "running".into(),
+            client_turn_id: None,
             root_turn_id: None,
             items: Vec::new(),
             items_view: codex_app_server_protocol::TurnItemsView::Full,

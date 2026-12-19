@@ -20,5 +20,7 @@ Scenario: First post-resume turn where pre-turn override sets model to rollout m
     recorded before resume
 05:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+06:message/developer:
+    <model_catalog_change>The subagent model catalog changed. Earlier listings are stale. Call list_agent_mo... before selecting an override.</model_catalog_change> [hash=14160b27c0dd6da7]
+07:message/user:
     first resumed turn after model override

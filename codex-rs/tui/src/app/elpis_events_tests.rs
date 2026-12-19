@@ -72,7 +72,8 @@ async fn yolo_switches_this_chat_and_saves_full_access_for_future_chats() -> Res
         "Full Access must wait for the engine"
     );
     assert!(
-        app.agents_overview
+        app.threads
+            .overview
             .requested_permission_profiles
             .contains_key(&thread_id)
     );

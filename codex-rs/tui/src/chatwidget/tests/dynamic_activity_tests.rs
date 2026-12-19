@@ -1,7 +1,7 @@
 //! Dynamic calls must finish visibly whether transcript rows are retained or terminal-owned.
 
 use super::*;
-use crate::local_settings::LocalSettings;
+use crate::bottom_pane::UserInputRequest;
 use crate::transcript_mode::TranscriptMode;
 use codex_app_server_protocol::DynamicToolCallOutputContentItem;
 use codex_app_server_protocol::DynamicToolCallStatus;
@@ -12,9 +12,9 @@ use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 
-fn dynamic_item(id: &str, status: DynamicToolCallStatus) -> AppServerThreadItem {
+fn dynamic_item(id: &str, status: DynamicToolCallStatus) -> AppServerThreadItemPayload {
     let completed = status != DynamicToolCallStatus::InProgress;
-    AppServerThreadItem::DynamicToolCall {
+    AppServerThreadItemPayload::DynamicToolCall {
         id: id.to_string(),
         namespace: Some("test".to_string()),
         tool: "lookup".to_string(),
@@ -37,9 +37,10 @@ async fn terminal_dynamic_activity_retains_calls_across_both_fallbacks() {
         [(false, AltScreenMode::Always), (true, AltScreenMode::Never)]
     {
         let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
-        chat.config.tui_fullscreen_transcript = owned_enabled;
-        chat.config.tui_alternate_screen = alternate_screen;
-        chat.local_settings = LocalSettings::from(&chat.config);
+        chat.local_settings.tui.fullscreen_transcript = owned_enabled;
+        chat.local_settings.tui.alternate_screen = alternate_screen;
+        chat.local_settings.transcript_mode =
+            TranscriptMode::resolve(owned_enabled, alternate_screen != AltScreenMode::Never);
         assert_eq!(
             chat.local_settings.transcript_mode,
             TranscriptMode::Terminal
@@ -114,10 +115,9 @@ async fn owned_dynamic_activity_updates_the_retained_row_after_config_refresh() 
 async fn turn_finalization_drains_lifecycle_queue_before_interrupting_remaining_calls() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
     drain_insert_history(&mut events);
-    chat.interrupts.push_user_input(ToolRequestUserInputParams {
-        thread_id: "thread-1".to_string(),
-        turn_id: "turn-1".to_string(),
-        item_id: "question-1".to_string(),
+    chat.interrupts.push_user_input(UserInputRequest {
+        request_id: codex_app_server_protocol::RequestId::String("question-1".to_string()),
+        thread_id: codex_protocol::ThreadId::new(),
         questions: vec![ToolRequestUserInputQuestion {
             id: "scope".to_string(),
             header: "Scope".to_string(),
@@ -127,7 +127,6 @@ async fn turn_finalization_drains_lifecycle_queue_before_interrupting_remaining_
             options: None,
         }],
         is_blocking: true,
-        auto_resolution_ms: None,
     });
     chat.interrupts
         .push_item_started(dynamic_item("completed", DynamicToolCallStatus::InProgress));

@@ -352,8 +352,7 @@ impl ChatWidget {
                 Self::permission_profile_selection_actions,
             )
         };
-        let requires_confirmation = approvals_reviewer == ApprovalsReviewer::User
-            && matches!(preset.id, "full-access" | "bypass-permissions");
+        let requires_confirmation = matches!(preset.id, "full-access" | "bypass-permissions");
         #[cfg(target_os = "windows")]
         if preset.id == "auto"
             && matches!(

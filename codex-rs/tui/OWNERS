@@ -1,0 +1,8 @@
+[tempest::active]
+/
+
+[tempest::evaluate-only]
+/**/OWNERS
+/**/TEMPEST_REVIEW
+/styles.md
+/src/external_agent_config_migration/

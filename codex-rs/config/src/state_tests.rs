@@ -7,6 +7,74 @@ fn test_user_config_path(temp_dir: &TempDir, file_name: &str) -> AbsolutePathBuf
         .expect("test user config path should be absolute")
 }
 
+/// A session cannot grant a header helper access to host environment variables.
+#[test]
+fn session_mcp_replacement_checks_header_helper_grants() -> std::io::Result<()> {
+    let stack =
+        ConfigLayerStack::default().with_session_config(toml::toml! { model = "keep" }.into())?;
+    let servers = toml::toml! {
+        [docs]
+        url = "https://docs.example.test"
+        http_headers_helper = "/bin/helper"
+        http_headers_helper_env_vars = ["TOKEN"]
+    };
+    let error = stack.with_session_mcp_servers(servers.into()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("requires user or administrator config")
+    );
+    Ok(())
+}
+
+/// Replacing MCP servers clears every old session override and keeps unrelated settings.
+#[test]
+fn session_mcp_replacement_restores_managed_servers() -> std::io::Result<()> {
+    let managed = ConfigLayerEntry::new(
+        ConfigLayerSource::EnterpriseManaged {
+            id: "team".into(),
+            name: "Team".into(),
+        },
+        toml::toml! { [mcp_servers.docs] url = "https://docs.example.test" }.into(),
+    );
+    let stack = ConfigLayerStack::new(
+        vec![managed],
+        ConfigRequirements::default(),
+        ConfigRequirementsToml::default(),
+    )?
+    .with_session_config(
+        toml::toml! {
+            model = "keep"
+            [mcp_servers.docs.http_headers]
+            x_old = "old"
+        }
+        .into(),
+    )?
+    .with_session_config(toml::toml! { [mcp_servers.other] command = "old" }.into())?;
+
+    let replaced =
+        stack.with_session_mcp_servers(toml::toml! { [docs.http_headers] x_new = "new" }.into())?;
+    let expected: TomlValue = toml::toml! {
+        model = "keep"
+        [mcp_servers.docs]
+        url = "https://docs.example.test"
+        [mcp_servers.docs.http_headers]
+        x_new = "new"
+    }
+    .into();
+    assert_eq!(replaced.effective_config(), expected);
+
+    let cleared = replaced.with_session_mcp_servers(toml::Table::new().into())?;
+    let inherited: TomlValue = toml::toml! {
+        model = "keep"
+        [mcp_servers.docs]
+        url = "https://docs.example.test"
+    }
+    .into();
+    assert_eq!(cleared.effective_config(), inherited);
+    Ok(())
+}
+
 #[test]
 fn origins_use_canonical_key_aliases() {
     let layer = ConfigLayerEntry::new(
@@ -41,7 +109,7 @@ no_memories_if_mcp_or_web_search = true
 
 /// Legacy feature toggles own the semantic enabled leaf after layered merging.
 #[test]
-fn origins_attribute_multi_agent_v2_enabled_to_overriding_boolean_layer() {
+fn origins_attribute_feature_toggles_to_boolean_layer() {
     let temp_dir = TempDir::new().expect("tempdir");
     let user_layer = ConfigLayerEntry::new(
         ConfigLayerSource::User {
@@ -56,7 +124,8 @@ fn origins_attribute_multi_agent_v2_enabled_to_overriding_boolean_layer() {
     let user_metadata = user_layer.metadata();
     let session_layer = ConfigLayerEntry::new(
         ConfigLayerSource::SessionFlags,
-        toml::from_str("[features]\nmulti_agent_v2 = false\n").expect("session config"),
+        toml::from_str("[features]\nguardianv2 = true\nmulti_agent_v2 = false\n")
+            .expect("session config"),
     );
     let session_metadata = session_layer.metadata();
     let stack = ConfigLayerStack::new(
@@ -68,10 +137,13 @@ fn origins_attribute_multi_agent_v2_enabled_to_overriding_boolean_layer() {
 
     let origins = stack.origins();
 
-    assert_eq!(
-        origins.get("features.multi_agent_v2.enabled"),
-        Some(&session_metadata)
-    );
+    for path in [
+        "features.guardianv2",
+        "features.guardianv2.enabled",
+        "features.multi_agent_v2.enabled",
+    ] {
+        assert_eq!(origins.get(path), Some(&session_metadata), "{path}");
+    }
     assert_eq!(
         origins.get("features.multi_agent_v2.subagent_usage_hint_text"),
         Some(&user_metadata)
@@ -286,6 +358,34 @@ approval_policy = "on-request"
             .and_then(toml::Value::as_str),
         Some("on-request")
     );
+}
+
+#[test]
+fn a_project_setting_only_the_provider_preserves_the_user_tui_value() -> anyhow::Result<()> {
+    let dir = TempDir::new()?;
+    let project = ConfigLayerEntry::new(
+        ConfigLayerSource::Project {
+            dot_codex_folder: test_user_config_path(&dir, ".codex"),
+        },
+        toml::toml! { [tui] status_line_provider = "default" }.into(),
+    );
+    for contents in ["", "tui = 42"] {
+        let user_config: TomlValue = toml::from_str(contents)?;
+        let user = ConfigLayerEntry::new(
+            ConfigLayerSource::User {
+                file: test_user_config_path(&dir, "config.toml"),
+                profile: None,
+            },
+            user_config.clone(),
+        );
+        let stack = ConfigLayerStack::new(
+            vec![user, project.clone()],
+            ConfigRequirements::default(),
+            ConfigRequirementsToml::default(),
+        )?;
+        assert_eq!(stack.effective_config(), user_config);
+    }
+    Ok(())
 }
 
 #[test]

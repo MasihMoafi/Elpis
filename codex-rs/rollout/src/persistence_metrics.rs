@@ -34,7 +34,10 @@ const ROLLOUT_BYTES_BOUNDARIES: &[f64] = &[
     64.0 * KIB,
     256.0 * KIB,
     MIB,
+    1.5 * MIB,
+    3.0 * MIB,
     4.0 * MIB,
+    5.0 * MIB,
     16.0 * MIB,
     64.0 * MIB,
 ];
@@ -168,8 +171,8 @@ fn update_turn_measurements(
 ) -> TurnMeasurementUpdate {
     let mut update = TurnMeasurementUpdate::default();
     for (item, item_measurement) in items.iter().zip(&measurement.items) {
-        match item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(_)) => {
+        match item.event_msg() {
+            Some(EventMsg::TurnStarted(_)) => {
                 if state.active.take().is_some() {
                     update.boundary_errors.push("event.turn_started");
                 }
@@ -177,7 +180,7 @@ fn update_turn_measurements(
                 add_item_to_turn(&mut totals, item_measurement);
                 state.active = Some(totals);
             }
-            RolloutItem::EventMsg(EventMsg::TurnComplete(_)) => {
+            Some(EventMsg::TurnComplete(_)) => {
                 finish_turn(
                     state,
                     item_measurement,
@@ -186,7 +189,7 @@ fn update_turn_measurements(
                     &mut update,
                 );
             }
-            RolloutItem::EventMsg(EventMsg::TurnAborted(_)) => {
+            Some(EventMsg::TurnAborted(_)) => {
                 finish_turn(
                     state,
                     item_measurement,
@@ -253,6 +256,7 @@ impl Write for CountingWriter {
 
 fn rollout_item_type(item: &RolloutItem) -> String {
     match item {
+        RolloutItem::DynamicToolsUpdated { .. } => "dynamic_tools_updated".to_string(),
         RolloutItem::SessionMeta(_) => "session_meta".to_string(),
         RolloutItem::ResponseItem(item) => response_item_type(item).to_string(),
         RolloutItem::InterAgentCommunication(_) => "inter_agent_communication".to_string(),
@@ -269,6 +273,9 @@ fn rollout_item_type(item: &RolloutItem) -> String {
             codex_protocol::realtime::RealtimeItemContent::RealtimeSessionStarted => {
                 "realtime.session_started".to_string()
             }
+            codex_protocol::realtime::RealtimeItemContent::Frame { .. } => {
+                "realtime.frame".to_string()
+            }
             codex_protocol::realtime::RealtimeItemContent::TranscriptSegment { .. } => {
                 "realtime.transcript_segment".to_string()
             }
@@ -278,11 +285,22 @@ fn rollout_item_type(item: &RolloutItem) -> String {
             codex_protocol::realtime::RealtimeItemContent::RealtimeSessionClosed { .. } => {
                 "realtime.session_closed".to_string()
             }
+            codex_protocol::realtime::RealtimeItemContent::TurnInputAccepted { .. } => {
+                "realtime.turn_input_accepted".to_string()
+            }
+            codex_protocol::realtime::RealtimeItemContent::SessionInputSaved { .. } => {
+                "realtime.session_input_saved".to_string()
+            }
         },
-        RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+        RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(event),
+            ..
+        } => {
             format!("event.item_completed.{}", turn_item_type(&event.item))
         }
-        RolloutItem::EventMsg(event) => format!("event.{event}"),
+        RolloutItem::EventMsg { event, .. } => {
+            format!("event.{event}")
+        }
     }
 }
 

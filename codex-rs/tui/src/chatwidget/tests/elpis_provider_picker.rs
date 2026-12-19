@@ -349,6 +349,19 @@ async fn no_provider_is_listed_from_a_bundled_catalog() {
 const CLAUDE_MODEL: &str = "claude/opus";
 const CLAUDE_NAME: &str = "Opus 5.5 (Claude subscription)";
 
+fn add_bridged_model(chat: &mut ChatWidget, model: ModelPreset) {
+    let mut models = chat.model_catalog.models().to_vec();
+    models.insert(0, model);
+    Arc::make_mut(&mut chat.model_catalog).set_models(models);
+}
+
+fn status_text(chat: &mut ChatWidget) -> String {
+    chat.show_status(/*quota_request*/ None);
+    let text = chat.active_status.upgrade().expect("usage report").copy_text();
+    chat.dismiss_status_view();
+    text
+}
+
 /// Adds a Claude subscription model to the app server's list, as the Claude bridge does.
 fn add_claude_subscription_model(chat: &mut ChatWidget) {
     let mut claude = get_available_model(chat, "gpt-5.5");
@@ -358,9 +371,7 @@ fn add_claude_subscription_model(chat: &mut ChatWidget) {
     claude.description = "Claude Code on your Pro/Max plan".to_string();
     claude.is_default = false;
     claude.supported_reasoning_efforts = Vec::new();
-    Arc::make_mut(&mut chat.model_catalog)
-        .models
-        .insert(0, claude);
+    add_bridged_model(chat, claude);
 }
 
 /// The names of the rows a rendered model list shows, in order: the lines between its search
@@ -498,7 +509,7 @@ async fn openai_api_credits_picker_requires_a_bridged_model_and_identifies_its_r
     credits.model = MODEL.to_string();
     credits.display_name = "GPT-6.2 Sol".to_string();
     credits.is_default = false;
-    Arc::make_mut(&mut chat.model_catalog).models.push(credits);
+    add_bridged_model(&mut chat, credits);
     chat.open_elpis_provider_popup();
     let providers = render_bottom_popup(&chat, /*width*/ 120);
     assert!(providers.contains(NAME), "{providers}");
@@ -524,13 +535,7 @@ async fn openai_api_credits_picker_requires_a_bridged_model_and_identifies_its_r
     assert_eq!(chat.config.model_provider_id, "openai");
     chat.set_model(MODEL);
     chat.thread_id = Some(ThreadId::new());
-    let status = lines_to_single_string(
-        &chat
-            .status_output_cell(
-                /*refreshing_rate_limits*/ false, /*request_id*/ None,
-            )
-            .display_lines(/*width*/ 120),
-    );
+    let status = status_text(&mut chat);
     assert!(
         status
             .lines()
@@ -548,7 +553,7 @@ fn add_antigravity_model(chat: &mut ChatWidget) {
     agy.description = "Gemini through your Antigravity sign-in".to_string();
     agy.is_default = false;
     agy.supported_reasoning_efforts = Vec::new();
-    Arc::make_mut(&mut chat.model_catalog).models.insert(0, agy);
+    add_bridged_model(chat, agy);
 }
 
 /// Positive: with an `agy/` model in the list, the provider list offers Antigravity beside the
@@ -624,15 +629,6 @@ async fn picking_an_antigravity_model_selects_it_with_provider_antigravity() {
     chat.thread_id = Some(ThreadId::new());
     add_claude_subscription_model(&mut chat);
     add_antigravity_model(&mut chat);
-    let status_text = |chat: &mut ChatWidget| {
-        lines_to_single_string(
-            &chat
-                .status_output_cell(
-                    /*refreshing_rate_limits*/ false, /*request_id*/ None,
-                )
-                .display_lines(/*width*/ 120),
-        )
-    };
     let before = status_text(&mut chat);
     assert!(!before.contains("Antigravity"), "{before}");
 
@@ -740,15 +736,6 @@ async fn a_claude_subscription_model_shows_claude_as_its_provider() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.config.model_provider_id = "openrouter".to_string();
     chat.thread_id = Some(ThreadId::new());
-    let status_text = |chat: &mut ChatWidget| {
-        lines_to_single_string(
-            &chat
-                .status_output_cell(
-                    /*refreshing_rate_limits*/ false, /*request_id*/ None,
-                )
-                .display_lines(/*width*/ 120),
-        )
-    };
 
     chat.set_model("claude/opus");
     assert_eq!(chat.displayed_chat_provider(), "Claude subscription");

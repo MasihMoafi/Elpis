@@ -9,7 +9,6 @@ use crossterm::event::KeyModifiers;
 use pretty_assertions::assert_eq;
 
 use super::InputResult;
-use super::PasteBurst;
 use super::tests::new_test_composer;
 use super::tests::snapshot_composer_state_with_width;
 
@@ -34,10 +33,9 @@ fn enter_expires_paste_state_without_a_ui_tick() {
                 assert!(composer.is_in_paste_burst());
                 assert_eq!(composer.current_text(), "");
 
-                let result = composer.handle_submission_with_time(
-                    /*should_queue*/ false,
-                    now + PasteBurst::recommended_active_flush_delay(),
-                );
+                let expired = composer.paste_handoff_deadline().unwrap() + Duration::from_millis(1);
+                let result =
+                    composer.handle_submission_with_time(/*should_queue*/ false, expired);
                 let expected = if parent_owned {
                     InputResult::ParentOwnedInputBlocked
                 } else {
@@ -55,6 +53,35 @@ fn enter_expires_paste_state_without_a_ui_tick() {
             }
         }
     }
+}
+
+#[test]
+fn slow_first_draw_keeps_a_queued_paste_newline_and_later_enter_submits() {
+    let (mut composer, _rx) = new_test_composer();
+    let start = Instant::now();
+    composer.handle_input_basic_with_time(KeyCode::Char('x').into(), start);
+    assert!(composer.prepare_typing_preview(start));
+    let painted = start + Duration::from_millis(20);
+    composer.finish_typing_preview(painted);
+    assert!(!composer.prepare_typing_preview(painted));
+    assert_eq!(
+        composer.handle_submission_with_time(/*should_queue*/ false, painted),
+        (InputResult::None, true)
+    );
+    composer.handle_input_basic_with_time(KeyCode::Char('y').into(), painted);
+    assert_eq!(
+        composer.handle_submission_with_time(
+            /*should_queue*/ false,
+            painted + Duration::from_secs(1)
+        ),
+        (
+            InputResult::Submitted {
+                text: "x\ny".to_string(),
+                text_elements: Vec::new()
+            },
+            true
+        )
+    );
 }
 
 #[test]

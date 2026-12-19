@@ -10,20 +10,28 @@ mod bookmark;
 mod composer_gap;
 mod copy_mode;
 mod disclosure;
+mod document;
+pub(crate) use document::DocumentPosition;
+pub(crate) use document::DocumentTarget;
+mod dot_navigation;
 mod follow_control;
 mod footer;
+mod image_requests;
 mod input;
 mod layout;
 mod mutations;
 mod prompt_header;
 mod scrollbar;
 mod search;
+mod select_mode;
 mod selection;
 mod smart_prune_links;
 mod snapshot;
 mod text;
+mod turn_details;
 mod turn_tip;
 
+use crate::terminal_hyperlinks::bidi;
 use std::sync::Arc;
 
 use crate::chatwidget::ActiveCellTranscriptKey;
@@ -31,7 +39,10 @@ use crate::history_cell::HistoryCell;
 use crate::history_cell::HistoryRenderMode;
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::terminal_hyperlinks::HyperlinkLine;
+use crate::terminal_hyperlinks::TerminalHyperlink;
+use crate::tui::SelectionCopy;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position as ScreenPosition;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -40,9 +51,11 @@ use ratatui::widgets::Widget;
 
 use layout::LayoutCache;
 use search::Search;
+use select_mode::SelectMode;
 use selection::Selection;
 use snapshot::ViewSnapshot;
-use text::TextLayout;
+pub(crate) use text::TextLayout;
+use text::images;
 
 pub(crate) use bookmark::TranscriptBookmark;
 pub(crate) use input::JumpTarget;
@@ -89,17 +102,29 @@ struct VisibleRow {
 /// Rows per wheel event when `tui.mouse_scroll_speed` is unset, matching Claude Code.
 pub(crate) const DEFAULT_MOUSE_SCROLL_SPEED: f64 = 3.0;
 
+enum RenderContent {
+    Transcript,
+    Document,
+}
+
 /// Shared scrolling and interaction state for compact and detailed transcript presentations.
 pub(crate) struct TranscriptView {
+    pub(crate) image_protocol: Option<crate::pets::ImageProtocol>,
+    pub(crate) cell_size: Option<(u32, u32)>,
+    pub(crate) bidi_layout: bool,
+    pub(crate) agent_links: Option<crate::backend_id::BackendId>,
+    pub(crate) document_links: bool,
     pub(crate) mouse_scroll_speed: f64,
     /// Continuous wheel scrolling speeds up; off by default so speed tests stay exact.
     pub(crate) mouse_wheel_acceleration: bool,
     pending_mouse_scroll: f64,
     wheel_streak: Option<input::WheelStreak>,
     pub(crate) copy_on_select: bool,
+    pub(crate) copy_on_select_clear_selection: bool,
     pub(crate) primary_selection: bool,
     position: Position,
     follow_control: follow_control::FollowControl,
+    pub(crate) show_follow_control: bool,
     copy_feedback: Option<composer_gap::CopyFeedback>,
     composer_tip: Option<(Rect, HyperlinkLine)>,
     turn_tip_key: Option<EntryKey>,
@@ -110,9 +135,18 @@ pub(crate) struct TranscriptView {
     live_continuation: bool,
     area: Rect,
     pinned_prompt: Option<prompt_header::PinnedPrompt>,
+    content: RenderContent,
+    last_rendered_width: u16,
+    prompt_header_target: Option<(Rect, EntryKey)>,
     suppressed_prompt_header: Option<prompt_header::SuppressedHeader>,
     visible: Vec<VisibleRow>,
     selection: Option<Selection>,
+    select_mode: Option<SelectMode>,
+    select_reveal_pending: bool,
+    dot_focus: Option<dot_navigation::Focus>,
+    dot_scroll_layout: Option<Arc<TextLayout>>,
+    measured_dot_frame: Option<u16>,
+    pub(crate) reply_focus: Option<crate::dot::ReplyFocus>,
     copy_mode: Option<copy_mode::CopyMode>,
     prune_focus: Option<String>,
     held_reading: Option<ViewSnapshot>,
@@ -128,19 +162,27 @@ pub(crate) struct TranscriptView {
     last_click: Option<(std::time::Instant, u16, u16, u8)>,
     scrollbar: scrollbar::Scrollbar,
     disclosure: disclosure::Disclosure,
+    turn_details: Option<turn_details::TurnDetails>,
 }
 
 impl Default for TranscriptView {
     fn default() -> Self {
         Self {
+            image_protocol: None,
+            cell_size: None,
+            bidi_layout: false,
+            agent_links: None,
+            document_links: false,
             mouse_scroll_speed: 1.0,
             mouse_wheel_acceleration: false,
             pending_mouse_scroll: 0.0,
             wheel_streak: None,
             copy_on_select: false,
+            copy_on_select_clear_selection: false,
             primary_selection: false,
             position: Position::Latest,
             follow_control: follow_control::FollowControl::default(),
+            show_follow_control: true,
             copy_feedback: None,
             composer_tip: None,
             turn_tip_key: None,
@@ -151,9 +193,18 @@ impl Default for TranscriptView {
             live_continuation: false,
             area: Rect::default(),
             pinned_prompt: None,
+            content: RenderContent::Transcript,
+            last_rendered_width: 0,
+            prompt_header_target: None,
             suppressed_prompt_header: None,
             visible: Vec::new(),
             selection: None,
+            select_mode: None,
+            select_reveal_pending: false,
+            dot_focus: None,
+            dot_scroll_layout: None,
+            measured_dot_frame: None,
+            reply_focus: None,
             copy_mode: None,
             prune_focus: None,
             held_reading: None,
@@ -169,6 +220,7 @@ impl Default for TranscriptView {
             last_click: None,
             scrollbar: scrollbar::Scrollbar::default(),
             disclosure: disclosure::Disclosure::default(),
+            turn_details: None,
         }
     }
 }
@@ -186,30 +238,170 @@ impl TranscriptView {
         })
     }
 
-    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, cells: &[Arc<dyn HistoryCell>]) {
-        self.composer_tip = None;
-        self.cache.begin_frame();
-        self.sync_history_tail(cells);
-        let current_cells = cells;
+    pub(crate) fn can_scroll_without_refresh(
+        &self,
+        cells: &[Arc<dyn HistoryCell>],
+        live_key: Option<ActiveCellTranscriptKey>,
+    ) -> bool {
+        !self.area.is_empty()
+            && !self.cache.has_mutable_source()
+            && self.last_tail == cells.last().map(EntryKey::cell)
+            && self.live_key.map(|(_, key)| key) == live_key
+    }
+
+    /// Downward scrolling uses the body height to decide when to resume following.
+    pub(crate) fn prompt_header_height_changed(&self, cells: &[Arc<dyn HistoryCell>]) -> bool {
+        let Position::Reading(anchor) = self.position else {
+            return false;
+        };
+        if self.suppressed_prompt_header.is_some() {
+            return true;
+        }
+        if self
+            .visible
+            .first()
+            .is_some_and(|row| row.key == anchor.key)
+        {
+            return false;
+        }
+        let pinned = self.prompt_header_target.is_some();
+        let height = self.area.height + u16::from(pinned);
         let snapshot = self.snapshot_cells();
         let cells = snapshot.as_deref().unwrap_or(cells);
+        height >= 4
+            && pinned
+                != prompt_header::line(cells, anchor.index, self.area.width, self.detailed)
+                    .is_some()
+    }
+
+    /// Rows left after the last render, including all startup notices and live entries.
+    /// Callers can paint temporary UI here without changing selection or saved history.
+    pub(crate) fn remaining_area(&self) -> Rect {
+        let used = u16::try_from(self.visible.len())
+            .unwrap_or(u16::MAX)
+            .min(self.area.height);
+        Rect {
+            y: self.area.y + used,
+            height: self.area.height - used,
+            ..self.area
+        }
+    }
+
+    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, cells: &[Arc<dyn HistoryCell>]) {
+        self.paint_rows(area, buf, cells, RenderContent::Transcript);
+        self.finish_collapse_layout(cells);
+    }
+
+    fn begin_frame(&mut self, area: Rect, cells: &[Arc<dyn HistoryCell>]) -> u16 {
+        let previous_viewport_height =
+            self.area.height + u16::from(self.prompt_header_target.is_some());
+        self.composer_tip = None;
+        self.prompt_header_target = None;
+        self.cache.begin_frame(area.height, self.cell_size);
+        self.sync_history_tail(cells);
+        self.cell_size = self.cache.cell_size();
+        previous_viewport_height
+    }
+
+    fn paint_rows(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        current_cells: &[Arc<dyn HistoryCell>],
+        content: RenderContent,
+    ) {
+        // Replies measures its height before painting. Reuse that frame exactly once.
+        let previous_viewport_height = self
+            .measured_dot_frame
+            .take()
+            .unwrap_or_else(|| self.begin_frame(area, current_cells));
+        let snapshot = self.snapshot_cells();
+        let cells = snapshot.as_deref().unwrap_or(current_cells);
         let suppressed_prompt_header = self.suppressed_prompt_header.take();
         Clear.render(area, buf);
         let previous_height = self.area.height;
-        let resized = self.area.width != area.width || self.area.bottom() != area.bottom();
+        let resized = self.last_rendered_width != area.width || self.area.bottom() != area.bottom();
+        self.last_rendered_width = area.width;
+        let select_width_changed = self
+            .visible
+            .first()
+            .is_some_and(|row| row.layout.width != area.width);
         self.prepare_width(area.width);
         self.area = area;
+        self.content = content;
         self.normalize_selection(cells);
         if resized {
             self.reveal_copy_context(cells);
         }
+        self.reanchor_dot_file(cells, /*pending*/ None);
         self.visible.clear();
         self.pinned_prompt = None;
         if area.is_empty() {
             self.tail_visible = false;
             return;
         }
-        let initial_start = self.start(cells);
+        let select_reveal_pending = std::mem::take(&mut self.select_reveal_pending);
+        if (resized
+            || select_width_changed
+            || previous_viewport_height != area.height
+            || select_reveal_pending)
+            && self.is_select_mode()
+        {
+            self.reveal_select_cursor(cells);
+        }
+        if let Some((key, control_offset)) = self.disclosure.anchor_control.take()
+            && let Position::Reading(mut anchor) = self.position
+            && anchor.key == key
+            && let Some(layout) = self.layout(cells, anchor.index)
+            && let Some(row) = layout.disclosure_row()
+        {
+            let row = row + control_offset;
+            anchor.offset = layout.position_at(row, /*column*/ 0);
+            anchor.row_bias = layout.row_for_offset(anchor.offset) as isize - row as isize;
+            self.position = Position::Reading(anchor);
+        }
+        if (resized || previous_viewport_height != area.height || select_reveal_pending)
+            && self.selection.is_none()
+            && !self.is_search_editing()
+            && let Some(index) = self
+                .dot_focus
+                .as_ref()
+                .and_then(|focus| focus.index_in(cells))
+            && let Some(layout) = self.layout(cells, index)
+        {
+            // Reflow can leave only a separator visible. Keep the same message in view
+            // without jumping back to the first row of a partially visible long message.
+            let start = self.start(cells);
+            let inset = area.height.saturating_sub(1) as isize;
+            let end = self.move_rows(cells, start.0, start.1, inset);
+            let first = (index, usize::from(layout.separated));
+            let top = if index < start.0 {
+                first
+            } else if first > end {
+                self.move_rows(cells, first.0, first.1, -inset)
+            } else {
+                start
+            };
+            let top = top.min(self.bottom_start(cells));
+            if top != start
+                && let Some(layout) = self.layout(cells, top.0)
+            {
+                self.read_from_row(cells, top.0, top.1, &layout);
+            }
+        }
+        // Closing a disclosure can leave its reading anchor below the new scroll limit.
+        let clamp_after_collapse = self.disclosure.clamp_after_collapse
+            && self.selection.is_none()
+            && matches!(self.position, Position::Reading(_));
+        let render_start = |view: &mut Self| {
+            let start = view.start(cells);
+            if clamp_after_collapse {
+                start.min(view.bottom_start(cells))
+            } else {
+                start
+            }
+        };
+        let initial_start = render_start(self);
         let initial_position = self.position;
         let mut start = initial_start;
         let mut body = area;
@@ -223,7 +415,9 @@ impl TranscriptView {
         {
             // Freezing follow must preserve a header that yielded to the next visible prompt.
             self.suppressed_prompt_header = Some(header_position);
-        } else if area.height >= 4 && prompt_header::line(cells, start.0, area.width).is_some() {
+        } else if area.height >= 4
+            && prompt_header::line(cells, start.0, area.width, self.detailed).is_some()
+        {
             body = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
             let resized = resized || previous_height != body.height;
             self.area = body;
@@ -231,22 +425,20 @@ impl TranscriptView {
             if resized {
                 self.reveal_copy_context(cells);
             }
-            // Following may advance into the next turn after reserving the header row.
-            start = self.start(cells);
-            if let Some(header) = prompt_header::line(cells, start.0, area.width) {
+            // The bottom limit changes after reserving the header row.
+            start = render_start(self);
+            if let Some((header, index)) =
+                prompt_header::line(cells, start.0, area.width, self.detailed)
+            {
                 let header_area = Rect::new(area.x, area.y, area.width, /*height*/ 1);
-                if let Some(index) = prompt_header::index(cells, start.0, area.width)
-                    && let Some(layout) = self.layout(cells, index)
-                {
+                let key = self.entry_key(cells, index);
+                if let Some(layout) = self.layout(cells, index) {
                     self.pinned_prompt = Some(prompt_header::PinnedPrompt::new(
-                        header_area,
-                        index,
-                        self.entry_key(cells, index),
-                        layout,
-                        &header,
+                        header_area, index, key, layout, &header,
                     ));
                 }
                 header.render(header_area, buf);
+                self.prompt_header_target = Some((header_area, key));
             } else {
                 body = area;
                 self.area = area;
@@ -287,6 +479,9 @@ impl TranscriptView {
             };
             let row_area = Rect::new(area.x, y, area.width, /*height*/ 1);
             layout.render(row_area, buf, row);
+            if self.agent_links.is_some() {
+                layout.underline_agent_links(row_area, buf, row);
+            }
             self.render_disclosure(&activity_ids, &layout, row, row_area, buf);
             self.render_prune_focus(&layout, row, row_area, buf);
             if self.highlight == Some(index) && self.selection.is_none() && !self.search.is_active()
@@ -310,18 +505,213 @@ impl TranscriptView {
         {
             self.extend_selection(pointer.x, pointer.y);
         }
-        self.tail_visible = self.current_tail_is_visible(current_cells);
-        self.follow_control.has_prompt = !self.tail_visible
+        self.tail_visible = match self.content {
+            RenderContent::Transcript => self.current_tail_is_visible(current_cells),
+            // Documents have immutable chunks and no hidden reasoning or live tail.
+            RenderContent::Document => !self.document_has_rows_below(cells),
+        };
+        self.follow_control.has_prompt = matches!(self.content, RenderContent::Transcript)
+            && !self.tail_visible
             && (self.history.has_unloaded_history()
                 || prompt_header::last_prompt(current_cells).is_some());
         if self.tail_visible {
             self.unseen_activity = false;
         }
+        self.paint_dot_focus(buf, cells);
         self.render_selection(buf);
+        self.render_select_cursor(buf);
         if self.history == TranscriptHistoryState::LoadingBeginning && self.is_following() {
             self.scroll(current_cells, /*rows*/ 0);
         }
         self.render_search(buf);
+    }
+
+    pub(crate) fn has_document_link_at(&self, pointer: ScreenPosition) -> bool {
+        self.document_links
+            && self
+                .raw_link_at(pointer)
+                .is_some_and(|(_, link)| link.is_document())
+    }
+
+    fn raw_link_at(&self, pointer: ScreenPosition) -> Option<(&VisibleRow, &TerminalHyperlink)> {
+        if !self.area.contains(pointer) {
+            return None;
+        }
+        let row = self.visible.get(usize::from(pointer.y - self.area.y))?;
+        let link = row.layout.raw_link_at(row.row, pointer.x - self.area.x)?;
+        Some((row, link))
+    }
+
+    fn document_regions(&self) -> impl Iterator<Item = (&VisibleRow, &TerminalHyperlink, Rect)> {
+        let area = self.area;
+        (area.top()..area.bottom())
+            .zip(&self.visible)
+            .flat_map(move |(y, row)| {
+                let (inset, links) = row.layout.row_links(row.row).unwrap_or((0, &[]));
+                links
+                    .iter()
+                    .filter(|link| link.is_document())
+                    .filter_map(move |link| {
+                        let columns = (inset + link.columns.start)
+                            ..(inset + link.columns.end).min(usize::from(area.width));
+                        (!columns.is_empty()).then(|| {
+                            (
+                                row,
+                                link,
+                                Rect::new(
+                                    area.x + columns.start as u16,
+                                    y,
+                                    columns.len() as u16,
+                                    1,
+                                ),
+                            )
+                        })
+                    })
+            })
+    }
+
+    pub(crate) fn visible_document_links(&self) -> impl Iterator<Item = (Rect, &str)> {
+        self.document_regions()
+            .map(|(_, link, area)| (area, link.destination.as_str()))
+    }
+
+    pub(crate) fn paint_document_links(&self, buf: &mut Buffer, pointer: Option<ScreenPosition>) {
+        let Some((hit_row, hit_link)) = pointer
+            .filter(|_| self.document_links && !self.has_active_interaction())
+            .and_then(|pointer| self.raw_link_at(pointer))
+            .filter(|(_, link)| link.is_document())
+        else {
+            return;
+        };
+        for (row, link, area) in self.document_regions() {
+            if row.key == hit_row.key
+                && (std::ptr::eq(hit_link, link) && hit_row.row == row.row
+                    || hit_link.markdown_source.is_some()
+                        && hit_link.markdown_source == link.markdown_source
+                        && hit_link.destination == link.destination)
+            {
+                buf.set_style(area, ratatui::style::Style::default().bold());
+            }
+        }
+    }
+
+    /// Persist the clamped reading position after the last paint at the final viewport height.
+    pub(crate) fn finish_collapse_layout(&mut self, cells: &[Arc<dyn HistoryCell>]) {
+        if self.area.is_empty()
+            || !std::mem::take(&mut self.disclosure.clamp_after_collapse)
+            || self.selection.is_some()
+            || !matches!(self.position, Position::Reading(_))
+        {
+            return;
+        }
+        let snapshot = self.snapshot_cells();
+        let cells = snapshot.as_deref().unwrap_or(cells);
+        let start = self.start(cells);
+        if let Some(first) = self.visible.first()
+            && (first.index, first.row) < start
+        {
+            let (index, row, layout) = (first.index, first.row, Arc::clone(&first.layout));
+            self.read_from_row(cells, index, row, &layout);
+        }
+    }
+
+    pub(crate) fn request_visible_images(
+        &mut self,
+        frames: &crate::tui::FrameRequester,
+        local_workspace: impl Future<Output = bool> + Send + 'static,
+    ) {
+        if self.image_protocol.is_none() || self.mode != HistoryRenderMode::Rich {
+            return;
+        }
+        let visible = self
+            .visible
+            .chunk_by(|a, b| a.index == b.index)
+            .flat_map(|rows| {
+                let first = &rows[0];
+                images::visible_requests(&first.layout, first.row..first.row + rows.len())
+            });
+        self.cache.images.request(visible, frames, local_workspace);
+    }
+
+    pub(crate) fn image_placements(&self) -> Vec<crate::transcript_image::ImagePlacement> {
+        let mut placements = Vec::new();
+        let mut y = self.area.y;
+        for rows in self.visible.chunk_by(|a, b| a.index == b.index) {
+            let entry_y = y;
+            y += rows.len() as u16;
+            let visible = &rows[0];
+            for (start, indent, image) in images::regions(&visible.layout) {
+                let top = start.max(visible.row);
+                let bottom = (start + usize::from(image.rows)).min(visible.row + rows.len());
+                if top >= bottom
+                    || !image.fits(self.area.width.saturating_sub(indent), self.cell_size)
+                {
+                    continue;
+                }
+                placements.push(crate::transcript_image::ImagePlacement {
+                    image: Arc::clone(image),
+                    area: Rect::new(
+                        self.area.x + indent,
+                        entry_y + (top - visible.row) as u16,
+                        image.columns,
+                        (bottom - top) as u16,
+                    ),
+                    first_row: top - start,
+                    file: None,
+                    terminal_id: None,
+                });
+            }
+        }
+        placements
+    }
+
+    /// Update the visible tool summary or individual activity and its auxiliary output.
+    pub(crate) fn sync_tool_tail(
+        &mut self,
+        width: u16,
+        key: Option<ActiveCellTranscriptKey>,
+        (summary, expanded): (Option<turn_details::TurnRow>, bool),
+        active: Option<&dyn HistoryCell>,
+        auxiliary: impl FnOnce(u16) -> Vec<HyperlinkLine>,
+    ) -> bool {
+        if let Some(row) = summary {
+            let bidi_layout = self.bidi_layout;
+            self.sync_live_layout(width, key, |width| {
+                let lines = bidi::session_lines(auxiliary(width), bidi_layout);
+                Some(row.layout(
+                    width,
+                    expanded,
+                    active,
+                    lines,
+                    bidi_layout,
+                    /*first_open*/ false,
+                ))
+            })
+        } else {
+            let mode = self.mode;
+            self.sync_live_activity_tail(width, key, expanded, |width| {
+                ActivityTranscriptLines::from_cell(active, mode, width, expanded, auxiliary(width))
+            })
+        }
+    }
+
+    /// Keep activity unread and defer revealing the selection until this pane regains focus.
+    pub(crate) fn render_passive(
+        &mut self,
+        area: Rect,
+        buffer: &mut Buffer,
+        cells: &[Arc<dyn HistoryCell>],
+    ) {
+        self.sync_history_tail(cells);
+        let unseen_activity = self.unseen_activity;
+        let position = self.position;
+        self.render(area, buffer, cells);
+        if self.is_select_mode() && self.position != position {
+            self.position = position;
+            // Reveal again if this pane becomes active without another resize.
+            self.select_reveal_pending = true;
+        }
+        self.unseen_activity = unseen_activity;
     }
 
     pub(crate) fn sync_live_tail(
@@ -330,8 +720,10 @@ impl TranscriptView {
         key: Option<ActiveCellTranscriptKey>,
         lines: impl FnOnce(u16) -> Option<Vec<HyperlinkLine>>,
     ) -> bool {
+        let bidi_layout = self.bidi_layout;
         self.sync_live_layout(width, key, |width| {
-            lines(width).map(|lines| TextLayout::new(lines, width))
+            lines(width)
+                .map(|lines| TextLayout::new(bidi::session_lines(lines, bidi_layout), width))
         })
     }
 
@@ -346,12 +738,14 @@ impl TranscriptView {
             .disclosure
             .keymap
             .primary_hint(crate::keymap::KeymapContext::Global, "open_transcript");
+        let bidi_layout = self.bidi_layout;
         self.sync_live_layout(width, key, |width| {
-            lines(width).map(|lines| layout::activity_layout(lines, width, expanded, shortcut))
+            lines(width)
+                .map(|lines| layout::activity_layout(lines, width, expanded, bidi_layout, shortcut))
         })
     }
 
-    fn sync_live_layout(
+    pub(crate) fn sync_live_layout(
         &mut self,
         width: u16,
         key: Option<ActiveCellTranscriptKey>,
@@ -367,8 +761,8 @@ impl TranscriptView {
         self.live_separated = None;
         self.live_continuation = key.is_some_and(|key| key.is_stream_continuation);
         let live = layout(width).map(Arc::new);
-        if self.live.as_ref().map(|layout| layout.text())
-            != live.as_ref().map(|layout| layout.text())
+        if self.live.as_ref().map(|layout| layout.activity_content())
+            != live.as_ref().map(|layout| layout.activity_content())
         {
             if !self.is_following() && revision_changed && live.is_some() {
                 self.unseen_activity = true;
@@ -387,14 +781,20 @@ impl TranscriptView {
         self.live_separated = None;
     }
 
+    /// Drop pinned cells and layouts without moving the reading position.
+    pub(crate) fn discard_retained_selection(&mut self) {
+        self.selection = None;
+        self.select_mode = None;
+        self.copy_mode = None;
+        self.release_live_reading();
+    }
+
     pub(crate) fn set_presentation(&mut self, detailed: bool, mode: HistoryRenderMode) {
         if self.detailed == detailed && self.mode == mode {
             return;
         }
-        self.selection = None;
-        self.copy_mode = None;
+        self.discard_retained_selection();
         self.prune_focus = None;
-        self.release_live_reading();
         self.cache.clear();
         self.suppressed_prompt_header = None;
         self.live_key = None;
@@ -411,6 +811,7 @@ impl TranscriptView {
 
     pub(crate) fn has_active_interaction(&self) -> bool {
         self.prune_focus.is_some()
+            || self.is_select_mode()
             || self.selection.is_some()
             || self.search.is_active()
             || self.is_activity_focused()
@@ -427,11 +828,20 @@ impl TranscriptView {
     }
 
     pub(crate) fn is_following(&self) -> bool {
-        self.selection.is_none() && self.position == Position::Latest
+        self.select_mode.is_none() && self.selection.is_none() && self.position == Position::Latest
     }
 
     /// Hold the current reading position until every older page has arrived.
     pub(crate) fn jump_to_beginning(&mut self, cells: &[Arc<dyn HistoryCell>]) {
+        if !self.detailed
+            && !self.is_select_mode()
+            && let Some(index) = cells
+                .iter()
+                .rposition(|cell| cell.as_any().is::<crate::history_cell::ClearScreenHeader>())
+        {
+            self.jump_to_entry(cells, index);
+            return;
+        }
         if self.history == TranscriptHistoryState::LoadingBeginning {
             return;
         }
@@ -443,19 +853,29 @@ impl TranscriptView {
         }
     }
 
+    pub(crate) fn jump_to_offset(&mut self, cells: &[Arc<dyn HistoryCell>], offset: usize) {
+        self.position = Position::Reading(Anchor {
+            key: self.entry_key(cells, /*index*/ 0),
+            index: 0,
+            offset,
+            row_bias: 0,
+        });
+    }
+
     pub(crate) fn jump_to_latest(&mut self) {
+        self.disclosure.resume_after_approval = None;
+        self.dot_focus = None;
         self.cancel_search();
         self.cancel_beginning();
         self.position = Position::Latest;
-        self.selection = None;
-        self.copy_mode = None;
-        self.release_live_reading();
+        self.discard_retained_selection();
         self.unseen_activity = false;
         self.disclosure.focused = None;
     }
 
     pub(crate) fn scroll(&mut self, cells: &[Arc<dyn HistoryCell>], rows: isize) {
         if rows != 0 {
+            self.disclosure.resume_after_approval = None;
             self.last_click = None;
             self.cancel_beginning();
         }
@@ -465,6 +885,7 @@ impl TranscriptView {
         let current_cells = cells;
         let snapshot = self.snapshot_cells();
         let cells = snapshot.as_deref().unwrap_or(cells);
+        self.reanchor_dot_file(cells, /*pending*/ None);
         let start = self.start(cells);
         let (index, row) = self.move_rows(cells, start.0, start.1, rows);
         if rows < 0
@@ -481,8 +902,14 @@ impl TranscriptView {
         }
         // Anchor visible content, not a hidden header that stays ahead of every older page.
         let index = self.next_nonempty(cells, index).unwrap_or(index);
-        let bottom = self.bottom_start(cells);
-        if rows > 0 && (index, row) >= bottom {
+        if rows > 0 && (index, row) >= self.bottom_start(cells) {
+            if self.has_dot_focus() {
+                let (index, row) = self.bottom_start(cells);
+                if let Some(layout) = self.layout(cells, index) {
+                    self.read_from_row(cells, index, row, &layout);
+                }
+                return;
+            }
             if self.selection.is_none() && !self.search.is_active() {
                 self.jump_to_latest();
             } else {
@@ -492,15 +919,32 @@ impl TranscriptView {
             return;
         }
         if let Some(layout) = self.layout(cells, index) {
-            let offset = layout.position_at(row, /*column*/ 0);
-            self.position = Position::Reading(Anchor {
-                key: self.entry_key(cells, index),
-                index,
-                offset,
-                row_bias: layout.row_for_offset(offset) as isize - row as isize,
-            });
+            self.read_from_row(cells, index, row, &layout);
             self.hold_live_reading(current_cells, layout);
         }
+    }
+
+    fn read_from_row(
+        &mut self,
+        cells: &[Arc<dyn HistoryCell>],
+        index: usize,
+        row: usize,
+        layout: &Arc<TextLayout>,
+    ) {
+        // A scroll can run between replacement and paint. Remember the actual
+        // layout used for this anchor instead of interpreting it in the old frame.
+        self.dot_scroll_layout = layout
+            .dot_frame
+            .as_ref()
+            .filter(|frame| !frame.files.is_empty())
+            .map(|_| Arc::clone(layout));
+        let offset = layout.position_at(row, /*column*/ 0);
+        self.position = Position::Reading(Anchor {
+            key: self.entry_key(cells, index),
+            index,
+            offset,
+            row_bias: layout.row_for_offset(offset) as isize - row as isize,
+        });
     }
 
     pub(crate) fn jump_to_entry(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
@@ -529,6 +973,11 @@ impl TranscriptView {
         if self.history.seeking_history_target() {
             // Keep the in-flight page, but let the user's new navigation supersede the jump.
             self.history = TranscriptHistoryState::LoadingOlder;
+        }
+        if let Some(mode) = &mut self.select_mode
+            && mode.yank == Some(select_mode::PendingYank::Beginning)
+        {
+            mode.yank = None;
         }
     }
 
@@ -584,10 +1033,7 @@ impl TranscriptView {
             Position::Reading(anchor) => {
                 let index = self.resolve(cells, anchor);
                 let row = self.layout(cells, index).map_or(/*default*/ 0, |layout| {
-                    layout
-                        .row_for_offset(anchor.offset)
-                        .saturating_add_signed(anchor.row_bias.saturating_neg())
-                        .min(layout.row_count().saturating_sub(/*rhs*/ 1))
+                    layout.reading_row(anchor.offset, anchor.row_bias)
                 });
                 self.position = Position::Reading(Anchor {
                     key: self.entry_key(cells, index),
@@ -638,6 +1084,13 @@ impl TranscriptView {
         if rows < 0 {
             let mut remaining = rows.unsigned_abs();
             while remaining > row && index > 0 {
+                if !self.detailed
+                    && cells.get(index).is_some_and(|cell| {
+                        cell.as_any().is::<crate::history_cell::ClearScreenHeader>()
+                    })
+                {
+                    return (index, 0);
+                }
                 remaining -= row;
                 index -= 1;
                 row = self

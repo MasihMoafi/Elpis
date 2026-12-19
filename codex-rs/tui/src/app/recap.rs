@@ -10,14 +10,15 @@ use crate::app_event::AppEvent;
 use crate::app_event::RecapTrigger;
 use crate::app_event_sender::AppEventSender;
 use crate::app_server_session::AppServerSession;
+use crate::app_server_session::ThreadSettingsOwner;
 use crate::history_cell::ThreadRecapHistoryCell;
 use crate::history_cell::ThreadRecapLoadingCell;
 use crate::pager_overlay::Overlay;
 use crate::temporary_structured_request::TemporaryStructuredThreadOptions;
+use crate::temporary_structured_request::TemporaryThreadKind;
 use crate::temporary_structured_request::run_temporary_structured_turn;
 use crate::temporary_structured_request::start_temporary_thread;
 use crate::temporary_structured_request::unsubscribe_temporary_thread;
-use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnStatus;
 use codex_context_fragments::ContextualUserFragment;
@@ -39,6 +40,8 @@ const RECAP_RETRY_DELAY: Duration = Duration::from_secs(/*secs*/ 30);
 const MANUAL_RECAP_FAILURE_MESSAGE: &str = "Could not generate a recap. Please try again.";
 const MANUAL_RECAP_IN_PROGRESS_MESSAGE: &str = "A recap is already being generated.";
 const MANUAL_RECAP_EMPTY_HISTORY_MESSAGE: &str = "There is no conversation history to recap.";
+const CLOUD_RECAP_UNAVAILABLE_MESSAGE: &str =
+    "Conversation recaps are not available for cloud conversations.";
 #[cfg(test)]
 pub(super) const RECAP_PROMPT_MAX_BYTES: usize = RecapPrompt::MAX_BYTES;
 
@@ -55,7 +58,10 @@ struct GeneratedRecap {
 }
 
 fn recap_prompt(history: &str) -> String {
-    RecapPrompt::new(history).render()
+    RecapPrompt::new(history)
+        .render()
+        .into_text()
+        .unwrap_or_default()
 }
 
 fn recap_output_schema() -> Value {
@@ -115,24 +121,12 @@ impl App {
     }
 
     pub(super) fn schedule_recap_check(&mut self, thread_id: ThreadId, now: Instant) {
-        if let Some(task) = self.recap.scheduled_check.take() {
-            task.abort();
-        }
-
-        if !self.local_settings.tui.auto_recap {
-            return;
-        }
-        let Some(deadline) = self.recap.next_check_deadline() else {
-            return;
-        };
-        let delay = deadline.saturating_duration_since(now);
-        let sleep = tokio::time::sleep(delay);
-        let app_event_tx = self.app_event_tx.clone();
-
-        self.recap.scheduled_check = Some(tokio::spawn(async move {
-            sleep.await;
-            app_event_tx.send(AppEvent::CheckRecap { thread_id });
-        }));
+        self.thread_views.current_mut().recap.schedule_check(
+            thread_id,
+            now,
+            self.local_settings.tui.auto_recap,
+            &self.app_event_tx,
+        );
     }
 
     pub(super) fn clear_recap_request(&mut self, trigger: RecapTrigger) {
@@ -153,9 +147,9 @@ impl App {
         };
 
         self.transcript_cells.remove(index);
-        self.native_history.retain(&self.transcript_cells);
+        self.retain_native_history();
         if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
-            overlay.replace_cells(self.transcript_cells.clone());
+            overlay.replace_cells(self.thread_views.current().transcript_cells.clone());
         }
     }
 
@@ -164,7 +158,7 @@ impl App {
             return;
         }
         match request.trigger {
-            RecapTrigger::Automatic => self.recap.schedule_retry(
+            RecapTrigger::Automatic => self.thread_views.current_mut().recap.schedule_retry(
                 request.thread_id,
                 self.app_event_tx.clone(),
                 request.turn_revision,
@@ -181,10 +175,17 @@ impl App {
         thread_id: ThreadId,
         trigger: RecapTrigger,
     ) {
+        if app_server.thread_params_mode().settings_owner() == ThreadSettingsOwner::Server {
+            if matches!(trigger, RecapTrigger::Manual) {
+                self.chat_widget
+                    .add_error_message(CLOUD_RECAP_UNAVAILABLE_MESSAGE.to_string());
+            }
+            return;
+        }
         if !self.recap_trigger_enabled(trigger) {
             return;
         }
-        if self.recap.in_flight_request.is_some() {
+        if self.recap.has_in_flight_request() {
             if matches!(trigger, RecapTrigger::Manual) {
                 self.chat_widget
                     .add_error_message(MANUAL_RECAP_IN_PROGRESS_MESSAGE.to_string());
@@ -224,7 +225,7 @@ impl App {
             config.cwd.display().to_string()
         };
         let options = TemporaryStructuredThreadOptions {
-            thread_source: ThreadSource::Feature("system".to_string()),
+            kind: TemporaryThreadKind::Recap,
             model,
             model_provider: config.model_provider_id.clone(),
             cwd,
@@ -232,9 +233,9 @@ impl App {
                 .permissions
                 .active_permission_profile()
                 .map(|profile| profile.id),
-            mcp_server_names: config.mcp_servers.get().keys().cloned().collect(),
         };
-        let event_sender = self.app_event_tx.clone();
+        let backend_id = app_server.backend_id();
+        let event_sender = self.backend_completion_sender(backend_id);
         let task = tokio::spawn(async move {
             let result = start_temporary_thread(&request_handle, options)
                 .await
@@ -242,6 +243,8 @@ impl App {
                 .map_err(|error| error.to_string());
 
             event_sender.send(AppEvent::RecapStarted {
+                backend_id,
+                origin: crate::app_event::OriginRequestHandle(request_handle),
                 thread_id: request.thread_id,
                 request_id: request.request_id,
                 trigger: request.trigger,
@@ -260,6 +263,7 @@ impl App {
     pub(super) fn handle_recap_started(
         &mut self,
         app_server: &AppServerSession,
+        request_handle: codex_app_server_client::AppServerRequestHandle,
         request: RecapRequest,
         history: String,
         result: Result<String, String>,
@@ -316,26 +320,39 @@ impl App {
             if is_current_request {
                 self.clear_recap_request(trigger);
             }
-            let request_handle = app_server.request_handle();
             tokio::spawn(async move {
                 unsubscribe_temporary_thread(&request_handle, temporary_thread_id_text).await;
             });
             return;
         }
 
+        if !self
+            .backend_registry
+            .observe(app_server.backend_id(), temporary_thread_id)
+        {
+            self.clear_recap_request(trigger);
+            tokio::spawn(async move {
+                unsubscribe_temporary_thread(&request_handle, temporary_thread_id.to_string())
+                    .await;
+            });
+            return;
+        }
         let (sender, receiver) = mpsc::unbounded_channel();
-        self.temporary_structured_requests
-            .insert(temporary_thread_id, sender);
+        self.threads
+            .temporary_structured_requests
+            .insert(temporary_thread_id, (TemporaryThreadKind::Recap, sender));
 
-        let request_handle = app_server.request_handle();
-        let event_sender = self.app_event_tx.clone();
+        let backend_id = app_server.backend_id();
+        let event_sender = self.backend_completion_sender(backend_id);
         let task = tokio::spawn(async move {
             let result = run_temporary_structured_turn(
                 request_handle,
-                temporary_thread_id_text,
-                recap_prompt(&history),
-                recap_output_schema(),
-                /*effort*/ None,
+                TemporaryThreadKind::Recap.turn_params(
+                    temporary_thread_id_text,
+                    recap_prompt(&history),
+                    recap_output_schema(),
+                    /*effort*/ None,
+                ),
                 receiver,
                 CancellationToken::new(),
             )
@@ -343,6 +360,7 @@ impl App {
             .map_err(|error| error.to_string());
 
             event_sender.send(AppEvent::RecapGenerated {
+                backend_id,
                 thread_id,
                 request_id,
                 trigger,
@@ -449,6 +467,55 @@ pub(super) struct RecapState {
 }
 
 impl RecapState {
+    pub(super) fn prepare_for_selection(
+        &mut self,
+        thread_id: ThreadId,
+        progress: RecapProgress,
+        terminal_focused: bool,
+        auto_recap: bool,
+        sender: &AppEventSender,
+    ) {
+        if terminal_focused {
+            self.note_focus_gained();
+        } else {
+            self.note_focus_lost(Instant::now());
+        }
+        let now = Instant::now();
+        self.seed_from_progress(progress, now);
+        self.schedule_check(thread_id, now, auto_recap, sender);
+    }
+
+    fn schedule_check(
+        &mut self,
+        thread_id: ThreadId,
+        now: Instant,
+        auto_recap: bool,
+        sender: &AppEventSender,
+    ) {
+        if let Some(task) = self.scheduled_check.take() {
+            task.abort();
+        }
+
+        if !auto_recap {
+            return;
+        }
+        let Some(deadline) = self.next_check_deadline() else {
+            return;
+        };
+        let delay = deadline.saturating_duration_since(now);
+        let sleep = tokio::time::sleep(delay);
+        let app_event_tx = sender.clone();
+
+        self.scheduled_check = Some(tokio::spawn(async move {
+            sleep.await;
+            app_event_tx.send(AppEvent::CheckRecap { thread_id });
+        }));
+    }
+
+    pub(super) fn has_in_flight_request(&self) -> bool {
+        self.in_flight_request.is_some()
+    }
+
     fn clear_in_flight_request(&mut self) {
         self.in_flight_request_id = None;
         self.in_flight_trigger = None;

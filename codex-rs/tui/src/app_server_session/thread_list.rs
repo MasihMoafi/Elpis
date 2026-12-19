@@ -1,9 +1,25 @@
-//! Session listing preserves grouped filters while tolerating older single-CWD daemons.
+//! Session listing and the TUI's hosted discovery scope.
 
 use super::*;
 use codex_app_server_protocol::ThreadListCwdFilter;
 
+// Match desktop's hosted app-server discovery allowlist.
+pub(crate) const CLOUD_ORIGINATORS: [&str; 2] = ["codex_cloud", "codex_work_cca"];
+
+pub(crate) fn discovery_originators(handle: &AppServerRequestHandle) -> Option<Vec<String>> {
+    matches!(handle, AppServerRequestHandle::Cloud(_))
+        .then(|| CLOUD_ORIGINATORS.map(str::to_owned).into())
+}
+
 impl AppServerSession {
+    pub(crate) async fn discover_threads(
+        &mut self,
+        mut params: ThreadListParams,
+    ) -> Result<ThreadListResponse> {
+        params.originators = discovery_originators(&self.request_handle);
+        self.thread_list(params).await
+    }
+
     pub(crate) async fn thread_list(
         &mut self,
         mut params: ThreadListParams,
@@ -11,7 +27,7 @@ impl AppServerSession {
         loop {
             let request_id = self.next_request_id();
             let response = self
-                .client
+                .request_handle
                 .request_typed(ClientRequest::ThreadList {
                     request_id,
                     params: params.clone(),

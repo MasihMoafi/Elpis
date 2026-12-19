@@ -6,7 +6,10 @@ use crate::agent::control::LocalAgentControl;
 use crate::agent::status::is_final;
 use crate::agent::types::SpawnAgentOptions;
 use crate::config::Config;
+use crate::config::PermissionProfileSnapshot;
+use crate::environment_selection::EnvironmentConfigOrigin;
 use crate::environment_selection::TurnEnvironmentSnapshot;
+use crate::environment_selection::TurnEnvironmentState;
 use crate::environment_selection::retarget_selection;
 use crate::function_tool::FunctionCallError;
 use crate::session::session::Session;
@@ -25,9 +28,11 @@ use anyhow::anyhow;
 use anyhow::bail;
 use codex_protocol::ThreadId;
 use codex_protocol::error::CodexErrorDetails;
+use codex_protocol::intersect_effective_permission_profiles;
 use codex_protocol::models::ManagedFileSystemPermissions;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::ModelInfo;
+use codex_protocol::openai_models::CatalogModel;
+use codex_protocol::openai_models::ModelOrigin;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
@@ -35,13 +40,14 @@ use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::permissions::FileSystemSandboxPolicyContext;
 use codex_protocol::permissions::FileSystemSpecialPath;
+use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TurnEnvironmentSelection;
-use codex_protocol::user_input::UserInput;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
+use codex_user_input::ResolvedUserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use serde::Deserialize;
@@ -162,7 +168,6 @@ struct RunnerOptions {
     max_runtime: Duration,
     task_configs: HashMap<String, Config>,
     environments: Vec<TurnEnvironmentSelection>,
-    environment_snapshot: TurnEnvironmentSnapshot,
     isolation: Option<Arc<WorktreeIsolation>>,
 }
 
@@ -216,10 +221,7 @@ impl ToolExecutor<ToolInvocation> for RunAgentWorkGraphHandler {
         create_run_agent_work_graph_tool()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(run_work_graph_call(invocation))
     }
 }
@@ -241,10 +243,7 @@ impl ToolExecutor<ToolInvocation> for ReportAgentWorkTaskHandler {
         create_report_agent_work_task_tool()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(report_work_task_call(invocation))
     }
 }
@@ -740,18 +739,17 @@ fn resolve_task_spawn_config(
     Ok(config)
 }
 
-/// Elpis: gives one task's worker the reasoning effort it asked for. Refused, with the efforts the
-/// model does offer, when the task's model does not offer it. A model with no catalog entry
-/// (`used_fallback_model_metadata`) cannot be checked, so its provider decides, as for a role.
+/// Validate the requested effort against the task's model. As for agent roles, the provider
+/// decides when the model has no catalog entry and its metadata was synthesized.
 fn apply_task_reasoning_effort(
     config: &mut Config,
     requested: Option<&ReasoningEffort>,
-    model_info: &ModelInfo,
+    model_info: &CatalogModel,
 ) -> Result<(), String> {
     let Some(requested) = requested else {
         return Ok(());
     };
-    if !model_info.used_fallback_model_metadata {
+    if model_info.origin != ModelOrigin::Synthetic {
         let model = config.model.as_deref().unwrap_or(model_info.slug.as_str());
         validate_spawn_agent_reasoning_effort(
             model,
@@ -836,8 +834,10 @@ async fn build_runner_options(
             .map(Duration::from_secs)
             .unwrap_or(DEFAULT_TASK_RUNTIME),
         task_configs,
-        environments: step_context.environments.to_selections(),
-        environment_snapshot: step_context.environments.clone(),
+        environments: step_context
+            .inherited_environments
+            .refresh_readiness()
+            .to_selections(),
         isolation: None,
     })
 }
@@ -983,10 +983,9 @@ async fn run_scheduler(
                 .and_then(|isolation| isolation.task_cwd(task.task_id.as_str()))
                 .map(|cwd| PathUri::from_abs_path(&cwd));
             // Elpis: a worker started later in the run takes the permissions accepted now.
-            let permissions = session
+            let current_step = session
                 .with_current_permissions(Arc::clone(&step_context))
-                .await
-                .map(|step| step.inherited_permissions());
+                .await;
             let setup = async {
                 let prompt = build_worker_prompt(&task, tasks.as_slice())?;
                 let mut environments = task_environment_selection(
@@ -1009,20 +1008,28 @@ async fn run_scheduler(
                 }
                 let mut base_config =
                     resolve_task_spawn_config(task_config, None, task.model.as_deref())?;
-                permissions
-                    .map_err(|err| anyhow::anyhow!("permissions are invalid: {err}"))?
+                let current_step =
+                    current_step.map_err(|err| anyhow::anyhow!("permissions are invalid: {err}"))?;
+                current_step
+                    .inherited_permissions()
                     .apply_to(&mut base_config)
                     .map_err(anyhow::Error::msg)?;
                 let spawn_config = scoped_spawn_config(&base_config, &task, &environments[0])?;
+                let bindings = scoped_worker_bindings(
+                    &current_step.inherited_environments,
+                    &environments[0].environment_id,
+                    worktree_cwd.as_ref(),
+                    spawn_config.permissions.effective_permission_profile(),
+                )?;
                 let baseline = if task.kind.is_writable() {
                     Some(snapshot_task_scopes(&task).await?)
                 } else {
                     None
                 };
-                Ok::<_, anyhow::Error>((prompt, environments, spawn_config, baseline))
+                Ok::<_, anyhow::Error>((prompt, bindings, spawn_config, baseline))
             }
             .await;
-            let (prompt, environments, spawn_config, baseline) = match setup {
+            let (prompt, bindings, spawn_config, baseline) = match setup {
                 Ok(setup) => setup,
                 Err(err) => {
                     db.mark_work_graph_task_failed(
@@ -1041,25 +1048,22 @@ async fn run_scheduler(
                 .spawn(SpawnRequest {
                     caller: session.thread_id,
                     config: spawn_config,
-                    input: AgentInput::UserInput(vec![UserInput::Text {
-                        text: prompt,
-                        text_elements: Vec::new(),
-                    }]),
+                    input: AgentInput::UserInput(vec![ResolvedUserInput::text(prompt)]),
                     source: SessionSource::SubAgent(SubAgentSource::Other(format!(
                         "work_graph:{graph_id}:{}",
                         task.task_id
                     ))),
                     options: SpawnAgentOptions {
+                        request_country: step_context.settings.request_country().clone(),
                         parent_thread_id: Some(session.thread_id),
                         parent_turn_id: Some(turn.sub_id.clone()),
-                        environments: Some(match &worktree_cwd {
-                            Some(cwd) => options
-                                .environment_snapshot
-                                .narrowed_to_worktree(&environments[0].environment_id, cwd),
-                            None => options
-                                .environment_snapshot
-                                .narrowed_to(&environments[0].environment_id),
-                        }),
+                        root_turn_id: turn.turn_metadata_state.root_turn_id(),
+                        turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
+                        inherited_client_metadata: turn
+                            .turn_metadata_state
+                            .client_metadata_for_child(),
+                        environments: Some(bindings),
+                        disabled_plugin_ids: Some(turn.disabled_plugin_ids.clone()),
                         ..Default::default()
                     },
                 })
@@ -1414,6 +1418,46 @@ fn task_environment_selection(
         .cloned()
         .map(|selection| vec![selection])
         .ok_or_else(|| anyhow::anyhow!("selected work graph environment is no longer available"))
+}
+
+/// Thread-owned executors use the worker configuration. An owner-supplied configuration
+/// travels with its attachment and would otherwise override the graph's write limits.
+fn scoped_worker_bindings(
+    inherited: &TurnEnvironmentSnapshot,
+    environment_id: &str,
+    worktree_cwd: Option<&PathUri>,
+    requested: PermissionProfile,
+) -> anyhow::Result<TurnEnvironmentSnapshot> {
+    let inherited = inherited.refresh_readiness();
+    let owner = inherited.resolve_env(Some(environment_id))?;
+    let mut bindings = match worktree_cwd {
+        Some(cwd) => inherited.narrowed_to_worktree(environment_id, cwd),
+        None => inherited.narrowed_to(environment_id),
+    };
+    if owner.config_origin == EnvironmentConfigOrigin::Thread {
+        return Ok(bindings);
+    }
+
+    // Resolve the owner's roots before retargeting. Moving a worker into a worktree
+    // must not turn a grant for the original directory into a grant for the new one.
+    let authority = owner.permission_profile_with_workspace_roots();
+    let [TurnEnvironmentState::Ready(worker)] = bindings.environments.as_mut_slice() else {
+        bail!("worker environment `{environment_id}` is not ready");
+    };
+    let bounded = if authority == requested {
+        requested
+    } else {
+        if owner.environment().is_remote() {
+            bail!("cannot safely intersect permissions for remote environment `{environment_id}`");
+        }
+        let cwd = worker.cwd().to_abs_path()?;
+        intersect_effective_permission_profiles(&authority, &requested, cwd.as_path())?
+    };
+    let EnvironmentConfigState::Ready(config) = &mut worker.selection.config else {
+        bail!("worker environment `{environment_id}` has no resolved configuration");
+    };
+    config.permission_profile = PermissionProfileSnapshot::legacy(bounded);
+    Ok(bindings)
 }
 
 fn scoped_spawn_config(

@@ -19,8 +19,8 @@ use codex_app_server_protocol::LoginAccountResponse;
 use codex_app_server_protocol::RequestId;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
+use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
-use crossterm::event::MouseButton;
 use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind;
 use ratatui::buffer::Buffer;
@@ -40,10 +40,13 @@ use uuid::Uuid;
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
+use crate::config_panel::ConfigPanelUpdate;
 use crate::config_update;
+use crate::key_hint::KeyBinding;
 use crate::render::renderable::Renderable;
 use crate::slash_command::SlashCommand;
 
+use super::BottomPane;
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::textarea::TextArea;
@@ -578,12 +581,14 @@ pub(crate) struct ConfigPanelView {
     login_id: Option<String>,
     login_message: Option<String>,
     detail_scroll: u16,
-    list_hits: RefCell<Vec<(Rect, usize)>>,
+    pointer: crate::picker_pointer::PickerPointer<usize>,
     editor_area: Cell<Rect>,
     editor_state: RefCell<TextAreaState>,
 }
 
 impl ConfigPanelView {
+    pub(crate) const VIEW_ID: &'static str = "elpis-config-panel";
+
     pub(crate) fn new(
         section: Option<&str>,
         handle: AppServerRequestHandle,
@@ -613,7 +618,7 @@ impl ConfigPanelView {
             login_id: None,
             login_message: None,
             detail_scroll: 0,
-            list_hits: RefCell::new(Vec::new()),
+            pointer: Default::default(),
             editor_area: Cell::new(Rect::default()),
             editor_state: RefCell::new(TextAreaState::default()),
         };
@@ -1169,50 +1174,52 @@ fn section_index(section: &str) -> Option<usize> {
 }
 
 impl BottomPaneView for ConfigPanelView {
+    fn view_id(&self) -> Option<&'static str> {
+        Some(Self::VIEW_ID)
+    }
+
     fn handle_mouse_event(&mut self, event: MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
         if self.editor.is_some() {
             return false;
         }
-        match event.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                let hit = self
-                    .list_hits
-                    .borrow()
-                    .iter()
-                    .find(|(rect, _)| rect.contains((event.column, event.row).into()))
-                    .map(|(_, index)| *index);
-                if let Some(index) = hit {
-                    if self.selected == index {
+        if matches!(event.kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp) {
+            self.pointer.cancel();
+            let down = matches!(event.kind, MouseEventKind::ScrollDown);
+            if self.detail_focus {
+                self.detail_scroll = if down {
+                    self.detail_scroll.saturating_add(1)
+                } else {
+                    self.detail_scroll.saturating_sub(1)
+                };
+            } else {
+                self.selected = if down {
+                    (self.selected + 1).min(self.filtered().len().saturating_sub(1))
+                } else {
+                    self.selected.saturating_sub(1)
+                };
+            }
+            return true;
+        }
+        match self.pointer.event(event) {
+            Some(PointerAction::Activate(item)) => {
+                if let Some(position) = self.filtered().iter().position(|&index| index == item) {
+                    if self.selected == position {
                         self.activate();
                     } else {
-                        self.selected = index;
+                        self.selected = position;
                         self.detail_scroll = 0;
                     }
-                    return true;
                 }
+                true
             }
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let down = matches!(event.kind, MouseEventKind::ScrollDown);
-                if self.detail_focus {
-                    self.detail_scroll = if down {
-                        self.detail_scroll.saturating_add(1)
-                    } else {
-                        self.detail_scroll.saturating_sub(1)
-                    };
-                } else {
-                    self.selected = if down {
-                        (self.selected + 1).min(self.filtered().len().saturating_sub(1))
-                    } else {
-                        self.selected.saturating_sub(1)
-                    };
-                }
-                return true;
-            }
-            _ => {}
+            Some(_) => true,
+            None => false,
         }
-        false
     }
+
     fn handle_key_event(&mut self, key: KeyEvent) {
+        self.pointer.cancel();
         if self.editor.is_some() {
             match key {
                 KeyEvent {
@@ -1359,6 +1366,7 @@ impl BottomPaneView for ConfigPanelView {
     }
 
     fn handle_paste(&mut self, pasted: String) -> bool {
+        self.pointer.cancel();
         if self.write_rx.is_none()
             && let Some(editor) = &mut self.editor
         {
@@ -1732,6 +1740,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dragging_across_settings_does_not_open_an_editor() -> color_eyre::Result<()> {
+        use crossterm::event::MouseButton;
+        let (_home, _server, mut view) = loaded_panel().await?;
+        assert_eq!(view.view_id(), Some(ConfigPanelView::VIEW_ID));
+        let area = Rect::new(0, 0, 80, 22);
+        view.render(area, &mut Buffer::empty(area));
+        let first = view.pointer.rows.borrow()[0].0;
+        let mouse = |kind, row| MouseEvent {
+            kind,
+            column: first.x,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        let press = mouse(MouseEventKind::Down(MouseButton::Left), first.y);
+        let release = mouse(MouseEventKind::Up(MouseButton::Left), first.y);
+        view.handle_mouse_event(press);
+        view.handle_mouse_event(mouse(MouseEventKind::Drag(MouseButton::Left), first.y + 1));
+        view.handle_mouse_event(release);
+        assert!(view.editor.is_none());
+        assert!(view.write_rx.is_none());
+        view.handle_mouse_event(press);
+        view.handle_mouse_event(release);
+        assert!(view.editor.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn invalid_input_keeps_the_editor_and_sends_no_write() -> color_eyre::Result<()> {
         let (_home, _server, mut view) = loaded_panel().await?;
         select(&mut view, "Web search");
@@ -1946,6 +1981,7 @@ mod tests {
 
 impl Renderable for ConfigPanelView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -1997,8 +2033,7 @@ impl Renderable for ConfigPanelView {
             .saturating_sub(max_rows.saturating_sub(3))
             .min(rows.len().saturating_sub(max_rows));
         let mut lines = Vec::new();
-        let mut hits = self.list_hits.borrow_mut();
-        hits.clear();
+        let mut hits = self.pointer.rows.borrow_mut();
         for (row, (line, position)) in rows.into_iter().skip(start).take(max_rows).enumerate() {
             if let Some(position) = position {
                 hits.push((
@@ -2008,7 +2043,7 @@ impl Renderable for ConfigPanelView {
                         list.width.saturating_sub(2),
                         1,
                     ),
-                    position,
+                    visible[position],
                 ));
             }
             lines.push(line);
@@ -2110,5 +2145,45 @@ impl Renderable for ConfigPanelView {
         self.editor
             .as_ref()?
             .cursor_pos_with_state(self.editor_area.get(), *self.editor_state.borrow())
+    }
+}
+
+impl BottomPane {
+    pub(crate) fn update_config_panel(&mut self, update: &ConfigPanelUpdate) -> bool {
+        let mut updated = false;
+        for view in &mut self.view_stack {
+            updated |= view.update_config_panel(update);
+        }
+        self.request_redraw();
+        updated
+    }
+
+    pub(crate) fn config_editor_opened(&mut self) {
+        for view in &mut self.view_stack {
+            view.config_editor_opened();
+        }
+    }
+
+    pub(crate) fn interrupt_config_editor_transition(&mut self) {
+        self.view_transition_key_guard = None;
+        for view in &mut self.view_stack {
+            view.interrupt_config_editor_transition();
+        }
+    }
+
+    pub(crate) fn observe_config_editor_transition_key_event(&mut self, key: KeyEvent) {
+        match key.kind {
+            KeyEventKind::Press | KeyEventKind::Repeat => {
+                let activation_key = KeyBinding::from_event(key);
+                for view in &mut self.view_stack {
+                    view.observe_key_event_while_covered(key, activation_key);
+                }
+            }
+            KeyEventKind::Release => {
+                for view in &mut self.view_stack {
+                    view.handle_key_release(key);
+                }
+            }
+        }
     }
 }

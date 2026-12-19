@@ -11,7 +11,7 @@ use codex_app_server_protocol::PatchChangeKind;
 use codex_app_server_protocol::ThreadGoal;
 use codex_app_server_protocol::ThreadGoalClearedNotification;
 use codex_app_server_protocol::ThreadGoalUpdatedNotification;
-use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnItemsView;
@@ -23,8 +23,8 @@ const OBJECTIVE_SENTINEL: &str = "ELPIS_GOAL_OBJECTIVE_a93c20";
 
 fn primary(app: &mut App) -> ThreadId {
     let thread_id = ThreadId::new();
-    app.primary_thread_id = Some(thread_id);
-    app.active_thread_id = Some(thread_id);
+    app.bind_thread_view(Some(thread_id));
+    app.bind_task_root(thread_id);
     thread_id
 }
 
@@ -33,19 +33,20 @@ fn workspace(app: &App) -> std::path::PathBuf {
     crate::legacy_core::elpis_context::thread_context_dir(
         Some(elpis_memory_dir(config).as_path()),
         config.cwd.as_path(),
-        &app.primary_thread_id.expect("primary thread").to_string(),
+        &app.root_thread_id().expect("primary thread").to_string(),
     )
     .expect("valid thread")
     .expect("workspace context directory")
 }
 
-fn item_completed(thread_id: ThreadId, turn_id: &str, item: ThreadItem) -> ServerNotification {
-    ServerNotification::ItemCompleted(ItemCompletedNotification {
+fn item_completed(thread_id: ThreadId, turn_id: &str, item: ThreadItemPayload) -> ServerNotification {
+    ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+        thread_id.to_string(),
+        turn_id.to_string(),
         item,
-        thread_id: thread_id.to_string(),
-        turn_id: turn_id.to_string(),
-        completed_at_ms: 0,
-    })
+        /*started_at_ms*/ None,
+        /*completed_at_ms*/ 0,
+    ))
 }
 
 /// 0.159 sends `TurnCompleted` with no items; the checkpoint uses the buffered ones.
@@ -53,6 +54,7 @@ fn turn_completed(thread_id: ThreadId, turn_id: &str) -> ServerNotification {
     ServerNotification::TurnCompleted(TurnCompletedNotification {
         thread_id: thread_id.to_string(),
         turn: Turn {
+            client_turn_id: None,
             root_turn_id: None,
             id: turn_id.to_string(),
             items: Vec::new(),
@@ -66,8 +68,9 @@ fn turn_completed(thread_id: ThreadId, turn_id: &str) -> ServerNotification {
     })
 }
 
-fn agent_message(text: &str) -> ThreadItem {
-    ThreadItem::AgentMessage {
+fn agent_message(text: &str) -> ThreadItemPayload {
+    ThreadItemPayload::AgentMessage {
+        moderation: None,
         id: "message".to_string(),
         text: text.to_string(),
         phase: None,
@@ -102,13 +105,14 @@ async fn a_finished_turn_checkpoints_its_result_files_and_commands() -> anyhow::
     let primary = primary(&mut app);
     let checkpoint = workspace(&app).join("ES.md");
 
+    let child = ThreadId::new();
     app.mirror_elpis_context_notification(&item_completed(
-        ThreadId::new(),
+        child,
         "child-turn",
         agent_message("child result"),
     ))
     .await;
-    app.mirror_elpis_context_notification(&turn_completed(ThreadId::new(), "child-turn"))
+    app.mirror_elpis_context_notification(&turn_completed(child, "child-turn"))
         .await;
     assert!(
         !checkpoint.exists(),
@@ -116,7 +120,7 @@ async fn a_finished_turn_checkpoints_its_result_files_and_commands() -> anyhow::
     );
 
     for item in [
-        ThreadItem::FileChange {
+        ThreadItemPayload::FileChange {
             id: "change".to_string(),
             changes: vec![FileUpdateChange {
                 path: "src/main.rs".to_string(),
@@ -125,8 +129,9 @@ async fn a_finished_turn_checkpoints_its_result_files_and_commands() -> anyhow::
             }],
             status: PatchApplyStatus::Completed,
         },
-        ThreadItem::CommandExecution {
+        ThreadItemPayload::CommandExecution {
             sandbox_type: None,
+            executor_environment_id: None,
             model_context: None,
             id: "command".to_string(),
             plugin_id: None,
@@ -159,7 +164,7 @@ async fn a_finished_turn_checkpoints_its_result_files_and_commands() -> anyhow::
     assert!(!content.contains("child result"));
 
     let before = std::fs::read(&checkpoint)?;
-    app.mirror_elpis_context_notification(&turn_completed(ThreadId::new(), "child-turn"))
+    app.mirror_elpis_context_notification(&turn_completed(child, "child-turn"))
         .await;
     assert_eq!(std::fs::read(&checkpoint)?, before);
     Ok(())

@@ -17,6 +17,17 @@ impl Drop for ExecutionScope {
 }
 
 impl NetworkProxy {
+    /// Waits until every remote decision callback and in-flight request for this
+    /// execution has been dropped. Call after the executor has started, when no
+    /// further callbacks will be installed for this scope. An unscoped proxy
+    /// cannot establish this boundary, so its wait remains pending.
+    pub async fn wait_for_remote_policy_deciders(&self) {
+        match &self.execution_scope {
+            Some(scope) => scope.lifetime_tx.closed().await,
+            None => std::future::pending().await,
+        }
+    }
+
     /// Returns a proxy with execution-specific attribution and attachment policy.
     pub fn for_execution(
         &self,
@@ -31,7 +42,7 @@ impl NetworkProxy {
             "cannot scope an execution-scoped network proxy"
         );
         self.state
-            .register_execution(&attribution_token, environment_id, execution_id);
+            .register_execution(&attribution_token, environment_id, execution_id)?;
 
         let (lifetime_tx, _) = tokio::sync::watch::channel(());
         let mut proxy = self.clone();
@@ -49,5 +60,34 @@ impl NetworkProxy {
             state: Arc::clone(&self.state),
         }));
         Ok(proxy)
+    }
+
+    /// End this execution's file grants without closing its proxy or affecting other commands.
+    pub fn revoke_credential_files(&self) {
+        if let Some(scope) = &self.execution_scope {
+            self.state
+                .revoke_execution_file_credentials(&scope.attribution_token);
+        }
+    }
+
+    /// Prepares masked file contents for this command. Only its attributed proxy connections
+    /// can redeem issued placeholders on the supplied HTTPS routes, until the execution ends.
+    /// The proxy replaces an exact placeholder in a Bearer token or either decoded Basic field.
+    /// A password placeholder used as a Basic username can expose the password in origin logs.
+    pub async fn prepare_credential_file(
+        &self,
+        contents: &[u8],
+        extraction: crate::CredentialFileExtraction<'_>,
+        https_routes: &[String],
+    ) -> Result<Option<Vec<u8>>> {
+        let scope = self
+            .execution_scope
+            .as_ref()
+            .context("credential files require an execution-scoped proxy")?;
+        self.state
+            .for_execution_token(&scope.attribution_token)
+            .context("credential file execution has ended")?
+            .prepare_credential_file(contents, extraction, https_routes)
+            .await
     }
 }

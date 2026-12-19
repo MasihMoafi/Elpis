@@ -155,6 +155,15 @@ impl MemoriesSettingsView {
         self.reset_confirmation.as_mut().unwrap_or(&mut self.state)
     }
 
+    fn navigate(&mut self, action: ListAction) {
+        let len = self.visible_len();
+        if len == 0 && matches!(action, ListAction::MoveUp | ListAction::MoveDown) {
+            return;
+        }
+        self.active_state_mut()
+            .apply_vertical_action(action, len, MAX_POPUP_ROWS.min(len));
+    }
+
     fn visible_len(&self) -> usize {
         if self.reset_confirmation.is_some() {
             2
@@ -223,50 +232,6 @@ impl MemoriesSettingsView {
                 }
             })
             .collect()
-    }
-
-    fn move_up(&mut self) {
-        let len = self.visible_len();
-        if len == 0 {
-            return;
-        }
-        let state = self.active_state_mut();
-        state.move_up_wrap(len);
-        state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
-    }
-
-    fn move_down(&mut self) {
-        let len = self.visible_len();
-        if len == 0 {
-            return;
-        }
-        let state = self.active_state_mut();
-        state.move_down_wrap(len);
-        state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
-    }
-
-    fn page_up(&mut self) {
-        let len = self.visible_len();
-        let visible = MAX_POPUP_ROWS.min(len);
-        self.active_state_mut().page_up_clamped(len, visible);
-    }
-
-    fn page_down(&mut self) {
-        let len = self.visible_len();
-        let visible = MAX_POPUP_ROWS.min(len);
-        self.active_state_mut().page_down_clamped(len, visible);
-    }
-
-    fn jump_top(&mut self) {
-        let len = self.visible_len();
-        let visible = MAX_POPUP_ROWS.min(len);
-        self.active_state_mut().jump_top(len, visible);
-    }
-
-    fn jump_bottom(&mut self) {
-        let len = self.visible_len();
-        let visible = MAX_POPUP_ROWS.min(len);
-        self.active_state_mut().jump_bottom(len, visible);
     }
 
     fn toggle_selected(&mut self) {
@@ -341,8 +306,8 @@ impl BottomPaneView for MemoriesSettingsView {
                     }
                 }
             }
-            Some(PointerAction::Up) => self.move_up(),
-            Some(PointerAction::Down) => self.move_down(),
+            Some(PointerAction::Up) => self.navigate(ListAction::MoveUp),
+            Some(PointerAction::Down) => self.navigate(ListAction::MoveDown),
             Some(PointerAction::Handled) => {}
             None => return false,
         }
@@ -351,13 +316,12 @@ impl BottomPaneView for MemoriesSettingsView {
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
         self.pointer.cancel();
+        if let Some(action) = self.keymap.vertical_action_for(key_event) {
+            self.navigate(action);
+            return;
+        }
+
         match key_event {
-            _ if self.keymap.move_up.is_pressed(key_event) => self.move_up(),
-            _ if self.keymap.move_down.is_pressed(key_event) => self.move_down(),
-            _ if self.keymap.page_up.is_pressed(key_event) => self.page_up(),
-            _ if self.keymap.page_down.is_pressed(key_event) => self.page_down(),
-            _ if self.keymap.jump_top.is_pressed(key_event) => self.jump_top(),
-            _ if self.keymap.jump_bottom.is_pressed(key_event) => self.jump_bottom(),
             KeyEvent {
                 code: KeyCode::Char(' '),
                 modifiers: KeyModifiers::NONE,

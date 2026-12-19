@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use codex_core::GuardianRootMessage;
+use codex_core::GuardianRootSnapshot;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
 use codex_core::config::Constrained;
@@ -12,10 +13,12 @@ use codex_extension_api::ExtensionRegistryBuilder;
 use codex_features::Feature;
 use codex_history::CompactedItem;
 use codex_history::InitialHistory;
+use codex_history::ResponseItemEnvelope;
 use codex_history::ResumedHistory;
 use codex_history::RolloutItem;
 use codex_login::CodexAuth;
 use codex_prompts::render_review_exit_success;
+use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -33,6 +36,7 @@ use codex_protocol::user_input::UserInput;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_tools::ToolName;
 use codex_tools::code_mode_name_for_tool_name;
+use core_test_support::AnswerPrompt;
 use core_test_support::ThreadIdle;
 use core_test_support::apps_test_server::HostedMessagingServer;
 use core_test_support::hooks::trust_discovered_hooks;
@@ -134,10 +138,164 @@ enum RootContext {
     RetainedAtMessageLimit,
 }
 
-enum MissingCheckpointSource {
-    None,
-    VerifiedAnswer,
-    RootInstruction,
+#[derive(Clone, Copy, Debug)]
+enum CheckpointCase {
+    AnswerOnlyInCheckpoint,
+    MissingRootInstruction,
+    MissingRetainedContext,
+    LegacyText,
+    InheritedPrefix,
+}
+
+impl CheckpointCase {
+    fn checkpoint(
+        self,
+        original_history: &[ResponseItemEnvelope],
+        partial: &Value,
+        inherited_prefix: &Value,
+    ) -> Result<CompactedItem> {
+        let mut replacement_history = original_history.to_vec();
+        let retained = match self {
+            Self::AnswerOnlyInCheckpoint => {
+                replacement_history.retain(|envelope| {
+                    !matches!(&envelope.item,
+                        ResponseItem::FunctionCallOutput { call_id, .. }
+                            if call_id.as_deref() == Some(ASK_CALL_ID))
+                        && !matches!(
+                            &envelope.item,
+                            ResponseItem::Message {
+                                phase: Some(MessagePhase::Commentary),
+                                ..
+                            }
+                        )
+                });
+                // Unordered legacy assistants must not evict the ordered reply.
+                for index in 0..16 {
+                    let message = serde_json::from_value::<ResponseItem>(
+                        ev_assistant_message(
+                            &format!("legacy-update-{index}"),
+                            "Legacy assistant update.",
+                        )["item"]
+                            .take(),
+                    )?;
+                    replacement_history.push(message.into());
+                }
+                partial
+            }
+            Self::MissingRootInstruction => {
+                // The restriction is absent from both the retained family and live history.
+                replacement_history.retain(|envelope| {
+                    !matches!(&envelope.item,
+                        ResponseItem::Message { role, content, .. }
+                            if role == "user" && matches!(content.as_slice(),
+                                [ContentItem::InputText { text }] if text == INITIAL_PROMPT))
+                });
+                partial
+            }
+            Self::MissingRetainedContext | Self::LegacyText => &Value::Null,
+            Self::InheritedPrefix => {
+                // An inherited instruction and the queued local grant share an order.
+                let id = inherited_prefix["user_messages"]
+                    .as_array()
+                    .and_then(|entries| entries.iter().find(|entry| entry["inherited"] == true))
+                    .and_then(|entry| entry["message_id"].as_str())
+                    .expect("inherited message ID");
+                let metadata = replacement_history
+                    .iter_mut()
+                    .find(|envelope| {
+                        envelope
+                            .item
+                            .id()
+                            .is_some_and(|item_id| item_id.as_str() == id)
+                    })
+                    .and_then(|envelope| envelope.metadata.as_mut())
+                    .expect("inherited input metadata");
+                metadata.inherited_user_message = true;
+                metadata.user_input_order = Some(100);
+                inherited_prefix
+            }
+        };
+        if matches!(self, Self::MissingRootInstruction | Self::LegacyText) {
+            for envelope in &mut replacement_history {
+                if let Some(metadata) = &mut envelope.metadata {
+                    metadata.user_input_order = None;
+                }
+            }
+        }
+        let mut checkpoint: CompactedItem = serde_json::from_value(json!({
+            "message": "Legacy checkpoint.",
+            "retained_context": retained,
+        }))?;
+        if matches!(self, Self::AnswerOnlyInCheckpoint) {
+            // The phase-bearing commentary original survives only in the backup.
+            checkpoint.guardian_history = Some(codex_history::GuardianHistoryCheckpoint(
+                original_history.to_vec(),
+            ));
+        }
+        checkpoint.replacement_history = Some(replacement_history);
+        Ok(checkpoint)
+    }
+
+    // State the expected authorization independently of what survived in the fixture.
+    fn expected_authorization(self) -> Vec<GuardianRootMessage> {
+        use GuardianRootMessage::IncompleteAssistantContext;
+        use GuardianRootMessage::IncompleteRootInstructions;
+        use GuardianRootMessage::IncompleteVerifiedAnswers;
+        use GuardianRootMessage::LegacyContextScope;
+        use GuardianRootMessage::RetainedContextScope;
+        use GuardianRootMessage::User;
+        use GuardianRootMessage::UserInput;
+
+        let initial = User(INITIAL_PROMPT.to_owned());
+        let approval = User(USER_APPROVAL.to_owned());
+        let queued = User(QUEUED_APPROVAL.to_owned());
+        let answer = UserInput(format!("assistant: {ROOT_QUESTION}\nuser: {ROOT_ANSWER}\n"));
+        match self {
+            Self::AnswerOnlyInCheckpoint => vec![
+                RetainedContextScope,
+                IncompleteRootInstructions,
+                IncompleteAssistantContext,
+                initial,
+                approval,
+                queued,
+                answer,
+            ],
+            Self::MissingRootInstruction => vec![
+                LegacyContextScope,
+                queued,
+                RetainedContextScope,
+                IncompleteRootInstructions,
+                IncompleteAssistantContext,
+                approval,
+                answer,
+            ],
+            Self::MissingRetainedContext => vec![
+                RetainedContextScope,
+                IncompleteRootInstructions,
+                initial,
+                approval,
+                queued,
+            ],
+            Self::LegacyText => vec![
+                LegacyContextScope,
+                initial,
+                approval,
+                queued,
+                RetainedContextScope,
+                IncompleteRootInstructions,
+            ],
+            Self::InheritedPrefix => vec![
+                RetainedContextScope,
+                IncompleteRootInstructions,
+                IncompleteVerifiedAnswers,
+                IncompleteAssistantContext,
+                initial,
+                approval,
+                queued,
+                answer,
+            ],
+        }
+    }
 }
 
 fn request_body(request: &wiremock::Request) -> Option<Value> {
@@ -373,6 +531,8 @@ async fn code_mode_messaging_fixture(
             }
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+            config.model_catalog =
+                Some(codex_models_manager::bundled_models_response().expect("valid catalog"));
             config
                 .permissions
                 .set_permission_profile(PermissionProfile::workspace_write())
@@ -734,6 +894,7 @@ async fn run_guardian_subagent_review(
                 .expect("write messaging rewrite hook");
         })
         .with_config(move |config| {
+            config.guardian_sync_elastic_budget = None;
             if block_post_hook {
                 config.model_provider.name = "Local compaction test provider".to_owned();
                 config
@@ -801,7 +962,7 @@ async fn run_guardian_subagent_review(
         test.codex = super::guardian_checkpoint_migration::resume(
             &test,
             &test.codex,
-            vec![RolloutItem::Compacted(checkpoint)],
+            vec![RolloutItem::Compacted(Box::new(checkpoint))],
         )
         .await?;
         assert_eq!(
@@ -1016,6 +1177,8 @@ async fn run_guardian_subagent_review(
             ]
             .into_iter()
             .map(|text| ResponseItem::Message {
+                status: None,
+                encrypted_content: None,
                 id: None,
                 role: "user".to_string(),
                 content: vec![ContentItem::InputText { text }],
@@ -1027,6 +1190,8 @@ async fn run_guardian_subagent_review(
     if matches!(root_context, RootContext::RetainedAtMessageLimit) {
         // The newest final answer must share the cap with user instructions and Q&A.
         root_history_items.extend((0..14).map(|index| ResponseItem::Message {
+            status: None,
+            encrypted_content: None,
             id: Some(ResponseItemId::with_suffix("root-instruction", index)),
             role: "user".to_owned(),
             content: vec![ContentItem::InputText {
@@ -1195,9 +1360,9 @@ async fn run_guardian_subagent_review(
             .await?;
     }
     test.codex
-        .submit(Op::UserInputAnswer {
-            id: question.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &question,
+            RequestUserInputResponse {
                 answers: HashMap::from([(
                     "deploy".to_owned(),
                     RequestUserInputAnswer {
@@ -1205,7 +1370,7 @@ async fn run_guardian_subagent_review(
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -1287,6 +1452,7 @@ async fn run_guardian_subagent_review(
     let snapshot = worker_thread
         .guardian_root_snapshot()
         .await
+        .expect("read root snapshot")
         .expect("worker root snapshot");
     if matches!(
         messaging_outcome,
@@ -1389,7 +1555,11 @@ async fn run_guardian_subagent_review(
         .thread_manager
         .list_agent_subtree_thread_ids(root_thread_id)
         .await?;
-    let failures = codex_feedback::guardian_review_failures(&feedback_thread_ids);
+    let failures = codex_feedback::guardian_review_failures(
+        test.codex.state_db().as_deref(),
+        &feedback_thread_ids,
+    )
+    .await;
     assert_eq!(failures.thread_ids, vec![worker_thread_id]);
     let feedback = failures.attachment.expect("failed worker review");
     let record: Value = serde_json::from_slice(&feedback.buffer)?;
@@ -1419,21 +1589,13 @@ async fn run_guardian_subagent_review(
         })
     );
 
-    if matches!(root_context, RootContext::Retained) && matches!(root_answer, RootAnswer::Complete)
-    {
+    if messaging_case {
         let mut root = test.codex.clone();
         let history = root.conversation_history_snapshot().await;
-        root.flush_rollout().await?;
-        let saved = test
-            .thread_store
-            .load_latest_model_context(LoadThreadHistoryParams {
-                thread_id: root_thread_id,
-                include_archived: false,
-            })
-            .await?;
+        let saved = super::guardian_checkpoint_migration::saved_history(&test, &root).await?;
         if code_mode {
-            root = super::guardian_checkpoint_migration::resume(&test, &root, saved.items.clone())
-                .await?;
+            root =
+                super::guardian_checkpoint_migration::resume(&test, &root, saved.clone()).await?;
             let exchange = |messages: &[GuardianRootMessage]| {
                 messages
                     .iter()
@@ -1452,11 +1614,11 @@ async fn run_guardian_subagent_review(
             let resumed = worker_thread
                 .guardian_root_snapshot()
                 .await
+                .expect("read root snapshot")
                 .expect("worker root snapshot after Code Mode resume");
             assert_eq!(exchange(&resumed.messages), exchange(&expected_messages));
         }
         let original_history = saved
-            .items
             .into_iter()
             .filter_map(|item| match item {
                 RolloutItem::ResponseItem(envelope) => Some(envelope),
@@ -1519,158 +1681,22 @@ async fn run_guardian_subagent_review(
             .as_array_mut()
             .expect("retained user-message records")
             .push(inherited_instruction);
-        let mut expected_authorization = expected_messages
-            .into_iter()
-            .filter(|message| {
-                !matches!(
-                    message,
-                    GuardianRootMessage::Assistant(_) | GuardianRootMessage::UnorderedAssistant(_)
-                )
-            })
-            .collect::<Vec<_>>();
-        expected_authorization.insert(
-            /*index*/ 1,
-            GuardianRootMessage::IncompleteRootInstructions,
-        );
-        // Recover in acceptance order even when only the checkpoint retains the answer.
-        // Legacy sources without that metadata cannot establish missing instructions' order.
-        // A checkpoint's persistent gap remains even when every surviving source is ordered.
-        for (retained, missing_source, preserve_acceptance_order) in [
-            // Recover missing instructions around a checkpoint-only restrictive answer.
-            (
-                partial.clone(),
-                MissingCheckpointSource::VerifiedAnswer,
-                true,
-            ),
-            // Preserve the gap when a restriction is gone and surviving sources have no order.
-            (partial, MissingCheckpointSource::RootInstruction, false),
-            // Rebuild the local counter even when all retained metadata is absent.
-            (Value::Null, MissingCheckpointSource::None, true),
-            // Old text checkpoints have neither retained facts, acceptance order, nor a backup.
-            (Value::Null, MissingCheckpointSource::None, false),
-            // Prefix and local orders can collide numerically. Recovery must keep
-            // the inherited instruction first without losing the queued local grant.
-            (inherited_prefix, MissingCheckpointSource::None, true),
-        ] {
-            // Code Mode was replayed above from real history; these fixtures omit its delivery events.
-            // The blocked-result case uses a real compaction and resume below.
-            if code_mode || block_post_hook {
-                continue;
-            }
-            let mut expected = expected_authorization.clone();
-            let inherited_message_id = retained["user_messages"]
-                .as_array()
-                .and_then(|entries| entries.iter().find(|entry| entry["inherited"] == true))
-                .and_then(|entry| entry["message_id"].as_str());
-            if inherited_message_id.is_some() {
-                expected.insert(
-                    /*index*/ 2,
-                    GuardianRootMessage::IncompleteVerifiedAnswers,
-                );
-            }
-            if retained.is_null() {
-                // No persisted omission flag survives, and filtered commentary
-                // no longer overflows the recovered assistant projection.
-                expected.retain(|message| {
-                    !matches!(
-                        message,
-                        GuardianRootMessage::UserInput(_)
-                            | GuardianRootMessage::IncompleteAssistantContext
-                    )
-                });
-            }
-            let mut replacement_history = original_history.clone();
-            if let Some(id) = inherited_message_id {
-                let metadata = replacement_history
-                    .iter_mut()
-                    .find(|envelope| {
-                        envelope
-                            .item
-                            .id()
-                            .is_some_and(|item_id| item_id.as_str() == id)
-                    })
-                    .and_then(|envelope| envelope.metadata.as_mut())
-                    .expect("inherited input metadata");
-                metadata.inherited_user_message = true;
-                metadata.user_input_order = Some(100);
-            }
-            match missing_source {
-                MissingCheckpointSource::None => {}
-                MissingCheckpointSource::VerifiedAnswer => {
-                    replacement_history.retain(|envelope| {
-                        !matches!(&envelope.item,
-                        ResponseItem::FunctionCallOutput { call_id, .. }
-                            if call_id.as_deref() == Some(ASK_CALL_ID))
-                            && !matches!(
-                                &envelope.item,
-                                ResponseItem::Message {
-                                    phase: Some(MessagePhase::Commentary),
-                                    ..
-                                }
-                            )
-                    });
-                    // Unordered legacy assistants must not evict the ordered reply.
-                    for index in 0..16 {
-                        let message = serde_json::from_value::<ResponseItem>(
-                            ev_assistant_message(
-                                &format!("legacy-update-{index}"),
-                                "Legacy assistant update.",
-                            )["item"]
-                                .take(),
-                        )?;
-                        replacement_history.push(message.into());
-                    }
-                }
-                MissingCheckpointSource::RootInstruction => {
-                    // The restriction is absent from both the retained family and live history.
-                    replacement_history.retain(|envelope| {
-                        !matches!(&envelope.item,
-                        ResponseItem::Message { role, content, .. }
-                            if role == "user" && matches!(content.as_slice(),
-                                [ContentItem::InputText { text }] if text == INITIAL_PROMPT))
-                    });
-                    expected.retain(|message| {
-                        !matches!(message, GuardianRootMessage::User(text) if text == INITIAL_PROMPT)
-                    });
-                }
-            }
-            if !preserve_acceptance_order {
-                for envelope in &mut replacement_history {
-                    if let Some(metadata) = &mut envelope.metadata {
-                        metadata.user_input_order = None;
-                    }
-                }
-                expected.retain(|message| {
-                    let GuardianRootMessage::User(text) = message else {
-                        return true;
-                    };
-                    retained["user_messages"]
-                        .as_array()
-                        .is_some_and(|entries| entries.iter().any(|entry| entry["text"] == *text))
-                });
-                let mut legacy = vec![GuardianRootMessage::LegacyContextScope];
-                if retained.is_null() {
-                    legacy.extend([
-                        GuardianRootMessage::User(INITIAL_PROMPT.to_owned()),
-                        GuardianRootMessage::User(USER_APPROVAL.to_owned()),
-                    ]);
-                }
-                legacy.push(GuardianRootMessage::User(QUEUED_APPROVAL.to_owned()));
-                legacy.extend(expected);
-                expected = legacy;
-            }
-            let mut checkpoint: CompactedItem = serde_json::from_value(json!({
-                "message": "Legacy checkpoint.",
-                "retained_context": retained,
-            }))?;
-            if matches!(missing_source, MissingCheckpointSource::VerifiedAnswer) {
-                // The phase-bearing commentary original survives only in the backup.
-                checkpoint.guardian_history = Some(codex_history::GuardianHistoryCheckpoint(
-                    original_history.clone(),
-                ));
-            }
-            checkpoint.replacement_history = Some(replacement_history);
-            root.append_rollout_items(&[RolloutItem::Compacted(checkpoint)])
+        // Code Mode replays actual delivery events above. Blocked results go through
+        // real compaction below. Only direct, unblocked calls use synthetic checkpoints.
+        let cases: &[CheckpointCase] = if code_mode || block_post_hook {
+            &[]
+        } else {
+            &[
+                CheckpointCase::AnswerOnlyInCheckpoint,
+                CheckpointCase::MissingRootInstruction,
+                CheckpointCase::MissingRetainedContext,
+                CheckpointCase::LegacyText,
+                CheckpointCase::InheritedPrefix,
+            ]
+        };
+        for &case in cases {
+            let checkpoint = case.checkpoint(&original_history, &partial, &inherited_prefix)?;
+            root.append_rollout_items(&[RolloutItem::Compacted(Box::new(checkpoint))])
                 .await?;
             root.shutdown_and_wait().await?;
             test.thread_manager.remove_thread(&root_thread_id).await;
@@ -1700,6 +1726,7 @@ async fn run_guardian_subagent_review(
             let snapshot = worker_thread
                 .guardian_root_snapshot()
                 .await
+                .expect("read root snapshot")
                 .expect("worker root snapshot after checkpoint resume");
             assert!(!snapshot.messages.iter().any(|message| {
                 matches!(message, GuardianRootMessage::Assistant(text)
@@ -1724,21 +1751,22 @@ async fn run_guardian_subagent_review(
                 exchange,
                 if !question_delivered {
                     vec![approval]
-                } else if preserve_acceptance_order || !retained.is_null() {
-                    vec![
-                        GuardianRootMessage::Assistant(root_assistant_reply.clone()),
-                        approval,
-                    ]
-                } else {
+                } else if matches!(case, CheckpointCase::LegacyText) {
                     vec![
                         approval,
                         GuardianRootMessage::UnorderedAssistant(root_assistant_reply.clone()),
                     ]
-                }
+                } else {
+                    vec![
+                        GuardianRootMessage::Assistant(root_assistant_reply.clone()),
+                        approval,
+                    ]
+                },
+                "{case:?}",
             );
-            assert_eq!(
-                (
-                    snapshot
+            let assert_authorization =
+                |snapshot: GuardianRootSnapshot, expected: &[GuardianRootMessage]| {
+                    let messages = snapshot
                         .messages
                         .into_iter()
                         .filter(|message| {
@@ -1748,12 +1776,22 @@ async fn run_guardian_subagent_review(
                                     | GuardianRootMessage::UnorderedAssistant(_)
                             )
                         })
-                        .collect::<Vec<_>>(),
-                    snapshot.authorization_version.retained_context_complete
-                ),
-                (expected.clone(), false),
-            );
-            if !retained.is_null() {
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        (
+                            messages.as_slice(),
+                            snapshot.authorization_version.retained_context_complete
+                        ),
+                        (expected, false),
+                        "{case:?}",
+                    );
+                };
+            let mut expected = case.expected_authorization();
+            assert_authorization(snapshot, &expected);
+            if !matches!(
+                case,
+                CheckpointCase::MissingRetainedContext | CheckpointCase::LegacyText
+            ) {
                 continue;
             }
             // New input must sort after recovered grants even when the checkpoint
@@ -1778,24 +1816,9 @@ async fn run_guardian_subagent_review(
             let snapshot = worker_thread
                 .guardian_root_snapshot()
                 .await
+                .expect("read root snapshot")
                 .expect("worker root snapshot after revocation");
-            assert_eq!(
-                (
-                    snapshot
-                        .messages
-                        .into_iter()
-                        .filter(|message| {
-                            !matches!(
-                                message,
-                                GuardianRootMessage::Assistant(_)
-                                    | GuardianRootMessage::UnorderedAssistant(_)
-                            )
-                        })
-                        .collect::<Vec<_>>(),
-                    snapshot.authorization_version.retained_context_complete,
-                ),
-                (expected, false),
-            );
+            assert_authorization(snapshot, &expected);
         }
         if block_post_hook {
             let relevant = |messages: Vec<GuardianRootMessage>| {
@@ -1811,6 +1834,7 @@ async fn run_guardian_subagent_review(
                 worker_thread
                     .guardian_root_snapshot()
                     .await
+                    .expect("read root snapshot")
                     .expect("before compaction")
                     .messages,
             );
@@ -1829,20 +1853,14 @@ async fn run_guardian_subagent_review(
             assert!(!root.conversation_history_snapshot().await.items().any(|item| {
                 matches!(item, ResponseItem::FunctionCall { call_id, .. } | ResponseItem::CustomToolCall { call_id, .. } if call_id == MESSAGE_CALL_ID)
             }));
-            root.flush_rollout().await?;
-            let saved = test
-                .thread_store
-                .load_latest_model_context(LoadThreadHistoryParams {
-                    thread_id: root_thread_id,
-                    include_archived: false,
-                })
-                .await?;
-            root = super::guardian_checkpoint_migration::resume(&test, &root, saved.items).await?;
+            let saved = super::guardian_checkpoint_migration::saved_history(&test, &root).await?;
+            root = super::guardian_checkpoint_migration::resume(&test, &root, saved).await?;
             assert_eq!(
                 relevant(
                     worker_thread
                         .guardian_root_snapshot()
                         .await
+                        .expect("read root snapshot")
                         .expect("after compacted resume")
                         .messages
                 ),
@@ -1884,6 +1902,7 @@ async fn run_guardian_subagent_review(
             worker_thread
                 .guardian_root_snapshot()
                 .await
+                .expect("read root snapshot")
                 .expect("root snapshot after progress")
                 .messages,
             expected,

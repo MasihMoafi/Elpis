@@ -1,6 +1,6 @@
 //! Folder-entry consent and configuration for command-center dispatch and resume.
 //! Keeps CLI/runtime cwd precedence, remote-workspace checks, and interactive prompts aligned.
-//! Carries local preferences alongside the resolved configuration for session replacement.
+//! Stored-backend settings stay with the candidate; active-backend resume refreshes preferences.
 
 use super::*;
 use crate::onboarding::onboarding_screen::check_directory_trust;
@@ -10,51 +10,154 @@ use crate::startup_hooks_review::load_startup_hooks_review_entry;
 use crate::startup_hooks_review::maybe_run_startup_hooks_review;
 use codex_config::types::ResumeCwdMode;
 
+/// Marks "Current directory" unavailable for remote sessions without a local cwd override.
+pub(super) fn resume_current_directory_availability(
+    app_server_target: &AppServerTarget,
+    environment_manager: &EnvironmentManager,
+    cwd_override: Option<&Path>,
+) -> crate::config_panel::ResumeCurrentAvailability {
+    if crate::uses_remote_workspace_or_environment(app_server_target, environment_manager)
+        && cwd_override.is_none()
+    {
+        crate::config_panel::ResumeCurrentAvailability::RequiresCwdOverride
+    } else {
+        crate::config_panel::ResumeCurrentAvailability::Available
+    }
+}
+
 impl App {
+    pub(super) fn resume_cwd_context<'a>(
+        &'a self,
+        target: &AppServerTarget,
+        local_settings: &crate::local_settings::LocalSettings,
+        current_cwd: &'a Path,
+        runtime_cwd: Option<&'a Path>,
+        remote_cwd: Option<&'a Path>,
+    ) -> Option<crate::session_resume::ResumeCwdContext<'a>> {
+        let explicit_cwd = self.harness_overrides.cwd.as_deref().or(remote_cwd);
+        let mode = crate::session_resume::effective_resume_cwd_mode(
+            local_settings.tui.resume_cwd,
+            explicit_cwd,
+        );
+        let allow_remember_current = explicit_cwd.is_some()
+            || !crate::uses_remote_workspace_or_environment(target, &self.environment_manager);
+        if !allow_remember_current
+            && !matches!(target, AppServerTarget::Cloud)
+            && matches!(mode, Some(ResumeCwdMode::Current))
+        {
+            return None;
+        }
+        Some(crate::session_resume::ResumeCwdContext {
+            current_cwd,
+            remembered_current_cwd: runtime_cwd.or(explicit_cwd).unwrap_or(&self.launch_cwd),
+            allow_remember_current,
+            mode,
+        })
+    }
+
     pub(super) async fn resume_config_for_target(
         &mut self,
         tui: &mut tui::Tui,
         app_server: &mut AppServerSession,
         target_session: &SessionTarget,
+        source: super::resume_preparation::ResumeSource<'_>,
     ) -> std::result::Result<(Config, crate::local_settings::LocalSettings), AppRunControl> {
-        self.refresh_in_memory_config_from_disk_best_effort("resuming a thread")
-            .await;
-        let cwd_override = self
-            .runtime_working_directory_override
-            .as_deref()
-            .or(self.harness_overrides.cwd.as_deref())
-            .or_else(|| app_server.remote_cwd_override())
-            .map(Path::to_path_buf);
-        let cwd_override = cwd_override.as_deref();
-        let resume_cwd_mode = crate::session_resume::effective_resume_cwd_mode(
-            self.local_settings.tui.resume_cwd,
-            cwd_override,
-        );
-        let remembered_current_cwd = cwd_override.unwrap_or(self.launch_cwd.as_path());
-        let current_cwd = if matches!(resume_cwd_mode, Some(ResumeCwdMode::Current)) {
-            remembered_current_cwd.to_path_buf()
-        } else {
-            self.config.cwd.to_path_buf()
+        if let Err(error) = target_session.ensure_backend(app_server.backend_id()) {
+            self.add_session_picker_error(error.to_string());
+            return Err(AppRunControl::Continue);
+        }
+        // Active-backend resume keeps its existing eager settings refresh. A stored backend must
+        // not replace the displayed conversation's settings before attachment succeeds.
+        let (target, current_config, local_settings) = match source {
+            super::resume_preparation::ResumeSource::Active => {
+                self.refresh_in_memory_config_from_disk_best_effort("resuming a thread")
+                    .await;
+                (
+                    self.app_server_target.clone(),
+                    self.config.clone(),
+                    self.local_settings.clone(),
+                )
+            }
+            super::resume_preparation::ResumeSource::Backend(settings) => {
+                let refreshed = async {
+                    let config = self
+                        .rebuild_config_for_cwd_from(
+                            &settings.config,
+                            &settings.local_settings,
+                            &settings.target,
+                            settings.config.cwd.to_path_buf(),
+                        )
+                        .await?;
+                    let local_settings = settings
+                        .local_settings
+                        .reloaded(&config.config_layer_stack)?;
+                    Ok::<_, color_eyre::Report>((config, local_settings))
+                }
+                .await;
+                let (config, local_settings) = match refreshed {
+                    Ok(refreshed) => refreshed,
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to refresh resume settings; using stored backend configuration");
+                        (settings.config.clone(), settings.local_settings.clone())
+                    }
+                };
+                (settings.target.clone(), config, local_settings)
+            }
         };
-        let uses_remote_workspace_or_environment = crate::uses_remote_workspace_or_environment(
-            &self.app_server_target,
-            &self.environment_manager,
-        );
-        if uses_remote_workspace_or_environment
-            && self.harness_overrides.cwd.is_none()
-            && app_server.remote_cwd_override().is_none()
-            && matches!(resume_cwd_mode, Some(ResumeCwdMode::Current))
-        {
+        let runtime = source.runtime_overrides(self);
+        let remote_cwd = app_server.remote_cwd_override().map(Path::to_path_buf);
+        let current_cwd = current_config.cwd.as_path();
+        let Some(cwd) = self.resume_cwd_context(
+            &target,
+            &local_settings,
+            current_cwd,
+            runtime.working_directory.as_deref(),
+            remote_cwd.as_deref(),
+        ) else {
             self.add_session_picker_error(
                 "`tui.resume_cwd = \"current\"` requires `--cd` when using a remote workspace"
                     .to_string(),
             );
             return Err(AppRunControl::Continue);
+        };
+        if matches!(target, AppServerTarget::Remote { .. })
+            && let Some(requested) = self
+                .harness_overrides
+                .cwd
+                .as_deref()
+                .or(remote_cwd.as_deref())
+        {
+            let requested = crate::config_update::resolve_remote_cwd(
+                &app_server.request_handle(),
+                requested.to_string_lossy().into_owned(),
+            )
+            .await
+            .ok()
+            .map(crate::config_update::directory_spelling);
+            let saved = app_server
+                .thread_read(target_session.thread_id, /*include_turns*/ false)
+                .await
+                .ok()
+                .and_then(|thread| {
+                    crate::app_server_session::decode_thread_cwd(
+                        &thread.cwd,
+                        app_server.path_convention(),
+                    )
+                    .ok()
+                })
+                .map(crate::config_update::directory_spelling);
+            if requested.is_none() || requested != saved {
+                self.add_session_picker_error(
+                    "Cannot verify saved permissions when resuming in a different remote directory."
+                        .to_string(),
+                );
+                return Err(AppRunControl::Continue);
+            }
         }
-        let resume_cwd = if self.app_server_target.uses_remote_workspace() {
-            current_cwd.clone()
+        let resume_cwd = if target.uses_remote_workspace() {
+            current_cwd.to_path_buf()
         } else {
-            let history_cwd = if matches!(resume_cwd_mode, Some(ResumeCwdMode::Current)) {
+            let history_cwd = if matches!(cwd.mode, Some(ResumeCwdMode::Current)) {
                 None
             } else {
                 crate::session_resume::read_session_cwd(app_server, target_session.thread_id)
@@ -63,16 +166,10 @@ impl App {
             };
             let outcome = crate::session_resume::resolve_cwd_for_resume_or_fork(
                 tui,
-                &self.config,
+                &local_settings,
                 history_cwd,
                 CwdPromptAction::Resume,
-                crate::session_resume::ResumeCwdContext {
-                    current_cwd: &current_cwd,
-                    remembered_current_cwd,
-                    allow_remember_current: !uses_remote_workspace_or_environment
-                        || cwd_override.is_some(),
-                    mode: resume_cwd_mode,
-                },
+                cwd,
             )
             .await;
             match outcome {
@@ -84,22 +181,22 @@ impl App {
                 }
                 Ok(crate::session_resume::ResolveCwdOutcome::Continue(Some(cwd)))
                 | Ok(crate::session_resume::ResolveCwdOutcome::ContinueAfterPrompt(cwd)) => cwd,
-                Ok(crate::session_resume::ResolveCwdOutcome::Continue(None)) => current_cwd.clone(),
+                Ok(crate::session_resume::ResolveCwdOutcome::Continue(None)) => {
+                    current_cwd.to_path_buf()
+                }
                 Ok(crate::session_resume::ResolveCwdOutcome::Exit) => {
-                    return Err(AppRunControl::Exit(ExitReason::UserRequested));
+                    self.app_event_tx.send(AppEvent::Exit(ExitMode::Immediate));
+                    return Err(AppRunControl::Continue);
                 }
             }
         };
 
-        let (config_current_cwd, config_resume_cwd) =
-            if self.app_server_target.uses_remote_workspace() {
-                let local_config_cwd = self.config.cwd.to_path_buf();
-                (local_config_cwd.clone(), local_config_cwd)
-            } else {
-                (current_cwd, resume_cwd)
-            };
         let mut resume_config = match self
-            .rebuild_config_for_resume_or_fallback(&config_current_cwd, config_resume_cwd)
+            .rebuild_config_for_resume_or_fallback(
+                resume_cwd,
+                (&current_config, &local_settings),
+                &target,
+            )
             .await
         {
             Ok(cfg) => cfg,
@@ -110,32 +207,33 @@ impl App {
                 return Err(AppRunControl::Continue);
             }
         };
-        if self.reject_remote_resume_permission_override(&resume_config.0) {
-            return Err(AppRunControl::Continue);
-        }
         let resumed_thread = if matches!(
-            self.app_server_target,
+            target,
             AppServerTarget::LocalDaemon { .. } | AppServerTarget::LocalBridge { .. }
         ) {
             Some(
-                app_server
-                    .thread_read(target_session.thread_id, /*include_turns*/ false)
-                    .await
-                    .map_err(|error| {
-                        self.add_session_picker_error(format!(
-                            "Unable to check resumed folder: {error}"
-                        ));
-                        AppRunControl::Continue
-                    })?,
+                self.wait_for_opening_task(
+                    tui,
+                    app_server.thread_read(target_session.thread_id, /*include_turns*/ false),
+                )
+                .await
+                .map_err(|error| {
+                    self.add_session_picker_error(format!(
+                        "Unable to check resumed folder: {error}"
+                    ));
+                    AppRunControl::Continue
+                })?,
             )
         } else {
             None
         };
         let trust_cwd = resume_config.0.cwd.to_path_buf();
         if let Some(local_settings) = self
-            .confirm_directory_trust(
+            .confirm_directory_trust_for_target(
                 tui,
                 app_server,
+                &target,
+                &local_settings,
                 &mut resume_config.0,
                 &trust_cwd,
                 crate::onboarding::DirectoryTrustOptions {
@@ -158,11 +256,41 @@ impl App {
         config: &mut Config,
         cwd: &Path,
         options: crate::onboarding::DirectoryTrustOptions<'_>,
+        startup_draft: Option<&mut StartupDraftPump>,
+    ) -> std::result::Result<Option<crate::local_settings::LocalSettings>, AppRunControl> {
+        let target = self.app_server_target.clone();
+        let local_settings = self.local_settings.clone();
+        self.confirm_directory_trust_for_target(
+            tui,
+            app_server,
+            &target,
+            &local_settings,
+            config,
+            cwd,
+            options,
+            startup_draft,
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The destination target is explicit alongside the existing trust interaction inputs."
+    )]
+    pub(super) async fn confirm_directory_trust_for_target(
+        &mut self,
+        tui: &mut tui::Tui,
+        app_server: &mut AppServerSession,
+        target: &AppServerTarget,
+        local_settings: &crate::local_settings::LocalSettings,
+        config: &mut Config,
+        cwd: &Path,
+        options: crate::onboarding::DirectoryTrustOptions<'_>,
         mut startup_draft: Option<&mut StartupDraftPump>,
     ) -> std::result::Result<Option<crate::local_settings::LocalSettings>, AppRunControl> {
         // Keep the existing explicit remote --cd gate, including retries after cancellation.
         // Other remote destinations await authoritative trust-root metadata.
-        let cwd = if self.app_server_target.uses_remote_workspace() {
+        let cwd = if target.uses_remote_workspace() {
             let Some(cwd) = app_server.remote_cwd_override() else {
                 return Ok(None);
             };
@@ -174,7 +302,7 @@ impl App {
             tui,
             app_server,
             config,
-            &self.app_server_target,
+            target,
             cwd,
             options,
             startup_draft.as_deref_mut(),
@@ -188,14 +316,7 @@ impl App {
             if options.cancel == Some(crate::onboarding::TrustCancelAction::CurrentTask) {
                 return Err(AppRunControl::Continue);
             }
-            if matches!(self.app_server_target, AppServerTarget::Embedded) {
-                return Err(AppRunControl::Exit(ExitReason::UserRequested));
-            }
-            if self
-                .chat_widget
-                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-                .is_none()
-            {
+            if self.overview_selected_index().is_none() {
                 self.open_agents_overview(app_server);
             }
             return Err(AppRunControl::Continue);
@@ -207,7 +328,12 @@ impl App {
             *config = StartupDraftPump::run_with_optional_draft(
                 startup_draft.as_deref_mut(),
                 tui,
-                self.rebuild_config_for_cwd(config.cwd.to_path_buf()),
+                self.rebuild_config_for_cwd_from(
+                    config,
+                    local_settings,
+                    target,
+                    config.cwd.to_path_buf(),
+                ),
             )
             .await
             .map_err(|error| {
@@ -216,6 +342,18 @@ impl App {
                 ));
                 AppRunControl::Continue
             })?;
+            #[cfg(target_os = "windows")]
+            if result.directory_trust_persisted && self.current_displayed_thread_id().is_none() {
+                self.windows_sandbox.prompt_after_trust = true;
+            }
+            let local_settings = local_settings
+                .reloaded(&config.config_layer_stack)
+                .map_err(|error| {
+                    self.add_session_picker_error(format!(
+                        "Failed to reload trusted folder settings: {error}"
+                    ));
+                    AppRunControl::Continue
+                })?;
             // Directory changes review hooks once, after attaching the destination.
             if result.directory_trust_persisted
                 && options.resumed_thread.is_none()
@@ -226,10 +364,7 @@ impl App {
                     config.cwd.to_path_buf(),
                 );
                 let hooks = if let Some(draft) = startup_draft {
-                    draft.apply_settings(
-                        &crate::local_settings::LocalSettings::from(&*config),
-                        config.cwd.as_path(),
-                    );
+                    draft.apply_settings(&local_settings, config.cwd.as_path());
                     async {
                         let hooks = draft.run_until(tui, load_hooks).await?;
                         draft.flush_pending_events(tui).await?;
@@ -248,7 +383,7 @@ impl App {
                 match maybe_run_startup_hooks_review(
                     app_server,
                     tui,
-                    config,
+                    &local_settings,
                     config.bypass_hook_trust,
                     hooks,
                 )
@@ -266,7 +401,7 @@ impl App {
                     }
                 }
             }
-            return Ok(Some(self.local_settings.reloaded(config)));
+            return Ok(Some(local_settings));
         }
         Ok(None)
     }

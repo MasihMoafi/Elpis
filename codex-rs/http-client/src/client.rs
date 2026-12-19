@@ -50,12 +50,18 @@ impl std::fmt::Debug for TransportClient {
 
 impl HttpClient {
     pub fn new(inner: reqwest::Client) -> Self {
-        Self::from_parts(inner, RequestLogging::Enabled, HeaderMap::new())
+        Self {
+            backend: HttpClientBackend::Direct(TransportClient {
+                inner,
+                request_logging: RequestLogging::Enabled,
+                default_headers: Arc::new(HeaderMap::new()),
+            }),
+        }
     }
 
     /// Suppresses diagnostics for endpoints whose URLs or headers may contain credentials.
     pub fn new_without_request_logging(inner: reqwest::Client) -> Self {
-        Self::from_parts(inner, RequestLogging::Disabled, HeaderMap::new())
+        Self::new(inner).without_request_logging()
     }
 
     /// Suppresses URL and response-header diagnostics while preserving this client's routing.
@@ -80,6 +86,14 @@ impl HttpClient {
                 request_logging,
                 default_headers,
             )),
+        }
+    }
+
+    /// Compare the headers installed at construction without exposing their values.
+    pub fn has_default_headers(&self, headers: &HeaderMap) -> bool {
+        match &self.backend {
+            HttpClientBackend::Direct(client) => client.default_headers.as_ref() == headers,
+            HttpClientBackend::Routed(pool) => &pool.default_headers == headers,
         }
     }
 
@@ -148,7 +162,8 @@ impl TransportClient {
         let method = request.method().clone();
         let url = request.url().to_string();
 
-        match self.execute_without_request_logging(request).await {
+        let result = self.execute_without_request_logging(request).await;
+        match result {
             Ok(response) => {
                 self.log_response(&method, &url, &response);
                 Ok(response)

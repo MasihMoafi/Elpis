@@ -25,12 +25,12 @@ impl ChatComposer {
         if self.draft.textarea.is_vim_operator_pending() {
             self.draft.textarea.enter_vim_normal_mode();
         }
-        self.finish_vim_edit();
+        self.finish_edit();
         let mut vim_state = VimPersistentState::default();
         self.draft
             .textarea
             .swap_vim_persistent_state(&mut vim_state);
-        let started_vim_edit = self.begin_direct_vim_edit();
+        let started_edit = self.begin_direct_edit();
         // Recovered answers turn the draft into a prompt, so escape any command prefix
         // before appending them. Shell mode stores its `!` outside the textarea.
         let text = self.draft.textarea.text();
@@ -60,8 +60,8 @@ impl ChatComposer {
         self.draft
             .textarea
             .swap_vim_persistent_state(&mut vim_state);
-        if started_vim_edit {
-            self.finish_vim_edit();
+        if started_edit {
+            self.finish_edit();
         }
     }
 
@@ -79,7 +79,7 @@ impl ChatComposer {
     }
 
     pub(crate) fn reset_vim_mode(&mut self) {
-        self.vim_history = VimHistory::default();
+        self.edit_history = EditHistory::default();
         self.draft.textarea.enter_vim_insert_mode();
     }
 
@@ -88,14 +88,14 @@ impl ChatComposer {
         let recall = self.is_empty()
             && !self.history.is_navigating()
             && if self.draft.textarea.is_vim_normal_mode() {
-                self.vim_normal_keymap.move_up.is_pressed(key)
-                    || self.vim_normal_keymap.move_down.is_pressed(key)
+                self.keymap.vim_normal.move_up.is_pressed(key)
+                    || self.keymap.vim_normal.move_down.is_pressed(key)
             } else {
-                self.editor_keymap.move_up.is_pressed(key)
-                    || self.editor_keymap.move_down.is_pressed(key)
+                self.keymap.editor.move_up.is_pressed(key)
+                    || self.keymap.editor.move_down.is_pressed(key)
             };
-        let search =
-            self.history_search_previous_keys.is_pressed(key) && !self.handles_key_as_editing(key);
+        let search = self.keymap.composer.history_search_previous.is_pressed(key)
+            && !self.handles_key_as_editing(key);
         if self.history_search.is_none() && (recall || search) {
             self.history = composer.history.clone();
             self.history.reset_navigation();
@@ -111,16 +111,28 @@ impl ChatComposer {
             || self.draft.textarea.wants_vim_search_key(key)
             || (self.draft.textarea.is_vim_normal_mode()
                 && !matches!(key.code, KeyCode::Up | KeyCode::Down)
-                && !self.submit_keys.is_pressed(key)
-                && !self.queue_keys.is_pressed(key)
-                && (self.vim_normal_keymap.move_up.is_pressed(key)
-                    || self.vim_normal_keymap.move_down.is_pressed(key)))
+                && !self.keymap.composer.submit.is_pressed(key)
+                && !self.keymap.composer.queue.is_pressed(key)
+                && (self.keymap.vim_normal.move_up.is_pressed(key)
+                    || self.keymap.vim_normal.move_down.is_pressed(key)))
     }
 
     /// Integrate already-classified buffered typing before another answer takes over this editor.
     pub(crate) fn flush_pending_input(&mut self) {
+        self.flush_pending_input_with_shell_prefix(ShellPrefixHandling::Interpret);
+    }
+
+    pub(in crate::bottom_pane) fn draft_preview(&self) -> (&'static str, &super::TextArea) {
+        let prompt = if self.draft.is_bash_mode { "!" } else { "›" };
+        (prompt, &self.draft.textarea)
+    }
+
+    pub(in crate::bottom_pane) fn flush_pending_input_with_shell_prefix(
+        &mut self,
+        shell_prefix: ShellPrefixHandling,
+    ) {
         if let Some(text) = self.draft.paste_burst.flush_before_modified_input() {
-            self.apply_paste(text);
+            self.apply_paste_with_shell_prefix(text, shell_prefix);
         }
         self.draft.paste_burst.clear_after_explicit_paste();
     }
@@ -158,7 +170,7 @@ impl ChatComposer {
         }
         ratatui::widgets::Clear.render(area, buf);
         Block::default()
-            .style(Style::reset().patch(user_message_style()))
+            .style(Style::reset().patch(draft_prompt_style()))
             .render(area, buf);
         let mut area = area;
         if self.footer.flash_visible()

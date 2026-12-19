@@ -47,6 +47,7 @@ async fn usage_notice_preserves_composer_geometry_on_recovery() -> Result<()> {
                     thread_id: ThreadId::new().to_string(),
                     turn: Turn {
                         id: "turn".into(),
+                        client_turn_id: None,
                         root_turn_id: None,
                         items_view: TurnItemsView::Full,
                         items: Vec::new(),
@@ -63,8 +64,7 @@ async fn usage_notice_preserves_composer_geometry_on_recovery() -> Result<()> {
             if queued {
                 app.keymap.chat.edit_queued_message = vec![crate::key_hint::shift(KeyCode::Left)];
                 app.keymap.composer.queue = vec![crate::key_hint::plain(KeyCode::Tab)];
-                app.chat_widget
-                    .apply_keymap_update(Default::default(), &app.keymap);
+                app.update_chat_keymap(Default::default());
                 app.chat_widget
                     .apply_external_edit("queued follow-up".into());
                 app.chat_widget
@@ -141,7 +141,7 @@ async fn usage_notice_yields_to_interactions_and_blocking_banners() {
     assert_eq!(app.composer_hint(/*width*/ 80), None);
     app.transcript_view = Default::default();
     assert_eq!(app.composer_hint(/*width*/ 80), notice);
-    app.chat_widget.open_warnings(&app.transcript_cells);
+    app.open_warnings();
     assert_eq!(app.composer_hint(/*width*/ 80), None);
     app.chat_widget.handle_key_event(KeyCode::Esc.into());
     assert_eq!(app.composer_hint(/*width*/ 80), notice);
@@ -189,14 +189,12 @@ async fn escape_closes_shortcut_help_before_transcript_backtracking() -> Result<
             .collect(),
     ))];
     app.render_owned_transcript(&mut tui, Size::new(/*width*/ 80, /*height*/ 24))?;
-    app.transcript_view
-        .scroll(&app.transcript_cells, /*rows*/ -20);
+    app.scroll_transcript(/*rows*/ -20);
     let area = Rect::new(
         /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 8,
     );
     let mut before = ratatui::buffer::Buffer::empty(area);
-    app.transcript_view
-        .render(area, &mut before, &app.transcript_cells);
+    app.render_transcript(area, &mut before);
     let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
     let toggle = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE);
     assert!(app.should_handle_backtrack_esc(escape));
@@ -213,8 +211,7 @@ async fn escape_closes_shortcut_help_before_transcript_backtracking() -> Result<
     assert!(!app.transcript_view.is_following());
     assert!(app.should_handle_backtrack_esc(escape));
     let mut after = ratatui::buffer::Buffer::empty(area);
-    app.transcript_view
-        .render(area, &mut after, &app.transcript_cells);
+    app.render_transcript(area, &mut after);
     assert_eq!(after, before);
 
     // Search and selection replace the help footer and keep their own first Escape.
@@ -244,5 +241,47 @@ async fn escape_closes_shortcut_help_before_transcript_backtracking() -> Result<
     }
     server.shutdown().await?;
     tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn shortcut_guide_yields_modifier_input_after_paste() -> Result<()> {
+    use crate::chatwidget::tests::helpers::normalize_snapshot_paths;
+    use crate::chatwidget::tests::helpers::render_bottom_popup;
+
+    let mut app = crate::app::test_support::make_test_app().await;
+    app.configure_test_thread(ThreadId::new());
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    for key in [KeyCode::Char('?'), KeyCode::Tab] {
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(key.into()))
+            .await?;
+    }
+    assert!(app.shortcut_guide_owns_input(&tui));
+    assert!(app.chat_widget.shortcut_guide_is_keyboard());
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Paste(String::new()))
+        .await?;
+    assert!(app.shortcut_guide_owns_input(&tui));
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Paste("draft".into()))
+        .await?;
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "draft");
+    assert!(!app.shortcut_guide_owns_input(&tui));
+    assert!(!app.chat_widget.shortcut_overlay_visible());
+    let composer = render_bottom_popup(&app.chat_widget, /*width*/ 80);
+    insta::assert_snapshot!(normalize_snapshot_paths(composer), @"
+    › draft
+
+      gpt-test default · /tmp/project
+    ");
+    let modifier = TuiEvent::Key(KeyEvent::new(
+        KeyCode::Modifier(crossterm::event::ModifierKeyCode::LeftShift),
+        KeyModifiers::SHIFT,
+    ));
+    let guide_owns_input = app.shortcut_guide_owns_input(&tui);
+    assert!(
+        !app.chat_widget
+            .handle_shortcut_guide_event(&modifier, guide_owns_input)
+    );
+    server.shutdown().await?;
     Ok(())
 }

@@ -2,6 +2,7 @@ mod interface;
 mod invocation;
 mod loading;
 mod mentions;
+mod metadata;
 mod model;
 mod name_counts;
 mod parser;
@@ -31,6 +32,8 @@ pub use mentions::extract_tool_mentions_with_sigil;
 pub use mentions::normalize_skill_path;
 pub use mentions::plugin_config_name_from_path;
 pub use mentions::tool_kind_for_path;
+pub use metadata::ParsedSkillMetadata;
+pub use metadata::parse_skill_metadata;
 pub use model::EnvironmentSkillMetadata;
 pub use model::SkillDependencies;
 pub use model::SkillInterface;
@@ -52,6 +55,9 @@ use std::hash::Hash;
 use std::hash::Hasher;
 
 use thiserror::Error;
+
+/// The bundled settings skill is offered only when its tools are enabled.
+pub const SETTINGS_SKILL_NAME: &str = "match-settings-to-the-task";
 
 const SYSTEM_SKILLS_DIR: Dir = include_dir::include_dir!("$CARGO_MANIFEST_DIR/src/assets/samples");
 

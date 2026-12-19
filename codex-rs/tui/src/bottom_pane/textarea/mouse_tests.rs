@@ -85,6 +85,34 @@ fn wheel_at_edges_preserves_caret_following_or_browsing_after_resize() {
 }
 
 #[test]
+fn wheel_after_edit_starts_at_the_caret_and_accumulates_without_painting() {
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 12, /*height*/ 3,
+    );
+    let up = MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: area.x,
+        row: area.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    let mut t = TextArea::new();
+    t.insert_str("one\ntwo\nthree\nfour\nfive");
+    let mut state = TextAreaState::default();
+    render(&t, area, &mut state);
+    assert!(t.scroll_mouse(up, &mut state));
+    t.insert_str("\nsix\nseven\neight");
+    state.follow_cursor();
+
+    let mut painted = state;
+    render(&t, area, &mut painted);
+    for _ in 0..2 {
+        assert!(t.scroll_mouse(up, &mut state));
+        assert!(t.scroll_mouse(up, &mut painted));
+    }
+    assert_eq!(render(&t, area, &mut state), render(&t, area, &mut painted));
+}
+
+#[test]
 fn mouse_click_maps_wrapping_unicode_tabs_and_empty_lines() {
     let area = Rect::new(
         /*x*/ 3, /*y*/ 2, /*width*/ 8, /*height*/ 8,
@@ -145,7 +173,7 @@ fn mouse_drag_highlights_and_edits_wrapped_selection() {
         mouse(&mut t, state, Drag(Left), end.0, end.1);
         mouse(&mut t, state, Up(Left), end.0, end.1);
         render(&t, area, &mut state);
-        assert_eq!(state.scroll, u16::from(end.1 > start.1));
+        assert_eq!(state.scroll, usize::from(end.1 > start.1));
         let buffer = render(&t, Rect { height: 2, ..area }, &mut state);
         let rows = buffer
             .content
@@ -237,8 +265,13 @@ fn keyboard_shrinks_multiclick_selection_before_replacing_it() {
             .mouse_selection_range()
             .expect("multi-click selection");
         assert_eq!(&textarea.text()[range], initial);
+        let owner = Arc::new(());
+        let primary = Arc::downgrade(&owner);
+        textarea.retain_primary(Some(owner));
+        assert!(primary.upgrade().is_some());
 
         textarea.input(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert!(primary.upgrade().is_none());
         let range = textarea
             .mouse_selection_range()
             .expect("shortened selection");
@@ -299,5 +332,24 @@ fn keyboard_shrinks_backward_multiclick_drag_from_its_opposite_edge() {
         textarea.input(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
         assert_eq!(textarea.text(), replaced);
         assert_eq!(textarea.mouse_selection_range(), None);
+    }
+}
+
+#[test]
+fn mouse_click_cancels_pending_vim_counts() {
+    for prefix in ["d2", "2"] {
+        let mut t = TextArea::new();
+        t.insert_str("one two three");
+        t.set_vim_enabled(/*enabled*/ true);
+        let mut state = TextAreaState::default();
+        render(&t, Rect::new(0, 0, 20, 1), &mut state);
+        for ch in prefix.chars() {
+            t.input(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        mouse(&mut t, state, Down(Left), /*x*/ 0, /*y*/ 0);
+        for ch in "dw".chars() {
+            t.input(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(t.text(), "two three", "prefix {prefix}");
     }
 }

@@ -8,8 +8,8 @@ use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::request_user_input::RequestUserInputAnswer;
 use codex_protocol::request_user_input::RequestUserInputResponse;
-use codex_tools::ToolCall;
 use codex_tools::ToolExecutor;
+use core_test_support::AnswerPrompt;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
 use tokio::sync::Notify;
@@ -42,7 +42,7 @@ impl ToolContributor for StepPreparationObserver {
         &self,
         _session_store: &ExtensionData,
         _thread_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         if let Some(ready) = self.tools_ready.lock().expect("tool gate").take() {
             ready
                 .send(())
@@ -93,6 +93,7 @@ async fn concurrent_preparation_preserves_warnings_and_errors(
             name: "update_plan".to_string(),
             description: "Collides with the built-in planning tool.".to_string(),
             input_schema: json!({"type": "object", "properties": {}}),
+            output_schema: None,
             defer_loading: false,
         })]
     } else {
@@ -324,9 +325,9 @@ async fn global_instructions_refresh_after_a_tool_in_the_same_turn() -> Result<(
     };
     write_global_file(&home, GLOBAL_AGENTS_FILENAME, NEW_GLOBAL_INSTRUCTIONS)?;
     test.codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &request,
+            RequestUserInputResponse {
                 answers: HashMap::from([(
                     "continue".to_string(),
                     RequestUserInputAnswer {
@@ -334,7 +335,7 @@ async fn global_instructions_refresh_after_a_tool_in_the_same_turn() -> Result<(
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))

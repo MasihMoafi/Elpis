@@ -73,9 +73,6 @@ impl App {
             }
             ElpisAppEvent::WorkGraphLoaded(result) => self.add_loaded_work_graph(result),
             ElpisAppEvent::OpenTrajectory => self.open_trajectory().await,
-            ElpisAppEvent::OpenUsage(card) => {
-                self.open_escape_closable_pager(tui, card, "Usage")?
-            }
             ElpisAppEvent::LoadSmartPruneLog(thread_id, request_id) => {
                 if self.current_displayed_thread_id() != Some(thread_id) {
                     return Ok(());
@@ -296,11 +293,13 @@ impl App {
         };
         let config = self.config.clone();
         if self
-            .agents_overview
+            .threads
+            .overview
             .requested_permission_profiles
             .contains_key(&thread_id)
         {
-            self.agents_overview
+            self.threads
+                .overview
                 .pending_yolo_defaults
                 .insert(thread_id, config);
         } else {

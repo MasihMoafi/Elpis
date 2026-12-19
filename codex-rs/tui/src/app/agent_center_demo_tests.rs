@@ -243,7 +243,9 @@ async fn demo_list_selected_conversation_shows_delegate_tools_reply_steer_and_li
     Also check thread/inject_items.
     ◐ working
     "###);
-    if let ThreadItem::CommandExecution { status, .. } = &mut child.turns[0].items[1] {
+    if let codex_app_server_protocol::ThreadItemPayload::CommandExecution { status, .. } =
+        &mut child.turns[0].items[1].payload
+    {
         *status = codex_app_server_protocol::CommandExecutionStatus::Declined;
     }
     let declined = app.agents_overview_view(
@@ -339,13 +341,14 @@ async fn demo_list_refresh_keeps_the_fetched_conversation_on_the_real_projection
         ]),
     ));
     let request_id = Uuid::new_v4();
-    app.agents_overview.request_id = Some(request_id);
+    app.agents_overview.active_refresh = Some((request_id, app_server.backend_id()));
     app.apply_agents_overview_thread_refresh(
         &app_server,
         request_id,
         Ok(crate::app_event::AgentsOverviewThreadRefresh {
             unmaterialized_threads: HashSet::new(),
-            threads: HashMap::from([(id, Some(thread))]),
+            cleared_unread: Vec::new(),
+            threads: HashMap::from([(id, Some((thread, false, None)))]),
             last_messages: HashMap::new(),
             recent_seed_complete: true,
             discovery: None,
@@ -353,7 +356,8 @@ async fn demo_list_refresh_keeps_the_fetched_conversation_on_the_real_projection
         }),
     );
     let stored = app
-        .agents_overview
+        .threads
+        .overview
         .threads
         .get(&id)
         .unwrap()
@@ -364,7 +368,8 @@ async fn demo_list_refresh_keeps_the_fetched_conversation_on_the_real_projection
     insta::assert_snapshot!(evidence(&view, &["CONVERSATION_ONLY_EVIDENCE_1810"]), @"CONVERSATION_ONLY_EVIDENCE_1810");
     app.remove_agents_overview_thread(id);
     let view = app.agents_overview_view(
-        app.agents_overview
+        app.threads
+            .overview
             .threads
             .values()
             .flatten()
@@ -378,7 +383,7 @@ async fn demo_list_refresh_keeps_the_fetched_conversation_on_the_real_projection
 
 #[tokio::test]
 async fn demo_list_header_and_footer_advertise_the_implemented_controls() {
-    let app = make_test_app().await;
+    let app = make_test_app_with_chat().await;
     let mut thread = model_thread(42, None, "Find emitter", "GPT-6.1 Sol", "openai");
     thread.status = ThreadStatus::Active {
         active_flags: vec![],
@@ -456,6 +461,19 @@ async fn demo_list_stop_requires_confirmation_and_cancel_sends_nothing() {
     view.handle_key_event(KeyCode::Enter.into());
     assert_matches!(rx.try_recv(), Ok(AppEvent::StopAgentsOverviewThread { thread_id }) if thread_id == ThreadId::from_u128(42));
     assert!(rx.try_recv().is_err());
+    // A refresh while confirmation is open must not stop an archived or finished task.
+    for archived in [true, false] {
+        let mut view = app.agents_overview_view(vec![thread.clone()], None);
+        view.handle_key_event(KeyCode::Char('x').into());
+        assert!(screen(&view, 160, 40).contains("Stop Find emitter?"));
+        if archived {
+            view.rows[0].archived = true;
+        } else {
+            view.rows[0].thread.status = ThreadStatus::Idle;
+        }
+        view.handle_key_event(KeyCode::Enter.into());
+        assert!(rx.try_recv().is_err());
+    }
     thread.status = ThreadStatus::Idle;
     let mut view = app.agents_overview_view(vec![thread], None);
     view.handle_key_event(KeyCode::Char('x').into());
@@ -483,8 +501,8 @@ async fn demo_list_conversation_preserves_the_sender_of_human_steers() {
         Some(ThreadId::from_u128(43)),
     );
     insta::assert_snapshot!(evidence(&view, &["you → GPT-6.1 Sol steer"]), @"you → GPT-6.1 Sol steer");
-    if let codex_app_server_protocol::ThreadItem::UserMessage { client_id, .. } =
-        &mut child.turns[0].items[0]
+    if let codex_app_server_protocol::ThreadItemPayload::UserMessage { client_id, .. } =
+        &mut child.turns[0].items[0].payload
     {
         *client_id = None;
     }

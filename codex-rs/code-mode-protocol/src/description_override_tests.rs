@@ -6,10 +6,11 @@ use super::DeferredToolDiscovery;
 use super::ImageDetailVisibility;
 use super::LEGACY_IMAGE_HELPER_DESCRIPTION;
 use super::MCP_TYPESCRIPT_PREAMBLE;
+use super::SchemaComposition;
 use super::TOOL_SEARCH_GUIDANCE;
 use super::ToolDefinition;
 use super::UNIFIED_IMAGE_HELPER_DESCRIPTION;
-use super::build_exec_tool_description;
+use super::build_exec_tool_description_and_definitions;
 use codex_protocol::ToolName;
 use codex_protocol::openai_models::CodeModeToolMessages;
 use codex_protocol::openai_models::ToolMessage;
@@ -29,17 +30,20 @@ fn exec_override_renders_only_known_literal_placeholders() {
             UNIFIED_IMAGE_HELPER_DESCRIPTION,
         ),
     ] {
-        let description = build_exec_tool_description(
+        let (description, definitions) = build_exec_tool_description_and_definitions(
             &[],
             &[],
             &BTreeMap::new(),
             /*default_exec_yield_time_ms*/ 4567,
-            /*code_mode_only*/ false,
+            /*code_mode_only*/ true,
             image_detail_visibility,
             DeferredToolDiscovery::Catalog,
+            /*incremental_exec_enabled*/ true,
+            crate::ToolCatalogFormat::Legacy,
+            SchemaComposition::Legacy,
             Some(&CodeModeToolMessages {
                 exec: Some(ToolMessage {
-                    description: Some(" \nDefaults to 10000 ms. {{ default_exec_yield_time_ms }} ms.\n{{ image_helper }}\n{{ unknown }} {{default_exec_yield_time_ms}}\t ".to_string()),
+                    description: Some(" \nDefaults to 10000 ms. {{ default_exec_yield_time_ms }} ms.\n{{ image_helper }}\n{{ unknown }} {{default_exec_yield_time_ms}}\t ".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -49,9 +53,10 @@ fn exec_override_renders_only_known_literal_placeholders() {
         assert_eq!(
             description,
             format!(
-                " \nDefaults to 10000 ms. 4567 ms.\n{image_helper}\n{{{{ unknown }}}} {{{{default_exec_yield_time_ms}}}}\t \n\n{DEFERRED_NESTED_TOOLS_GUIDANCE}"
+                " \nDefaults to 10000 ms. 4567 ms.\n{image_helper}\n{{{{ unknown }}}} {{{{default_exec_yield_time_ms}}}}\t \n\n{DEFERRED_NESTED_TOOLS_GUIDANCE}\n\nShared MCP Types:\n```ts\n{MCP_TYPESCRIPT_PREAMBLE}\n```"
             ),
         );
+        assert!(image_helper.starts_with(&format!("`{}`: ", definitions.helper_signatures)));
     }
 }
 
@@ -59,7 +64,7 @@ fn exec_override_renders_only_known_literal_placeholders() {
 fn exec_override_preserves_empty_and_whitespace_only_text() {
     for description_override in ["", " \n\t "] {
         assert_eq!(
-            build_exec_tool_description(
+            build_exec_tool_description_and_definitions(
                 &[],
                 &[],
                 &BTreeMap::new(),
@@ -67,18 +72,20 @@ fn exec_override_preserves_empty_and_whitespace_only_text() {
                 /*code_mode_only*/ true,
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::Catalog,
+                /*incremental_exec_enabled*/ false,
+                crate::ToolCatalogFormat::Legacy,
+                SchemaComposition::Legacy,
                 Some(&CodeModeToolMessages {
                     exec: Some(ToolMessage {
-                        description: Some(description_override.to_string()),
+                        description: Some(description_override.into()),
                         ..Default::default()
                     }),
-                    deferred_nested_tools_guidance: Some(
-                        "No deferred tools; omit this.".to_string()
-                    ),
-                    mcp_typescript_preamble: Some("No MCP tools; omit this.".to_string()),
+                    deferred_nested_tools_guidance: Some("No deferred tools; omit this.".into()),
+                    mcp_typescript_preamble: Some("No MCP tools; omit this.".into()),
                     ..Default::default()
                 }),
-            ),
+            )
+            .0,
             [
                 description_override,
                 "No deferred tools; omit this.",
@@ -100,6 +107,7 @@ fn exec_override_preserves_runtime_sections() {
         description: "First tool".to_string(),
         kind: CodeModeToolKind::Function,
         input_schema: None,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];
@@ -109,6 +117,7 @@ fn exec_override_preserves_runtime_sections() {
         description: "Deferred tool".to_string(),
         kind: CodeModeToolKind::Function,
         input_schema: None,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: Some(json!({
             "type": "object",
@@ -145,12 +154,14 @@ fn exec_override_preserves_runtime_sections() {
         (
             false,
             Some("Catalog discovery."),
-            Some("No types outside Code Mode Only."),
-            "Catalog discovery.".to_string(),
+            Some("Custom types."),
+            format!(
+                "Catalog discovery.\n\nShared MCP Types:\n```ts\nCustom types.\n```\n\n{declaration}"
+            ),
         ),
     ] {
         assert_eq!(
-            build_exec_tool_description(
+            build_exec_tool_description_and_definitions(
                 &enabled_tools,
                 &deferred_tools,
                 &BTreeMap::new(),
@@ -158,16 +169,20 @@ fn exec_override_preserves_runtime_sections() {
                 code_mode_only,
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::Catalog,
+                /*incremental_exec_enabled*/ false,
+                crate::ToolCatalogFormat::Legacy,
+                SchemaComposition::Legacy,
                 Some(&CodeModeToolMessages {
                     exec: Some(ToolMessage {
-                        description: Some(String::new()),
+                        description: Some("".into()),
                         ..Default::default()
                     }),
-                    deferred_nested_tools_guidance: guidance.map(str::to_string),
-                    mcp_typescript_preamble: preamble.map(str::to_string),
+                    deferred_nested_tools_guidance: guidance.map(Into::into),
+                    mcp_typescript_preamble: preamble.map(Into::into),
                     ..Default::default()
                 }),
-            ),
+            )
+            .0,
             expected,
         );
     }
@@ -181,6 +196,7 @@ fn ranked_search_guidance_honors_overrides() {
         description: "Deferred tool".to_string(),
         kind: CodeModeToolKind::Function,
         input_schema: None,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];
@@ -197,7 +213,7 @@ fn ranked_search_guidance_honors_overrides() {
             (Some(""), String::new()),
             (Some("Catalog discovery."), "Catalog discovery.".to_string()),
         ] {
-            let description = build_exec_tool_description(
+            let (description, _) = build_exec_tool_description_and_definitions(
                 &[],
                 &deferred_tools,
                 &BTreeMap::new(),
@@ -205,13 +221,16 @@ fn ranked_search_guidance_honors_overrides() {
                 code_mode_only,
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::RankedSearch,
+                /*incremental_exec_enabled*/ false,
+                crate::ToolCatalogFormat::Legacy,
+                SchemaComposition::Legacy,
                 Some(&CodeModeToolMessages {
                     exec: Some(ToolMessage {
-                        description: Some(String::new()),
+                        description: Some("".into()),
                         ..Default::default()
                     }),
-                    deferred_nested_tools_guidance: guidance.map(str::to_string),
-                    mcp_typescript_preamble: Some(String::new()),
+                    deferred_nested_tools_guidance: guidance.map(Into::into),
+                    mcp_typescript_preamble: Some("".into()),
                     ..Default::default()
                 }),
             );
@@ -228,11 +247,12 @@ fn mcp_types_stay_stable_when_a_deferred_tool_changes_its_output_schema() {
         description: "Deferred tool".to_string(),
         kind: CodeModeToolKind::Function,
         input_schema: None,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     };
     let render = |tool: &ToolDefinition, preamble: Option<&str>| {
-        build_exec_tool_description(
+        build_exec_tool_description_and_definitions(
             &[],
             std::slice::from_ref(tool),
             &BTreeMap::new(),
@@ -240,11 +260,15 @@ fn mcp_types_stay_stable_when_a_deferred_tool_changes_its_output_schema() {
             /*code_mode_only*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
+            /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
+            SchemaComposition::Legacy,
             Some(&CodeModeToolMessages {
-                mcp_typescript_preamble: preamble.map(str::to_string),
+                mcp_typescript_preamble: preamble.map(Into::into),
                 ..Default::default()
             }),
         )
+        .0
     };
     // Keep one deferred tool throughout to isolate this from the independent
     // discovery guidance transition when the entire deferred catalog empties.
@@ -271,11 +295,12 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
         description: "Echo a value.".to_string(),
         kind: CodeModeToolKind::Function,
         input_schema: None,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];
     let render = |tools: &[ToolDefinition], code_mode_only, guidance: Option<&str>| {
-        build_exec_tool_description(
+        build_exec_tool_description_and_definitions(
             &[],
             tools,
             &BTreeMap::new(),
@@ -283,16 +308,20 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
             code_mode_only,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
+            /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
+            SchemaComposition::Legacy,
             Some(&CodeModeToolMessages {
                 exec: Some(ToolMessage {
-                    description: Some(String::new()),
+                    description: Some("".into()),
                     ..Default::default()
                 }),
-                deferred_nested_tools_guidance: guidance.map(str::to_string),
-                mcp_typescript_preamble: Some(String::new()),
+                deferred_nested_tools_guidance: guidance.map(Into::into),
+                mcp_typescript_preamble: Some("".into()),
                 ..Default::default()
             }),
         )
+        .0
     };
     for code_mode_only in [false, true] {
         for (guidance, expected) in [
@@ -306,4 +335,107 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
         }
     }
     assert!(DEFERRED_NESTED_TOOLS_GUIDANCE.contains("Tool availability can change between calls"));
+}
+
+#[test]
+fn exec_catalog_guidance_matches_the_selected_format() {
+    let catalog_guidance = |format| {
+        let (description, _) = build_exec_tool_description_and_definitions(
+            &[],
+            &[],
+            &BTreeMap::new(),
+            crate::DEFAULT_EXEC_YIELD_TIME_MS,
+            /*code_mode_only*/ false,
+            ImageDetailVisibility::Visible,
+            DeferredToolDiscovery::Catalog,
+            /*incremental_exec_enabled*/ false,
+            format,
+            SchemaComposition::Legacy,
+            /*messages*/ None,
+        );
+        description
+            .lines()
+            .filter(|line| {
+                line.starts_with("- Nested tool")
+                    || line.starts_with("- `ALL_TOOLS`")
+                    || line.starts_with("To find one,")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    insta::assert_snapshot!(catalog_guidance(crate::ToolCatalogFormat::Legacy), @r"
+    - Nested tool methods take either a string or an object as their input argument.
+    - Nested tools return either an object or a string, based on the description.
+    - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
+    To find one, filter `ALL_TOOLS` by `name` and `description`.
+    ");
+    insta::assert_snapshot!(catalog_guidance(crate::ToolCatalogFormat::Structured), @r"
+    - Nested tools take a string or an object. Each tool’s signature shows its argument and return types.
+    - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.
+    To find one, filter `ALL_TOOLS` by `name` and `description`.
+    ");
+}
+
+#[test]
+fn structured_catalog_guidance_accompanies_custom_exec_descriptions() {
+    let (description, _) = build_exec_tool_description_and_definitions(
+        &[],
+        &[],
+        &BTreeMap::new(),
+        crate::DEFAULT_EXEC_YIELD_TIME_MS,
+        /*code_mode_only*/ false,
+        ImageDetailVisibility::Visible,
+        DeferredToolDiscovery::Catalog,
+        /*incremental_exec_enabled*/ false,
+        crate::ToolCatalogFormat::Structured,
+        SchemaComposition::Legacy,
+        Some(&CodeModeToolMessages {
+            exec: Some(ToolMessage {
+                description: Some("Custom execution guidance.".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+    );
+    assert!(description.starts_with("Custom execution guidance.\n\n"));
+    assert!(description.contains("{ name, description, signature }"));
+    assert!(description.ends_with(DEFERRED_NESTED_TOOLS_GUIDANCE));
+}
+
+#[test]
+fn catalog_format_refreshes_custom_exec_descriptions() {
+    let image_signature = super::helper_signature(LEGACY_IMAGE_HELPER_DESCRIPTION).unwrap();
+    for (template, original) in [
+        ("Run JavaScript.", ""),
+        ("Run JavaScript. {{ image_helper }}", image_signature),
+    ] {
+        let messages = CodeModeToolMessages {
+            exec: Some(ToolMessage {
+                description: Some(template.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let render = |format| {
+            build_exec_tool_description_and_definitions(
+                &[],
+                &[],
+                &BTreeMap::new(),
+                crate::DEFAULT_EXEC_YIELD_TIME_MS,
+                /*code_mode_only*/ true,
+                ImageDetailVisibility::Visible,
+                DeferredToolDiscovery::Catalog,
+                /*incremental_exec_enabled*/ true,
+                format,
+                SchemaComposition::Legacy,
+                Some(&messages),
+            )
+        };
+        let (_, legacy) = render(crate::ToolCatalogFormat::Legacy);
+        let (description, structured) = render(crate::ToolCatalogFormat::Structured);
+        assert_eq!(legacy.helper_signatures, original);
+        assert_ne!(structured.helper_signatures, legacy.helper_signatures);
+        assert!(!description.contains("ALL_TOOLS:signature"));
+    }
 }

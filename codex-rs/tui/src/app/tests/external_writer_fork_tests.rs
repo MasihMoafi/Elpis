@@ -138,7 +138,7 @@ async fn external_writer_fork_opens_editable_thread_without_taking_source_lease(
             &app.local_settings,
             app.config.clone(),
             thread_id,
-            app.resume_model_settings(),
+            app.resume_model_settings(&app.config),
         )
         .await?;
     let (mut server, requests, proxy) = start_recording_app_server(
@@ -150,9 +150,30 @@ async fn external_writer_fork_opens_editable_thread_without_taking_source_lease(
     let (view, _notice) = server
         .read_thread_for_viewing(&app.config, &app.local_settings, thread_id)
         .await?;
+    app.bind_test_backend(server.backend_id());
     app.enqueue_primary_thread_session(view.session, view.turns)
         .await?;
     app.ensure_thread_channel(thread_id).mark_external_writer();
+    // Navigation back to this read-only root must acknowledge its fresh snapshot.
+    let db = crate::init_state_db_for_app_server_target(&app.config, &AppServerTarget::Embedded)
+        .await?
+        .expect("state database");
+    assert!(
+        db.publish_thread_attention(thread_id, "parent-result")
+            .await
+            .map_err(std::io::Error::other)?
+    );
+    assert!(!Box::pin(app.attach_live_thread_for_selection(&mut server, thread_id)).await?);
+    let revision = db
+        .thread_read_states(&[thread_id])
+        .await
+        .map_err(std::io::Error::other)?[&thread_id]
+        .revision
+        .clone();
+    assert_eq!(
+        server.viewed_revision(thread_id, /*frozen*/ true),
+        Some(revision)
+    );
     app.chat_widget
         .set_queue_autosend_suppressed(/*suppressed*/ true);
     app.chat_widget.insert_str("Retained queued prompt");
@@ -218,7 +239,7 @@ async fn external_writer_fork_opens_editable_thread_without_taking_source_lease(
             &app.local_settings,
             app.config.clone(),
             thread_id,
-            app.resume_model_settings(),
+            app.resume_model_settings(&app.config),
         )
         .await
         .expect_err("source still has its original writer");
@@ -233,8 +254,7 @@ async fn external_writer_fork_opens_editable_thread_without_taking_source_lease(
 async fn external_writer_fork_failure_keeps_the_locked_view_and_draft() -> Result<()> {
     let (mut app, mut events, _operations) = make_test_app_with_channels().await;
     let thread_id = ThreadId::new();
-    app.chat_widget
-        .handle_thread_session(test_thread_session(thread_id, app.config.cwd.to_path_buf()));
+    app.configure_test_thread(thread_id);
     app.chat_widget.insert_str("Retained draft");
     app.chat_widget.show_external_writer_thread();
     let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;

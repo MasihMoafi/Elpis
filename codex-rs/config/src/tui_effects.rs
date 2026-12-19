@@ -28,7 +28,8 @@ impl Default for TuiEffects {
         Self {
             starfield: true,
             shimmer: true,
-            welcome: true,
+            // Elpis leaves the fresh conversation clear unless artwork is requested.
+            welcome: false,
             effort: true,
             progress: true,
             title: true,

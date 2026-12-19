@@ -6,10 +6,12 @@ use crossterm::event::MouseButton;
 use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind;
 use ratatui::layout::Position;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub(super) struct MouseSelection {
     pending_copy: Option<(u64, Range<usize>)>,
+    primary_owner: Option<Arc<()>>,
     origin: Range<usize>,
     unit: SelectionUnit,
     dragging: bool,
@@ -17,12 +19,34 @@ pub(super) struct MouseSelection {
 }
 
 impl TextArea {
+    // Relabeling an atomic element only moves endpoints on or beyond its trailing edge.
+    pub(super) fn shift_selection_origin(&mut self, from: usize, delta: isize) {
+        if let Some(selection) = &mut self.mouse_selection {
+            for pos in [&mut selection.origin.start, &mut selection.origin.end] {
+                if *pos >= from {
+                    *pos = pos.saturating_add_signed(delta);
+                }
+            }
+            selection.pending_copy = None;
+        }
+    }
+
     pub(in crate::bottom_pane) fn defer_copy(&mut self, id: u64) {
         if let Some(range) = self.mouse_selection_range()
             && let Some(selection) = &mut self.mouse_selection
         {
             selection.pending_copy = Some((id, range));
         }
+    }
+
+    pub(in crate::bottom_pane) fn retain_primary(&mut self, owner: Option<Arc<()>>) {
+        if let Some(selection) = &mut self.mouse_selection {
+            selection.primary_owner = owner;
+        }
+    }
+
+    pub(in crate::bottom_pane) fn cancel_primary(&mut self) {
+        self.retain_primary(/*owner*/ None);
     }
 
     pub(in crate::bottom_pane) fn finish_copy(
@@ -62,6 +86,7 @@ impl TextArea {
         let anchor = self.cursor_pos;
         let mut selection = self.mouse_selection.take().unwrap_or(MouseSelection {
             pending_copy: None,
+            primary_owner: None,
             origin: anchor..anchor,
             unit: SelectionUnit::Character,
             dragging: false,
@@ -80,6 +105,10 @@ impl TextArea {
         selection.dragging = false;
         selection.moved = true;
         movement(self);
+        if self.cursor_pos != anchor {
+            // The primary selection belongs to the text copied on mouse release.
+            selection.primary_owner = None;
+        }
         self.mouse_selection = Some(selection);
     }
 
@@ -91,29 +120,51 @@ impl TextArea {
 
     /// Consume events at the edges too, but only detach from the caret if the viewport moves.
     pub(crate) fn scroll_mouse(&self, event: MouseEvent, state: &mut TextAreaState) -> bool {
-        let rows = match event.kind {
-            MouseEventKind::ScrollUp => -3,
-            MouseEventKind::ScrollDown => 3,
-            _ => return false,
-        };
-        if !event.modifiers.is_empty() || !self.contains_mouse(event) {
-            return false;
-        }
         let area = self.rendered_area.get();
+        let Some(rows) = crate::bottom_pane::scroll_state::wheel_rows_in(event, area) else {
+            return false;
+        };
         let lines = self.wrapped_lines(area.width);
-        let total = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-        if total <= area.height {
+        let height = usize::from(area.height);
+        if lines.len() <= height {
             return false;
         }
-        let scroll = state
-            .scroll
-            .saturating_add_signed(rows)
-            .min(total - area.height);
-        if scroll != state.scroll {
-            state.scroll = scroll;
+        let baseline = self.effective_scroll(area, &lines, *state);
+        let scroll = baseline
+            .saturating_add_signed(isize::from(rows))
+            .min(lines.len() - height);
+        state.scroll = scroll;
+        if scroll != baseline {
             state.manual_cursor = Some(self.cursor_pos);
         }
         true
+    }
+
+    /// Hit-test a preview painted from the start of the draft by the stateless renderer.
+    pub(crate) fn preview_cursor_at(&self, event: MouseEvent) -> Option<usize> {
+        if !event.modifiers.is_empty() || !self.contains_mouse(event) {
+            return None;
+        }
+        let (_, position) = self.mouse_position(event, /*scroll*/ 0);
+        Some(self.clamp_pos_to_nearest_boundary(position))
+    }
+
+    fn mouse_position(&self, event: MouseEvent, scroll: usize) -> (Range<usize>, usize) {
+        let area = self.rendered_area.get();
+        let lines = self.wrapped_lines(area.width);
+        let row = scroll + usize::from(event.row.saturating_sub(area.y).min(area.height - 1));
+        // Dragging beyond the viewport advances one wrapped row per event.
+        let row = if event.row < area.y {
+            row.saturating_sub(1)
+        } else if event.row >= area.bottom() {
+            row + 1
+        } else {
+            row
+        };
+        let line = lines[row.min(lines.len() - 1)].clone();
+        let col = usize::from(event.column.saturating_sub(area.x).min(area.width));
+        let pos = self.position_at_display_col_on_line(line.start, line.end - 1, col);
+        (line, pos)
     }
 
     pub(crate) fn handle_mouse(&mut self, event: MouseEvent, state: TextAreaState) -> bool {
@@ -137,22 +188,7 @@ impl TextArea {
             self.end_mouse_drag();
             return true;
         }
-        let line = {
-            let lines = self.wrapped_lines(area.width);
-            let row = usize::from(state.scroll)
-                + usize::from(event.row.saturating_sub(area.y).min(area.height - 1));
-            // Dragging beyond the viewport advances one wrapped row per event.
-            let row = if event.row < area.y {
-                row.saturating_sub(1)
-            } else if event.row >= area.bottom() {
-                row + 1
-            } else {
-                row
-            };
-            lines[row.min(lines.len() - 1)].clone()
-        };
-        let col = usize::from(event.column.saturating_sub(area.x).min(area.width));
-        let pos = self.position_at_display_col_on_line(line.start, line.end - 1, col);
+        let (line, pos) = self.mouse_position(event, state.scroll);
         let down = matches!(event.kind, MouseEventKind::Down(MouseButton::Left));
         let mut selection = if down {
             if self.mouse_selection.is_none() {
@@ -162,6 +198,7 @@ impl TextArea {
                 crate::text_selection::click_count(&mut self.last_click, event.column, event.row);
             MouseSelection {
                 pending_copy: None,
+                primary_owner: None,
                 origin: pos..pos,
                 // Padding remains an insertion target on repeated clicks.
                 unit: SelectionUnit::from_clicks(if pos == line.end - 1 { 1 } else { clicks }),
@@ -187,6 +224,7 @@ impl TextArea {
         self.preferred_col = None;
         self.clear_vim_replace_recovery();
         self.vim_pending = VimPending::None;
+        self.cancel_vim_count();
         if down {
             selection.origin = range.clone();
         }

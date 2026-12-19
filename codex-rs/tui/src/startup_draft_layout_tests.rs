@@ -129,7 +129,7 @@ async fn owned_startup_ledger_uses_the_saved_width() -> anyhow::Result<()> {
         )
         .build()
         .await?;
-    let settings = crate::local_settings::LocalSettings::from(&config);
+    let settings = crate::test_support::client_settings(&config);
     let mut pump = crate::startup_draft::tests::quiet_startup_test_pump();
     pump.apply_settings(&settings, config.cwd.as_path());
     let layout = OwnedStartupLayout::new(&pump);
@@ -139,5 +139,108 @@ async fn owned_startup_ledger_uses_the_saved_width() -> anyhow::Result<()> {
         .find(|&y| row(&buffer, y, 60..125).contains("CONTEXT LEDGER"))
         .expect("the startup Ledger title");
     assert_eq!(buffer[(60, title_row)].symbol(), "│");
+    Ok(())
+}
+
+#[test]
+fn new_startup_decoration_tracks_draft_and_session_action() {
+    let mut pump = crate::startup_draft::tests::quiet_startup_test_pump();
+    pump.motion = crate::motion::MotionMode::Animated;
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 140, /*height*/ 44,
+    );
+    let mut blossom_visible = Vec::new();
+    for (draft, action, pending) in [
+        ("", StartupDraftSessionAction::New, false),
+        (" ", StartupDraftSessionAction::New, false),
+        ("", StartupDraftSessionAction::New, false),
+        ("", StartupDraftSessionAction::New, true),
+        ("", StartupDraftSessionAction::Resume, false),
+        ("", StartupDraftSessionAction::Fork, false),
+        ("", StartupDraftSessionAction::NewWhileRunning, false),
+    ] {
+        pump.session_action = action;
+        pump.submission_pending = pending;
+        pump.bottom_pane
+            .set_composer_text(draft.into(), Vec::new(), Vec::new());
+        let layout = OwnedStartupLayout::new(&pump);
+        let mut buffer = Buffer::empty(area);
+        layout.render(area, &mut buffer);
+        blossom_visible.push(buffer.content.iter().any(|cell| {
+            cell.symbol()
+                .chars()
+                .any(|ch| ('\u{2801}'..='\u{28ff}').contains(&ch))
+        }));
+    }
+    assert_eq!(
+        blossom_visible,
+        [true, true, true, false, false, false, true]
+    );
+}
+
+#[tokio::test]
+async fn configured_welcome_opt_out_disables_blossom_and_clicks() -> anyhow::Result<()> {
+    use clap::Parser;
+    use codex_config::LoaderOverrides;
+    use crossterm::event::KeyModifiers;
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
+    let codex_home = tempfile::tempdir()?;
+    let cli = crate::Cli::try_parse_from(["codex"])?;
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 140, /*height*/ 44,
+    );
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: (area.width - crate::chatwidget::ledger_column_width(area.width)) / 2,
+        row: 22,
+        modifiers: KeyModifiers::NONE,
+    };
+    for (settings, enabled) in [
+        ("", false),
+        ("[tui.effects]\nwelcome = true\n", true),
+        ("[tui]\nanimations = false\n[tui.effects]\nwelcome = true\n", false),
+        ("[tui]\nanimations = false\n", false),
+        ("[tui.effects]\nwelcome = false\n", false),
+        (
+            "[tui]\nanimations = false\n[tui.effects]\nwelcome = false\n",
+            false,
+        ),
+    ] {
+        std::fs::write(codex_home.path().join("config.toml"), settings)?;
+        let presentation = crate::startup_presentation::load(
+            &cli,
+            codex_home.path(),
+            LoaderOverrides {
+                ignore_project_config: true,
+                ..LoaderOverrides::without_managed_config_for_tests()
+            },
+            Vec::new(),
+            /*config_cwd*/ None,
+            std::future::ready(Ok(crate::motion::MotionMode::Animated)),
+        )
+        .await?;
+        let mut pump = crate::startup_draft::tests::quiet_startup_test_pump();
+        // The provisional frame uses the bootstrap value; subsequent frames use effective config.
+        pump.motion = presentation.screen.welcome_motion;
+        for effective in [false, true] {
+            if effective {
+                pump.apply_settings(&presentation.local_settings, codex_home.path());
+            }
+            let mut buffer = Buffer::empty(area);
+            OwnedStartupLayout::new(&pump).render(area, &mut buffer);
+            let visible = buffer.content.iter().any(|cell| {
+                cell.symbol()
+                    .chars()
+                    .any(|ch| ('\u{2801}'..='\u{28ff}').contains(&ch))
+            });
+            assert_eq!(
+                visible, enabled,
+                "settings: {settings}, effective: {effective}"
+            );
+            assert_eq!(pump.blossom.borrow_mut().handle_mouse(click), enabled);
+        }
+    }
     Ok(())
 }

@@ -8,6 +8,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::style::Stylize;
 use ratatui::widgets::Widget;
+use std::cell::Cell;
+use std::time::Duration;
 
 use super::StartupDraftPump;
 use super::StartupDraftSessionAction;
@@ -20,12 +22,14 @@ use crate::terminal_hyperlinks::HyperlinkParagraph;
 pub(super) struct OwnedStartupLayout<'a> {
     pump: &'a StartupDraftPump,
     bottom: RenderableItem<'a>,
+    pub(super) next_frame: Cell<Option<Duration>>,
 }
 
 impl<'a> OwnedStartupLayout<'a> {
     pub(super) fn new(pump: &'a StartupDraftPump) -> Self {
         Self {
             pump,
+            next_frame: Cell::new(/*value*/ None),
             bottom: pump
                 .bottom_pane
                 .as_renderable_with_options(ComposerRenderOptions {
@@ -38,14 +42,19 @@ impl<'a> OwnedStartupLayout<'a> {
 
     /// The part of `area` left of the Ledger's column, which the live screen also reserves.
     fn main_area(&self, area: Rect) -> Rect {
+        let available = area.width.saturating_sub(self.ledger_width(area));
         Rect {
-            width: area.width
-                - crate::chatwidget::ledger_column_width_for(
-                    area.width,
-                    self.pump.context_ledger_width,
-                ),
+            width: self
+                .pump
+                .max_conversation_width
+                .unwrap_or(available)
+                .min(available),
             ..area
         }
+    }
+
+    fn ledger_width(&self, area: Rect) -> u16 {
+        crate::chatwidget::ledger_column_width_for(area.width, self.pump.context_ledger_width)
     }
 
     pub(super) fn bottom_area(&self, area: Rect) -> Rect {
@@ -73,7 +82,22 @@ impl Renderable for OwnedStartupLayout<'_> {
         };
         paragraph.render(header, buf);
         let message = match self.pump.session_action {
-            StartupDraftSessionAction::New | StartupDraftSessionAction::NewFromCommandCenter => {
+            StartupDraftSessionAction::New | StartupDraftSessionAction::NewWhileRunning => {
+                let composer = (!self.pump.submission_pending)
+                    .then(|| self.pump.bottom_pane.empty_state_composer())
+                    .flatten();
+                self.next_frame
+                    .set(self.pump.blossom.borrow_mut().render_first_screen(
+                        area,
+                        Rect {
+                            y: header.bottom(),
+                            height: bottom.y.saturating_sub(header.bottom()),
+                            ..area
+                        },
+                        buf,
+                        composer,
+                        self.pump.motion,
+                    ));
                 None
             }
             StartupDraftSessionAction::Resume => Some("  Resuming session…"),
@@ -93,9 +117,10 @@ impl Renderable for OwnedStartupLayout<'_> {
         }
         self.bottom.render(bottom, buf);
         // Elpis: startup and the live Ledger share the full column from the top row.
+        let ledger_width = self.ledger_width(full);
         let ledger = Rect {
-            x: area.right(),
-            width: full.width - area.width,
+            x: full.right().saturating_sub(ledger_width),
+            width: ledger_width,
             ..full
         };
         if ledger.width > 0 {
