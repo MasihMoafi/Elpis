@@ -64,11 +64,6 @@ pub fn render(ui: &mut Ui, state: &mut ChatState) {
     let editor = Id::unique(("draft", &chat.id));
     let last = Id::unique("last-chat-editor");
     let switched = ui.data_mut(|data| data.get_temp::<Id>(last) != Some(editor));
-    if switched {
-        ui.data_mut(|data| data.insert_temp(last, editor));
-        ui.memory_mut(|memory| memory.request_focus(editor));
-    }
-
     egui::Panel::top("heading")
         .exact_size(52.0)
         .resizable(false)
@@ -102,6 +97,13 @@ pub fn render(ui: &mut Ui, state: &mut ChatState) {
         .show(ui, |ui| {
             column(ui, |ui| composer(ui, state, editor, height, &theme))
         });
+
+    // TextEdit drops focus on an outside click, including the click that selected this chat.
+    if switched {
+        ui.data_mut(|data| data.insert_temp(last, editor));
+        ui.memory_mut(|memory| memory.request_focus(editor));
+        ui.ctx().request_repaint();
+    }
 
     egui::CentralPanel::default()
         .frame(Frame::new().fill(theme.canvas))

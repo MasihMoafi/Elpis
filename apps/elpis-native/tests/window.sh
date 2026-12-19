@@ -157,6 +157,8 @@ start_chat --light
 xdotool mousemove --window "$window" 90 148 click 1
 expect_saved '.selected == 0'
 timeout 6s import -window "$window" frames/light.png
+xdotool type 'existing chat'
+expect_saved '.chats[0].draft == "existing chat"'
 xdotool mousemove --window "$window" 90 72 click 1
 expect_saved '.selected == 2 and .chats[2].draft == "" and .chats[1].draft == $draft'
 xdotool type 'new from mouse'
