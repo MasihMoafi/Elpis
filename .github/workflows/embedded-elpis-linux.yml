@@ -132,11 +132,12 @@ jobs:
             ~/.cargo/git
             codex-rs/target
           key: elpis-parity-schema-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: elpis-parity-schema-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+          restore-keys: |
+            elpis-parity-schema-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+            elpis-parity-schema-${{ runner.os }}-
       - name: Regenerate protocol and configuration schemas from the candidate
         working-directory: codex-rs
         run: |
-          cargo metadata --format-version 1 >/dev/null
           export CODEX_APP_SERVER_SCHEMA_ROOT="$PWD/app-server-protocol/schema"
           for experimental in 0 1; do
             CODEX_APP_SERVER_SCHEMA_EXPERIMENTAL=$experimental cargo test --locked -p codex-app-server-protocol --lib schema_fixtures_tests::write_schema_fixtures_from_env -- --exact --ignored
@@ -205,7 +206,9 @@ jobs:
             ~/.cargo/git
             codex-rs/target
           key: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+          restore-keys: |
+            elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+            elpis-parity-check-${{ runner.os }}-
       - name: Verify workspace selection and recovery with a mock backend
         if: inputs.verification == 'routing'
         working-directory: codex-rs
@@ -245,17 +248,6 @@ jobs:
           CARGO_BUILD_JOBS: '4'
           CARGO_INCREMENTAL: '0'
         run: cargo test --profile dev-small --locked -p codex-app-server --test all -- auto_compaction_emits_started_and_completed_items
-      - name: Resolve the port against the pinned upstream lock
-        if: inputs.verification == 'check'
-        working-directory: codex-rs
-        run: cargo metadata --format-version 1 >/dev/null
-      - name: Return dependency changes for review
-        if: inputs.verification == 'check'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: candidate-engine-lock
-          path: codex-rs/Cargo.lock
-          retention-days: 2
       - name: Check core, UI, CLI and their tests
         if: inputs.verification == 'check'
         working-directory: codex-rs

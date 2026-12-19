@@ -4,10 +4,6 @@
 
 export type ModelListParams = {
 /**
- * List models for this configured provider instead of the app-server default.
- */
-modelProvider?: string | null,
-/**
  * Opaque pagination cursor returned by a previous call.
  */
 cursor?: string | null,
@@ -20,7 +16,7 @@ limit?: number | null,
  */
 includeHidden?: boolean | null,
 /**
- * When true, fetch the catalog from its source now; a failed fetch is an error, not the last list.
+ * When true, request a fresh catalog. A temporary outage may return cached account models.
  */
 refresh?: boolean | null,
 /**

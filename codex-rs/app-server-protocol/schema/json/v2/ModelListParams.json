@@ -25,9 +25,16 @@
       ]
     },
     "modelProvider": {
-      "description": "List models for this configured provider instead of the app-server default.",
+      "description": "A configured provider to list instead of the one the server started with.",
       "type": [
         "string",
+        "null"
+      ]
+    },
+    "refresh": {
+      "description": "When true, request a fresh catalog. A temporary outage may return cached account models.",
+      "type": [
+        "boolean",
         "null"
       ]
     }

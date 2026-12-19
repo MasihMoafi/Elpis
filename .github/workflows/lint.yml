@@ -8,28 +8,6 @@ concurrency:
   group: lint-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  dependency-candidate:
-    if: github.ref == 'refs/heads/work/codex-0179-1219'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 18
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Restore patched compression and the workspace DNS dependency
-        working-directory: codex-rs
-        run: |
-          cargo update -p zstd@0.13.3 --precise 0.13.4
-          if grep -A1 '^name = "zstd-safe"$' Cargo.lock | grep -q '7.2.4'; then
-            cargo update -p zstd-safe@7.2.4 --precise 7.4.0
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: patched-lock
-          path: codex-rs/Cargo.lock
-          retention-days: 1
   workflows:
     name: workflows (actionlint)
     runs-on: ubuntu-latest
@@ -86,17 +64,6 @@ jobs:
           node scripts/emit-compat-js.mts --check
           node --test scripts/js-guard.test.mts
           node --test scripts/npm-audit.test.mts
-      - name: Return compatibility differences for review
-        if: failure() && github.event_name == 'push'
-        run: |
-          node scripts/emit-compat-js.mts
-          git diff -- '*.js' '*.mjs' '*.cjs' > compat.patch
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: failure() && github.event_name == 'push'
-        with:
-          name: compatibility-diff
-          path: compat.patch
-          retention-days: 1
       - name: Website and README page
         run: node --test website/tests/site.test.mts
   strict:
@@ -167,15 +134,3 @@ jobs:
       - name: cargo fmt --check
         working-directory: codex-rs
         run: cargo fmt --check
-      - name: Produce the suggested formatting changes
-        if: failure() && github.event_name == 'push'
-        working-directory: codex-rs
-        run: |
-          cargo fmt
-          git diff -- '*.rs' > ../rustfmt.patch
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: failure() && github.event_name == 'push'
-        with:
-          name: rustfmt-diff
-          path: rustfmt.patch
-          retention-days: 2
