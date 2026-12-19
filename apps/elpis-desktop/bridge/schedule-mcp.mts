@@ -46,7 +46,8 @@ const ROUTE = {
     type: "string",
     description:
       'The connection that serves the model, e.g. "openai" for ChatGPT models or a configured API provider; omit for the default ' +
-      "connection and for subscription models (claude/..., agy/...).",
+      "connection and for subscription models (claude/..., agy/...). For OpenAI API credits, give the full " +
+      "openai-credits/... model ID and omit provider, or pair a bare ID with provider openai-credits.",
   },
   effort: { type: "string", description: "Reasoning effort the model offers (e.g. low, medium, high, xhigh); omit for its default." },
 };

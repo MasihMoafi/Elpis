@@ -6,6 +6,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { BRIDGED_PROVIDERS, bridgedProviderOf } from "../lib/bridged-models.mts";
 import { scheduledFirstInput } from "./scheduled-inputs.mts";
 import { agentParentId } from "../lib/agent-runs.mts";
 import { DEFAULT_SCHEDULE_TARGET, type ScheduledRun as Run, type ScheduleTarget } from "../lib/scheduled-run.mts";
@@ -58,9 +59,12 @@ type Client = {
     model?: string;
     provider?: string;
   }) => Promise<{ thread?: { id?: string } }>;
-  send: (id: string, body: { text: string; automatic: boolean; effort?: string }, source: "schedule") => Promise<unknown>;
+  send: (id: string, body: { text: string; automatic: boolean; model?: string; effort?: string }, source: "schedule") => Promise<unknown>;
   /** The current model list: the engine's, or one connection's (bridge/client-models.mts). */
-  models?: (options?: { provider?: string }) => Promise<{ data?: { model: string }[] }>;
+  models?: (options?: { provider?: string; cursor?: string; refresh?: boolean }) =>
+    Promise<{ data?: { model: string }[]; nextCursor?: string | null }>;
+  readThreadMetadata?: (id: string) => Promise<{ id: string; model?: string | null | undefined }>;
+  settings?: () => Promise<{ managed?: { modelProvider?: string | null } }>;
   /** The subscriptions and their usage (bridge/client-settings.mts impl_providers). */
   providers?: () => Promise<Parameters<typeof workflowModelRoutes>[1]>;
 };
@@ -74,8 +78,20 @@ const TARGETS = ["reuse", "new", "telegram", "matilda"],
   STOPPED = new Error("Elpis closed before the run started"),
   CANCELLED = new Error("Automation was paused or deleted before delivery");
 
-const routeOf = (task: Task): Route | null =>
-  task.model ? { model: task.model, provider: task.provider ?? null, effort: task.effort ?? null } : null;
+const credits = BRIDGED_PROVIDERS.find(item => item.id === "openai-credits")!;
+
+// The bridge owns this prefix. A configured provider would select a different catalog and carrier.
+function routeOf(task: Pick<Task, "model" | "provider" | "effort">): Route | null {
+  if (!task.model) return null;
+  const { model, provider = null, effort = null } = task;
+  const prefixed = model.startsWith(credits.prefix);
+  if (!prefixed && provider !== credits.id) return { model, provider, effort };
+  const id = prefixed ? model.slice(credits.prefix.length) : model;
+  if ((provider && provider !== credits.id && provider !== "openai") ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:@+-]*$/.test(id) || id.length + credits.prefix.length > 200)
+    throw new BridgeError("Choose one model from OpenAI API credits without a conflicting connection.");
+  return { model: credits.prefix + id, provider: null, effort };
+}
 
 type ListedThread = { id: string; parentThreadId?: string | null | undefined; source?: unknown };
 
@@ -95,6 +111,7 @@ export function createSchedule({
   client,
   file,
   boardDirectory,
+  linkedEffort,
   now = Date.now,
   timers = { set: setTimeout, clear: clearTimeout } as Timers,
   dispatchWorkflow,
@@ -105,6 +122,7 @@ export function createSchedule({
   client: Client;
   file: string;
   boardDirectory?: string;
+  linkedEffort?: (threadId: string) => Promise<string | undefined>;
   now?: () => number;
   timers?: Timers;
   dispatchWorkflow?: (job: object) => Promise<{ threadId: string }>;
@@ -213,6 +231,17 @@ export function createSchedule({
     for (let attempt = 0; ; attempt++) {
       check?.();
       try {
+        if (route && bridgedProviderOf(route.model)?.id === credits.id) {
+          const seen = new Set<string>();
+          let page = await client.models!({ refresh: true });
+          while (page.nextCursor && !page.data?.some(item => item.model === route.model)) {
+            if (seen.has(page.nextCursor)) throw new BridgeError("Repeated cursor in the model list.");
+            seen.add(page.nextCursor);
+            check?.();
+            page = await client.models!({ cursor: page.nextCursor });
+          }
+          return page;
+        }
         return await client.models!(route?.provider ? { provider: route.provider } : {});
       } catch (error) {
         if (![503, 504].includes((error as { status?: number })?.status ?? 0)) {
@@ -236,10 +265,19 @@ export function createSchedule({
    * `wait`: how long a run waits for Elpis to connect before the list is read; a task being saved does not wait. */
   async function checkRoute(route: Route, quota: boolean, wait = 0, check?: () => void) {
     const named = { model: route.model, provider: workflowRoute(route.model, route.provider ?? "").provider };
-    if (!client.models) return;
+    const usesCredits = named.provider === credits.id;
+    if (!client.models) {
+      if (usesCredits) throw new BridgeError(unlistedModelLine(named, "automation"));
+      return;
+    }
     const listed = (await readModels(route, wait, check)) ?? { data: [] };
     if (!(listed?.data ?? []).some(item => item.model === route.model))
       throw new BridgeError(unlistedModelLine(named, "automation"));
+    if (usesCredits) {
+      if ((await client.settings?.())?.managed?.modelProvider)
+        throw new BridgeError("OpenAI API credits are restricted by managed settings.", 403);
+      return;
+    }
     if (!quota || !client.providers) return;
     const providers = await client.providers().catch(() => null);
     const subscription = providers
@@ -329,10 +367,17 @@ export function createSchedule({
     }
     let threadId: string | null | undefined = task.target === "reuse" ? task.threadId : null;
     // A chat that already exists keeps its own model; a new one starts on the task's, or on the app's default.
-    const route = threadId ? null : routeOf(task);
+    const requested = routeOf(task);
+    const creditModel = requested && bridgedProviderOf(requested.model)?.id === credits.id ? requested.model : undefined;
+    const route = threadId ? null : requested;
     // Every run first waits for Elpis to be connected; one with a model reads the list it is judged by.
     try {
-      if (route) await checkRoute(route, true, CONNECT_WAIT, check);
+      if (threadId && creditModel && requested) {
+        await checkRoute(requested, true, CONNECT_WAIT, check);
+        const actual = await client.readThreadMetadata?.(threadId);
+        if (actual?.id !== threadId || actual.model !== creditModel)
+          throw new BridgeError("The saved chat does not match the selected OpenAI API credits model. Check its model before retrying.", 409);
+      } else if (route) await checkRoute(route, true, CONNECT_WAIT, check);
       else if (client.models) await readModels(null, CONNECT_WAIT, check);
     } catch (error) {
       check();
@@ -359,12 +404,14 @@ export function createSchedule({
       if (task.target === "reuse") task.threadId = threadId;
       if (boardTask(task)) boardJobs.set(threadId, { task, created: true });
     }
+    const effort = route?.effort ?? (task.target === "reuse" ? await linkedEffort?.(threadId) : undefined);
+    check();
     if (task === review) reviewThreads.add(threadId);
     record.threadId = threadId;
     const early = new Map<string, NonNullable<Run["result"]>>();
     sending.set(record, early);
     const sent = await client.send(threadId, {
-      text: task.prompt, automatic: true, ...(route?.effort ? { effort: route.effort } : {}),
+      text: task.prompt, automatic: true, ...(creditModel ? { model: creditModel } : {}), ...(effort ? { effort } : {}),
     }, "schedule") as { turn?: { id?: unknown } } | undefined;
     const turnId = sent?.turn?.id;
     if (typeof turnId === "string" && turnId) {
@@ -471,6 +518,8 @@ export function createSchedule({
       value.provider = model && input.provider ? text(input.provider, "provider", 64) : null;
       if (value.provider && !/^[a-z][a-z0-9_-]*$/.test(value.provider))
         throw new BridgeError("Give a provider ID from Settings > Models & accounts");
+      if (!model && input.provider === credits.id) throw new BridgeError("Choose a model for OpenAI API credits.");
+      if (model) Object.assign(value, routeOf(value));
       value.effort = null;
     } else if (input.provider !== undefined) throw new BridgeError("Give the model with its provider");
     if (input.effort !== undefined) {

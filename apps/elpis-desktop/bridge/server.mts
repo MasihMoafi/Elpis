@@ -150,6 +150,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
         client,
         file: automationsFile,
         boardDirectory: loveSpot.directory,
+        linkedEffort: loveSpot.linkedEffort,
         queueNotice: loveSpot.queueNotice,
         // The local service respects Study Mode and writes important previews to Matilda's inbox.
         // Never execute the task's prompt or use its fields as command arguments.

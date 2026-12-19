@@ -105,6 +105,7 @@ function createSession({
   let matilda: Awaited<ReturnType<Store["matildaSettings"]>> = {
     revision: 0,
     modelChosen: false,
+    effortChosen: false,
     effort: LOVE_SPOT_EFFORT,
     replies: true,
     model: null,
@@ -248,6 +249,10 @@ function createSession({
           }),
         );
         const resumed = await client.resume(threadId, {});
+        if (bb && !matilda.effortChosen) {
+          await store.linkedEffort(threadId, { resumed: resumed.thread?.reasoningEffort ?? result.thread.reasoningEffort });
+          matilda = await store.matildaSettings();
+        }
         activeTurnId = resumed.activeTurnId ?? null;
       } else {
         entries = [];
@@ -407,6 +412,8 @@ function createSession({
     for (const id of new Set([currentId, sourceId].filter(Boolean))) {
       if (id === stale || id === missingId) continue;
       const live = await client.resume(id, {});
+      if (id === currentId && live.thread?.reasoningEffort)
+        await store.linkedEffort(id, { resumed: live.thread.reasoningEffort });
       if (live.activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
     }
 
@@ -434,7 +441,7 @@ function createSession({
     talkVoice.emit({ type: "stop" });
     writer.cancel();
     threadId = nextId;
-    thread = created.thread;
+    thread = matilda.effortChosen ? { ...created.thread, reasoningEffort: matilda.effort } : created.thread;
     entries = notices;
     activeTurnId = null;
     finishedTurnId = null;
@@ -535,7 +542,6 @@ function createSession({
         throw new BridgeError("Matilda is off. Turn her on to talk to her.", 409);
       const { pinned, attachments: images = [], drawingOnly, pageSession, ...rest } = body;
       body = rest;
-      const preferences = matilda;
       while (sending) {
         if (!pinned) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
         await sending;
@@ -562,8 +568,10 @@ function createSession({
           return { ...snapshot(), busy: !!activeTurnId };
         }
         if (activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
-        const { model, provider, connection, selected } = await resolveModel(body, preferences, "send");
-        const effort = loveSpotEffort(body.effort ?? preferences.effort, selected);
+        // Loading a legacy chat can restore its preference. A queued pin can also outlive a settings change.
+        const { model, provider, connection, selected } = await resolveModel(body, await store.matildaSettings(), "send");
+        matilda = await store.matildaSettings();
+        const effort = loveSpotEffort(body.effort ?? matilda.effort, selected);
         // A chat keeps its provider. Switching connections starts a new Love Spot chat
         // while preserving the board.
         const board = bb ? await store.read() : undefined;

@@ -1065,3 +1065,110 @@ test("only the scheduled turn in a reused chat can settle its run, without savin
   await schedule.close();
   assert.doesNotMatch(await fs.readFile(file, "utf8"), /private reply/);
 });
+
+for (const [model, provider] of [
+  ["openai-credits/gpt-6.3-astra", "openai"],
+  ["gpt-6.3-astra", "openai-credits"],
+  ["openai-credits/gpt-6.3-astra", "openai-credits"],
+] as const) test(`Credits route via automation_update keeps ${model} on ${provider} across restart`, async t => {
+  const { callTool } = await import("./schedule-mcp.mts");
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "schedule-route-"));
+  const file = path.join(directory, "tasks.json");
+  const credits = "openai-credits/gpt-6.3-astra";
+  const catalog = { "": ["gpt-6.3-astra", credits], openai: ["gpt-6.3-astra"] };
+  const h = harness(at(2026, 11, 4), { models: catalog });
+  const options = { ...h, file };
+  let schedule = createSchedule(options);
+  t.after(async () => { await schedule.close(); await fs.rm(directory, { recursive: true, force: true }); });
+  const task = await schedule.create({ title: "Check", prompt: "Sample", target: "new", rule: rule("20261101T090000", "FREQ=DAILY") });
+  const post = (async (url: string, body: Record<string, unknown>) => {
+    const { action, ...fields } = body;
+    assert.equal(action, "update");
+    return schedule.update(url.split("/").pop()!, fields);
+  }) as unknown as Parameters<typeof callTool>[3];
+  const { updated } = await callTool("automation_update", { id: task.id, action: "update", model, provider, effort: "high" }, undefined, post);
+  assert.deepEqual([updated!.model, updated!.provider, updated!.effort], [credits, null, "high"]);
+  await schedule.close();
+  schedule = createSchedule(options);
+  await schedule.runNow(task.id);
+  assert.deepEqual(h.made.map(row => [row.model, row.provider]), [[credits, undefined]]);
+  assert.deepEqual(h.sends.map(row => [row.model, row.effort]), [[credits, "high"]]);
+  catalog[""].pop();
+  await schedule.runNow(task.id);
+  assert.equal(h.sent.length, 1, "the identically named subscription model is never a substitute");
+  assert.equal(h.made.length, 1);
+  await assert.rejects(schedule.update(task.id, { model: credits, provider: "custom" }), /[Cc]redits/);
+  await assert.rejects(schedule.update(task.id, { model: "claude/other", provider: "openai-credits" }), /[Cc]redits/);
+});
+
+test("Credits route validates a reused conversation and never sends through a changed subscription", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "schedule-reuse-"));
+  const credits = "openai-credits/gpt-6.3-astra";
+  const h = harness(at(2026, 11, 4), { models: { "": [credits] } });
+  let current = credits;
+  const client = { ...h.client, readThreadMetadata: async (id: string) => ({ id, model: current }) };
+  const schedule = createSchedule({ ...h, client, file: path.join(dir, "tasks.json") });
+  t.after(async () => { await schedule.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const task = await schedule.create({
+    title: "Keep chat", prompt: "Sample", target: "reuse", model: credits, effort: "high", rule: rule("20261101T090000", "FREQ=DAILY"),
+  });
+  await schedule.runNow(task.id);
+  await schedule.runNow(task.id);
+  assert.deepEqual(h.sends.map(row => [row.model, row.effort]), [[credits, "high"], [credits, undefined]]);
+  current = "gpt-6.3-astra";
+  await schedule.runNow(task.id);
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.made.length, 1);
+});
+
+test("Credits route reaches both engine requests with the prefix even on a later catalog page", async t => {
+  const { fixture } = await import("./bridge.fixtures.mts");
+  const { socket, client, requirementsRead } = fixture();
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "schedule-wire-"));
+  const model = "openai-credits/gpt-6.3-astra";
+  const send = socket.send;
+  socket.send = raw => {
+    const request = JSON.parse(raw);
+    if (request.method !== "model/list") return send(raw);
+    const second = request.params.cursor === "more";
+    const value = second ? model : "gpt-6.3-astra";
+    const result = { data: [{ id: value, model: value, displayName: value }], nextCursor: second ? null : "more" };
+    socket.emit("message", JSON.stringify({ id: request.id, result }));
+  };
+  await client.initialize();
+  const h = harness(at(2026, 11, 4));
+  const schedule = createSchedule({ ...h, client, file: path.join(dir, "tasks.json") });
+  t.after(async () => { await schedule.close(); client.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const task = await schedule.create({
+    title: "Test", prompt: "Sample", target: "new", model, provider: "openai", effort: "high", rule: rule("20261101T090000", "FREQ=DAILY"),
+  });
+  await schedule.runNow(task.id);
+  const started = socket.sent.filter(item => item.method === "thread/start" || item.method === "turn/start");
+  assert.deepEqual(started.map(item => [item.method, item.params.model, item.params.modelProvider, item.params.effort]), [
+    ["thread/start", model, undefined, undefined], ["turn/start", model, undefined, "high"],
+  ]);
+  requirementsRead.requirements = { modelProvider: "openai" };
+  await assert.rejects(schedule.update(task.id, { model }), /restricted/);
+  await schedule.runNow(task.id);
+  assert.equal(socket.sent.filter(item => item.method === "turn/start").length, 1);
+});
+
+test("Matilda shared effort follows only the linked chat during a scheduled re-use", async t => {
+  const { createLoveSpot } = await import("./love-spot-store.cts");
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "schedule-board-"));
+  const store = createLoveSpot({ directory, screenshots: path.join(directory, "shots") });
+  const id = "00000000-0000-4000-8000-0000000000a1";
+  await store.chat(async () => id);
+  await store.matildaSettings({ effort: "high" });
+  const h = harness(at(2026, 11, 4));
+  const schedule = createSchedule({ ...h, file: path.join(directory, "tasks.json"), linkedEffort: store.linkedEffort });
+  t.after(async () => { await schedule.close(); await store.close(); await fs.rm(directory, { recursive: true, force: true }); });
+  const task = await schedule.create({ title: "Test", prompt: "Sample", threadId: id, rule: rule("20261101T090000", "FREQ=DAILY") });
+  await schedule.runNow(task.id);
+  await store.matildaSettings({ effort: "xhigh" });
+  await schedule.runNow(task.id);
+  await store.chat(async () => "another", id);
+  await schedule.runNow(task.id);
+  assert.deepEqual(h.sends.map(row => row.effort), ["high", "xhigh", undefined]);
+  assert.equal((await store.matildaSettings()).effort, "xhigh");
+});

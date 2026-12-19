@@ -204,6 +204,10 @@ export async function prepareLoveSpotTurn(
     !Array.isArray(input) &&
     (input.attachments === undefined || Array.isArray(input.attachments))
   ) {
+    if (operation === "send" && input.effort === undefined) {
+      const effort = await loveSpot.linkedEffort(id);
+      if (effort) input.effort = effort;
+    }
     input.attachments = [
       ...(input.attachments ?? []),
       {
