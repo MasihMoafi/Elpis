@@ -204,9 +204,13 @@ async fn extract_metadata_from_rollout_uses_session_meta() {
         ordinal: None,
         item: RolloutItem::ResponseItem(crate::ResponseItemEnvelope::new(
             codex_protocol::models::ResponseItem::Message {
+                status: None,
+                encrypted_content: None,
                 id: None,
                 role: "assistant".to_string(),
                 content: vec![codex_protocol::models::ContentItem::OutputText {
+                    annotations: None,
+                    logprobs: None,
                     text: "before metadata".to_string(),
                 }],
                 phase: None,
