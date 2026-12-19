@@ -240,7 +240,9 @@ function registerStateImpl({
   ipcMain,
   dialog,
   store,
+  commandHome,
 }: {
+  commandHome?: string | undefined;
   host: BrowserWindow;
   origin: string;
   ipcMain: ReturnType<ReturnType<typeof createWindowIpc>>;
@@ -277,10 +279,21 @@ function registerStateImpl({
     if (!host.webContents.isDestroyed() && new URL(host.webContents.mainFrame.url).origin === origin)
       host.webContents.send("elpis:state:changed", change);
   });
-  ipcMain.handle("elpis:folder", async event => {
+  async function chooseFolder(event: IpcMainInvokeEvent, title: string) {
     authorize(event);
-    const result = await dialog.showOpenDialog(host, { title: "Choose project folder", properties: ["openDirectory"] });
-    return result.canceled ? null : fs.realpathSync(result.filePaths[0]!);
+    const result = await dialog.showOpenDialog(host, { title, properties: ["openDirectory"] });
+    return result.canceled ? null : result.filePaths[0] ?? null;
+  }
+  ipcMain.handle("elpis:folder", async event => {
+    const folder = await chooseFolder(event, "Choose project folder");
+    return folder ? fs.promises.realpath(folder) : null;
+  });
+  ipcMain.handle("elpis:codebase:add", async event => {
+    const folder = await chooseFolder(event, "Add repository");
+    if (!folder) return null;
+    if (!commandHome) return { error: "Elpis data folder is unavailable." };
+    const { addCodebaseRepository } = await import("../bridge/codebase-projects.mts");
+    return addCodebaseRepository(folder, commandHome).catch((error: Error) => ({ error: error.message }));
   });
   ipcMain.handle("elpis:folder:resolve", async (event, folder, action) => {
     authorize(event);
@@ -311,7 +324,7 @@ function registerStateImpl({
   return () => {
     unsubscribe();
     ipcMain.removeListener("elpis:state:read", read);
-    for (const channel of ["elpis:state:write", "elpis:folder", "elpis:folder:resolve"]) ipcMain.removeHandler(channel);
+    for (const channel of ["elpis:state:write", "elpis:folder", "elpis:codebase:add", "elpis:folder:resolve"]) ipcMain.removeHandler(channel);
   };
 }
 export declare const createStateStore: typeof createStateStoreImpl;

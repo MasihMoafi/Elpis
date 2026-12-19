@@ -162,6 +162,7 @@ declare global {
       browser: DesktopBrowser;
       storage?: DesktopStorage;
       chooseFolder?: () => Promise<string | null>;
+      addCodebaseRepository?: () => Promise<{ root: string; name: string; usedAt: number; committedAt?: number } | null>;
       setTheme?: (dark: boolean, details?: { source: "system" | "light" | "dark"; background: string }) => void;
       resolveFolder?: (folder: string) => Promise<string>;
       projectFolder?: (folder: string, action: "check" | "create") => Promise<string | null>;

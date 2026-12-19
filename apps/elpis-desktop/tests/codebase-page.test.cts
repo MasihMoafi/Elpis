@@ -303,8 +303,109 @@ test('with no Git project in any chat, the page keeps the plain sentence and the
     const chooser = page.getByRole('combobox', { name: 'Project' });
     assert.equal(await chooser.innerText(), 'No Git projects');
     assert.equal(await chooser.isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Add repository', exact: true }).count(), 0, 'no folder dialog on this client');
     assert.equal(await page.locator('iframe[title="Codebase"]').count(), 0);
   } finally { await f.close(); }
+});
+
+function connectRepositoryDialog() {
+  const desktop = window as typeof window & { elpisDesktop: object; pickRepository: () => Promise<(typeof PROJECTS)[number] | null> };
+  Object.assign(desktop.elpisDesktop, { addCodebaseRepository: desktop.pickRepository });
+}
+
+test('an empty Codebase lets him cancel, recover from an invalid folder and open a repository without starting a chat', async () => {
+  const projects: typeof PROJECTS = [];
+  const repo = { root: '/work/Notes + UI #2', name: 'Notes + UI #2', usedAt: 4, committedAt: 1 };
+  const f = await fixture({ routes: routes(projects, null) });
+  try {
+    const { page } = f;
+    let attempts = 0;
+    await page.exposeFunction('pickRepository', () => {
+      attempts++;
+      if (attempts === 1) return null;
+      if (attempts === 2) throw Error("Error invoking remote method 'add-repository': Error: Choose a Git repository.");
+      projects.push(repo);
+      return repo;
+    });
+    await page.evaluate(connectRepositoryDialog);
+    await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
+    await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
+    const chooser = page.getByRole('combobox', { name: 'Project', exact: true });
+    const add = page.getByRole('button', { name: 'Add repository', exact: true });
+    const error = page.getByText('Choose a Git repository.', { exact: true });
+    await chooser.filter({ hasText: 'No Git projects' }).waitFor();
+    await add.click();
+    await add.click({ trial: true });
+    assert.equal(attempts, 1);
+    assert.equal(await page.locator('.observability').getByRole('alert').count(), 0);
+    assert.equal(await chooser.innerText(), 'No Git projects');
+    await add.click();
+    await error.waitFor();
+    assert.equal(await chooser.isDisabled(), true);
+    assert.equal(await page.locator('iframe[title="Codebase"]').count(), 0);
+    await add.click();
+    await heading(page, /^Notes \+ UI #2 holds/).waitFor();
+    assert.equal(await chooser.innerText(), repo.name);
+    assert.equal(await error.count(), 0);
+    assert.equal(f.posts.some(({ path }: { path: string }) => path === '/api/threads'), false);
+    await page.getByRole('radio', { name: 'Trajectory', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Chat', exact: true }).waitFor();
+    assert.equal(await add.count(), 0);
+    await page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true }).click();
+    await chooser.waitFor();
+    assert.equal(await add.count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('adding a repository survives a late project list, repeat additions and reopening', async () => {
+  const demo = PROJECTS[0]!, other = PROJECTS[1]!;
+  const projects = [demo];
+  const pending = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const f = await fixture({ routes: {
+    ...routes(projects, demo.root),
+    '/api/codebase/projects': async (_: unknown, url: URL) => {
+      const snapshot = projects.slice();
+      if (!url.searchParams.has('ledger') && snapshot.length === 1) {
+        started.resolve();
+        await pending.promise;
+      }
+      return { projects: snapshot, current: demo.root };
+    },
+  } });
+  try {
+    const { page } = f;
+    await page.exposeFunction('pickRepository', async () => {
+      await started.promise;
+      if (!projects.includes(other)) projects.push(other);
+      return other;
+    });
+    await page.evaluate(connectRepositoryDialog);
+    await openCodebase(page);
+    const add = page.getByRole('button', { name: 'Add repository', exact: true });
+    const chooser = page.getByRole('combobox', { name: 'Project', exact: true });
+    await add.click();
+    await heading(page, /^other holds/).waitFor();
+    pending.resolve();
+    await chooser.click();
+    const original = page.locator('[data-project-root="/work/demo"]');
+    await original.waitFor();
+    assert.equal(await chooser.innerText(), other.name);
+    await original.click();
+    await heading(page, /^demo holds/).waitFor();
+    await add.click();
+    await heading(page, /^other holds/).waitFor();
+    await chooser.click();
+    await original.waitFor();
+    assert.equal(await page.locator('[data-project-root="/work/other"]').count(), 1);
+    await page.reload();
+    await page.evaluate(connectRepositoryDialog);
+    await openCodebase(page);
+    await heading(page, /^other holds/).waitFor();
+    assert.equal(await chooser.innerText(), other.name);
+    assert.deepEqual(f.errors, []);
+  } finally { started.resolve(); pending.resolve(); await f.close(); }
 });
 
 test('each report opens in sight with reachable navigation', async () => {

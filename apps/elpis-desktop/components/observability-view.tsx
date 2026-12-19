@@ -151,6 +151,23 @@ export function ObservabilityView({
   const page = ledgerOnly ? "ledger" : tab;
   const projectPage = page === "ledger" || page === "codebase";
   const codebase = useCodebaseProject(picked, projectPage, ledgerOnly ? "ledger" : "codebase");
+  const addRepository = page === "codebase" && typeof window !== "undefined" ? window.elpisDesktop?.addCodebaseRepository : undefined;
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState("");
+  async function pickRepository() {
+    if (!addRepository || adding) return;
+    setAdding(true);
+    setAddError("");
+    try {
+      const selected = await addRepository();
+      if (selected) codebase.include(selected);
+    } catch (error) {
+      const message = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : "";
+      setAddError(message || "Could not add this repository. Try again.");
+    } finally {
+      setAdding(false);
+    }
+  }
   return (
     <div
       className="observability"
@@ -171,10 +188,26 @@ export function ObservabilityView({
         />}
         {page === "trajectory" && <ChatPicker chats={chats} picked={picked} setPicked={setPicked} />}
         {page === "trajectory" && picked && <ProjectHealth threadId={picked} />}
-        {projectPage && (codebase.root || (!codebase.loading && !codebase.failed)) && (
+        {ledgerOnly && (codebase.root || (!codebase.loading && !codebase.failed)) && (
           <CodebaseProjectPicker projects={codebase.projects} root={codebase.root} onChoose={codebase.choose} />
         )}
+        {page === "codebase" && (
+          <div className="observability-repositories">
+            {(codebase.root || (!codebase.loading && !codebase.failed)) && (
+              <CodebaseProjectPicker projects={codebase.projects} root={codebase.root} onChoose={root => {
+                setAddError("");
+                codebase.choose(root);
+              }} />
+            )}
+            {addRepository && <Button variant="outline" size="sm" onClick={pickRepository}
+              disabled={adding} disabledReason="Choosing a repository…" aria-busy={adding}
+              aria-label="Add repository" title="Choose a local Git repository">
+              {adding ? "Choosing…" : "Add repository"}
+            </Button>}
+          </div>
+        )}
       </div>
+      {page === "codebase" && addError && <SettingsNotice tone="alert">{addError}</SettingsNotice>}
       {projectPage && codebase.root && codebase.failed && <SettingsNotice tone="alert">
         Could not refresh the project list. Showing the previous list.{" "}
         <Button variant="outline" onClick={codebase.refresh}>Retry</Button>
@@ -195,7 +228,7 @@ export function ObservabilityView({
           </SettingsNotice>
         ) : (
           <SettingsNotice>
-            {picked
+            {addRepository ? "Add a local Git repository to see its code and history." : picked
               ? "This chat's folder is not a Git project, and none of your chats works in one yet."
               : "None of your chats works in a Git project yet."}
           </SettingsNotice>

@@ -4,13 +4,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ServerState } from "./server-http.mts";
 import { codebaseReport } from "./codebase.mts";
-import { codebaseProjects, repositoryOf } from "./codebase-projects.mts";
+import { addCodebaseRepository, codebaseProjects, repositoryOf } from "./codebase-projects.mts";
 
 test("the ledger accepts a project data file and refuses links and damaged data", async t => {
   const { readProjectLedger } = await import("./server-threads.mts");
@@ -96,7 +96,7 @@ test("the Board can read a saved project's Ledger before its first chat without 
   const projects = [{ id: "p1", name: "demo", cwd: f.elpis }];
   const values = { "elpis-projects-v1": JSON.stringify({ projects, selectedId: "p1" }) };
   const state = {
-    options: { workspaceStore: { snapshot: () => ({ values }) } },
+    options: { elpisHome: join(f.top, "elpis-home"), workspaceStore: { snapshot: () => ({ values }) } },
     client: {
       listThreads: async () => ({ data: [] }),
       projectLedger: async (root: string) => ({ root, tasks: [{ id: "BOX" }] }),
@@ -170,4 +170,92 @@ test("the chooser lists each repository his chats use once, the most recently us
   ]);
   assert.deepEqual(await codebaseProjects([{ cwd: f.router, usedAt: 1 }, { cwd: f.worker }]), [], "no Git anywhere: an empty list");
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: f.elpis }).toString(), "", "nothing was written in the project");
+});
+
+async function codebaseRequests(home: string, chats: string[] = []) {
+  const { handleThreadRoutes } = await import("./server-threads.mts");
+  const state = {
+    options: { elpisHome: home },
+    client: {
+      listThreads: async () => ({ data: chats.map(cwd => ({ cwd, updatedAt: 123 })) }),
+      projectLedger: async (root: string) => ({ root, tasks: [] }),
+    },
+  } as unknown as ServerState;
+  return async (kind: string, query: Record<string, string> = {}) => {
+    let payload = "";
+    const response = { writeHead() {}, end(bytes: Buffer) { payload = bytes.toString(); } };
+    const url = new URL("http://localhost/api/codebase/" + kind);
+    url.search = new URLSearchParams(query).toString();
+    await handleThreadRoutes(state, {} as IncomingMessage, response as unknown as ServerResponse, url, "GET");
+    return JSON.parse(payload);
+  };
+}
+
+test("a chosen repository survives a fresh client and authorizes only its exact report, never a Ledger", async t => {
+  const f = folders();
+  t.after(f.done);
+  const home = join(f.top, "private");
+  const get = await codebaseRequests(home);
+  await assert.rejects(get("report", { root: f.elpis }), { status: 404 });
+  writeFileSync(join(f.elpis, ".elpis-ledger.json"), '{"tasks":[]}');
+  const chosen = await addCodebaseRepository(f.worktree, home);
+  assert.deepEqual(chosen, { root: f.elpis, name: "Elpis", usedAt: 0, committedAt: 1_700_000_000 });
+  assert.deepEqual(await addCodebaseRepository(join(f.elpis, "src"), home), chosen);
+  assert.deepEqual((await get("projects")).projects, [chosen]);
+  assert.equal((await get("report", { root: f.elpis })).root, f.elpis);
+  for (const root of [f.worktree, f.rustidian, f.p, join(f.elpis, "src"), f.elpis + "/."]) {
+    await assert.rejects(get("report", { root }), { status: 404 });
+  }
+  for (const query of [{ ledger: "1" }, { includeLedger: "1" }, { ledger: "1", includeLedger: "1" }]) {
+    const listed = await get("projects", { ...query, preferred: f.elpis });
+    assert.deepEqual(listed.projects, []);
+    assert.equal(listed.initialLedger, undefined);
+  }
+  await assert.rejects(get("ledger", { root: f.elpis }), { status: 404 });
+  const reopened = await codebaseRequests(home);
+  assert.deepEqual((await reopened("projects")).projects, [chosen]);
+  assert.equal((await reopened("report", { root: f.elpis })).root, f.elpis);
+  const overlapping = await codebaseRequests(home, [f.elpis]);
+  assert.deepEqual((await overlapping("projects")).projects, [{ ...chosen, usedAt: 123 }]);
+  assert.equal((await overlapping("ledger", { root: f.elpis })).root, f.elpis);
+  const otherProfile = await codebaseRequests(join(f.top, "other"));
+  await assert.rejects(otherProfile("report", { root: f.elpis }), { status: 404 });
+});
+
+test("non-repositories, changed records and redirected folders cannot authorize a scan", async t => {
+  const f = folders();
+  t.after(f.done);
+  const home = join(f.top, "private");
+  const get = await codebaseRequests(home);
+  for (const bad of [f.p, f.worker, join(f.top, "gone"), join(f.elpis, "src/a.ts"), "relative"]) {
+    await assert.rejects(addCodebaseRepository(bad, home), /Choose a Git repository/);
+  }
+  assert.deepEqual((await get("projects")).projects, []);
+  const pointer = join(f.top, "pointer");
+  mkdirSync(pointer);
+  writeFileSync(join(pointer, ".git"), "gitdir: " + join(f.elpis, ".git") + "\n");
+  await assert.rejects(addCodebaseRepository(pointer, home), /Choose a Git repository/);
+  const alias = join(f.top, "alias");
+  symlinkSync(f.elpis, alias);
+  assert.equal((await addCodebaseRepository(alias, home)).root, f.elpis);
+  await assert.rejects(get("report", { root: alias }), { status: 404 });
+  const directory = join(home, "codebase-repositories");
+  const record = join(directory, readdirSync(directory)[0]!);
+  assert.equal(statSync(directory).mode & 0o777, 0o700);
+  assert.equal(statSync(record).mode & 0o777, 0o600);
+  const outside = join(f.top, "outside");
+  renameSync(record, outside);
+  symlinkSync(outside, record);
+  await assert.rejects(get("report", { root: f.elpis }), { status: 404 });
+  await addCodebaseRepository(f.elpis, home);
+  writeFileSync(record, f.rustidian);
+  assert.deepEqual((await get("projects")).projects, []);
+  await assert.rejects(get("report", { root: f.rustidian }), { status: 404 });
+  await addCodebaseRepository(f.elpis, home);
+  assert.equal((await get("projects")).projects.length, 1);
+  renameSync(f.elpis, join(f.top, "old"));
+  symlinkSync(f.rustidian, f.elpis);
+  assert.deepEqual((await get("projects")).projects, []);
+  await assert.rejects(get("report", { root: f.elpis }), { status: 404 });
+  await assert.rejects(get("report", { root: f.rustidian }), { status: 404 });
 });

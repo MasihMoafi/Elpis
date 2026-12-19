@@ -61,7 +61,8 @@ export function Code({ report }: { report: CodebaseReport | CodebaseOverview }) 
     <Heading title={`${report.name} holds ${count(total, "line")} of code and data${share}`}>
       Tracked files in the working copy. Markdown, lock files, media and build output are excluded.
     </Heading>
-    {top && "churnLog" in report && <ChangeTimeline report={report} />}
+    {"shallow" in report && report.shallow && <p>Only part of the Git history is available. Changes exclude the initial snapshot.</p>}
+    {top && "churnLog" in report && (!report.shallow || report.churnLog.length > 0) && <ChangeTimeline report={report} />}
     {top ? <ReportTable label="Code by folder" headers={[pathColumn("Folder"), numberColumn("Files"), numberColumn("Lines")]}
       rows={report.code.map(item => [item.k, item.d.replace(/^1 files$/, "1 file"), <Bar key={item.k} value={item.v} max={top.v} />])} />
       : <SettingsEmpty title="No tracked code">Track a source file to see its size here.</SettingsEmpty>}
@@ -164,6 +165,7 @@ export function Churn({ report }: ProjectReport) {
   const maximum = totals.reduce((max, [, row]) => Math.max(max, row.size, row.lines), 0);
   return <>
     <Heading title={!invalid && rows.length ? `Churn reached 1.5× file size in ${over} of ${count(rows.length, "file")}` : "Churn"}>
+      {report.shallow && "Only part of the Git history is available. Changes exclude the initial snapshot. "}
       Size is the current line count. Churn counts lines added and deleted in the selected period. For a 100-line file, 120 additions and 30 deletions give 150 ÷ 100 = 1.5×.
     </Heading>
     <div className="range">
@@ -174,7 +176,7 @@ export function Churn({ report }: ProjectReport) {
     </div>
     {invalidDate ? <p role="alert">Use YYYY-MM-DD for both dates, up to today.</p> :
       invalid ? <p role="alert">Choose both dates with the start on or before the end.</p> :
-      !rows.length ? <p role="status">No changes in these dates.</p> :
+      !rows.length ? <p role="status">{report.shallow ? "No changes in the available history for these dates." : "No changes in these dates."}</p> :
       <ReportTable label="Size today against churn" sort={sort} onSort={changeSort}
         headers={[pathColumn("File"), meterColumn("Size"), meterColumn("Churn"), numberColumn("Commits"), numberColumn("Churn ÷ size")]}
         rows={rows.slice(0, shown).map(([file, row]) => [file, <Bar key="size" value={row.size} max={maximum} />,

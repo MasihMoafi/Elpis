@@ -12,6 +12,21 @@
   gap:6px 24px;
 }
 
+.observability-repositories {
+  display:flex;
+  align-items:center;
+  gap:var(--space-2);
+  min-width:0;
+  max-width:100%;
+}
+
+@container workspace (width < 700px) {
+  .observability[data-observation="codebase"] .observability-repositories {
+    grid-column:1 / -1;
+    flex-wrap:wrap;
+  }
+}
+
 @container workspace (width < 560px) {
   /* Long branch names should leave room to read the trajectory below. */
   .observability-bar > .observability-health {

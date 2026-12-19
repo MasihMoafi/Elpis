@@ -167,6 +167,7 @@ contextBridge.exposeInMainWorld("elpisDesktop", {
     },
   } }),
   chooseFolder: () => ipcRenderer.invoke("elpis:folder"),
+  addCodebaseRepository: () => ipcRenderer.invoke("elpis:codebase:add").then(checked),
   setTheme: (dark, details) =>
     ipcRenderer.send("elpis:theme", dark === true, { source: details?.source, background: details?.background }),
   resolveFolder: folder => ipcRenderer.invoke("elpis:folder:resolve", folder),

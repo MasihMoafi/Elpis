@@ -38,6 +38,12 @@ In *High Output Management*, Andrew Grove pairs production with its possible adv
 
 Review compares successive distinct observations for the same project. A first observation or an older report without findings has no comparison. Test outcomes describe the committed revision, review suggestions use working files, and exact file matches use the Git index. None establishes a defect rate, runtime cost or a maturity level.
 
+## Adding a repository
+
+In Observability → Codebase, **Add repository** opens the desktop folder chooser. A Git folder, a subfolder or a linked worktree selects its main checkout. Codebase remembers the selection privately across restarts. Choosing it again opens the same report. Cancelling or choosing an invalid folder leaves the current report in place.
+
+An explicit choice permits a report for that repository only. It creates no chat, sidebar project or Ledger access. Code review includes Zig source files. A shallow checkout shows a history warning and excludes the initial snapshot from churn.
+
 ## Project roadmap
 
 Roadmap opens the same project in Workflows. The live view uses the saved workflow runs, their checkpoints and the recorded exchanges between chats.

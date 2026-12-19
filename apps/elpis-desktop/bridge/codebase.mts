@@ -52,6 +52,7 @@ export type CodebaseReport = {
   /** Files that changed, with their size today; the log names them by their place in this list. */
   churnFiles: [file: string, lines: number][];
   churnLog: [date: string, changes: [file: number, lines: number][]][];
+  shallow?: boolean;
   dups: { files: string[]; bytes: number; kind: "media" | "docs" | "other" }[];
   /** Every checkout: folder, megabytes on disk (-1 when it could not be measured), branch, last commit, unsaved files. */
   worktrees: [folder: string, megabytes: number, branch: string, lastCommit: string, unsaved: number][];
@@ -151,7 +152,10 @@ async function churn(root: string, lines: Map<string, number>) {
   const churnFiles: CodebaseReport["churnFiles"] = [];
   const churnLog: CodebaseReport["churnLog"] = [];
   const index = new Map<string, number>();
-  const log = await git(root, "log", "--numstat", "--format=@%as", "--no-renames");
+  const shallow = (await git(root, "rev-parse", "--is-shallow-repository")).trim() === "true";
+  // A shallow boundary has no parent on disk. Counting it as a new project
+  // would turn every line in that snapshot into an edit on one arbitrary day.
+  const log = await git(root, ...(shallow ? ["-c", "log.showRoot=false"] : []), "log", "--numstat", "--format=@%as", "--no-renames");
   let date = "";
   let changes: [number, number][] = [];
   const finish = () => {
@@ -177,7 +181,7 @@ async function churn(root: string, lines: Map<string, number>) {
     changes.push([index.get(file)!, Number(added) + Number(removed)]);
   }
   finish();
-  return { churnFiles, churnLog };
+  return { churnFiles, churnLog, shallow };
 }
 
 async function duplicates(root: string): Promise<CodebaseReport["dups"]> {
@@ -290,7 +294,7 @@ async function readiness(root: string, files: string[]) {
   const withScript = (name: string) => [...scripts].filter(([, all]) => all[name]).map(([file]) => `${file}: npm run ${name}`);
   const workflows = found(/^\.github\/workflows\/[^/]+\.ya?ml$/);
   const workflowReports = await Promise.all(workflows.map(async file => ({ file, text: await text(file) })));
-  const testCommand = /\b(npm (run )?test|node --test|pytest|cargo (nextest|test)|vitest|jest|go test)\b/;
+  const testCommand = /\b(npm (run )?test|node --test|pytest|cargo (nextest|test)|vitest|jest|go test|zig (build )?test)\b/;
   const testWorkflows = workflowReports
     .filter(({ text: body }) => testCommand.test(body) && workflowRunsOnPush(body))
     .map(({ file }) => file);
@@ -308,7 +312,7 @@ async function readiness(root: string, files: string[]) {
         ),
         check(
           "Type checking is configured",
-          [...strict, ...found(/(^|\/)(mypy\.ini|pyrightconfig\.json|Cargo\.toml|go\.mod)$/)],
+          [...strict, ...found(/(^|\/)(mypy\.ini|pyrightconfig\.json|Cargo\.toml|go\.mod|build\.zig)$/)],
           "no strict TypeScript, typed language or type checker settings",
         ),
         check(
@@ -323,8 +327,8 @@ async function readiness(root: string, files: string[]) {
       [
         check(
           "A build or run command is written down",
-          [...withScript("build"), ...withScript("start"), ...found(/^(Makefile|justfile|Cargo\.toml|pyproject\.toml)$/)],
-          "no build script, Makefile, justfile, Cargo.toml or pyproject.toml",
+          [...withScript("build"), ...withScript("start"), ...found(/^(Makefile|justfile|Cargo\.toml|pyproject\.toml|build\.zig)$/)],
+          "no build script or recognized build configuration",
         ),
         check("Dependencies are locked", files.filter(lock), "no lock file in Git"),
         check(
@@ -395,14 +399,14 @@ async function readiness(root: string, files: string[]) {
 }
 
 type Stored = { findings?: string[] | undefined; at: string; commit: string; pillars: CodebaseReport["pillars"] };
-const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".py", ".go"]);
+const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".py", ".go", ".zig"]);
 const LONG_FN_LINES = 60;
 const MAX_FN_ARGS = 4;
 const DUP_WINDOW = 8;
 
 type Finding = { file: string; kind: string; subject: string; value: number; line: number };
 type Scan = { items: Finding[]; scanned: number; skipped: number };
-const TEST_PATH = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$|_tests?\.(go|py|rs)$|(^|\/)test_[^/]+\.py$/;
+const TEST_PATH = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$|_tests?\.(go|py|rs|zig)$|(^|\/)(tests?\.zig|test_[^/]+\.py)$/;
 
 export function countTopLevelArgs(rawArgs: string): number {
   const trimmed = rawArgs.trim();
