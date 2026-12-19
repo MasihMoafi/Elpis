@@ -3,34 +3,76 @@ use crate::session::{Command, Event};
 use eframe::egui;
 use serde_json::Value;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+const MAX_COMMAND_BYTES: usize = 1024 * 1024;
+const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+const COMMAND_CAPACITY: usize = 32;
+const EVENT_CAPACITY: usize = 8;
+const MAX_PENDING: usize = 32;
+// Include room for the notification that completes initialization.
+const WRITE_CAPACITY: usize = MAX_PENDING + 1;
+
 pub struct Engine {
-    inbox: Sender<Input>,
+    commands: SyncSender<Command>,
+    wake: SyncSender<()>,
+    stopping: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     pub events: Receiver<Event>,
 }
 
-enum Input {
-    Command(Command),
-    Message(Value),
-    Failed(&'static str),
-    Shutdown,
+type Response = Result<Value, &'static str>;
+
+struct Inbox {
+    commands: Receiver<Command>,
+    responses: Receiver<Response>,
+    wake: Receiver<()>,
+    stopping: Arc<AtomicBool>,
 }
 
-struct Server(Child);
+// Shut down the local endpoints even if a descendant inherited a server descriptor.
+struct Server {
+    child: Child,
+    input: UnixStream,
+    output: UnixStream,
+}
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.input.shutdown(Shutdown::Both);
+        let _ = self.output.shutdown(Shutdown::Both);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
+}
+
+fn read_response(reader: &mut impl BufRead) -> Response {
+    let mut line = Vec::new();
+    let size = reader
+        .take(MAX_FRAME_BYTES as u64 + 1)
+        .read_until(b'\n', &mut line)
+        .map_err(|_| "Could not read from the engine.")?;
+    if size == 0 {
+        return Err("Engine disconnected.");
+    }
+    if size > MAX_FRAME_BYTES {
+        return Err("Engine response too large.");
+    }
+    serde_json::from_slice::<Value>(&line)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or("Invalid engine response.")
 }
 
 impl Engine {
@@ -53,80 +95,128 @@ impl Engine {
                 return Err(io::Error::other("Expected a real engine profile directory"));
             }
         }
-        let mut server = Server(
-            std::process::Command::new(binary)
-                .args(["app-server", "--listen", "stdio://"])
-                .current_dir(project)
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("HOME", home)
-                .env("ELPIS_HOME", &engine)
-                .env("CODEX_HOME", engine)
-                .env("TMPDIR", tmp)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
-        let output = server.0.stdout.take().unwrap();
-        let mut input = io::BufWriter::new(server.0.stdin.take().unwrap());
-        let (inbox, incoming) = mpsc::channel();
-        let (writes, outgoing) = mpsc::channel::<Value>();
-        let (publish, events) = mpsc::channel();
-        let reader = inbox.clone();
-        thread::Builder::new().spawn(move || {
-            for line in BufReader::new(output).lines() {
-                let Ok(line) = line else { break };
-                let Ok(value) = serde_json::from_str(&line) else {
-                    let _ = reader.send(Input::Failed("Invalid engine response."));
-                    return;
-                };
-                if reader.send(Input::Message(value)).is_err() {
-                    return;
-                }
-            }
-            let _ = reader.send(Input::Failed("Engine disconnected."));
-        })?;
-        let writer = inbox.clone();
-        thread::Builder::new().spawn(move || {
-            for message in outgoing {
-                if writeln!(input, "{message}")
-                    .and_then(|_| input.flush())
-                    .is_err()
-                {
-                    let _ = writer.send(Input::Failed("Could not write to the engine."));
-                    return;
-                }
-            }
-        })?;
+        let (input, stdin) = UnixStream::pair()?;
+        let (output, stdout) = UnixStream::pair()?;
+        let child = std::process::Command::new(binary)
+            .args(["app-server", "--listen", "stdio://"])
+            .current_dir(project)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", home)
+            .env("ELPIS_HOME", &engine)
+            .env("CODEX_HOME", engine)
+            .env("TMPDIR", tmp)
+            .stdin(OwnedFd::from(stdin))
+            .stdout(OwnedFd::from(stdout))
+            .stderr(Stdio::null())
+            .spawn()?;
+        let server = Server {
+            child,
+            input,
+            output,
+        };
+        let mut input = server.input.try_clone()?;
+        let mut output = BufReader::new(server.output.try_clone()?);
+        let (commands, incoming) = mpsc::sync_channel(COMMAND_CAPACITY);
+        let (publish, events) = mpsc::sync_channel(EVENT_CAPACITY);
+        // A single outstanding wake suffices. The worker checks both queues before sleeping.
+        let (wake, awake) = mpsc::sync_channel(1);
+        let signal = wake.clone();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let shutdown = stopping.clone();
         let project = project.to_owned();
         let worker = thread::Builder::new().spawn(move || {
-            let result = run(Protocol::new(project), incoming, writes, &publish, &ctx);
-            drop(server);
-            if let Err(reason) = result {
-                let _ = publish.send(Event::Disconnect {
+            let result = thread::scope(|scope| {
+                // Reap the server before joining either potentially blocked socket thread.
+                let _server = server;
+                let (responses, messages) = mpsc::sync_channel(1);
+                let (writes, outgoing) = mpsc::sync_channel::<Vec<u8>>(WRITE_CAPACITY);
+                let respond = move |message| {
+                    if responses.send(message).is_err() {
+                        return false;
+                    }
+                    let _ = signal.try_send(());
+                    true
+                };
+                let report = respond.clone();
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        loop {
+                            let message = read_response(&mut output);
+                            let failed = message.is_err();
+                            if !respond(message) || failed {
+                                return;
+                            }
+                        }
+                    })
+                    .map_err(|_| "Cannot start the engine reader.")?;
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        for message in outgoing {
+                            if input.write_all(&message).is_err() {
+                                report(Err("Could not write to the engine."));
+                                return;
+                            }
+                        }
+                    })
+                    .map_err(|_| "Cannot start the engine writer.")?;
+                let inbox = Inbox {
+                    commands: incoming,
+                    responses: messages,
+                    wake: awake,
+                    stopping: shutdown,
+                };
+                run(Protocol::new(project), inbox, writes, &publish, &ctx)
+            });
+            let event = match result {
+                Ok(None) => return,
+                Ok(Some(event)) => event,
+                Err(reason) => Event::Disconnect {
                     text: format!("{reason} Check the chat before retrying."),
-                });
+                },
+            };
+            if publish.send(event).is_ok() {
                 ctx.request_repaint();
             }
         })?;
         Ok(Self {
-            inbox,
+            commands,
+            wake,
+            stopping,
             worker: Some(worker),
             events,
         })
     }
 
     pub fn send(&self, command: Command) -> io::Result<()> {
-        self.inbox
-            .send(Input::Command(command))
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "Engine disconnected"))
+        let size = match &command {
+            Command::Send { id, text } => id.len() + text.len(),
+            Command::Resume { id, thread } => id.len() + thread.len(),
+            Command::Stop { id } => id.len(),
+        };
+        if size > MAX_COMMAND_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "This chat request is too large.",
+            ));
+        }
+        self.commands.try_send(command).map_err(|err| match err {
+            TrySendError::Full(_) => io::Error::new(io::ErrorKind::WouldBlock, "Engine busy"),
+            TrySendError::Disconnected(_) => {
+                io::Error::new(io::ErrorKind::BrokenPipe, "Engine disconnected")
+            }
+        })?;
+        let _ = self.wake.try_send(());
+        Ok(())
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        let _ = self.inbox.send(Input::Shutdown);
+        // Release a blocked publisher and signal shutdown without needing a free command slot.
+        self.stopping.store(true, Ordering::Release);
+        self.events = mpsc::sync_channel(0).1;
+        let _ = self.wake.try_send(());
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -135,56 +225,87 @@ impl Drop for Engine {
 
 fn run(
     mut protocol: Protocol,
-    incoming: Receiver<Input>,
-    writes: Sender<Value>,
-    publish: &Sender<Event>,
+    inbox: Inbox,
+    writes: SyncSender<Vec<u8>>,
+    publish: &SyncSender<Event>,
     ctx: &egui::Context,
-) -> Result<(), &'static str> {
+) -> Result<Option<Event>, &'static str> {
+    let mut ready = false;
     let mut pending = Vec::<(Value, Instant)>::new();
     let mut batch = (vec![protocol.initialize()], Vec::new());
     loop {
         for request in batch.0 {
             if let (Some(id), Some(method)) = (request.get("id"), request.get("method")) {
+                if pending.len() >= MAX_PENDING {
+                    return Err("Too many unanswered engine requests.");
+                }
                 let seconds = if method == "initialize" { 30 } else { 90 };
                 pending.push((id.clone(), Instant::now() + Duration::from_secs(seconds)));
             }
-            writes.send(request).map_err(|_| "Engine disconnected.")?;
+            let mut line = serde_json::to_vec(&request).map_err(|_| "Invalid engine request.")?;
+            if line.len() >= MAX_FRAME_BYTES {
+                return Err("Engine request too large.");
+            }
+            line.push(b'\n');
+            writes.try_send(line).map_err(|err| match err {
+                TrySendError::Full(_) => "The engine stopped accepting requests.",
+                TrySendError::Disconnected(_) => "Engine disconnected.",
+            })?;
         }
-        let mut disconnected = false;
         for event in batch.1 {
-            disconnected |= matches!(event, Event::Disconnect { .. });
+            if matches!(event, Event::Disconnect { .. }) {
+                // A replacement session may start as soon as the window sees this event.
+                return Ok(Some(event));
+            }
+            ready |= matches!(event, Event::Ready);
             if publish.send(event).is_err() {
-                return Ok(());
+                return Ok(None);
             }
             ctx.request_repaint();
         }
-        if disconnected {
-            return Ok(());
-        }
-        // Only requests have deadlines. A streaming turn can run indefinitely.
-        let input = match pending.iter().map(|(_, deadline)| *deadline).min() {
-            Some(deadline) => {
-                let wait = deadline
-                    .checked_duration_since(Instant::now())
-                    .ok_or("Engine timed out.")?;
-                incoming
-                    .recv_timeout(wait)
-                    .map_err(|_| "Engine timed out.")?
+        // A streaming turn has no deadline. Keep checking requests even during a flood.
+        let deadline = pending.iter().map(|(_, deadline)| *deadline).min();
+        batch = loop {
+            if inbox.stopping.load(Ordering::Acquire) {
+                return Ok(None);
             }
-            None => incoming.recv().map_err(|_| "Engine disconnected.")?,
-        };
-        batch = match input {
-            Input::Command(command) => protocol.command(command),
-            Input::Message(message) => {
-                if message.get("method").is_none()
-                    && let Some(id) = message.get("id")
-                {
-                    pending.retain(|(request, _)| request != id);
+            let wait = deadline
+                .map(|end| {
+                    end.checked_duration_since(Instant::now())
+                        .ok_or("Engine timed out.")
+                })
+                .transpose()?;
+            if ready
+                && pending.len() < MAX_PENDING
+                && let Ok(command) = inbox.commands.try_recv()
+            {
+                let prompt = matches!(command, Command::Send { .. });
+                let output = protocol.command(command);
+                if prompt && output.0.is_empty() && output.1.is_empty() {
+                    return Err("The engine could not accept this message.");
                 }
-                protocol.receive(message)
+                break output;
             }
-            Input::Failed(reason) => return Err(reason),
-            Input::Shutdown => return Ok(()),
+            match inbox.responses.try_recv() {
+                Ok(response) => {
+                    let message = response?;
+                    if message.get("method").is_none()
+                        && let Some(id) = message.get("id")
+                    {
+                        pending.retain(|(request, _)| request != id);
+                    }
+                    break protocol.receive(message);
+                }
+                Err(TryRecvError::Disconnected) => return Err("Engine disconnected."),
+                Err(TryRecvError::Empty) => {}
+            }
+            match wait {
+                Some(wait) => inbox
+                    .wake
+                    .recv_timeout(wait)
+                    .map_err(|_| "Engine timed out.")?,
+                None => inbox.wake.recv().map_err(|_| "Engine disconnected.")?,
+            }
         };
     }
 }
@@ -271,5 +392,159 @@ mod tests {
         symlink(&fixture.0, fixture.0.join("engine")).unwrap();
         assert!(fixture.open().is_err());
         assert!(!fixture.0.join("launched").exists());
+    }
+
+    #[test]
+    fn response_size_is_enforced_before_waiting_for_a_newline() {
+        let bytes = vec![b'x'; MAX_FRAME_BYTES + 100];
+        let mut reader = bytes.as_slice();
+        assert_eq!(read_response(&mut reader), Err("Engine response too large."));
+        assert_eq!(reader.len(), 99);
+    }
+
+    #[test]
+    fn malformed_and_truncated_responses_end_the_connection() {
+        for mut bytes in [b"bad\n".as_slice(), b"[1]\n", b"{\"id\":1", b"\xff\n"] {
+            assert_eq!(read_response(&mut bytes), Err("Invalid engine response."));
+        }
+        let mut bytes = b"{\"id\":1}\r\n".as_slice();
+        assert_eq!(read_response(&mut bytes).unwrap()["id"], 1);
+        assert_eq!(read_response(&mut bytes), Err("Engine disconnected."));
+    }
+
+    #[test]
+    fn oversized_prompt_is_refused_before_dispatch() {
+        let fixture = Fixture::new("exec sleep 10");
+        let engine = fixture.open().unwrap();
+        let error = engine
+            .send(Command::Send {
+                id: "a".into(),
+                text: "é".repeat(MAX_COMMAND_BYTES / 2 + 1),
+            })
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn full_input_queue_rejects_a_prompt_without_waiting_for_the_engine() {
+        let fixture = Fixture::new("exec sleep 10");
+        let engine = fixture.open().unwrap();
+        for index in 0..COMMAND_CAPACITY {
+            engine
+                .send(Command::Resume {
+                    id: index.to_string(),
+                    thread: index.to_string(),
+                })
+                .unwrap();
+        }
+        let error = engine
+            .send(Command::Send {
+                id: "another".into(),
+                text: "keep me".into(),
+            })
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn failed_handshake_reaps_the_server_before_allowing_reconnect() {
+        let fixture = Fixture::new(
+            r#"
+            echo $$ > pid
+            IFS= read -r line
+            echo '{"id":1,"error":{"message":"failed"}}'
+            exec sleep 10
+        "#,
+        );
+        let engine = fixture.open().unwrap();
+        assert!(matches!(
+            engine.events.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Event::Disconnect { .. }
+        ));
+        let pid = fs::read_to_string(fixture.0.join("pid")).unwrap();
+        assert!(!Path::new("/proc").join(pid.trim()).exists());
+    }
+
+    #[test]
+    fn closing_an_unread_event_queue_unblocks_the_publisher() {
+        let (commands, incoming) = mpsc::sync_channel(1);
+        let (responses, messages) = mpsc::sync_channel(1);
+        let (wake, awake) = mpsc::sync_channel(1);
+        let (writes, outgoing) = mpsc::sync_channel(1);
+        let (publish, events) = mpsc::sync_channel(0);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let inbox = Inbox {
+            commands: incoming,
+            responses: messages,
+            wake: awake,
+            stopping: stopping.clone(),
+        };
+        let worker = thread::spawn(move || {
+            let result = run(
+                Protocol::new(PathBuf::from("/")),
+                inbox,
+                writes,
+                &publish,
+                &egui::Context::default(),
+            );
+            assert_eq!(result, Ok(None));
+        });
+        let engine = Engine {
+            commands,
+            wake,
+            stopping,
+            worker: Some(worker),
+            events,
+        };
+        let timeout = Duration::from_secs(3);
+        outgoing.recv_timeout(timeout).unwrap();
+        responses
+            .send(Ok(serde_json::json!({"id":1,"result":{}})))
+            .unwrap();
+        engine.wake.try_send(()).unwrap();
+        // The initialized notification is emitted just before the blocked Ready event.
+        outgoing.recv_timeout(timeout).unwrap();
+        let (done, closed) = mpsc::sync_channel(1);
+        let closer = thread::spawn(move || {
+            drop(engine);
+            done.send(()).unwrap();
+        });
+        closed.recv_timeout(timeout).unwrap();
+        closer.join().unwrap();
+    }
+
+    #[test]
+    fn dropping_a_stalled_session_reaps_the_child() {
+        let fixture = Fixture::new(
+            r#"
+            echo $$ > pid
+            IFS= read -r line
+            echo '{"id":1,"result":{}}'
+            IFS= read -r line
+            dd bs=1 count=128 of=/dev/null
+            echo '{"id":2,"error":{"message":"stalled"}}'
+            exec sleep 10
+        "#,
+        );
+        let engine = fixture.open().unwrap();
+        assert_eq!(
+            engine.events.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Event::Ready
+        );
+        let pid = fs::read_to_string(fixture.0.join("pid")).unwrap();
+        engine
+            .send(Command::Resume {
+                id: "a".into(),
+                thread: "x".repeat(MAX_COMMAND_BYTES - 1),
+            })
+            .unwrap();
+        assert!(matches!(
+            engine.events.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Event::Error { .. }
+        ));
+        let start = Instant::now();
+        drop(engine);
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(!Path::new("/proc").join(pid.trim()).exists());
     }
 }

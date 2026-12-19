@@ -7,6 +7,9 @@ use std::path::PathBuf;
 
 type Output = (Vec<Value>, Vec<Event>);
 
+const MAX_EARLY_MESSAGES: usize = 256;
+const MAX_EARLY_BYTES: usize = 1024 * 1024;
+
 enum Pending {
     Initialize,
     Start(String),
@@ -20,7 +23,80 @@ struct Run {
     turn: Option<String>,
     stopping: bool,
     early: Vec<Value>,
-    streamed: HashSet<String>,
+    early_bytes: usize,
+    items: Vec<ReplyItem>,
+}
+
+struct ReplyItem {
+    id: String,
+    text: String,
+    complete: bool,
+}
+
+impl Run {
+    fn item_index(&mut self, id: &str) -> usize {
+        if let Some(index) = self.items.iter().position(|item| item.id == id) {
+            return index;
+        }
+        self.items.push(ReplyItem {
+            id: id.into(),
+            text: String::new(),
+            complete: false,
+        });
+        self.items.len() - 1
+    }
+
+    fn snapshot(&self, id: &str) -> Event {
+        let text = self
+            .items
+            .iter()
+            .map(|item| item.text.as_str())
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        Event::ReplaceReply {
+            id: id.into(),
+            text,
+        }
+    }
+
+    fn delta(&mut self, id: String, item_id: &str, text: &str) -> Option<Event> {
+        let index = self.item_index(item_id);
+        let item = &mut self.items[index];
+        if item.complete {
+            return None;
+        }
+        let first = item.text.is_empty();
+        item.text.push_str(text);
+        if self.stopping {
+            return None;
+        }
+        // Only a continuation of the last item can be appended unconditionally.
+        if index + 1 != self.items.len() || (first && index != 0) {
+            return Some(self.snapshot(&id));
+        }
+        Some(Event::Delta {
+            id,
+            text: text.into(),
+        })
+    }
+
+    fn complete_item(&mut self, item: &Value) -> bool {
+        if item["type"] != "agentMessage" {
+            return false;
+        }
+        let (Some(id), Some(text)) = (nonempty(&item["id"]), item["text"].as_str()) else {
+            return false;
+        };
+        let index = self.item_index(id);
+        let reply = &mut self.items[index];
+        reply.complete = true;
+        if reply.text == text {
+            return false;
+        }
+        text.clone_into(&mut reply.text);
+        true
+    }
 }
 
 pub struct Protocol {
@@ -155,7 +231,7 @@ impl Protocol {
                     vec![],
                 );
             }
-            return (vec![], self.notify(message).into_iter().collect());
+            return (vec![], self.notify(message).unwrap_or_default());
         }
         let Some(pending) = message["id"].as_u64().and_then(|n| self.pending.remove(&n)) else {
             return Output::default();
@@ -174,8 +250,16 @@ impl Protocol {
                 (vec![json!({"method":"initialized"})], vec![Event::Ready])
             }
             Pending::Interrupt(id, turn) => {
-                if failed && self.runs.get(&id).and_then(|r| r.turn.as_ref()) == Some(&turn) {
-                    return self.error(id, "Elpis could not confirm the stop.");
+                if failed
+                    && let Some(run) = self.runs.get_mut(&id)
+                    && run.turn.as_ref() == Some(&turn)
+                {
+                    run.stopping = false;
+                    let mut events = vec![Event::StopRejected { id: id.clone() }];
+                    if !run.items.is_empty() {
+                        events.push(run.snapshot(&id));
+                    }
+                    return (vec![], events);
                 }
                 Output::default()
             }
@@ -188,7 +272,7 @@ impl Protocol {
                 // A notification can beat the response. Only the response identifies our turn.
                 let events = std::mem::take(&mut run.early)
                     .into_iter()
-                    .filter_map(|m| self.notify(m))
+                    .flat_map(|m| self.notify(m).unwrap_or_default())
                     .collect();
                 (self.interrupt(&id).into_iter().collect(), events)
             }
@@ -251,18 +335,30 @@ impl Protocol {
         )
     }
 
-    fn notify(&mut self, message: Value) -> Option<Event> {
+    fn notify(&mut self, message: Value) -> Option<Vec<Event>> {
         let p = &message["params"];
         let thread = nonempty(&p["threadId"])?;
         let (id, _) = self.threads.iter().find(|(_, value)| *value == thread)?;
         let run = self.runs.get_mut(id)?;
         let method = message["method"].as_str()?;
-        let turn = if method == "turn/completed" || method == "turn/started" {
-            nonempty(&p["turn"]["id"])?
-        } else {
-            nonempty(&p["turnId"])?
+        let turn = match method {
+            "turn/completed" | "turn/started" => nonempty(&p["turn"]["id"])?,
+            "item/agentMessage/delta"
+            | "item/completed"
+            | "item/started"
+            | "item/mcpToolCall/progress" => nonempty(&p["turnId"])?,
+            _ => return None,
         };
         let Some(expected) = &run.turn else {
+            run.early_bytes += message.to_string().len();
+            if run.early.len() >= MAX_EARLY_MESSAGES || run.early_bytes > MAX_EARLY_BYTES {
+                let id = id.clone();
+                self.pending
+                    .retain(|_, pending| !matches!(pending, Pending::Turn(chat) if chat == &id));
+                self.unconfirmed.insert(id.clone());
+                let reason = "Too much early output. Reopen this chat to recover.";
+                return Some(self.error(id, reason).1);
+            }
             run.early.push(message);
             return None;
         };
@@ -275,8 +371,21 @@ impl Protocol {
             if status == Some("inProgress") {
                 return None;
             }
+            let mut events = Vec::new();
+            if status == Some("completed") {
+                // A summary may repeat just the final item. Keep all earlier items.
+                let mut changed = false;
+                if let Some(items) = p["turn"]["items"].as_array() {
+                    for item in items {
+                        changed |= run.complete_item(item);
+                    }
+                }
+                if changed || (run.stopping && !run.items.is_empty()) {
+                    events.push(run.snapshot(&id));
+                }
+            }
             self.runs.remove(&id);
-            return Some(match status {
+            events.push(match status {
                 Some("completed" | "interrupted") => Event::Done {
                     id,
                     stopped: status == Some("interrupted"),
@@ -286,35 +395,29 @@ impl Protocol {
                     text: "Elpis could not finish the reply.".into(),
                 },
             });
-        }
-        if run.stopping {
-            return None;
+            return Some(events);
         }
         let item = &p["item"];
         let progress = match method {
             "item/agentMessage/delta" => {
                 let text = nonempty(&p["delta"])?;
-                run.streamed.insert(nonempty(&p["itemId"])?.into());
-                return Some(Event::Delta {
-                    id,
-                    text: text.into(),
-                });
+                let event = run.delta(id, nonempty(&p["itemId"])?, text)?;
+                return Some(vec![event]);
             }
-            "item/completed" if item["type"] == "agentMessage" => {
-                let text = nonempty(&item["text"])?;
-                return run
-                    .streamed
-                    .insert(nonempty(&item["id"])?.into())
-                    .then(|| Event::Delta {
-                        id,
-                        text: text.into(),
-                    });
+            "item/completed" => {
+                let changed = run.complete_item(item);
+                return (changed && !run.stopping).then(|| vec![run.snapshot(&id)]);
             }
             "item/mcpToolCall/progress" => nonempty(&p["message"])?,
             "turn/started" => "Working",
             "item/started" => match item["type"].as_str()? {
                 "reasoning" => "Thinking",
-                "agentMessage" => "Writing",
+                "agentMessage" => {
+                    if let Some(item_id) = nonempty(&item["id"]) {
+                        run.item_index(item_id);
+                    }
+                    "Writing"
+                }
                 "commandExecution" => "Running a command",
                 "webSearch" => "Searching the web",
                 "mcpToolCall" => "Using a tool",
@@ -322,10 +425,13 @@ impl Protocol {
             },
             _ => return None,
         };
-        Some(Event::Progress {
+        if run.stopping {
+            return None;
+        }
+        Some(vec![Event::Progress {
             id,
             text: progress.into(),
-        })
+        }])
     }
 }
 

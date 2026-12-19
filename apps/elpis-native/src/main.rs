@@ -1,3 +1,6 @@
+mod board;
+mod browser;
+mod connection;
 mod chat_state;
 mod chat_ui;
 mod demo;
@@ -12,7 +15,8 @@ mod session;
 use chat_state::ChatState;
 use demo::Demo;
 use eframe::egui;
-use engine::Engine;
+use connection::Backend;
+use chat_ui::{Action, Surface};
 use profile::Profile;
 use session::{Command, Event};
 use std::path::PathBuf;
@@ -20,13 +24,11 @@ use std::path::PathBuf;
 const USAGE: &str =
     "elpis-native --profile DIR [--project DIR] [--light] (--demo | --engine ABSOLUTE_PATH)";
 
-enum Backend {
-    Demo(Demo),
-    Server(Engine),
-    Offline,
-}
-
 struct Desktop {
+    surface: Surface,
+    board: board::Board,
+    browser: browser::Browser,
+    notice: Option<String>,
     state: ChatState,
     backend: Backend,
     profile: Profile,
@@ -35,15 +37,43 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn update_session(&mut self, ctx: &egui::Context) {
-        match &mut self.backend {
-            Backend::Server(engine) => {
-                for event in engine.events.try_iter() {
-                    self.state.event(event);
-                }
+    fn workspace(&mut self, ui: &mut egui::Ui) {
+        if let Some(message) = self.browser.poll() {
+            self.notice = Some(message);
+        }
+        if self.browser.is_running() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+        }
+        let action = chat_ui::render(ui, &mut self.state, self.surface);
+        if self.surface == Surface::Draw {
+            egui::CentralPanel::default().show(ui, |ui| self.board.show(ui));
+        }
+        match action {
+            Some(Action::ShowChat) => match self.board.flush() {
+                Ok(()) => self.surface = Surface::Chat,
+                Err(error) => self.notice = Some(error),
+            },
+            Some(Action::ShowDraw) => self.surface = Surface::Draw,
+            Some(Action::Browser) => {
+                self.notice = self.browser.open("").err();
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
             }
-            Backend::Demo(demo) => demo.update(&mut self.state, ctx),
-            Backend::Offline => {}
+            None => {}
+        }
+        if action.is_some() {
+            ui.ctx().request_repaint();
+        }
+        if let Some(message) = &self.notice {
+            let mut dismissed = false;
+            egui::Window::new("Elpis").collapsible(false).resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ui.ctx(), |ui| {
+                    ui.label(message);
+                    dismissed = ui.button("Dismiss").clicked();
+                });
+            if dismissed {
+                self.notice = None;
+            }
         }
     }
 
@@ -74,18 +104,7 @@ impl Desktop {
                 self.state.unsent(&id);
                 continue;
             }
-            match &mut self.backend {
-                Backend::Server(engine) => {
-                    if engine.send(command).is_err() {
-                        self.state.event(Event::Disconnect {
-                            text: "Engine disconnected. Check the chat before retrying.".into(),
-                        });
-                        break;
-                    }
-                }
-                Backend::Demo(demo) => demo.command(command, &mut self.state),
-                Backend::Offline => {}
-            }
+            self.backend.dispatch(command, &mut self.state);
             ctx.request_repaint();
         }
     }
@@ -93,7 +112,7 @@ impl Desktop {
 
 impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        self.update_session(ui.ctx());
+        self.backend.update(&mut self.state, ui.ctx());
         let (quit, save, closing) = ui.input_mut(|input| {
             (
                 input.consume_key(egui::Modifiers::CTRL, egui::Key::Q),
@@ -101,11 +120,23 @@ impl eframe::App for Desktop {
                 input.viewport().close_requested(),
             )
         });
-        chat_ui::render(ui, &mut self.state);
+        self.workspace(ui);
+        self.backend.after_render(&mut self.state, ui.ctx());
+        let board_error = (save || closing || quit).then(|| self.board.flush().err()).flatten();
+        if let Some(error) = &board_error {
+            self.notice = Some(error.clone());
+            ui.ctx().request_repaint();
+        }
         self.state.dirty |= save || ((quit || closing) && self.save_failed);
         self.flush(ui.ctx(), save);
         if quit || closing {
-            if self.save_failed {
+            if self.browser.is_running() || board_error.is_some() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                if self.browser.is_running() {
+                    self.notice = Some("Close the temporary browser windows before quitting Elpis.".into());
+                }
+                ui.ctx().request_repaint();
+            } else if self.save_failed {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.confirm_close = true;
@@ -213,21 +244,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             install_fonts(&cc.egui_ctx);
             let backend = if let Some(binary) = engine {
-                match Engine::open(&binary, &directory, &project, cc.egui_ctx.clone()) {
-                    Ok(engine) => Backend::Server(engine),
-                    Err(error) => {
-                        state.event(Event::Disconnect {
-                            text: format!("Cannot open the engine. {error}"),
-                        });
-                        Backend::Offline
-                    }
-                }
+                Backend::Launch(binary, directory.clone(), project)
             } else {
                 state.event(Event::Ready);
                 state.status = "Local replies only".into();
                 Backend::Demo(Demo::default())
             };
             Ok(Box::new(Desktop {
+                board: board::Board::new(profile.directory_path()),
+                browser: browser::Browser::new(directory),
+                surface: Surface::Chat,
+                notice: None,
                 state,
                 backend,
                 profile,
