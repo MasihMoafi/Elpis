@@ -8,7 +8,13 @@ type Page = import('playwright-core').Page;
 
 // Exercise the real media element and decoded-sound monitor with a quiet, generated test tone.
 // The stand-in owns only signaling and the remote track. It never uses an account or microphone.
-function voicePeer() {
+function voicePeer(background: boolean) {
+  const sampleOutgoing = window.setInterval.bind(window);
+  // A background tab can sample incoming sound less often than the service starts speaking.
+  if (background) {
+    window.setInterval = ((callback: TimerHandler, delay = 0, ...args: unknown[]) =>
+      sampleOutgoing(callback, Math.max(delay, 900), ...args)) as typeof window.setInterval;
+  }
   Object.defineProperty(window, 'RTCPeerConnection', { value: class {
     iceGatheringState = 'complete';
     connectionState = 'connected';
@@ -21,7 +27,7 @@ function voicePeer() {
       const meter = this.sound.createAnalyser();
       this.sound.createMediaStreamSource(new MediaStream([track])).connect(meter);
       const samples = new Float32Array(meter.fftSize);
-      const check = setInterval(() => {
+      const check = sampleOutgoing(() => {
         if (this.sound.state === 'closed') return clearInterval(check);
         meter.getFloatTimeDomainData(samples);
         if (samples.some(value => Math.abs(value) > 0.003)) {
@@ -53,7 +59,7 @@ async function waitForReads(condition: () => boolean) {
   assert.ok(condition(), 'reading did not arrive');
 }
 
-async function reader() {
+async function reader(background = false) {
   let pinned = false, number = 0, muted = false, busy = false;
   const entries: { turnId: string; item: object }[] = [], sessions: Stream[] = [], words: string[] = [], ends: string[] = [];
   const voice = () => ({ muted, available: false, enabled: false });
@@ -93,7 +99,7 @@ async function reader() {
     },
   } });
   const page: Page = f.page;
-  await page.addInitScript(voicePeer);
+  await page.addInitScript(voicePeer, background);
   await page.reload();
   await f.open('chat-a');
   return {
@@ -147,8 +153,8 @@ test('the pin reuses its own call for a growing second reply and releases it on 
   assert.deepEqual(f.errors, []);
 });
 
-test('manual reading reuses a ready voice and never replays text after an uncertain delivery', async (t: import('node:test').TestContext) => {
-  const f = await reader();
+test('background reading avoids extra cues and repeated deliveries', async (t: import('node:test').TestContext) => {
+  const f = await reader(true);
   t.after(f.close);
   const page: Page = f.page;
   const reply = page.locator('.message.agent').filter({ hasText: 'Manual reply.' }).first();

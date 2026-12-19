@@ -428,25 +428,28 @@ export function ReadAloud({
     // remote track without routing it to another speaker or back into the playback cue.
     let meter: AnalyserNode | undefined;
     const samples = new Float32Array(8192);
+    const detectSpeech = () => {
+      if (call.current !== current || !meter || !current.audio || current.audio.paused || current.audio.currentTime <= 0)
+        return false;
+      meter.getFloatTimeDomainData(samples);
+      if (!samples.some(sample => Math.abs(sample) > 0.003)) return false;
+      heard();
+      if (current.audible) return true;
+      current.audible = true;
+      const name = current.automatic ? "Matilda first audio" : "Read aloud first audio";
+      performance.clearMeasures(name);
+      performance.measure(name, { start: current.requestedAt });
+      if (current.monitor) clearInterval(current.monitor);
+      current.monitor = null;
+      if (current.soundTimeout) clearTimeout(current.soundTimeout);
+      current.soundTimeout = null;
+      finish();
+      return true;
+    };
     const watchPlayback = () => {
       if (current.audible || current.monitor) return;
       current.soundTimeout = setTimeout(() => fail("Voice returned no audible audio. Stop and try again."), 15000);
-      current.monitor = setInterval(() => {
-        if (call.current !== current || !meter || !current.audio || current.audio.paused || current.audio.currentTime <= 0)
-          return;
-        meter.getFloatTimeDomainData(samples);
-        if (!samples.some(sample => Math.abs(sample) > 0.003)) return;
-        current.audible = true;
-        heard();
-        const name = current.automatic ? "Matilda first audio" : "Read aloud first audio";
-        performance.clearMeasures(name);
-        performance.measure(name, { start: current.requestedAt });
-        if (current.monitor) clearInterval(current.monitor);
-        current.monitor = null;
-        if (current.soundTimeout) clearTimeout(current.soundTimeout);
-        current.soundTimeout = null;
-        finish();
-      }, 100);
+      current.monitor = setInterval(detectSpeech, 100);
     };
     let sessionStarted = false;
     const ready = () => {
@@ -492,7 +495,8 @@ export function ReadAloud({
       const cue = (sequence: number) =>
         void cueBuffer
           .then(buffer => {
-            if (call.current !== current || sequence !== requests || sequence <= speaking) return;
+            // Sound can start after the last sample, including while the cue is decoding.
+            if (call.current !== current || sequence !== requests || sequence <= speaking || detectSpeech()) return;
             const trigger = silence.createBufferSource();
             trigger.buffer = buffer;
             trigger.connect(sink);
