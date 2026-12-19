@@ -16,7 +16,20 @@ function voicePeer() {
     channel = { onmessage: (_: MessageEvent) => {} };
     ontrack?: (e: { track: MediaStreamTrack }) => void;
     sound = new AudioContext();
-    addTransceiver() {}
+    addTransceiver(track: MediaStreamTrack) {
+      // Once the service is speaking, the application must keep its outgoing track silent.
+      const meter = this.sound.createAnalyser();
+      this.sound.createMediaStreamSource(new MediaStream([track])).connect(meter);
+      const samples = new Float32Array(meter.fftSize);
+      const check = setInterval(() => {
+        if (this.sound.state === 'closed') return clearInterval(check);
+        meter.getFloatTimeDomainData(samples);
+        if (samples.some(value => Math.abs(value) > 0.003)) {
+          clearInterval(check);
+          throw Error('A cue interrupted active speech.');
+        }
+      }, 20);
+    }
     createDataChannel() { return this.channel; }
     async createOffer() { return this.localDescription; }
     async setLocalDescription() {}
@@ -28,6 +41,7 @@ function voicePeer() {
       await this.sound.resume();
       this.ontrack?.({ track: out.stream.getAudioTracks()[0]! });
       this.channel.onmessage(new MessageEvent('message', { data: JSON.stringify({ type: 'session.started' }) }));
+      this.channel.onmessage(new MessageEvent('message', { data: JSON.stringify({ type: 'session.context.appended' }) }));
     }
     close() { void this.sound.close(); }
   } });
