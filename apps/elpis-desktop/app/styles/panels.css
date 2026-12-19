@@ -246,6 +246,43 @@
   .composer-actions:has([aria-label="End voice chat"]) > .dictation-control:has([aria-label="Dictate message"]):not(:has([aria-label="Cancel dictation"])),
   .composer-actions:has([aria-label="Cancel dictation"]) > .dictation-control:has([aria-label="Start voice chat"]) { display:none; }
 }
+/* Fit the actual controls in order of importance. Keep the route visible even at icon size. */
+.composer-controls[data-fit] {
+  --composer-control-gap:2px;
+  & .model-select { padding-inline:2px; gap:2px; }
+  & .composer-actions > .send-button { margin-inline-start:0; }
+  & .composer-pill { padding-inline:var(--space-1); }
+  & .composer-pill :is(.pill-long, .pill-short),
+  & [data-control-chevron]:not(.animate-spin),
+  & [data-composer-control="effort"] > [data-slot="select-value"] + span,
+  & .composer-action-label { display:none; }
+  & .followup-send-icon { display:block; }
+  & :is(.send-button, .stop-button) { width:var(--control-h); padding-inline:0; }
+}
+.composer-controls[data-fit="short"] {
+  & .model-version,
+  &:not([data-icon-controls~="model"]) .model-logo { display:none; }
+}
+.composer-controls:is([data-fit="symbol"], [data-fit="icons"]) {
+  & .model-trigger-label { display:none; }
+  & .model-picker-trigger { min-width:var(--control-h); justify-content:center; }
+  & .model-picker-trigger [data-control-glyph] { display:block; }
+}
+.composer-controls[data-fit="icons"] {
+  --composer-control-gap:0px;
+  & .model-select { padding-inline:0; }
+  & [data-composer-control="effort"] {
+    width:var(--control-h);
+    & [data-control-label] { display:none; }
+    & [data-control-glyph] { display:block; margin-inline:auto; }
+  }
+}
+@container composer (max-width:310px) {
+  .composer-controls[data-fit="icons"] .model-picker-trigger:has(.model-trigger-credits) {
+    & .model-logo { display:none; }
+    & .model-trigger-credits { padding-inline-start:0; border:0; }
+  }
+}
 /* Custom labels must never push a control out of the composer. Let complete controls
    wrap in the same order as keyboard navigation, keeping each recording group intact. */
 .composer-controls:is([data-labeled-controls], [data-icon-controls~="plan"], [data-icon-controls~="fast"], :not(:has(.composer-plus))) {

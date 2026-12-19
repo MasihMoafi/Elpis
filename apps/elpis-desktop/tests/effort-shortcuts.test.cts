@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
-const { chooseOption, controlValue } = require('./controls.cts');
+const { chooseOption, controlValue, widenSidePanel } = require('./controls.cts');
 
 const model = { id: 'sol', model: 'sol', displayName: 'Sol', defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map(reasoningEffort => ({ reasoningEffort })) };
 const routes = { '/api/models': () => ({ data: [model], nextCursor: null }), '/api/settings': () => ({ background: {}, memory: {}, smartPrune: { explicitOverride: {} }, write: { available: false }, main: { model: 'sol', provider: 'openai' }, providers: [{ id: 'openai', displayName: 'OpenAI' }] }) };
@@ -33,18 +33,39 @@ test('switching to credits keeps Send beside the model and carries the chosen ef
   const credits = { ...model, id, model: id, displayName: 'gpt-6.3-astra (OpenAI API credits)' };
   const thread = { id: 'chat-a', name: 'Report', cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai',
     reasoningEffort: 'xhigh', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };
-  const f = await fixture({ width: 1400, threads: [thread],
+  const native = { ...model, displayName: 'GPT-6.3-Astra' };
+  const f = await fixture({ width: 1480, threads: [thread],
     storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif' }) },
-    routes: { ...routes, '/api/models': () => ({ data: [model, credits] }), '/api/voice': () => ({ available: true }) },
+    routes: { ...routes, '/api/models': () => ({ data: [native, credits] }), '/api/voice': () => ({ available: true }) },
   });
   try {
     await f.open('chat-a');
     await f.composer.fill('Keep this draft');
     const picker = f.page.getByRole('combobox', { name: 'Model', exact: true });
-    await picker.click();
-    await f.page.getByRole('option', { name: /gpt-6\.3-astra/ }).click();
-    await picker.getByText('Credits', { exact: true }).waitFor();
     const send = f.page.getByRole('button', { name: 'Send message', exact: true });
+    const row = f.page.getByRole('group', { name: 'Chat controls', exact: true });
+    await row.getByRole('button', { name: 'Start voice chat' }).waitFor();
+    await f.page.getByRole('button', { name: 'Show side panel' }).click();
+    await f.page.getByRole('button', { name: 'New side panel tab', exact: true }).click();
+    await f.page.getByRole('menuitem', { name: 'Files', exact: true }).click();
+    await widenSidePanel(f.page, 787);
+    const checkRow = async () => {
+      await row.getByRole('button', { name: 'Dictate message', exact: true }).waitFor();
+      const bounds = await row.boundingBox();
+      const controls = await row.locator('button:visible').evaluateAll((buttons: HTMLElement[]) =>
+        buttons.map(button => button.getBoundingClientRect().toJSON()));
+      assert.ok(bounds && controls.every((box: DOMRect) => box.x >= bounds.x - 1 &&
+        box.right <= bounds.x + bounds.width + 1 && Math.abs(box.y - bounds.y) < 2), 'one row entirely inside the composer');
+      assert.match(await picker.innerText(), /astra/i);
+    };
+    assert.ok((await row.boundingBox()).width < 380, 'Files leaves a narrow chat');
+    await checkRow();
+    await picker.click();
+    await f.page.getByRole('option', { name: /gpt-6\.3-astra/ }).filter({ hasText: /credits/i }).click();
+    await picker.getByText('Credits', { exact: true }).waitFor();
+    await checkRow();
+    await f.page.getByRole('button', { name: 'Close side panel', exact: true }).click();
+    await picker.getByText('gpt-6.3-astra', { exact: true }).waitFor();
     const [left, right] = await Promise.all([picker.boundingBox(), send.boundingBox()]);
     assert.ok(left && right && Math.abs(left.y - right.y) < 2, 'the model and Send share a row');
     assert.equal(await controlValue(f.page.getByLabel('Reasoning effort', { exact: true })), 'xhigh');

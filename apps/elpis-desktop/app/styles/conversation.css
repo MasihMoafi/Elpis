@@ -441,8 +441,8 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   padding-bottom:var(--space-2);
   max-height:calc(240px + var(--space-3));
 }
-/* Wrap whole controls in tab order. An end-aligned, shrinking inner row can cover Permissions. */
-.composer-controls:has(> .composer-right) { flex-wrap:wrap; justify-content:flex-start; }
+/* Keep Permissions and Context in the same flex row as the pickers and actions. */
+.composer-controls:has(> .composer-right) { justify-content:flex-start; }
 .composer-right { display:contents; }
 .composer-actions { display:flex; align-items:center; gap:var(--composer-control-gap); flex-shrink:0; margin-inline-start:auto; }
 /* Every control on the composer's row is one --control-h box with one --icon-size glyph, as in ChatGPT (28px send, 9px

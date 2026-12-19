@@ -331,6 +331,7 @@ export function ModelPicker({
   const currentLabel = current?.label || pickerName(currentModel, modelLabel(currentModel, models));
   const currentProvider = current?.providerLabel || subscriptionOf(currentModel)?.label || connection?.label;
   const triggerLabel = currentModel ? currentLabel : placeholder;
+  const prefix = triggerLabel.match(/^GPT-\d+(?:\.\d+)?-(?=[a-z])/i)?.[0];
   const triggerDescription = [triggerLabel, currentProvider].filter(Boolean).join(" · ");
   const rows = useMemo(() => tab === "all" ? available : available.filter(item => item.choiceId === tab), [available, tab]);
   const groups = connectionOrder(choices);
@@ -380,7 +381,10 @@ export function ModelPicker({
         className="model-picker-trigger model-select"
       >
         <Logo model={currentModel} name={currentLabel} fallback />
-        <span data-control-label="" className="model-trigger-label">{triggerLabel}</span>
+        <span data-control-label="" className="model-trigger-label">
+          {prefix && <span className="model-version">{prefix}</span>}
+          {triggerLabel.slice(prefix?.length ?? 0)}
+        </span>
         {subscriptionOf(currentModel)?.id === "openai-credits" && (
           <span data-control-label="" className="model-trigger-credits">Credits</span>
         )}
