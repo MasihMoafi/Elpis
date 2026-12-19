@@ -118,7 +118,11 @@ export async function handleFileRoutes(
     return true;
   }
   if (url.pathname === "/api/file/asset" && method === "GET") {
-    const asset = await readFileAsset(cwdOf(url, "path"), url.searchParams.get("path") ?? "");
+    // The preview revision distinguishes reloads in the browser. It never selects a file.
+    const cwd = cwdOf(url, "path", "revision");
+    const revision = url.searchParams.get("revision");
+    if (revision !== null && !/^\d{1,16}$/.test(revision)) throw new BridgeError("Invalid preview revision.");
+    const asset = await readFileAsset(cwd, url.searchParams.get("path") ?? "");
     // Only these validated passive assets may be framed by the private app. Other routes retain DENY.
     response.setHeader("X-Frame-Options", "SAMEORIGIN");
     response.setHeader(

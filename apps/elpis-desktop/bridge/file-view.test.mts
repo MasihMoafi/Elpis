@@ -407,6 +407,9 @@ test("preview assets require the app session and canonical project path and serv
   }
   assert.equal((await fetch(asset("oversized.pdf"), { headers })).status, 413);
   assert.equal((await fetch(asset("report.pdf", { extra: "1" }), { headers })).status, 400);
+  assert.equal((await fetch(asset("report.pdf", { revision: "../secret.txt" }), { headers })).status, 400);
+  assert.equal((await fetch(asset("../secret.txt", { revision: "2" }), { headers })).status, 400);
+  assert.equal((await fetch(asset("report.pdf", { revision: "2" }) + "&revision=3", { headers })).status, 400);
   assert.equal(
     (await fetch(asset("report.pdf"), { headers: { ...headers, Origin: "https://example.invalid" } })).status,
     403,

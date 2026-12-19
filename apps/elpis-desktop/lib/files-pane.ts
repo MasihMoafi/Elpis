@@ -75,6 +75,7 @@ let state: State = { host: { attached: false, cwd: "" }, panes: {}, docs: {}, di
 const listeners = new Set<() => void>(),
   requests = new Set<() => void>();
 const docRequests = new Map<string, AbortController>();
+let imageRevision = 0;
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
   for (const listener of listeners) listener();
@@ -249,7 +250,11 @@ export async function loadDoc(cwd: string, path: string) {
       return;
     }
     if (result.preview === "pdf" || result.preview === "image") {
-      set({ docs: { ...state.docs, [key]: { status: result.preview, src: fileAssetUrl(source.cwd, source.path) } } });
+      // An immediate refresh can leave the same image mounted. The file at this path
+      // may have changed, even when the browser still holds the decoded pixels.
+      const url = fileAssetUrl(source.cwd, source.path);
+      const src = result.preview === "image" ? `${url}&revision=${++imageRevision}` : url;
+      set({ docs: { ...state.docs, [key]: { status: result.preview, src } } });
       return;
     }
     if (typeof result.image === "string" && result.image.startsWith("data:image/")) {

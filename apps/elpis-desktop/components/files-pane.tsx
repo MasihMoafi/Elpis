@@ -162,7 +162,7 @@ function FileViewer({ cwd, file, doc }: { cwd: string; file: OpenFile; doc: Doc 
         />
       );
   else if (doc.status === "image")
-    body = <ImageFilePreview key={abs} src={doc.src} name={nameOf(file.path)} retry={retry} />;
+    body = <ImageFilePreview key={doc.src} src={doc.src} name={nameOf(file.path)} retry={retry} />;
   else if (doc.status === "pdf") body = <iframe className="file-pdf" title={`Preview of ${file.path}`} src={doc.src} />;
   else if (doc.status === "large")
     body = (
