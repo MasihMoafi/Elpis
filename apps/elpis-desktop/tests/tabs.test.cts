@@ -42,7 +42,8 @@ async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320
   }
   const posts: string[] = [], reads: string[] = [];
   const server = http.createServer((req, res) => { void (async () => {
-    assert.ok(req.url); const url = new URL(req.url, 'http://localhost'); let raw = ''; for await (const chunk of req) raw += chunk;
+    assert.ok(req.url); const url = new URL(req.url, 'http://localhost');
+    for await (const _chunk of req) { /* Drain the request before responding. */ }
     const json = (value: unknown) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(value)); };
     const thread = threads.find(item => item.id === url.pathname.split('/')[3]);
     if (req.method === 'POST') posts.push(url.pathname);
