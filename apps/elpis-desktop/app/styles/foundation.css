@@ -111,6 +111,15 @@ html { font-size:var(--interface-size, 16px); }
 .hud-cut, .hud-cut-sm, .iso-chamfer { corner-shape:var(--corner-shape, bevel); }
 .hud-cut, .iso-chamfer { border-radius:var(--corner-radius, var(--cut) 0); }
 .hud-cut-sm { border-radius:var(--corner-radius-sm, var(--cut-sm) 0); }
+/* Forced colours otherwise paint both the track and thumb with Canvas. */
+@media (forced-colors: active) {
+  [data-slot="switch"] { forced-color-adjust:none; background:CanvasText; box-shadow:none; outline-color:Highlight; }
+  [data-slot="switch-thumb"] { background:Canvas; }
+  [data-slot="switch"][data-checked] { background:Highlight; }
+  [data-slot="switch"][data-checked] [data-slot="switch-thumb"] { background:HighlightText; }
+  [data-slot="switch"][data-disabled] { background:GrayText; opacity:1; }
+  [data-slot="switch"][data-disabled] [data-slot="switch-thumb"] { background:Canvas; }
+}
 /* The HUD label: every small uppercase caption (the lab's mono labels) in one type — 12px, never smaller (--text-small),
  * mono, .14em, uppercase. Each label keeps its own line-height, colour and spacing. */
 :where(.hud-label, .hud-menu-title, .section-label, .plan-card-heading, .canvas-toolbar-label, .canvas-hud span,

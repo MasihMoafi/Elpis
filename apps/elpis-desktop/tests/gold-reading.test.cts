@@ -41,10 +41,10 @@ async function checkLinkContrast(page: Page) {
   assert.ok(contrast(ink, canvas) >= 4.5, `Hovered link ${ink} on ${canvas}`);
 }
 
-async function checkContextPaint(page: Page) {
+async function checkContextPaint(page: Page, included = false) {
   await page.locator('.composer .context-ring').click();
   const popup = page.getByRole('dialog', { name: 'Context window usage' });
-  await popup.getByRole('switch', { name: 'Include MEMORY.md', checked: false }).waitFor();
+  await popup.getByRole('switch', { name: 'Include MEMORY.md', checked: included }).waitFor();
   const { labels, surface, switches } = await popup.evaluate(panel => {
     const ctx = document.createElement('canvas').getContext('2d')!;
     // Sample the painted colour, including transparency and theme colour mixes.
@@ -66,7 +66,7 @@ async function checkContextPaint(page: Page) {
     }));
     return { labels, switches, surface: paint(panel) };
   });
-  assert.ok(labels.length && switches.some(item => item.on) && switches.some(item => !item.on));
+  assert.ok(labels.length && switches.some(item => item.on) && switches.some(item => item.on === included));
   for (const { on, fill, thumb } of switches) {
     assert.ok(contrast(fill, thumb) >= 3, `Switch thumb ${thumb} on ${fill}`);
     if (!on) assert.ok(contrast(fill, surface) >= 3, `Off switch ${fill} on ${surface}`);
@@ -86,6 +86,32 @@ test('Context switches and file labels are readable with amber and Gold', async 
   await checkContextPaint(page);
   await chooseTheme(page, 'dark');
   await checkContextPaint(page);
+  assert.deepEqual(f.errors, []);
+});
+
+test('System contrast keeps each switch visible and keyboard changes stay readable', async t => {
+  const f = await fixture({ routes: contextRoutes() }), page: Page = f.page;
+  t.after(f.close);
+  await f.open('chat-a');
+  await f.composer.fill('Unsent draft');
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme, reducedMotion: 'reduce' });
+    const on = colorScheme === 'light';
+    await checkContextPaint(page, !on);
+    await page.locator('.composer .context-ring').press('Enter');
+    const popup = page.getByRole('dialog', { name: 'Context window usage' });
+    const memory = popup.getByRole('switch', { name: 'Include MEMORY.md', exact: true });
+    await memory.press('Space');
+    await popup.getByRole('switch', { name: 'Include MEMORY.md', checked: on, disabled: false }).waitFor();
+    const fixed = popup.getByRole('switch', { disabled: true }).first();
+    const paints = await fixed.evaluate(node => [
+      getComputedStyle(node).backgroundColor, getComputedStyle(node.querySelector('[data-slot="switch-thumb"]')!).backgroundColor,
+    ]);
+    assert.notEqual(paints[0], paints[1], 'A disabled switch still needs a visible thumb');
+    await page.keyboard.press('Escape');
+    await checkContextPaint(page, on);
+  }
+  assert.equal(await f.composer.inputValue(), 'Unsent draft');
   assert.deepEqual(f.errors, []);
 });
 
