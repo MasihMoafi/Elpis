@@ -265,8 +265,17 @@ test('A reply leaves the current model, effort, permissions and Context readable
   await approval.waitFor();
   await page.keyboard.press('Escape');
   await approval.waitFor({ state: 'hidden' });
-  await openContext(page);
+  const popup = await openContext(page);
+  await popup.getByRole('switch', { name: 'Include MEMORY.md' }).press('Tab');
+  await popup.getByRole('button', { name: 'Open MEMORY.md' }).and(page.locator(':focus-visible')).waitFor();
   await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  assert.ok(await context.evaluate(node => node.matches(':focus-visible')), 'Escape returns focus to Context');
+  await page.keyboard.press('Enter');
+  await popup.getByRole('switch', { name: 'Include MEMORY.md' }).waitFor();
+  await f.composer.click();
+  await popup.waitFor({ state: 'hidden' });
+  assert.ok(await f.composer.evaluate((node: Element) => node === document.activeElement), 'A click keeps its own target');
   assert.equal(await f.composer.inputValue(), draft);
   assert.deepEqual(f.errors, []);
 });

@@ -240,6 +240,8 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       details.cancel();
       return;
     }
+    // Outside clicks and opening a file have their own focus destination.
+    if (!next && details.reason === "escape-key" && showContextUsage) ringRef.current?.focus({ preventScroll: true });
     setOpened(next);
   };
   const compact = async () => {
