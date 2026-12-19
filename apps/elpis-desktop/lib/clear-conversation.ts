@@ -12,6 +12,20 @@ import type { useOpenConversation } from "@/lib/use-open-conversation";
 import type { useProjectState } from "@/lib/use-project-state";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 
+export async function freshLoveSpotChat(input: {
+  threadId: string;
+  model?: string;
+  provider?: string;
+  cwd?: string;
+  permissions?: PermissionMode;
+  persona: string;
+}) {
+  const result = await api<{ thread: Thread; permissions?: PermissionMode | null }>("/love-spot/talk/new", input);
+  if (!result.thread?.id || typeof result.thread.id !== "string" || result.thread.id === input.threadId)
+    throw new Error("Matilda could not start a fresh chat.");
+  return result;
+}
+
 type Inputs = {
   composer: ReturnType<typeof useComposerState>;
   conversations: ReturnType<typeof useConversationList>;
@@ -57,7 +71,7 @@ export function createClearConversation({
       const originalRequest = request.current;
       const settings = { ...previous, ...settingsOf.current[previous.id] };
       try {
-        const result = await api<{ thread: Thread; permissions?: PermissionMode | null }>("/love-spot/talk/new", {
+        const result = await freshLoveSpotChat({
           threadId: previous.id,
           ...(settings.model ? { model: settings.model } : {}),
           ...(settings.modelProvider ? { provider: settings.modelProvider } : {}),
@@ -65,8 +79,6 @@ export function createClearConversation({
           permissions: threadModes[previous.id] ?? permissionMode,
           persona: savedPersona(),
         });
-        if (!result.thread || typeof result.thread.id !== "string")
-          throw new Error("Matilda could not start a fresh chat.");
         upsertThread(result.thread);
         noteStartedMode(result.thread.id, result.permissions ?? threadModes[previous.id] ?? permissionMode);
         setProjectId(projectChatsRef.current[previous.id] ?? projectId);

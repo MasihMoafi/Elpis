@@ -21,7 +21,7 @@ import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies, type MatildaProfile } from "@/components/matilda-mini-voice";
 import { AttachIcon, LoveSpotIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
-import { api, unreadable, type Entry } from "@/lib/api";
+import { api, unreadable, type Entry, type Thread } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
@@ -33,8 +33,10 @@ import { isPortraitInstruction } from "@/bridge/matilda-face.cts";
 import { followEnd, stillAtEnd } from "@/lib/scroll-intent";
 import { LoadOnScroll } from "@/components/load-on-scroll";
 import "@/components/matilda-mini-chat.css";
-import { errorText } from "@/lib/error-text.mts";
+import { errorText, plainMessage } from "@/lib/error-text.mts";
 import { selectedBoardPortrait } from "@/lib/theme-characters";
+import { freshLoveSpotChat } from "@/lib/clear-conversation";
+import { SlashMenu, useSlashMenu } from "@/components/slash-menu";
 
 /** Earlier messages shown when the history icon opens them, and how many more each scroll to the top reveals (31 Oct: "when I
  * hover up load them"). */
@@ -45,7 +47,7 @@ type Conversation = {
   entries: Entry[];
   busy: boolean;
   error?: string;
-  thread?: { id?: string; modelProvider?: string | null } | null;
+  thread?: Partial<Pick<Thread, "id" | "model" | "modelProvider" | "cwd">> | null;
 };
 function received(value: Conversation, profile: MatildaProfile) {
   if (!Array.isArray(value.entries) || typeof value.busy !== "boolean") throw unreadable("Matilda conversation");
@@ -126,6 +128,9 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     });
   }, [conversation.entries, outgoing.length, posting, profile]);
   const submissions = useRef(Promise.resolve());
+  const clearing = useRef(false);
+  const [startingFresh, setStartingFresh] = useState(false);
+  const [commandNotice, setCommandNotice] = useState("");
   const rememberEarlier = useCallback((result: Conversation, sentTurn?: string) => {
     const pending = sentTurn ?? (result.busy ? result.entries.at(-1)?.turnId : undefined);
     const seen = bb ? readNoticeIds() : undefined;
@@ -207,6 +212,45 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     };
   }, [open, conversation.busy, posting, read]);
   const sendAfterReading = useRef<string | null>(null);
+  async function startFresh() {
+    if (!bb || clearing.current) return;
+    // Completing a partial command from the menu must leave a retryable command on refusal.
+    setDraft("/clear");
+    sendAfterReading.current = null;
+    const { thread, busy } = conversation;
+    if (busy || sending.current || outgoing.length)
+      return setCommandNotice("Matilda is replying. Try /clear when she finishes.");
+    if (!thread?.id) return setCommandNotice("No conversation loaded. Reopen Matilda and try again.");
+    if (pictures.pending.current || pictures.images.length)
+      return setCommandNotice("Remove the attached images before starting a fresh chat.");
+    clearing.current = true;
+    setStartingFresh(true);
+    setCommandNotice("");
+    latestRead.current++;
+    try {
+      const { thread: next } = await freshLoveSpotChat({
+        threadId: thread.id,
+        ...(thread.model ? { model: thread.model } : {}),
+        ...(thread.modelProvider ? { provider: thread.modelProvider } : {}),
+        ...(thread.cwd ? { cwd: thread.cwd } : {}),
+        persona: savedPersona(pinnedCharacterId(readPreferences())),
+      });
+      if (!mounted.current) return;
+      latestRead.current++;
+      setConversation({ entries: [], busy: false, thread: next });
+      setEarlier(null);
+      setShownEarlier(EARLIER_STEP);
+      setHistory(false);
+      setError("");
+      setDraft(current => current === "/clear" ? "" : current);
+      window.dispatchEvent(new Event(MATILDA_CHANGED));
+    } catch (cause) {
+      if (mounted.current) setCommandNotice(plainMessage(errorText(cause, "Matilda could not start a fresh chat.")));
+    } finally {
+      clearing.current = false;
+      if (mounted.current) setStartingFresh(false);
+    }
+  }
   useEffect(() => {
     if (pictures.reading || sendAfterReading.current === null) return;
     const requested = sendAfterReading.current;
@@ -214,6 +258,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     if (!pictures.notice && draft === requested && pictures.images.length) send();
   });
   function send() {
+    if (clearing.current) return;
     if (pictures.pending.current) {
       sendAfterReading.current = draft;
       return;
@@ -307,6 +352,10 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     error,
     posting,
     send,
+    startFresh,
+    startingFresh,
+    commandNotice,
+    setCommandNotice,
     retry: read,
     earlier,
     shownEarlier,
@@ -360,6 +409,12 @@ export function MatildaMiniChat({ chat, onNavigate }: {
   // pinned version").
   const bb = chat.profile === "bb";
   const name = bb ? "Matilda" : "Outreach";
+  const slash = useSlashMenu(
+    bb ? chat.draft.trim() : "",
+    [{ name: "clear", description: "Start a fresh chat", run: () => void chat.startFresh() }],
+    null, undefined, "matilda-slash-menu",
+  );
+  const showMenu = !chat.commandNotice && !chat.startingFresh;
   const log = useRef<HTMLDivElement>(null),
     fromBottom = useRef<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -606,6 +661,8 @@ export function MatildaMiniChat({ chat, onNavigate }: {
         </p>
       )}
       {chat.pictures.notice && <p className="matilda-mini-error" role="alert">{chat.pictures.notice}</p>}
+      {chat.commandNotice && <p className="matilda-mini-status" role="alert">{chat.commandNotice}</p>}
+      {chat.startingFresh && <p className="matilda-mini-status" role="status">Starting a fresh chat…</p>}
       <form
         onDragOver={event => {
           if (event.dataTransfer.types.includes("Files")) event.preventDefault();
@@ -621,12 +678,13 @@ export function MatildaMiniChat({ chat, onNavigate }: {
         className="matilda-mini-composer"
         onSubmit={event => {
           event.preventDefault();
-          if (dictating) return;
+          if (dictating || chat.startingFresh || slash.submit()) return;
           stopSpeech();
           voice.current.suppress = false;
           void chat.send();
         }}
       >
+        {showMenu && <SlashMenu menu={slash} />}
         <AttachmentChips
           attachments={chat.pictures.images}
           onRemove={id => chat.pictures.setImages(current => current.filter(image => image.id !== id))}
@@ -664,6 +722,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
             void chat.pictures.add(files);
           }}
           ref={field}
+          {...(showMenu ? slash.inputProps : {})}
           aria-label={`Message ${name}`}
           dir="auto"
           placeholder="Message…"
@@ -672,9 +731,16 @@ export function MatildaMiniChat({ chat, onNavigate }: {
           value={chat.draft}
           onChange={event => {
             stopSpeech();
+            chat.setCommandNotice("");
             chat.setDraft(event.target.value);
           }}
           onKeyDown={event => {
+            if (event.nativeEvent.isComposing || dictating) return;
+            if (chat.startingFresh || (slash.open && chat.draft.trim() === "/" && event.key === "Enter")) {
+              if (isSendKey(event, preferences)) event.preventDefault();
+              return;
+            }
+            if (showMenu && slash.onKeyDown(event)) return;
             if (isSendKey(event, preferences)) {
               event.preventDefault();
               event.currentTarget.form?.requestSubmit();
@@ -707,7 +773,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
           className="send-button"
           aria-label={`Send to ${name}`}
           title={`Send to ${name}`}
-          disabled={dictating || (!chat.draft.trim() && !chat.pictures.images.length && !chat.pictures.reading)}
+          disabled={dictating || chat.startingFresh || (!chat.draft.trim() && !chat.pictures.images.length && !chat.pictures.reading)}
         >
           <SendIcon size={18} />
         </Button>
