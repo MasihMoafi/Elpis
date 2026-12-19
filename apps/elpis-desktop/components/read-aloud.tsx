@@ -429,7 +429,7 @@ export function ReadAloud({
     const finish = () => {
       if (!current.complete || !current.audible || current.draining) return;
       current.draining = true;
-      current.timer = setTimeout(async () => {
+      const drain = async () => {
         if (call.current !== current) return;
         await current.tempo?.finish();
         if (call.current !== current) return;
@@ -440,6 +440,9 @@ export function ReadAloud({
         current.timer = setTimeout(() => {
           if (call.current === current) stop();
         }, KEEP_OPEN_MS);
+      };
+      current.timer = setTimeout(() => {
+        void drain().catch(cause => fail(errorText(cause, "Read aloud could not finish.")));
       }, 1500);
     };
     let requests = 0, accepted = 0, speaking = 0;
