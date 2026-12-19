@@ -2,7 +2,7 @@ import { announceScrollIntent } from "@/lib/scroll-intent";
 import { startThread } from "@/lib/start-thread";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { PermissionMode } from "@/components/composer-controls";
-import { api, title, unconfirmedDelivery, type ProviderChoice, type Thread } from "@/lib/api";
+import { api, subscriptionOf, title, unconfirmedDelivery, type ProviderChoice, type Thread } from "@/lib/api";
 import { TEXT_ONLY_NOTICE, type Attachment } from "@/lib/attachments";
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import type { ChatTabs } from "@/lib/chat-tabs";
@@ -281,9 +281,11 @@ export function createChatSend({
         if (projectId) await assignProject(thread.id, projectId);
       }
       const used: NextTurn | undefined = selected ? pending : newPlan ? { plan: true } : undefined;
-      const requestedEffort = selected && !used?.model
-        ? conversations.savingEfforts.current.get(thread.id)?.value
-        : turnEffort;
+      // Native models share the chat's saved effort. Bridged connections keep their own copy.
+      const needsEffort = !selected || (used?.model && (
+        subscriptionOf(used.model) || subscriptionOf(selected.model) || turnEffort !== (selected.reasoningEffort ?? "")
+      ));
+      const requestedEffort = needsEffort ? turnEffort : conversations.savingEfforts.current.get(thread.id)?.value;
       const turnOptions: FollowUpOptions = {
         ...(used?.model ? { model: used.model } : {}),
         ...(requestedEffort ? { effort: requestedEffort } : {}),
@@ -377,7 +379,7 @@ export function createChatSend({
           setNextTurn(prev => without(prev, selected.id));
           const effective = {
             ...settingsOf.current[thread.id],
-            ...(used.model ? { model: used.model, reasoningEffort: requestedEffort || null } : {}),
+            ...(used.model ? { model: used.model, reasoningEffort: turnEffort || null } : {}),
           };
           settingsOf.current[thread.id] = effective;
           patchThread(thread.id, effective);
