@@ -1,6 +1,11 @@
 .love-spot { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; height: 100%; }
-:root .love-spot.accent-scope, :root .love-spot-tools.accent-scope { --primary: var(--accent-light); --primary-foreground: var(--palette-light-accent-foreground, var(--background)); }
-:root.dark .love-spot.accent-scope, :root.dark .love-spot-tools.accent-scope { --primary: var(--accent-dark); --primary-foreground: var(--palette-dark-accent-foreground, var(--background)); }
+/* Capture all three colours together, even when the drawing opens inside a chat with its own accent. */
+:root { --drawing-accent:var(--primary); --drawing-ink:var(--primary-foreground); --drawing-label:var(--accent-text); }
+:is(.love-spot, .love-spot-tools).accent-scope {
+  --primary:var(--drawing-accent);
+  --primary-foreground:var(--drawing-ink);
+  --accent-text:var(--drawing-label);
+}
 .love-spot .excalidraw, .love-spot .excalidraw.theme--dark {
   --color-selection: var(--primary);
   --color-primary: var(--primary);

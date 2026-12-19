@@ -12,6 +12,7 @@ type Fixture = {
 const { fixture }: { fixture(options?: { staticDir?: string | undefined; width?: number; height?: number; colorScheme?: 'light' | 'dark'; routes?: ContextRoutes }): Promise<Fixture> } = require('./parity-fixture.cts');
 const { files, contextRoutes }: { files(): [ContextFile, ContextFile, ContextFile, ...ContextFile[]]; contextRoutes(): ContextRoutes } = require('./context-files-fixture.cts');
 const { assertUiFit }: { assertUiFit(container: Locator, label: string): Promise<void> } = require('./ui-fit.cts');
+const { openSettings, leaveSettings, chooseOption } = require('./controls.cts');
 type Box = [number, number, number, number];
 type Frame = { popup: Box | null; app: Box | null; composer: Box | null };
 type TraceWindow = typeof window & { __contextOpeningFrames: Frame[]; __traceContextOpening: boolean };
@@ -71,7 +72,7 @@ async function open(f: Fixture) {
   await f.page.locator('.composer .context-ring').click();
   await popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor();
 }
-for (const colorScheme of ['light', 'dark'] as const) test(`the ledger keeps bright distinct category colours with custom accents (${colorScheme})`, async () => {
+for (const colorScheme of ['light', 'dark'] as const) test(`Context keeps distinct category colours when the palette changes (${colorScheme})`, async () => {
   const categories = ['userMessages', 'agentMessages', 'reasoning', 'toolCalls', 'toolResults',
     'systemInstructions', 'developerMessages', 'toolDefinitions', 'unrecognizedItems'].map(id => ({ id, label: id, tokens: 5000 }));
   const f = await fixture({ colorScheme, routes: { ...contextRoutes(),
@@ -83,16 +84,21 @@ for (const colorScheme of ['light', 'dark'] as const) test(`the ledger keeps bri
       await f.page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/context-ledger-${colorScheme}.png` });
     }
     let previous: string[] | undefined;
-    for (const accent of ['rgb(150, 40, 110)', 'rgb(30, 110, 180)']) {
-      const colors = await popupOf(f.page).evaluate((element, accent) => {
-        element.style.setProperty('--primary', accent);
-        return ['.context-files-heading', '[data-included="true"] .context-file-state'].map(selector => {
-          const node = element.querySelector(selector)!;
-          const style = getComputedStyle(node);
-          return style.color;
-        });
-      }, accent);
-      assert.deepEqual(colors, [accent, accent]);
+    let previousAccent: string | undefined;
+    for (const theme of ['palette-rose', 'palette-blue']) {
+      await f.page.keyboard.press('Escape');
+      await openSettings(f.page, 'Appearance');
+      await chooseOption(f.page.getByLabel('Theme palette', { exact: true }), theme);
+      await leaveSettings(f.page);
+      await f.page.locator('.composer .context-ring').click();
+      const active = popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true });
+      const accent = await active.evaluate(node => getComputedStyle(node).backgroundColor);
+      assert.notEqual(accent, previousAccent);
+      previousAccent = accent;
+      const colors = await popupOf(f.page).evaluate(element =>
+        ['.context-files-heading', '[data-included="true"] .context-file-state'].map(selector =>
+          getComputedStyle(element.querySelector(selector)!).color));
+      assert.deepEqual(colors, [accent, accent], 'these two palettes use their accent for labels');
       const swatches = await popupOf(f.page).evaluate(element => [...element.querySelectorAll('.context-bar-segment[data-category]')].map(segment => {
         const row = element.querySelector(`.context-ledger-row[data-category="${segment.getAttribute('data-category')}"]`)!;
         return [getComputedStyle(segment).backgroundColor, getComputedStyle(row, '::before').backgroundColor];
@@ -224,7 +230,7 @@ for (const colorScheme of colorSchemes) for (const [width, height] of [[900, 700
       assert.ok(gap >= 8, 'the note clears the Context divider');
       assert.deepEqual(await popup.locator('.context-files-heading').allTextContents(), ['SESSION CONTINUITY', 'DURABLE MEMORY', 'INSTRUCTIONS']);
       const colors = await popup.evaluate(el => {
-        const probe = document.createElement('span'); probe.style.color = 'var(--primary)'; el.append(probe);
+        const probe = document.createElement('span'); probe.style.color = 'var(--accent-text)'; el.append(probe);
         const expected = getComputedStyle(probe).color; probe.remove();
         return { expected, heading: getComputedStyle(el.querySelector('.context-files-heading')!).color,
           included: getComputedStyle(el.querySelector('[data-included="true"] .context-file-state')!).color };

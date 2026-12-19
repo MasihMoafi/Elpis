@@ -3,6 +3,7 @@ const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 const { openSettings, leaveSettings, chooseOption, chooseTheme } = require('./controls.cts');
+const { contextRoutes } = require('./context-files-fixture.cts');
 
 function rgb(color: string): [number, number, number] {
   const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
@@ -14,6 +15,11 @@ function luminance(color: string) {
   const linear = (channel: number) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
   const [r, g, b] = rgb(color);
   return 0.2126 * linear(r / 255) + 0.7152 * linear(g / 255) + 0.0722 * linear(b / 255);
+}
+
+function contrast(first: string, second: string) {
+  const a = luminance(first), b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
 async function sendColors(page: Page) {
@@ -32,9 +38,56 @@ async function checkLinkContrast(page: Page) {
     getComputedStyle(node).color,
     getComputedStyle(document.body).backgroundColor,
   ] as const);
-  const a = luminance(ink), b = luminance(canvas);
-  assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, `Hovered link ${ink} on ${canvas}`);
+  assert.ok(contrast(ink, canvas) >= 4.5, `Hovered link ${ink} on ${canvas}`);
 }
+
+async function checkContextPaint(page: Page) {
+  await page.locator('.composer .context-ring').click();
+  const popup = page.getByRole('dialog', { name: 'Context window usage' });
+  await popup.getByRole('switch', { name: 'Include MEMORY.md', checked: false }).waitFor();
+  const { labels, surface, switches } = await popup.evaluate(panel => {
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    // Sample the painted colour, including transparency and theme colour mixes.
+    const paint = (node: Element) => {
+      ctx.clearRect(0, 0, 1, 1);
+      const fills = [];
+      for (let layer: Element | null = node; layer; layer = layer.parentElement) fills.push(getComputedStyle(layer).backgroundColor);
+      for (const fill of fills.reverse()) {
+        ctx.fillStyle = fill;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return `rgb(${r}, ${g}, ${b})`;
+    };
+    const labels = [...panel.querySelectorAll('.context-files-heading, .context-file-state')].map(node => getComputedStyle(node).color);
+    const switches = [...panel.querySelectorAll('.context-files [role="switch"]:not([data-disabled])')].map(track => ({
+      on: track.getAttribute('aria-checked') === 'true',
+      fill: paint(track), thumb: paint(track.querySelector('[data-slot="switch-thumb"]')!),
+    }));
+    return { labels, switches, surface: paint(panel) };
+  });
+  assert.ok(labels.length && switches.some(item => item.on) && switches.some(item => !item.on));
+  for (const { on, fill, thumb } of switches) {
+    assert.ok(contrast(fill, thumb) >= 3, `Switch thumb ${thumb} on ${fill}`);
+    if (!on) assert.ok(contrast(fill, surface) >= 3, `Off switch ${fill} on ${surface}`);
+  }
+  for (const ink of labels) assert.ok(contrast(ink, surface) >= 4.5, `Context label ${ink} on ${surface}`);
+  await page.keyboard.press('Escape');
+}
+
+test('Context switches and file labels are readable with amber and Gold', async t => {
+  const f = await fixture({ colorScheme: 'light', routes: contextRoutes() }), page: Page = f.page;
+  t.after(f.close);
+  await f.open('chat-a');
+  await checkContextPaint(page);
+  await openSettings(page, 'Appearance');
+  await chooseOption(page.getByLabel('Theme palette', { exact: true }), 'palette-gold');
+  await leaveSettings(page);
+  await checkContextPaint(page);
+  await chooseTheme(page, 'dark');
+  await checkContextPaint(page);
+  assert.deepEqual(f.errors, []);
+});
 
 test('Gold keeps the Send arrow dark on bright yellow and reply links readable in both modes', async t => {
   const f = await fixture({ colorScheme: 'light' }), page: Page = f.page;
@@ -47,7 +100,7 @@ test('Gold keeps the Send arrow dark on bright yellow and reply links readable i
   const light = await sendColors(page);
   const [red, green, blue] = rgb(light.fill);
   assert.ok(red >= 240 && green >= 200 && green < red && blue < 100, `Gold fill: ${light.fill}`);
-  assert.ok((luminance(light.fill) + 0.05) / (luminance(light.ink) + 0.05) > 10, 'Send arrow contrast exceeds 10 to 1');
+  assert.ok(contrast(light.fill, light.ink) > 10, 'Send arrow contrast exceeds 10 to 1');
   await checkLinkContrast(page);
   await chooseTheme(page, 'dark');
   await page.waitForFunction(() => document.documentElement.classList.contains('dark'));

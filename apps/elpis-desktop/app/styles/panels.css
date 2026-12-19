@@ -307,7 +307,7 @@
 }
 
 /* Context files follow the selected theme in both the popover and side panel. */
-.context-files { --source-heading:var(--primary); --source-included:var(--primary); margin-top:8px; border-top:1px solid var(--hairline); }
+.context-files { margin-top:8px; border-top:1px solid var(--hairline); }
 .context-panel { flex:1; min-height:0; min-width:0; overflow:auto; padding-bottom:16px; }
 .context-panel .context-files { margin-top:0; border-top:0; }
 .context-files > .context-ledger-note:first-child { padding-block-start:10px; }
@@ -315,26 +315,25 @@
 .context-goal-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .context-goal-actions > .context-file-meta { margin-inline-end:auto; }
 .context-files section { padding:10px 16px 4px; }
-.context-files-heading { margin:0 0 8px; color:var(--source-heading); font-size:var(--text-small); font-weight:600; }
+.context-files-heading { margin:0 0 8px; color:var(--accent-text); font-size:var(--text-small); font-weight:600; }
 .context-files ul { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
 .context-files li { display:flex; align-items:center; gap:12px; min-width:0; }
-.context-files [data-slot="switch"][data-checked] { background:var(--source-included); }
 .context-file-detail { flex:1; min-width:0; }
 .context-file-name { display:block; max-width:100%; padding:0; border:0; background:transparent; color:var(--foreground); font:inherit; text-align:start; overflow-wrap:anywhere; }
 button.context-file-name { text-decoration:underline; text-underline-offset:2px; }
-.context-file-name:focus-visible { outline:1.5px solid var(--ring); outline-offset:2px; }
+.context-file-name:focus-visible { outline:1.5px solid var(--accent-text); outline-offset:2px; }
 .context-file-meta { display:flex; flex-wrap:wrap; gap:4px 8px; color:var(--muted-foreground); font-size:var(--text-small); }
 .context-file-state { margin-left:auto; }
-.context-files li[data-included="true"] .context-file-state { color:var(--source-included); }
+.context-files li[data-included="true"] .context-file-state { color:var(--accent-text); }
 .context-files-error { padding:8px 16px; overflow-wrap:anywhere; }
 .context-files-error [role="alert"] { color:var(--destructive); }
 
 
-/* Love Spot's brand color stays local to its navigation mark and drawing controls. */
+/* Keep the heart accent on Love Spot navigation and chat. The drawing uses the selected palette. */
 :root { --love-red:#8B1017; }
 .dark { --love-red:#ec575e; }
-:is(.love-spot, .love-spot-tools, .love-chat, .matilda-mini-popup, .nav-list button[data-nav-page="loveSpot"]) { --primary:var(--love-red); --primary-foreground:#fff; }
-.dark :is(.love-spot, .love-spot-tools, .love-chat, .matilda-mini-popup, .nav-list button[data-nav-page="loveSpot"]) { --primary-foreground:var(--background); }
+:is(.love-chat, .matilda-mini-popup, .nav-list button[data-nav-page="loveSpot"]) { --primary:var(--love-red); --primary-foreground:#fff; }
+.dark :is(.love-chat, .matilda-mini-popup, .nav-list button[data-nav-page="loveSpot"]) { --primary-foreground:var(--background); }
 .nav-list button[data-nav-page="loveSpot"] svg { color:var(--love-red); }
 .thread-origin[data-origin="Love Spot"] { color:var(--foreground); }
 .love-unread { flex:none; width:8px; height:8px; border-radius:50%; background:var(--love-red); }
