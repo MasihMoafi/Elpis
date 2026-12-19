@@ -28,28 +28,24 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y xvfb xauth xdotool xclip imagemagick jq tesseract-ocr fonts-noto-core libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dri
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cache
         with:
           path: |
             ~/.cargo/registry
             apps/elpis-native/target
           key: linux-native-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
-      - name: Resolve the new desktop dependencies on the runner
-        run: |
-          cargo fmt --all
-          cargo fetch
-      - name: Return dependency lock and formatted native sources for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: native-sources
-          path: |
-            apps/elpis-native/Cargo.lock
-            apps/elpis-native/src/
-          retention-days: 1
       - name: Build the standalone desktop
         id: build
         run: cargo build --locked
+      - name: Cache the compiled dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/elpis-native/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Check chat, profile and protocol behavior
         run: cargo test --locked
       - name: Drive the window offline

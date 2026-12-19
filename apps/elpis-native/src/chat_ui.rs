@@ -68,8 +68,8 @@ pub fn render(ui: &mut Ui, state: &mut ChatState, surface: Surface) -> Option<Ac
         // Never interpret the key that activated navigation as a submit.
         ui.memory_mut(|memory| memory.surrender_focus(editor));
     }
-    let switched = !leaving
-        && (refocus || ui.data_mut(|data| data.get_temp::<Id>(last) != Some(editor)));
+    let switched =
+        !leaving && (refocus || ui.data_mut(|data| data.get_temp::<Id>(last) != Some(editor)));
     egui::Panel::top("heading")
         .exact_size(52.0)
         .resizable(false)

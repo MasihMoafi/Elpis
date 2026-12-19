@@ -192,10 +192,12 @@ fn completed_items_correct_interleaved_output_once_even_when_the_summary_repeats
     let mut protocol = connected();
     let turn = first_turn(&mut protocol);
     for item in ["intro", "answer"] {
-        assert_quiet(protocol.receive(json!({"method": "item/started", "params": {
-            "threadId": "thread", "turnId": "one",
-            "item": {"type": "agentMessage", "id": item, "text": ""}
-        }})));
+        assert_quiet(
+            protocol.receive(json!({"method": "item/started", "params": {
+                "threadId": "thread", "turnId": "one",
+                "item": {"type": "agentMessage", "id": item, "text": ""}
+            }})),
+        );
     }
     assert_quiet(protocol.receive(delta("one", "سلام")));
     let mut first = delta("one", "part");

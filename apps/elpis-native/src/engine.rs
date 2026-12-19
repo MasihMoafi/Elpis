@@ -398,7 +398,10 @@ mod tests {
     fn response_size_is_enforced_before_waiting_for_a_newline() {
         let bytes = vec![b'x'; MAX_FRAME_BYTES + 100];
         let mut reader = bytes.as_slice();
-        assert_eq!(read_response(&mut reader), Err("Engine response too large."));
+        assert_eq!(
+            read_response(&mut reader),
+            Err("Engine response too large.")
+        );
         assert_eq!(reader.len(), 99);
     }
 

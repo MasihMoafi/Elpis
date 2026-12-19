@@ -37,7 +37,10 @@ impl Board {
         if self.document.is_none() {
             self.document = Some(Document::open(&self.profile).map_err(|error| error.to_string())?);
         }
-        let vault = self.profile.canonicalize().map_err(|error| error.to_string())?;
+        let vault = self
+            .profile
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
         self.surface = Some(Surface::start(ui, vault)?);
         Ok(())
     }

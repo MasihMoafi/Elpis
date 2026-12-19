@@ -1,8 +1,8 @@
 mod board;
 mod browser;
-mod connection;
 mod chat_state;
 mod chat_ui;
+mod connection;
 mod demo;
 mod engine;
 mod history;
@@ -13,10 +13,10 @@ mod protocol_tests;
 mod session;
 
 use chat_state::ChatState;
+use chat_ui::{Action, Surface};
+use connection::Backend;
 use demo::Demo;
 use eframe::egui;
-use connection::Backend;
-use chat_ui::{Action, Surface};
 use profile::Profile;
 use session::{Command, Event};
 use std::path::PathBuf;
@@ -42,7 +42,8 @@ impl Desktop {
             self.notice = Some(message);
         }
         if self.browser.is_running() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(400));
         }
         let action = chat_ui::render(ui, &mut self.state, self.surface);
         if self.surface == Surface::Draw {
@@ -56,7 +57,8 @@ impl Desktop {
             Some(Action::ShowDraw) => self.surface = Surface::Draw,
             Some(Action::Browser) => {
                 self.notice = self.browser.open("").err();
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(400));
             }
             None => {}
         }
@@ -65,7 +67,9 @@ impl Desktop {
         }
         if let Some(message) = &self.notice {
             let mut dismissed = false;
-            egui::Window::new("Elpis").collapsible(false).resizable(false)
+            egui::Window::new("Elpis")
+                .collapsible(false)
+                .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .show(ui.ctx(), |ui| {
                     ui.label(message);
@@ -122,7 +126,9 @@ impl eframe::App for Desktop {
         });
         self.workspace(ui);
         self.backend.after_render(&mut self.state, ui.ctx());
-        let board_error = (save || closing || quit).then(|| self.board.flush().err()).flatten();
+        let board_error = (save || closing || quit)
+            .then(|| self.board.flush().err())
+            .flatten();
         if let Some(error) = &board_error {
             self.notice = Some(error.clone());
             ui.ctx().request_repaint();
@@ -131,9 +137,11 @@ impl eframe::App for Desktop {
         self.flush(ui.ctx(), save);
         if quit || closing {
             if self.browser.is_running() || board_error.is_some() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 if self.browser.is_running() {
-                    self.notice = Some("Close the temporary browser windows before quitting Elpis.".into());
+                    self.notice =
+                        Some("Close the temporary browser windows before quitting Elpis.".into());
                 }
                 ui.ctx().request_repaint();
             } else if self.save_failed {

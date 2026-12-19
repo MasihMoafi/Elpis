@@ -17,7 +17,9 @@ fn revision(path: &Path) -> io::Result<Option<Revision>> {
             }
             Ok(Some(Revision(meta.ino(), meta.ctime(), meta.ctime_nsec())))
         }
-        Ok(_) => Err(io::Error::other("Expected a private, regular drawing file.")),
+        Ok(_) => Err(io::Error::other(
+            "Expected a private, regular drawing file.",
+        )),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -33,7 +35,9 @@ pub struct Document {
 fn validate(text: &str) -> io::Result<()> {
     let data: serde_json::Value = serde_json::from_str(text)?;
     if data["type"] != "excalidraw" || !data["elements"].is_array() {
-        return Err(io::Error::other("The board file is not an Excalidraw drawing."));
+        return Err(io::Error::other(
+            "The board file is not an Excalidraw drawing.",
+        ));
     }
     Ok(())
 }
@@ -46,7 +50,9 @@ impl Document {
             let text = fs::read_to_string(&path)?;
             validate(&text)?;
             if saved != revision(&path)? {
-                return Err(io::Error::other("The drawing changed while opening. Retry."));
+                return Err(io::Error::other(
+                    "The drawing changed while opening. Retry.",
+                ));
             }
             text
         } else {
@@ -119,7 +125,9 @@ mod tests {
     fn drawing_reopens_and_preserves_a_competing_edit() {
         let profile = tempfile::tempdir().unwrap();
         let mut board = Document::open(profile.path()).unwrap();
-        board.update(EMPTY.replace("[]", r#"[{"text":"سلام"}]"#)).unwrap();
+        board
+            .update(EMPTY.replace("[]", r#"[{"text":"سلام"}]"#))
+            .unwrap();
         board.save().unwrap();
         let mut reopened = Document::open(profile.path()).unwrap();
         assert_eq!(reopened.text, board.text);

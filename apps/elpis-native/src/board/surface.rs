@@ -19,7 +19,7 @@ pub struct Surface {
     textures: HashMap<egui::TextureId, egui::TextureHandle>,
     meshes: Vec<Mesh>,
     text_focus: bool,
-    drag: Option<egui::Pos2>,
+    drag: Option<(egui::Pos2, egui::Modifiers)>,
     pub source: bool,
     pub unconfirmed: bool,
 }
@@ -98,7 +98,9 @@ impl Surface {
                     }
                     handle.set_partial([x, y], delta.image, delta.options);
                 } else {
-                    let texture = self.ctx.load_texture("Drawboard", delta.image, delta.options);
+                    let texture = self
+                        .ctx
+                        .load_texture("Drawboard", delta.image, delta.options);
                     self.textures.insert(id, texture);
                 }
             }
@@ -139,19 +141,19 @@ impl Surface {
                 pos,
                 pressed,
                 button,
-                ..
+                modifiers,
             } => {
                 if *pressed && !rect.contains(*pos) {
                     return false;
                 }
                 if *button == egui::PointerButton::Primary {
-                    self.drag = pressed.then_some(*pos);
+                    self.drag = pressed.then_some((*pos, *modifiers));
                 }
                 true
             }
             egui::Event::PointerMoved(pos) => {
-                if self.drag.is_some() {
-                    self.drag = Some(*pos);
+                if let Some((point, _)) = &mut self.drag {
+                    *point = *pos;
                 }
                 true
             }
@@ -210,12 +212,12 @@ impl Surface {
     pub fn finish(&mut self, document: &mut Document) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_millis(500);
         let mut accept_passes = 0;
-        if let Some(pos) = self.drag.take() {
+        if let Some((pos, modifiers)) = self.drag.take() {
             self.input.events.push(egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
                 pressed: false,
-                modifiers: self.input.modifiers,
+                modifiers,
             });
         }
         loop {

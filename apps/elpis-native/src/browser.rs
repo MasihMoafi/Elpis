@@ -42,9 +42,10 @@ impl Browser {
             .map(Path::new)
             .find(|path| path.is_file())
             .ok_or("Install Chromium or Google Chrome to open a browser window.")?;
-            self.session = Some(Session::new(binary, &self.profile).map_err(|error| {
-                format!("Cannot create a temporary browser profile. {error}")
-            })?);
+            self.session =
+                Some(Session::new(binary, &self.profile).map_err(|error| {
+                    format!("Cannot create a temporary browser profile. {error}")
+                })?);
         }
         let session = self.session.as_ref().unwrap();
         if !session.owns_directory() {
@@ -115,7 +116,9 @@ impl Session {
             // Snap has a private /tmp and cannot read ordinary hidden home directories.
             let home = std::env::home_dir().ok_or_else(|| io::Error::other("Missing home"))?;
             if home.starts_with("/tmp") {
-                return Err(io::Error::other("Chromium Snap cannot share a home in /tmp"));
+                return Err(io::Error::other(
+                    "Chromium Snap cannot share a home in /tmp",
+                ));
             }
             snap_parent(&home)?
         } else {
@@ -141,9 +144,10 @@ impl Session {
         };
         current.is_dir()
             && current.mode() & 0o077 == 0
-            && self.directory.metadata().is_ok_and(|opened| {
-                (opened.dev(), opened.ino()) == (current.dev(), current.ino())
-            })
+            && self
+                .directory
+                .metadata()
+                .is_ok_and(|opened| (opened.dev(), opened.ino()) == (current.dev(), current.ino()))
     }
 
     fn command(&self, url: &str) -> Command {
@@ -260,7 +264,10 @@ mod tests {
     #[test]
     fn only_blank_or_web_addresses_reach_the_browser() {
         assert_eq!(destination("  "), Ok("about:blank"));
-        assert_eq!(destination(" http://[::1]:8080/ "), Ok("http://[::1]:8080/"));
+        assert_eq!(
+            destination(" http://[::1]:8080/ "),
+            Ok("http://[::1]:8080/")
+        );
         for invalid in [
             "--new-window",
             "javascript:alert(1)",

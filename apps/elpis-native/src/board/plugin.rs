@@ -112,7 +112,10 @@ impl Plugin {
             .spawn()
             .map_err(|error| format!("Cannot start Drawboard. {error}"))?;
         let mut input = child.stdin.take().ok_or("Missing Drawboard input pipe.")?;
-        let mut output = child.stdout.take().ok_or("Missing Drawboard output pipe.")?;
+        let mut output = child
+            .stdout
+            .take()
+            .ok_or("Missing Drawboard output pipe.")?;
         let (requests, incoming) = mpsc::sync_channel::<Frame>(1);
         let (outgoing, replies) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
