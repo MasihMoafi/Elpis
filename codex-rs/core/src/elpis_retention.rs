@@ -240,7 +240,11 @@ pub(super) async fn select(
         if eligible(group.source) && group.tool_call.is_none() {
             let tokens = group_tokens(group.source, group.attached_notice, budget, audio);
             total = total.saturating_add(tokens);
-            candidates.push((group.source_position, group.attached_notice.is_some(), tokens));
+            candidates.push((
+                group.source_position,
+                group.attached_notice.is_some(),
+                tokens,
+            ));
         }
     }
     if total <= limit {
@@ -358,8 +362,8 @@ async fn select_exchanges(
         let start = span.start;
         let end = span.end.min(first - 1);
         let joins_left = start > 0 && keep[start - 1] && !exchanges[start].gap_before;
-        let joins_right = keep.get(end + 1).copied().unwrap_or_default()
-            && !exchanges[end + 1].gap_before;
+        let joins_right =
+            keep.get(end + 1).copied().unwrap_or_default() && !exchanges[end + 1].gap_before;
         let cost =
             exchanges[start..=end]
                 .iter()

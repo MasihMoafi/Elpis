@@ -938,7 +938,8 @@ impl Session {
             && last_agent_message.is_some()
             && !turn_context.capture_current_model_info().use_responses_lite
         {
-            self.expire_reasoning_items_for_turn(&turn_context.sub_id).await;
+            self.expire_reasoning_items_for_turn(&turn_context.sub_id)
+                .await;
         }
         let pending_input = self
             .input_queue

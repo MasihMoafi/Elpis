@@ -502,7 +502,8 @@ impl Client {
                         | StatusCode::NOT_FOUND
                         | StatusCode::REQUEST_TIMEOUT
                         | StatusCode::TOO_MANY_REQUESTS
-                )) && !codex_protocol::error::is_runtime_auth_denial(
+                ))
+                && !codex_protocol::error::is_runtime_auth_denial(
                     status,
                     body,
                     identity_error_code.as_deref(),

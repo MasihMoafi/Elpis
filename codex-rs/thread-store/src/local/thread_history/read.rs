@@ -249,7 +249,8 @@ pub(in crate::local) async fn list_items(
             else {
                 return Err(error);
             };
-            lineage = LineageWalk::recovered_items(store, params.thread_id, rollout_id, path.clone());
+            lineage =
+                LineageWalk::recovered_items(store, params.thread_id, rollout_id, path.clone());
             Some((rollout_id, path))
         }
     };
@@ -448,7 +449,8 @@ async fn load_inherited_summary_items(
         Ok(source) => source,
         Err(error) => {
             // A synthetic turn may have lost its inherited summary along with its parent.
-            if matches!(error, ThreadStoreError::InvalidRequest { .. }) && lineage.missing_earlier() {
+            if matches!(error, ThreadStoreError::InvalidRequest { .. }) && lineage.missing_earlier()
+            {
                 return Ok(Vec::new());
             }
             return Err(error);

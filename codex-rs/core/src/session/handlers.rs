@@ -378,7 +378,9 @@ pub(super) struct StandaloneCompaction;
 // Elpis: `instructions` is `/compact <text>` guidance for this compaction.
 pub async fn compact(sess: &Arc<Session>, sub_id: String, instructions: Option<String>) {
     let local_reset = sess.enabled(Feature::TokenBudget)
-        && instructions.as_deref().is_none_or(|text| text.trim().is_empty());
+        && instructions
+            .as_deref()
+            .is_none_or(|text| text.trim().is_empty());
     // Reject invalid settings before interrupting. Ordinary turn construction
     // validates again after teardown, when a Guardian refresh may have landed.
     let admission = if local_reset {

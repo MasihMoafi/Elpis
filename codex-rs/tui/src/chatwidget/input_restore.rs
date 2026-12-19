@@ -589,7 +589,12 @@ impl ChatWidget {
             self.request_redraw();
             return;
         }
-        self.show_interrupt(reason, turn_id, send_pending_steers_immediately, compact_now);
+        self.show_interrupt(
+            reason,
+            turn_id,
+            send_pending_steers_immediately,
+            compact_now,
+        );
         self.recover_interrupted_input(send_pending_steers_immediately, compact_now);
     }
 
@@ -626,7 +631,11 @@ impl ChatWidget {
         }
     }
 
-    fn recover_interrupted_input(&mut self, send_pending_steers_immediately: bool, compact_now: bool) {
+    fn recover_interrupted_input(
+        &mut self,
+        send_pending_steers_immediately: bool,
+        compact_now: bool,
+    ) {
         // The server has already discarded pending input by the time the
         // interrupted turn reaches the UI, so any unacknowledged steers still
         // tracked here must be restored locally instead of waiting for a later commit.

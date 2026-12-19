@@ -175,7 +175,9 @@ pub(crate) async fn write_session_checkpoint(
         return Ok(None);
     };
     let latest_result = turn.item_payloads().rev().find_map(|item| match item {
-        ThreadItemPayload::AgentMessage { text, .. } if !text.trim().is_empty() => Some(text.trim()),
+        ThreadItemPayload::AgentMessage { text, .. } if !text.trim().is_empty() => {
+            Some(text.trim())
+        }
         _ => None,
     });
     let mut changed_files = Vec::new();
@@ -956,15 +958,16 @@ mod tests {
         write_session_checkpoint(Some(&memories_root), cwd, THREAD, &turn).await?;
         assert_eq!(tokio::fs::read(&path).await?, previous);
 
-        turn.items.push(ThreadItem::untimed(ThreadItemPayload::AgentMessage {
-            id: "progress".into(),
-            text: "IDE verification found a startup error.".into(),
-            phase: None,
-            memory_citation: None,
-            delivery: None,
-            questions: None,
-            moderation: None,
-        }));
+        turn.items
+            .push(ThreadItem::untimed(ThreadItemPayload::AgentMessage {
+                id: "progress".into(),
+                text: "IDE verification found a startup error.".into(),
+                phase: None,
+                memory_citation: None,
+                delivery: None,
+                questions: None,
+                moderation: None,
+            }));
         write_session_checkpoint(Some(&memories_root), cwd, THREAD, &turn).await?;
         let content = tokio::fs::read_to_string(&path).await?;
         assert!(content.contains("IDE verification found a startup error."));
@@ -1001,15 +1004,17 @@ mod tests {
             completed_at: Some(42),
             duration_ms: Some(2_000),
         };
-        let message = |id: &str, text: &str| ThreadItem::untimed(ThreadItemPayload::AgentMessage {
-            id: id.to_string(),
-            text: text.to_string(),
-            phase: None,
-            memory_citation: None,
-            delivery: None,
-            questions: None,
-            moderation: None,
-        });
+        let message = |id: &str, text: &str| {
+            ThreadItem::untimed(ThreadItemPayload::AgentMessage {
+                id: id.to_string(),
+                text: text.to_string(),
+                phase: None,
+                memory_citation: None,
+                delivery: None,
+                questions: None,
+                moderation: None,
+            })
+        };
         let mut latest = message("fresh", "New turn result.");
         latest.started_at_ms = Some(40_000);
         latest.completed_at_ms = Some(42_000);

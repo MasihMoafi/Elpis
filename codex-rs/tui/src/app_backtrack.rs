@@ -1173,8 +1173,15 @@ mod tests {
             turn("selected", TurnStatus::Completed, 3),
         ];
         let mut selected = prompt("selected-prompt-1");
-        let candidate = backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut turns.clone(), &[], 2, &mut selected, true)
-            .expect("whole-turn candidate");
+        let candidate = backtrack_prompt_edit_candidate(
+            MentionProjection::Unchanged,
+            &mut turns.clone(),
+            &[],
+            2,
+            &mut selected,
+            true,
+        )
+        .expect("whole-turn candidate");
         assert!(candidate.whole_turn);
         assert_eq!(candidate.turn_id, "selected");
         assert_eq!(candidate.nth_user_message, 1);
@@ -1184,7 +1191,16 @@ mod tests {
             "selected-prompt-0\nselected-prompt-1\nselected-prompt-2"
         );
         let mut independent = prompt("selected-prompt-1");
-        assert!(backtrack_revert_before_turn_id(MentionProjection::Unchanged, &mut turns.clone(), &[], 2, &mut independent).is_err());
+        assert!(
+            backtrack_revert_before_turn_id(
+                MentionProjection::Unchanged,
+                &mut turns.clone(),
+                &[],
+                2,
+                &mut independent
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1192,9 +1208,15 @@ mod tests {
         let turns = vec![turn("selected", TurnStatus::Completed, 3)];
         let anchor = ("selected".to_string(), Some("user-1".to_string()));
         let mut selected = prompt("selected-prompt-1");
-        let candidate =
-            backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut turns.clone(), &[anchor], 0, &mut selected, true)
-                .expect("clipped whole-turn candidate");
+        let candidate = backtrack_prompt_edit_candidate(
+            MentionProjection::Unchanged,
+            &mut turns.clone(),
+            &[anchor],
+            0,
+            &mut selected,
+            true,
+        )
+        .expect("clipped whole-turn candidate");
         assert_eq!(candidate.nth_user_message, 0);
         assert_eq!(candidate.message_count, 3);
         assert!(candidate.clipped_turn_prefix);
@@ -1327,9 +1349,15 @@ mod tests {
             text_elements: display.text_elements,
             mention_bindings: Vec::new(),
         };
-        let candidate =
-            backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut vec![selected_turn], &[], 1, &mut selected, true)
-                .expect("attachment-safe whole turn");
+        let candidate = backtrack_prompt_edit_candidate(
+            MentionProjection::Unchanged,
+            &mut vec![selected_turn],
+            &[],
+            1,
+            &mut selected,
+            true,
+        )
+        .expect("attachment-safe whole turn");
         assert!(candidate.remote_edit_unsupported);
         assert_eq!(
             selected
@@ -1371,11 +1399,22 @@ mod tests {
     fn whole_turn_rewind_rejects_stale_in_progress_and_unsupported_attachment_inputs() {
         let turns = vec![turn("selected", TurnStatus::Completed, 2)];
         assert!(
-            backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut turns.clone(), &[], 1, &mut prompt("stale"), true).is_err()
+            backtrack_prompt_edit_candidate(
+                MentionProjection::Unchanged,
+                &mut turns.clone(),
+                &[],
+                1,
+                &mut prompt("stale"),
+                true
+            )
+            .is_err()
         );
         let running = vec![turn("selected", TurnStatus::InProgress, 2)];
         assert!(
-            backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut running.clone(), &[],
+            backtrack_prompt_edit_candidate(
+                MentionProjection::Unchanged,
+                &mut running.clone(),
+                &[],
                 1,
                 &mut prompt("selected-prompt-1"),
                 true
@@ -1387,7 +1426,10 @@ mod tests {
             turn("later", TurnStatus::InProgress, 1),
         ];
         assert!(
-            backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut later_active.clone(), &[],
+            backtrack_prompt_edit_candidate(
+                MentionProjection::Unchanged,
+                &mut later_active.clone(),
+                &[],
                 1,
                 &mut prompt("selected-prompt-1"),
                 true
@@ -1403,7 +1445,10 @@ mod tests {
             });
         }
         assert!(
-            backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut vec![unsafe_turn], &[],
+            backtrack_prompt_edit_candidate(
+                MentionProjection::Unchanged,
+                &mut vec![unsafe_turn],
+                &[],
                 1,
                 &mut prompt("selected-prompt-1"),
                 true
@@ -1422,13 +1467,26 @@ mod tests {
             ];
             let text = format!("{}-prompt-0", turns[selected].id);
             assert!(
-                backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut turns.clone(), &[], selected, &mut prompt(&text), true,)
-                    .is_ok()
+                backtrack_prompt_edit_candidate(
+                    MentionProjection::Unchanged,
+                    &mut turns.clone(),
+                    &[],
+                    selected,
+                    &mut prompt(&text),
+                    true,
+                )
+                .is_ok()
             );
             turns.push(turn("running", TurnStatus::InProgress, 1));
-            let error =
-                backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut turns.clone(), &[], selected, &mut prompt(&text), true)
-                    .expect_err("an earlier completed prompt must not stop and erase active work");
+            let error = backtrack_prompt_edit_candidate(
+                MentionProjection::Unchanged,
+                &mut turns.clone(),
+                &[],
+                selected,
+                &mut prompt(&text),
+                true,
+            )
+            .expect_err("an earlier completed prompt must not stop and erase active work");
             assert_eq!(error.to_string(), ACTIVE_TURN_REWIND_MESSAGE);
         }
     }
@@ -1438,7 +1496,8 @@ mod tests {
      {
         let mut selected_turn = turn("selected", TurnStatus::Completed, 3);
         let old = backtrack_turn_fingerprint(&selected_turn).expect("fingerprint");
-        if let ThreadItemPayload::UserMessage { content, .. } = &mut selected_turn.items[2].payload {
+        if let ThreadItemPayload::UserMessage { content, .. } = &mut selected_turn.items[2].payload
+        {
             content.push(UserInput::Text {
                 text: "new instruction".into(),
                 text_elements: Vec::new(),
@@ -1448,13 +1507,17 @@ mod tests {
             old,
             backtrack_turn_fingerprint(&selected_turn).expect("changed fingerprint")
         );
-        if let ThreadItemPayload::UserMessage { content, .. } = &mut selected_turn.items[0].payload {
+        if let ThreadItemPayload::UserMessage { content, .. } = &mut selected_turn.items[0].payload
+        {
             *content = vec![UserInput::Text {
                 text: "/command must not be restored remotely".into(),
                 text_elements: Vec::new(),
             }];
         }
-        let candidate = backtrack_prompt_edit_candidate(MentionProjection::Unchanged, &mut vec![selected_turn], &[],
+        let candidate = backtrack_prompt_edit_candidate(
+            MentionProjection::Unchanged,
+            &mut vec![selected_turn],
+            &[],
             1,
             &mut prompt("selected-prompt-1"),
             true,

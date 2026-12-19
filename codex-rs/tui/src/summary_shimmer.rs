@@ -37,7 +37,9 @@ pub(super) fn summary_shimmer(
     // Keep the canonical status intact for reasoning updates and elapsed time.
     let sample = sample.filter(|_| motion == MotionMode::Animated);
     let text = display_label(sample.map_or(text, |s| s.header.text.as_str()));
-    let outgoing = sample.and_then(|s| s.outgoing.as_deref()).map(display_label);
+    let outgoing = sample
+        .and_then(|s| s.outgoing.as_deref())
+        .map(display_label);
     let accent = (text == crate::branding::WORKING_LABEL).then(crate::style::working_label_styles);
     paint_shimmer(text, elapsed, motion, columns, outgoing, accent)
 }
@@ -86,7 +88,10 @@ fn paint_shimmer(
         let seconds = elapsed.as_secs_f64();
         if seconds < FADE_SECONDS {
             let (ink, opacity) = if outgoing == crate::branding::WORKING_LABEL {
-                (rgb(crate::style::working_label_styles().0).unwrap_or(fg), 1.0)
+                (
+                    rgb(crate::style::working_label_styles().0).unwrap_or(fg),
+                    1.0,
+                )
             } else {
                 (fg, 0.5)
             };

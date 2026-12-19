@@ -664,9 +664,18 @@ async fn check_restored_thread(plan: PlanType) -> Result<String> {
     assert_eq!(app.chat_widget.current_model(), old);
     assert_eq!(app.chat_widget.current_reasoning_effort(), Some(High));
     assert!(app.model_offer(/*fresh*/ None, /*owned*/ true).is_none());
-    assert!(app.chat_widget.model_welcome.as_ref().unwrap().pending.is_none());
-    assert!(!std::iter::from_fn(|| events.try_recv().ok())
-        .any(|event| matches!(event, AppEvent::InsertHistoryCell(_))));
+    assert!(
+        app.chat_widget
+            .model_welcome
+            .as_ref()
+            .unwrap()
+            .pending
+            .is_none()
+    );
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::InsertHistoryCell(_)))
+    );
     assert_eq!(std::fs::read_to_string(&config_path)?, original);
 
     // Reopening with hints enabled offers the model without changing the saved choice.
@@ -720,7 +729,14 @@ async fn check_restored_thread(plan: PlanType) -> Result<String> {
     assert_eq!(confirmed.model, launch::ASTRA);
     assert_eq!(confirmed.effort, active);
     assert_eq!(confirmed.service_tier.as_deref(), Some("default"));
-    assert!(app.chat_widget.model_welcome.as_ref().unwrap().pending.is_some());
+    assert!(
+        app.chat_widget
+            .model_welcome
+            .as_ref()
+            .unwrap()
+            .pending
+            .is_some()
+    );
     app.reconcile_model_trial(&mut confirmed);
     assert_eq!(confirmed.service_tier.as_deref(), Some("default"));
     let saved: toml::Value = toml::from_str(&std::fs::read_to_string(config_path)?)?;

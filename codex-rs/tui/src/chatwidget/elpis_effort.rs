@@ -62,9 +62,10 @@ impl ChatWidget {
                             SelectionItem {
                                 name: Self::reasoning_effort_label(&choice.effort),
                                 is_current: current,
-                                actions: vec![
-                                    self.select_session_model_action(choice.model, Some(choice.effort)),
-                                ],
+                                actions: vec![self.select_session_model_action(
+                                    choice.model,
+                                    Some(choice.effort),
+                                )],
                                 dismiss_on_select: true,
                                 ..Default::default()
                             }
@@ -201,7 +202,12 @@ impl ChatWidget {
         self.provider_presets
             .get(&self.config.model_provider_id)
             .and_then(|presets| presets.iter().find(|p| p.model == model))
-            .or_else(|| self.model_catalog.models().iter().find(|p| p.model == model))
+            .or_else(|| {
+                self.model_catalog
+                    .models()
+                    .iter()
+                    .find(|p| p.model == model)
+            })
             .cloned()
     }
 

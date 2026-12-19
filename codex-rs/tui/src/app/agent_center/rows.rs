@@ -38,7 +38,10 @@ fn columns(area: Rect, widths: Option<(u16, u16)>) -> (Rect, Rect, Rect) {
 
 /// Reverse video uses the foreground as the selection fill.
 fn detail_style(mut detail: Style, row_style: Style) -> Style {
-    if row_style.add_modifier.contains(ratatui::style::Modifier::REVERSED) {
+    if row_style
+        .add_modifier
+        .contains(ratatui::style::Modifier::REVERSED)
+    {
         detail.bg = detail.fg.take();
     }
     detail
@@ -250,7 +253,8 @@ impl AgentsOverviewView {
             self.insert_starting_task(task, &state, &mut entries, &mut page);
         }
         if padding > 0 && self.dock_focused.is_none() {
-            let (mut title, status, updated) = columns(row(area, /*offset*/ 0, /*height*/ 1), widths);
+            let (mut title, status, updated) =
+                columns(row(area, /*offset*/ 0, /*height*/ 1), widths);
             let model = split_model(&mut title, show_model);
             line("Model".dim(), model, buf);
             line(heading.dim(), title, buf);
@@ -582,7 +586,10 @@ impl AgentsOverviewView {
                 rect.height,
             );
             let marker = Line::from(vec![tree.dim(), dot]).style(style);
-            let indent = marker.width().saturating_sub(1).min(usize::from(title.width)) as u16;
+            let indent = marker
+                .width()
+                .saturating_sub(1)
+                .min(usize::from(title.width)) as u16;
             line(marker, prefix_area, buf);
             title.x += indent;
             title.width -= indent;
@@ -611,8 +618,11 @@ impl AgentsOverviewView {
                 status.to_owned()
             };
             line(
-                Line::from(Span::styled(label, detail_style(Self::status_style(task, style), style)))
-                    .style(style),
+                Line::from(Span::styled(
+                    label,
+                    detail_style(Self::status_style(task, style), style),
+                ))
+                .style(style),
                 status_area,
                 buf,
             );

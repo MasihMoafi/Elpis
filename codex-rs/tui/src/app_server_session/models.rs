@@ -92,10 +92,7 @@ pub(super) async fn startup_list(
         return Ok(StartupModels::default());
     }
     let models = list(
-        handle,
-        request_id,
-        /*model_provider*/ None,
-        /*refresh*/ false,
+        handle, request_id, /*model_provider*/ None, /*refresh*/ false,
     )
     .await?;
     Ok(StartupModels {

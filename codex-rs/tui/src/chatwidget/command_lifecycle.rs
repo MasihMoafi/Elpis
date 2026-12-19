@@ -458,7 +458,8 @@ impl ChatWidget {
         let parsed = self.annotate_skill_reads_in_parsed_cmd(parsed);
         let is_user_shell = source == ExecCommandSource::UserShell;
         let declined = status == codex_app_server_protocol::CommandExecutionStatus::Declined;
-        let mut output = CommandOutput::from_execution(status, exit_code, source, aggregated_output);
+        let mut output =
+            CommandOutput::from_execution(status, exit_code, source, aggregated_output);
         if declined {
             output.unfinished_label = Some("Declined");
         }

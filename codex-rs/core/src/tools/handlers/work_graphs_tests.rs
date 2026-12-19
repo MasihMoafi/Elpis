@@ -761,11 +761,8 @@ async fn worker_binding_intersects_owner_permissions_before_spawn() -> anyhow::R
     let other = cwd.join("other");
     std::fs::create_dir(allowed.as_path())?;
     std::fs::create_dir(other.as_path())?;
-    let requested = scoped_permission_profile(
-        &cwd,
-        &["src".to_string()],
-        &PermissionProfile::Disabled,
-    )?;
+    let requested =
+        scoped_permission_profile(&cwd, &["src".to_string()], &PermissionProfile::Disabled)?;
     let bind = |authority| -> anyhow::Result<_> {
         let mut inherited = turn.initial_environments.clone();
         let [TurnEnvironmentState::Ready(owner)] = inherited.environments.as_mut_slice() else {
@@ -782,7 +779,10 @@ async fn worker_binding_intersects_owner_permissions_before_spawn() -> anyhow::R
             panic!("the worker must keep its owner's environment settings");
         };
         assert!(!config.allow_login_shell);
-        Ok(config.permission_profile.permission_profile().file_system_sandbox_policy())
+        Ok(config
+            .permission_profile
+            .permission_profile()
+            .file_system_sandbox_policy())
     };
 
     let scoped = bind(PermissionProfile::Disabled)?;

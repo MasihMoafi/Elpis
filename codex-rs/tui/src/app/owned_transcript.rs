@@ -1455,7 +1455,10 @@ impl App {
             .conversation_frame
             .inset
             .map_or(viewport, |area| area.intersection(viewport));
-        let width = self.chat_widget.context_ledger_width(area.width).min(area.width);
+        let width = self
+            .chat_widget
+            .context_ledger_width(area.width)
+            .min(area.width);
         area.width -= width;
         let ledger = Rect {
             x: area.right(),

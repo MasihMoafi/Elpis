@@ -20,10 +20,12 @@ async fn existing_thread_picker_changes_effort_and_model_only_for_this_chat() {
     assert_matches!(rx.try_recv().unwrap(), AppEvent::SelectSessionModel {
         model, service_tier: None, ..
     } if model == "gpt-5.6-terra");
-    assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|event| matches!(
-        event,
-        AppEvent::InsertHistoryCell(_) | AppEvent::SettingsSelectionClosed
-    )));
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok()).all(|event| matches!(
+            event,
+            AppEvent::InsertHistoryCell(_) | AppEvent::SettingsSelectionClosed
+        ))
+    );
 }
 
 #[tokio::test]
@@ -228,7 +230,10 @@ async fn rejected_model_effort_preserves_the_session_and_saved_defaults() {
 
     let error = assert_matches!(events.try_recv(), Ok(AppEvent::InsertHistoryCell(cell)) => cell);
     let text = lines_to_single_string(&error.display_lines(/*width*/ 120));
-    assert!(text.contains("Reasoning level 'unsupported' is unavailable"), "{text}");
+    assert!(
+        text.contains("Reasoning level 'unsupported' is unavailable"),
+        "{text}"
+    );
     assert!(events.try_recv().is_err());
     assert_eq!(chat.selected_model_and_effort(), before);
     assert_eq!(chat.config.model, default_model);

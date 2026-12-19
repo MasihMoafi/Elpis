@@ -200,7 +200,10 @@ async fn configured_welcome_opt_out_disables_blossom_and_clicks() -> anyhow::Res
     for (settings, enabled) in [
         ("", false),
         ("[tui.effects]\nwelcome = true\n", true),
-        ("[tui]\nanimations = false\n[tui.effects]\nwelcome = true\n", false),
+        (
+            "[tui]\nanimations = false\n[tui.effects]\nwelcome = true\n",
+            false,
+        ),
         ("[tui]\nanimations = false\n", false),
         ("[tui.effects]\nwelcome = false\n", false),
         (

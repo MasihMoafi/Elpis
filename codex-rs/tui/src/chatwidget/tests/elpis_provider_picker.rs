@@ -357,7 +357,11 @@ fn add_bridged_model(chat: &mut ChatWidget, model: ModelPreset) {
 
 fn status_text(chat: &mut ChatWidget) -> String {
     chat.show_status(/*quota_request*/ None);
-    let text = chat.active_status.upgrade().expect("usage report").copy_text();
+    let text = chat
+        .active_status
+        .upgrade()
+        .expect("usage report")
+        .copy_text();
     chat.dismiss_status_view();
     text
 }

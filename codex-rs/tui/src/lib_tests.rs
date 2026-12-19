@@ -86,8 +86,18 @@ fn credits_onboarding_only_skips_chatgpt_login_for_an_available_local_route() {
     for (target, model, models, skips_login) in [
         (&bridge, Some(credit_model), catalog.as_slice(), true),
         (&bridge, Some(credit_model), &[], false),
-        (&bridge, Some(credit_model), hidden_catalog.as_slice(), false),
-        (&AppServerTarget::Cloud, Some(credit_model), catalog.as_slice(), false),
+        (
+            &bridge,
+            Some(credit_model),
+            hidden_catalog.as_slice(),
+            false,
+        ),
+        (
+            &AppServerTarget::Cloud,
+            Some(credit_model),
+            catalog.as_slice(),
+            false,
+        ),
         (&bridge, Some("gpt-6.2-sol"), catalog.as_slice(), false),
         (&bridge, None, catalog.as_slice(), false),
         (&remote, Some(credit_model), catalog.as_slice(), false),

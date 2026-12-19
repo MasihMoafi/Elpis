@@ -771,7 +771,10 @@ impl App {
             // The resume picker also uses this path. Only finish a selection
             // for the task the dock was opening before the handoff.
             let owner = target.backend_id;
-            let child_selection = self.agents_overview.queued_children.remove(&owner.thread(target.thread_id));
+            let child_selection = self
+                .agents_overview
+                .queued_children
+                .remove(&owner.thread(target.thread_id));
             let opening = self.agents_overview.view().opening_task;
             let selection = opening
                 .filter(|task| {
@@ -791,7 +794,8 @@ impl App {
             let result = if child_selection {
                 self.resume_overview_child(tui, backends, target).await
             } else {
-                self.resume_backend_session_inner(tui, backends, target).await
+                self.resume_backend_session_inner(tui, backends, target)
+                    .await
             };
             self.finish_cloud_open(tui);
             if let Some(selection) = selection
@@ -814,28 +818,39 @@ impl App {
     ) -> Result<AppRunControl> {
         let owner = target.backend_id;
         let thread_id = target.thread_id;
-        if self.windows_sandbox_blocks_thread_switch() || self.reject_pending_permission_root_switch() {
+        if self.windows_sandbox_blocks_thread_switch()
+            || self.reject_pending_permission_root_switch()
+        {
             return Ok(AppRunControl::Continue);
         }
         let Some(slot) = backends.listening_slot(owner) else {
             self.add_agents_overview_error("The agent’s connection is unavailable.".to_string());
             return Ok(AppRunControl::Continue);
         };
-        let Some((root_session, ancestors)) = thread_links::resolve_thread_link(
-            self, backends.session_at_mut(slot), thread_id,
-        ).await else {
+        let Some((root_session, ancestors)) =
+            thread_links::resolve_thread_link(self, backends.session_at_mut(slot), thread_id).await
+        else {
             return Ok(AppRunControl::Continue);
         };
         let root = root_session.thread_id;
         let child = Arc::new(owner.thread(thread_id));
         self.thread_views.linked_child = Arc::downgrade(&child);
-        let result = self.resume_backend_session_inner(tui, backends, root_session).await?;
-        if !matches!(result, AppRunControl::Continue) || self.task_root != Some(owner.thread(root)) {
+        let result = self
+            .resume_backend_session_inner(tui, backends, root_session)
+            .await?;
+        if !matches!(result, AppRunControl::Continue) || self.task_root != Some(owner.thread(root))
+        {
             return Ok(result);
         }
         let result = thread_links::follow_linked_child(
-            self, tui, backends.session_at_mut(slot), thread_id, root, ancestors,
-        ).await?;
+            self,
+            tui,
+            backends.session_at_mut(slot),
+            thread_id,
+            root,
+            ancestors,
+        )
+        .await?;
         self.finish_overview_child_selection(thread_id);
         Ok(result)
     }

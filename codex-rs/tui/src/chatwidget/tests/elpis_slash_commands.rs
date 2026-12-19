@@ -630,7 +630,10 @@ async fn usage_opens_the_session_card_for_any_login() {
         chat.dispatch_command(SlashCommand::Usage);
 
         let popup = render_bottom_popup(&chat, /*width*/ 120);
-        assert!(popup.contains("/usage") && popup.contains("Session status"), "{popup}");
+        assert!(
+            popup.contains("/usage") && popup.contains("Session status"),
+            "{popup}"
+        );
         let card = chat
             .active_status
             .upgrade()
@@ -669,5 +672,8 @@ async fn usage_account_is_upstreams_menu_and_bare_usage_is_not() {
     assert!(!chat.bottom_pane.no_modal_or_popup_active());
     assert!(chat.active_status.upgrade().is_none());
     let account = render_bottom_popup(&chat, /*width*/ 120);
-    assert!(account.contains("View analytics") && account.contains("Redeem reset"), "{account}");
+    assert!(
+        account.contains("View analytics") && account.contains("Redeem reset"),
+        "{account}"
+    );
 }

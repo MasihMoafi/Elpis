@@ -786,7 +786,10 @@ impl ModelClient {
                 runtime_auth: self.state.provider.runtime_auth().cloned(),
             }
             .model_provider(provider_info),
-            None => codex_model_provider::create_model_provider(provider_info, /*auth_manager*/ None),
+            None => codex_model_provider::create_model_provider(
+                provider_info,
+                /*auth_manager*/ None,
+            ),
         };
         Self {
             quote_guardian_replies: self.quote_guardian_replies,

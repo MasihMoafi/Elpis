@@ -283,8 +283,10 @@ fn first_message_kinds(history: &ContextManager) -> Option<Vec<ContentItemKind>>
 #[test]
 fn extension_single_slot_replaces_then_removes_only_its_own_content() {
     let mut history = ContextManager::default();
-    let (updates, _) =
-        update_world_state(&mut history, &extension_single_slot(Some("extension before")));
+    let (updates, _) = update_world_state(
+        &mut history,
+        &extension_single_slot(Some("extension before")),
+    );
     let mut initial_items = crate::context_manager::updates::merge_world_state_updates(updates);
     let ResponseItem::Message {
         content,

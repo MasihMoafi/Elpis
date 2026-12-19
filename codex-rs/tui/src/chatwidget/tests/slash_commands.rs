@@ -2782,7 +2782,10 @@ async fn assert_daybreak_catalog_and_account_gates(provider_id: &str) {
     chat.bottom_pane
         .set_composer_text("/daybreak".to_string(), Vec::new(), Vec::new());
     let api_help = chat.daybreak_command_description();
-    assert_eq!(api_help, Some("Enable broader access for cybersecurity work"));
+    assert_eq!(
+        api_help,
+        Some("Enable broader access for cybersecurity work")
+    );
     assert!(!render_bottom_popup(&chat, /*width*/ 80).contains("broader access"));
     chat.set_daybreak_enabled(/*enabled*/ true);
     chat.set_feature_enabled(Feature::ApiKeyCyberAccessPrograms, /*enabled*/ false);

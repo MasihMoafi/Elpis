@@ -215,7 +215,10 @@ async fn native_and_bridge_admission_follow_the_same_thread_and_explicit_handoff
                 })
                 .await;
             let (_, fragment) = native[0].render_diff(PreviousWorldStateSection::Absent);
-            assert_eq!(fragment.expect("native fragment").body(), &input_text(bridge));
+            assert_eq!(
+                fragment.expect("native fragment").body(),
+                &input_text(bridge)
+            );
         }
     }
     assert_eq!(

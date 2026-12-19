@@ -20,7 +20,9 @@ async fn cloud_settings_queue_preserves_order_before_replies_arrive() -> color_e
     let first = tokio::time::timeout(crate::SHUTDOWN_TIMEOUT, enqueue(1)).await?;
     let second = tokio::time::timeout(crate::SHUTDOWN_TIMEOUT, enqueue(2)).await?;
     let mut take = |id| {
-        let command = commands.try_recv().expect("settings request already admitted");
+        let command = commands
+            .try_recv()
+            .expect("settings request already admitted");
         let CloudOperation::Request(request) = command.operation else {
             panic!("expected settings request");
         };

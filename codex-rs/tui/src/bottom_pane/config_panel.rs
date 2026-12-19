@@ -1183,7 +1183,10 @@ impl BottomPaneView for ConfigPanelView {
         if self.editor.is_some() {
             return false;
         }
-        if matches!(event.kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp) {
+        if matches!(
+            event.kind,
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+        ) {
             self.pointer.cancel();
             let down = matches!(event.kind, MouseEventKind::ScrollDown);
             if self.detail_focus {

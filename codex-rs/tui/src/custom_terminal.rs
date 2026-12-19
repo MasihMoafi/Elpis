@@ -1231,7 +1231,9 @@ mod tests {
                 assert!(retained[0].file.is_none());
             }
             terminal
-                .draw_with_size(size, &mut retained, |frame| assert!(frame.redraw_if_empty()))
+                .draw_with_size(size, &mut retained, |frame| {
+                    assert!(frame.redraw_if_empty())
+                })
                 .unwrap();
             assert_eq!(retained.len(), 1);
             assert_eq!(terminal.backend().output().matches("_Ga=d").count(), 0);

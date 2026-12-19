@@ -170,7 +170,10 @@ where
         let style = if use_theme_colors {
             let foreground = style.fg.unwrap_or(Color::Reset);
             if effective_stdout_color_level() == StdoutColorLevel::Ansi16
-                && matches!(foreground, Color::Reset | Color::Rgb(..) | Color::Indexed(16..))
+                && matches!(
+                    foreground,
+                    Color::Reset | Color::Rgb(..) | Color::Indexed(16..)
+                )
             {
                 style.fg(StatusLineAccent::for_item(item).fallback_color())
             } else {

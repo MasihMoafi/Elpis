@@ -238,7 +238,10 @@ async fn a_chat_whose_earlier_rollout_is_gone_resumes_with_what_remains() {
         .await
         .expect("a chat with a missing earlier part still opens");
 
-    assert!(context.revision.is_none(), "a restored ancestor may change the context");
+    assert!(
+        context.revision.is_none(),
+        "a restored ancestor may change the context"
+    );
     assert_eq!(
         serde_json::to_value(context.items).expect("serialize context"),
         serde_json::to_value(vec![

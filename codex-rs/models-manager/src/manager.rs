@@ -960,9 +960,7 @@ impl OpenAiModelsManager {
                 .unwrap_or(Resolution::Snapshot)),
             CatalogLoadMode::Initialize
             | CatalogLoadMode::Refresh(RefreshStrategy::OnlineIfUncached) => {
-                if let Some(resolution) = self
-                    .try_load_cache(mode, /*outage_identity*/ None)
-                    .await
+                if let Some(resolution) = self.try_load_cache(mode, /*outage_identity*/ None).await
                 {
                     return Ok(resolution);
                 }

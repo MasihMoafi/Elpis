@@ -1048,8 +1048,10 @@ async fn only_an_uninterrupted_auto_compaction_stop_can_continue(source: AbortSo
     let (sender, causes) = async_channel::unbounded();
     let mut builder = codex_extension_api::ExtensionRegistryBuilder::new();
     builder.thread_lifecycle_contributor(Arc::new(Recorder(sender)));
-    Arc::get_mut(&mut session).expect("unique session").services.extensions =
-        Arc::new(builder.build());
+    Arc::get_mut(&mut session)
+        .expect("unique session")
+        .services
+        .extensions = Arc::new(builder.build());
     let ready = CancellationToken::new();
     session
         .spawn_task(context, Vec::new(), StoppedTask(source, ready.clone()))
@@ -1076,9 +1078,11 @@ async fn only_an_uninterrupted_auto_compaction_stop_can_continue(source: AbortSo
         assert_eq!(cause, expected);
     }
     assert!(session.is_interrupted());
-    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
-        event.msg,
-        EventMsg::TurnAborted(aborted)
-            if aborted.reason == codex_protocol::protocol::TurnAbortReason::Interrupted
-    )));
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event.msg,
+            EventMsg::TurnAborted(aborted)
+                if aborted.reason == codex_protocol::protocol::TurnAbortReason::Interrupted
+        ))
+    );
 }

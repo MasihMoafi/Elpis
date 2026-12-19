@@ -179,7 +179,9 @@ impl App {
         };
         if matches!(
             self.app_server_target,
-            AppServerTarget::Remote { .. } | AppServerTarget::LocalBridge { .. } | AppServerTarget::Cloud
+            AppServerTarget::Remote { .. }
+                | AppServerTarget::LocalBridge { .. }
+                | AppServerTarget::Cloud
         ) {
             return;
         }

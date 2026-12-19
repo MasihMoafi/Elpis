@@ -907,7 +907,9 @@ impl ChatWidget {
             SlashCommand::Config => self.request_config_panel(Some(trimmed.to_string())),
             SlashCommand::Personal => {
                 if trimmed == "dismiss" {
-                    match codex_skills::personal::dismiss_tip(self.local_settings.codex_home.as_path()) {
+                    match codex_skills::personal::dismiss_tip(
+                        self.local_settings.codex_home.as_path(),
+                    ) {
                         Ok(()) => {
                             self.add_info_message("Personal tip dismissed.".to_string(), None)
                         }

@@ -143,7 +143,10 @@ async fn bootstrap_precedes_motion_but_first_frame_respects_it() -> anyhow::Resu
         ignore_project_config: true,
         ..LoaderOverrides::without_managed_config_for_tests()
     };
-    std::fs::write(&config, "[tui]\nanimations = true\n[tui.effects]\nwelcome = true\n")?;
+    std::fs::write(
+        &config,
+        "[tui]\nanimations = true\n[tui.effects]\nwelcome = true\n",
+    )?;
     let presentation = load(
         &cli,
         home.path(),

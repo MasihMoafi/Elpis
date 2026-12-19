@@ -1158,7 +1158,13 @@ async fn missing_source_recovers_only_selected_projected_items() {
     let first_cursor = recovered.next_cursor.clone().expect("next page cursor");
     assert!(
         store
-            .list_items(item_params(thread_id, None, intact.next_cursor, 2, SortDirection::Desc))
+            .list_items(item_params(
+                thread_id,
+                None,
+                intact.next_cursor,
+                2,
+                SortDirection::Desc
+            ))
             .await
             .is_err(),
         "a cursor from the intact history cannot enter a recovered segment"

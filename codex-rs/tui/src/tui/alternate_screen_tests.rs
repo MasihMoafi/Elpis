@@ -66,7 +66,8 @@ fn refreshed_mouse_policy_applies_to_fullscreen_and_overlays() {
                     MouseCapture::Disabled => false,
                 };
                 let selectable = owned || next == MouseCapture::Selectable;
-                let disabled = !selectable && mouse == terminal_capabilities::MouseCapture::Disabled;
+                let disabled =
+                    !selectable && mouse == terminal_capabilities::MouseCapture::Disabled;
                 assert_eq!(screen.capture_disabled(), disabled);
                 let expected = if capture && !disabled {
                     vt100::MouseProtocolMode::AnyMotion
@@ -406,7 +407,10 @@ fn failed_inline_picker_setup_releases_mouse_and_allows_retry() {
         /*rows*/ 24, /*cols*/ 80, /*scrollback_len*/ 0,
     );
     terminal.process(&std::mem::take(&mut writer.output));
-    assert_eq!(terminal.screen().mouse_protocol_mode(), vt100::MouseProtocolMode::None);
+    assert_eq!(
+        terminal.screen().mouse_protocol_mode(),
+        vt100::MouseProtocolMode::None
+    );
     assert!(!screen.is_mouse_active());
     for (capture, expected) in [
         (true, vt100::MouseProtocolMode::AnyMotion),

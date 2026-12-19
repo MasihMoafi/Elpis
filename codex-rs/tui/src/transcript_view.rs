@@ -434,7 +434,11 @@ impl TranscriptView {
                 let key = self.entry_key(cells, index);
                 if let Some(layout) = self.layout(cells, index) {
                     self.pinned_prompt = Some(prompt_header::PinnedPrompt::new(
-                        header_area, index, key, layout, &header,
+                        header_area,
+                        index,
+                        key,
+                        layout,
+                        &header,
                     ));
                 }
                 header.render(header_area, buf);

@@ -1008,8 +1008,8 @@ async fn run_scheduler(
                 }
                 let mut base_config =
                     resolve_task_spawn_config(task_config, None, task.model.as_deref())?;
-                let current_step =
-                    current_step.map_err(|err| anyhow::anyhow!("permissions are invalid: {err}"))?;
+                let current_step = current_step
+                    .map_err(|err| anyhow::anyhow!("permissions are invalid: {err}"))?;
                 current_step
                     .inherited_permissions()
                     .apply_to(&mut base_config)

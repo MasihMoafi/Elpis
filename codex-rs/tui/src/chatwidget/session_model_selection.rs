@@ -120,8 +120,7 @@ impl ChatWidget {
         }
         let scoped = self.scope_model_picker_event();
         let cloud = self.thread_params_mode == crate::ThreadParamsMode::Cloud;
-        let prompt = !cloud
-            && self.should_prompt_plan_mode_reasoning_scope(&model, effort.clone());
+        let prompt = !cloud && self.should_prompt_plan_mode_reasoning_scope(&model, effort.clone());
         let sparkle_thread = self.sparkle_thread_for_picker_action(&model);
         let action: SelectionAction = if session_only {
             self.select_session_model_action(model, effort)

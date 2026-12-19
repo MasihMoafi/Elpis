@@ -169,14 +169,17 @@ impl AgentsOverviewView {
                 if members.is_empty() || !state.includes_row(&self.rows[index]) {
                     return None;
                 }
-                let editing = members.iter().any(|&member| {
-                    state.editor_target() == Some(self.rows[member].thread_id)
-                });
-                let matches = search.is_empty() || members.iter().any(|&member| {
-                    let thread = &self.rows[member].thread;
-                    matches_query(thread, &search)
-                        || super::display_title(thread).to_lowercase().contains(&search)
-                });
+                let editing = members
+                    .iter()
+                    .any(|&member| state.editor_target() == Some(self.rows[member].thread_id));
+                let matches = search.is_empty()
+                    || members.iter().any(|&member| {
+                        let thread = &self.rows[member].thread;
+                        matches_query(thread, &search)
+                            || super::display_title(thread)
+                                .to_lowercase()
+                                .contains(&search)
+                    });
                 let status_matches = members
                     .iter()
                     .any(|&member| state.includes_status(self.rows[member].group));

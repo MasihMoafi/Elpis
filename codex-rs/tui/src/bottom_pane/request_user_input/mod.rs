@@ -1813,12 +1813,20 @@ mod tests {
         let down = click(MouseEventKind::Down(MouseButton::Left));
         let up = click(MouseEventKind::Up(MouseButton::Left));
         assert!(overlay.handle_mouse_event(down));
-        assert!(overlay.dismiss_app_server_request(&ResolvedAppServerRequest::UserInput {
-            request_id: RequestId::String("first".into()),
-        }));
+        assert!(
+            overlay.dismiss_app_server_request(&ResolvedAppServerRequest::UserInput {
+                request_id: RequestId::String("first".into()),
+            })
+        );
         overlay.pre_draw_tick(Instant::now());
         let screen = render_snapshot(&overlay, area);
-        assert!(screen.lines().nth(row as usize).unwrap().contains("Option 2"));
+        assert!(
+            screen
+                .lines()
+                .nth(row as usize)
+                .unwrap()
+                .contains("Option 2")
+        );
         overlay.handle_mouse_event(up);
         assert_eq!(overlay.selected_option_index(), Some(0));
 

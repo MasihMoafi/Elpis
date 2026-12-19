@@ -67,7 +67,6 @@ mod mcp_startup;
 #[path = "tests/misalignment_policy_tests.rs"]
 mod misalignment_policy;
 mod model_catalog;
-mod plugin_catalog;
 #[path = "tests/model_defaults_tests.rs"]
 mod model_defaults;
 #[path = "tests/pagination_completion_tests.rs"]
@@ -76,6 +75,7 @@ mod pagination_completion_tests;
 mod patch_approval_tests;
 #[path = "tests/permission_selection_tests.rs"]
 mod permission_selection_tests;
+mod plugin_catalog;
 #[path = "tests/projectless_tests.rs"]
 mod projectless_tests;
 #[path = "tests/quick_dials_tests.rs"]
@@ -9177,7 +9177,9 @@ async fn ctrl_l_preserves_the_transcript_and_draft_after_clearing_the_screen() -
         crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal),
     );
     assert!(compact.contains("Elpis (v"));
-    let header = app.transcript_cells.iter()
+    let header = app
+        .transcript_cells
+        .iter()
         .find(|cell| cell.as_any().is::<history_cell::ClearScreenHeader>())
         .expect("fresh header after clearing the display");
     assert!(lines_to_single_string(&header.live_raw_lines()).contains("gpt-test"));

@@ -1807,13 +1807,10 @@ impl PickerState {
         }
         match self.pointer.event(mouse)? {
             PointerAction::Activate(PickerTarget::Row(backend_id, id)) => {
-                self.selected = self
-                    .filtered_rows
-                    .iter()
-                    .position(|row| {
-                        row.backend_id.unwrap_or(self.backend_id) == backend_id
-                            && row.thread_id == Some(id)
-                    })?;
+                self.selected = self.filtered_rows.iter().position(|row| {
+                    row.backend_id.unwrap_or(self.backend_id) == backend_id
+                        && row.thread_id == Some(id)
+                })?;
                 return self.accept_row();
             }
             PointerAction::Activate(PickerTarget::Filter(mode)) => {

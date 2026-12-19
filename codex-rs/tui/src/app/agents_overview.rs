@@ -512,7 +512,11 @@ impl App {
                         continue;
                     }
                     if refresh.unmaterialized_threads.contains(&thread_id)
-                        && !self.threads.overview.blank_sessions.contains_key(&thread_id)
+                        && !self
+                            .threads
+                            .overview
+                            .blank_sessions
+                            .contains_key(&thread_id)
                     {
                         // Only this client's cached blank sessions can be reopened without
                         // a rollout. Metadata from a live peer is not enough to attach.
@@ -554,8 +558,10 @@ impl App {
                             *refill = refill.saturating_sub(1);
                         }
                         // A metadata-only read must not erase the bounded live preview.
-                        if thread.turns.is_empty() && latest_prompt.is_none()
-                            && let Some(Some(previous)) = self.threads.overview.threads.get_mut(&thread_id)
+                        if thread.turns.is_empty()
+                            && latest_prompt.is_none()
+                            && let Some(Some(previous)) =
+                                self.threads.overview.threads.get_mut(&thread_id)
                         {
                             thread.turns = std::mem::take(&mut previous.turns);
                         }
@@ -855,10 +861,7 @@ impl App {
                 .current_mut()
                 .chat_widget
                 .add_info_message(
-                    format!(
-                        "{warning}: {}",
-                        state.input.text()
-                    ),
+                    format!("{warning}: {}", state.input.text()),
                     /*hint*/ None,
                 );
             state.rename_target = None;
@@ -941,8 +944,10 @@ impl App {
                 // A foreign child must not change its alleged parent's status or details.
                 if let Ok(parent) = ThreadId::from_string(parent_thread_id)
                     && let Ok(child) = ThreadId::from_string(&thread.id)
-                    && let (Some(parent_owner), Some(child_owner)) =
-                        (self.thread_backend_id(parent), self.thread_backend_id(child))
+                    && let (Some(parent_owner), Some(child_owner)) = (
+                        self.thread_backend_id(parent),
+                        self.thread_backend_id(child),
+                    )
                     && parent_owner != child_owner
                 {
                     continue;
@@ -991,7 +996,11 @@ impl App {
                     continue;
                 }
                 let backend_id = owner.unwrap_or_else(|| self.selected_backend_id());
-                let search_match = self.threads.overview.search_matches.contains_key(&thread_id);
+                let search_match = self
+                    .threads
+                    .overview
+                    .search_matches
+                    .contains_key(&thread_id);
                 rows.push(AgentsOverviewRow {
                     backend_id: Some(backend_id),
                     label_style: self.backend_registry.thread_label_style(backend_id),
@@ -1002,7 +1011,8 @@ impl App {
                                 && supports_pinning(thread, self.backend_registry.is_cloud(*id))
                         })
                         .and_then(|id| pins.get(&id)?.target(thread_id)),
-                    archived: search_match && self.threads.overview.archived_threads.contains(&thread_id),
+                    archived: search_match
+                        && self.threads.overview.archived_threads.contains(&thread_id),
                     search_id: search_match.then_some(self.agents_overview.search_id),
                     unread: self.threads.overview.unread.contains(&thread_id),
                     details: self.agents_overview_details(thread, &children),
@@ -1116,17 +1126,26 @@ impl App {
                     history_mode: Some(thread.history_mode),
                 };
                 self.paint_docked_task_opening(tui, thread_id)?;
-                if self.agents_overview.queued_children.insert(owner.thread(thread_id)) {
-                    self.app_event_tx.send(AppEvent::ResumeBackendSession(target));
+                if self
+                    .agents_overview
+                    .queued_children
+                    .insert(owner.thread(thread_id))
+                {
+                    self.app_event_tx
+                        .send(AppEvent::ResumeBackendSession(target));
                 }
                 return Ok(AppRunControl::Continue);
             }
             // A child is an agent under a task, never an independent task.
-            let result = Box::pin(thread_links::open_thread_link(self, tui, app_server, thread_id)).await?;
+            let result = Box::pin(thread_links::open_thread_link(
+                self, tui, app_server, thread_id,
+            ))
+            .await?;
             self.finish_overview_child_selection(thread_id);
             return Ok(result);
         }
-        self.select_agents_overview_root(tui, app_server, thread_id).await
+        self.select_agents_overview_root(tui, app_server, thread_id)
+            .await
     }
 
     pub(super) fn finish_overview_child_selection(&mut self, thread_id: ThreadId) {

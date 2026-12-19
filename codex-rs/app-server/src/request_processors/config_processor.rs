@@ -409,8 +409,11 @@ impl ConfigRequestProcessor {
             ReloadScope::Unapplied
         };
         reload_config(&self.config_manager, &self.thread_manager, scope).await;
-        crate::elpis_smart_prune::broadcast_for_loaded_threads(&self.outgoing, &self.thread_manager)
-            .await;
+        crate::elpis_smart_prune::broadcast_for_loaded_threads(
+            &self.outgoing,
+            &self.thread_manager,
+        )
+        .await;
 
         Ok(ExperimentalFeatureEnablementSetResponse { enablement })
     }

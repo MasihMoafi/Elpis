@@ -43,10 +43,7 @@ use uuid::Uuid;
 const RECENT_DETAIL_LIMIT: usize = 10;
 
 /// Detached overview discovery uses the same descendant/page limits as the navigator.
-async fn overview_descendants(
-    handle: &AppServerRequestHandle,
-    root: &str,
-) -> Vec<(Thread, bool)> {
+async fn overview_descendants(handle: &AppServerRequestHandle, root: &str) -> Vec<(Thread, bool)> {
     let mut cursor = None;
     let mut threads = Vec::new();
     let pages = super::agent_picker::AGENT_PICKER_MAX_THREADS
@@ -147,9 +144,10 @@ async fn overview_history(
     match turns {
         Err(TypedRequestError::Server { source, .. })
             if source.code == -32600
-                && source.message == format!(
-                    "thread {thread_id} is not materialized yet; thread/turns/list is unavailable before first user message"
-                ) =>
+                && source.message
+                    == format!(
+                        "thread {thread_id} is not materialized yet; thread/turns/list is unavailable before first user message"
+                    ) =>
         {
             preview.unmaterialized = true;
         }
@@ -163,7 +161,9 @@ async fn overview_history(
                     ));
                 }
                 preview.last_message = turn.item_payloads().rev().find_map(|item| match item {
-                    ThreadItemPayload::AgentMessage { text, .. } => Some(preview_agent_message(text)),
+                    ThreadItemPayload::AgentMessage { text, .. } => {
+                        Some(preview_agent_message(text))
+                    }
                     _ => None,
                 });
             }
@@ -289,7 +289,11 @@ impl App {
             return false;
         };
         let closed_blank = matches!(notification, ServerNotification::ThreadClosed(_))
-            && self.threads.overview.blank_sessions.contains_key(&thread_id);
+            && self
+                .threads
+                .overview
+                .blank_sessions
+                .contains_key(&thread_id);
         let owner = self.backend_registry.owner(thread_id);
         let mut startup_restored = false;
         let overview = &mut self.threads.overview;
@@ -405,13 +409,23 @@ impl App {
                 // Peer startup drafts require a history check before they become selectable.
                 if !metadata.preview.is_empty()
                     || !started.thread.turns.is_empty()
-                    || metadata.name.as_deref().is_some_and(|name| !name.is_empty())
-                    || self.threads.overview.blank_sessions.contains_key(&thread_id)
+                    || metadata
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| !name.is_empty())
+                    || self
+                        .threads
+                        .overview
+                        .blank_sessions
+                        .contains_key(&thread_id)
                     || self.threads.overview.threads.contains_key(&thread_id)
                     || metadata.parent_thread_id.is_some()
                 {
                     self.threads.overview.search_matches.remove(&thread_id);
-                    self.threads.overview.threads.insert(thread_id, Some(metadata));
+                    self.threads
+                        .overview
+                        .threads
+                        .insert(thread_id, Some(metadata));
                 }
                 self.threads.overview.refresh_thread_ids.insert(thread_id);
             }
@@ -840,7 +854,9 @@ impl App {
                     thread_ids.extend(detail_thread_ids(recent.iter().map(|(thread, _)| thread)));
                     for (thread, is_unread) in recent {
                         if !cloud && is_overview_root(&thread) {
-                            for (child, unread) in overview_descendants(&request_handle, &thread.id).await {
+                            for (child, unread) in
+                                overview_descendants(&request_handle, &thread.id).await
+                            {
                                 if let Ok(id) = ThreadId::from_string(&child.id) {
                                     thread_ids.insert(id);
                                     threads.insert(id, Some((child, unread, None)));

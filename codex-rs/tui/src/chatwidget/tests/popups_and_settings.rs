@@ -3759,10 +3759,14 @@ async fn provider_switch_ignores_stale_results_and_keeps_alternate_models_on_fai
     chat.thread_id = Some(ThreadId::new());
     let startup = chat.model_catalog.models().to_vec();
     chat.refresh_account_scoped_models();
-    let old = chat.model_popup_request_id.expect("startup provider request");
+    let old = chat
+        .model_popup_request_id
+        .expect("startup provider request");
 
     chat.set_model_provider("alternate");
-    let current = chat.model_popup_request_id.expect("alternate provider request");
+    let current = chat
+        .model_popup_request_id
+        .expect("alternate provider request");
     let mut preset = startup[0].clone();
     preset.model = "alternate-model".into();
     preset.id = preset.model.clone();
@@ -3779,7 +3783,10 @@ async fn provider_switch_ignores_stale_results_and_keeps_alternate_models_on_fai
     assert_eq!(chat.model_catalog.default_models(), startup.as_slice());
     let popup = render_bottom_popup(&chat, /*width*/ 120);
     assert!(popup.contains("Alternate Model"), "{popup}");
-    assert!(popup.contains("Could not refresh the model list: offline"), "{popup}");
+    assert!(
+        popup.contains("Could not refresh the model list: offline"),
+        "{popup}"
+    );
 }
 
 #[tokio::test]

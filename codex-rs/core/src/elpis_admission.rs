@@ -182,8 +182,8 @@ pub(crate) fn continuity_section(body: Option<String>) -> WorldStateSectionContr
             Some(earlier) => continuity_update(earlier, body.as_deref()),
             None => body.clone(),
         };
-        let fragment =
-            text.map(|text| RenderedWorldStateFragment::new("developer", ("", ""), input_text(text)));
+        let fragment = text
+            .map(|text| RenderedWorldStateFragment::new("developer", ("", ""), input_text(text)));
         (snapshot, fragment)
     })
     .with_retained_fragment_matcher(is_elpis_continuity_fragment)

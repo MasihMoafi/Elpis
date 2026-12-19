@@ -4973,7 +4973,13 @@ impl Session {
         // Read the step's model and record its environments together so an update cannot split them.
         // Match apply_turn_settings and activate_turn_environments: active_turn before state.
         // Wait for executor startup below, after releasing both locks.
-        let (mut settings, active_collaboration_mode, environments, inherited_environments, permissions) = {
+        let (
+            mut settings,
+            active_collaboration_mode,
+            environments,
+            inherited_environments,
+            permissions,
+        ) = {
             let _active = self
                 .active_turn
                 .lock()

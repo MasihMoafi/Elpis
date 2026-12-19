@@ -571,8 +571,10 @@ impl InputQueue {
             .filter(|entry| matches!(entry.input, TurnInput::ResponseItem(_)))
             .map(|entry| entry.input.wait_activity())
             .max();
-        turn_state.pending_input.notified_activity =
-            turn_state.pending_input.notified_activity.max(response_activity);
+        turn_state.pending_input.notified_activity = turn_state
+            .pending_input
+            .notified_activity
+            .max(response_activity);
         turn_state.pending_input.items.extend(input);
         if !queue_only_mail {
             turn_state.accept_mailbox_delivery_for_current_turn();

@@ -740,9 +740,17 @@ impl AccountRequestProcessor {
     }
 }
 
-fn account_user_id(account_state: &ProviderAccountState, auth: Option<&CodexAuth>) -> Option<String> {
-    auth.filter(|_| matches!(&account_state.account, Some(ProviderAccount::Chatgpt { .. })))
-        .and_then(CodexAuth::get_chatgpt_user_id)
+fn account_user_id(
+    account_state: &ProviderAccountState,
+    auth: Option<&CodexAuth>,
+) -> Option<String> {
+    auth.filter(|_| {
+        matches!(
+            &account_state.account,
+            Some(ProviderAccount::Chatgpt { .. })
+        )
+    })
+    .and_then(CodexAuth::get_chatgpt_user_id)
 }
 
 fn resolve_routing(

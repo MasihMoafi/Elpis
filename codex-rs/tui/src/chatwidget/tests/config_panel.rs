@@ -44,10 +44,12 @@ async fn disconnected_config_opens_local_settings_without_a_server_request() {
     while rx.try_recv().is_ok() {}
     chat.dispatch_command(SlashCommand::Config);
     assert!(chat.active_view_accepts_input_when_disconnected());
-    assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
-        event,
-        AppEvent::OpenConfigPanel(_) | AppEvent::RefreshConfigReasoningSummary
-    )));
+    assert!(
+        !std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::OpenConfigPanel(_) | AppEvent::RefreshConfigReasoningSummary
+        ))
+    );
     chat.handle_disconnected_view_key(KeyEvent::from(KeyCode::Esc), None);
     assert!(chat.bottom_pane.no_modal_or_popup_active());
 }

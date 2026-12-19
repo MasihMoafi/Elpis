@@ -1180,7 +1180,9 @@ async fn delegated_helper_notifications_group_only_under_their_chat() -> Result<
     let [other_chat, other_helper] = std::array::from_fn(|_| ThreadId::new());
     app.bind_test_backend(app_server.backend_id());
     app.bind_task_root(chat);
-    app.agents_overview.initialized.insert(app_server.backend_id());
+    app.agents_overview
+        .initialized
+        .insert(app_server.backend_id());
     app.threads.overview.threads.insert(
         chat,
         Some(overview_thread(chat, None, "Chat", ThreadStatus::Idle)),
@@ -1424,7 +1426,13 @@ async fn shared_overview_keeps_rows_and_replays_changes_over_stale_reads() -> Re
     let mut turn = crate::app::tests::test_turn("turn", TurnStatus::InProgress, Vec::new());
     turn.items_view = Default::default();
     turn.items.push(event.item.clone());
-    expected.get_mut(&retained).unwrap().as_mut().unwrap().turns.push(turn);
+    expected
+        .get_mut(&retained)
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .turns
+        .push(turn);
     app.apply_agents_overview_thread_refresh(
         &app_server,
         request_id,

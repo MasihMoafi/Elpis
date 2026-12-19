@@ -538,7 +538,10 @@ fn footer_lines(width: usize) -> Vec<Line<'static>> {
         vec![customize]
     } else {
         word_wrap_lines(
-            [customize, Line::from(ledger).set_style(secondary_text_style())],
+            [
+                customize,
+                Line::from(ledger).set_style(secondary_text_style()),
+            ],
             width,
         )
     }

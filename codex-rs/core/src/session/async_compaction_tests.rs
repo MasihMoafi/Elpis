@@ -66,7 +66,10 @@ async fn cancelled_turn_skips_launch_but_preserves_existing_work(
             responses::ev_completed(id),
         ]))
     };
-    let mut replies = vec![missing_file.clone(), checkpoint("prepared-summary", "prepared")];
+    let mut replies = vec![
+        missing_file.clone(),
+        checkpoint("prepared-summary", "prepared"),
+    ];
     if instructions.is_some() {
         replies.extend([missing_file, checkpoint("guided-summary", "guided")]);
     }
@@ -229,7 +232,10 @@ async fn cancelled_turn_skips_launch_but_preserves_existing_work(
         let body = request.body_json().to_string();
         assert!(body.contains("original turn"));
         assert!(!body.contains(rejected_file_id));
-        assert_eq!(body.contains("file_expired_since_last_turn"), index % 2 == 0);
+        assert_eq!(
+            body.contains("file_expired_since_last_turn"),
+            index % 2 == 0
+        );
         if let Some(instructions) = instructions {
             assert_eq!(body.matches(instructions).count(), usize::from(index >= 2));
         }

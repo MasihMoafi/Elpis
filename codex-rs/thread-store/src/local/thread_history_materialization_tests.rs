@@ -152,7 +152,10 @@ async fn smart_prune_backfill_catches_old_projection_and_later_appends_once() {
         vec!["user-1", "smart-prune:attempt-1:call-1"]
     );
     assert_eq!(first.items[1].turn_id, "turn-1");
-    assert!(first.items[1].created_at_ms > 0, "use the saved line timestamp");
+    assert!(
+        first.items[1].created_at_ms > 0,
+        "use the saved line timestamp"
+    );
     assert_eq!(first.items[1].started_at_ms, None);
     assert_eq!(first.items[1].completed_at_ms, None);
 

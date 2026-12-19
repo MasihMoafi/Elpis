@@ -188,7 +188,10 @@ async fn elpis_delete_binds_confirmation_and_result_to_the_selected_backend() {
     assert_eq!(state.filtered_rows.len(), 2);
     state.selected = 1;
     state.request_delete_for_selected_session();
-    state.handle_key(KeyEvent::from(KeyCode::Esc)).await.unwrap();
+    state
+        .handle_key(KeyEvent::from(KeyCode::Esc))
+        .await
+        .unwrap();
     assert!(actions.try_recv().is_err());
     assert_eq!(state.filtered_rows.len(), 2);
 
@@ -239,7 +242,13 @@ async fn elpis_delete_never_falls_back_to_another_backend() {
     state.handle_background_event(response).await.unwrap();
     assert_eq!(state.delete_state, DeleteState::Idle);
     assert_eq!(state.filtered_rows[0].thread_id, Some(thread_id));
-    assert!(state.inline_error.as_deref().unwrap().contains("unavailable"));
+    assert!(
+        state
+            .inline_error
+            .as_deref()
+            .unwrap()
+            .contains("unavailable")
+    );
     drop(state);
     task.await.unwrap();
 }

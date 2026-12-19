@@ -180,7 +180,8 @@ async fn startup_confirmation_never_crosses_backends_with_the_same_thread_id() {
         };
         pump.update_session_selection(&mut tui, &select(target.clone()))
             .expect("choose the first backend");
-        pump.bottom_pane.insert_str("only send to the chosen backend");
+        pump.bottom_pane
+            .insert_str("only send to the chosen backend");
         pump.handle_event(&mut tui, TuiEvent::Key(KeyEvent::from(KeyCode::Enter)))
             .expect("confirm the draft");
         pump.update_session_selection(&mut tui, &select(target.clone()))

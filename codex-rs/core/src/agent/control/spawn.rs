@@ -1317,7 +1317,9 @@ impl LocalAgentControl {
                 .remove_thread_if_matches(&resumed_thread.thread_id, &resumed_thread.thread)
                 .await;
             shutdown.map_err(|rollback| {
-                CodexErr::Fatal(format!("{error}; failed to unload resumed agent: {rollback}"))
+                CodexErr::Fatal(format!(
+                    "{error}; failed to unload resumed agent: {rollback}"
+                ))
             })?;
             return Err(error);
         }

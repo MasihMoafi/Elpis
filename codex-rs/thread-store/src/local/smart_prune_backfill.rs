@@ -25,10 +25,7 @@ use crate::ThreadStoreResult;
 const BATCH_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
-pub(super) async fn recover_segment(
-    store: &LocalThreadStore,
-    segment: &RolloutLineageSegment,
-) {
+pub(super) async fn recover_segment(store: &LocalThreadStore, segment: &RolloutLineageSegment) {
     // A missing source is already handled by the history reader; do not make an otherwise
     // readable indexed conversation unavailable just because it cannot be backfilled.
     let Some(path) = codex_rollout::existing_rollout_path(&segment.rollout_path).await else {
@@ -195,7 +192,10 @@ fn scan_batches(
                     .ok()
                     .map(|timestamp| timestamp.timestamp_millis());
                 if fallback_created_at_ms.is_none()
-                    && projected.changed_items.iter().any(|change| change.item.started_at_ms.is_none())
+                    && projected
+                        .changed_items
+                        .iter()
+                        .any(|change| change.item.started_at_ms.is_none())
                 {
                     // Match normal projection when both the event and line timestamps are absent.
                     continue;

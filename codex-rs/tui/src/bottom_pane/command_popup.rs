@@ -500,7 +500,10 @@ mod tests {
                 row: 0,
                 modifiers: KeyModifiers::NONE,
             };
-            assert_eq!(popup.mouse(event(MouseEventKind::Down(MouseButton::Left))), Some(false));
+            assert_eq!(
+                popup.mouse(event(MouseEventKind::Down(MouseButton::Left))),
+                Some(false)
+            );
             if disconnect_on_press {
                 popup.set_disconnected(true);
             }

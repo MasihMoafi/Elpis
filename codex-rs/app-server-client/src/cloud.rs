@@ -962,7 +962,9 @@ impl CloudRequestHandle {
         // Catalog reads must not occupy the serialized send and attachment lane.
         if let (Some(catalog), ClientRequest::ModelList { params, .. }) = (&self.native, &request) {
             // Keep the catalog HTTP state out of the shared request future.
-            return Ok(CloudReply::Ready(Box::pin(Self::model_list(catalog, params)).await));
+            return Ok(CloudReply::Ready(
+                Box::pin(Self::model_list(catalog, params)).await,
+            ));
         }
         if let (Some(catalog), ClientRequest::PluginInstalled { params, .. }) =
             (&self.plugin_catalog, &request)

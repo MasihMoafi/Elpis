@@ -44,7 +44,10 @@ async fn elpis_fresh_screen_leaves_the_conversation_clear_by_default() -> Result
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ true)?;
     app.queue_clear_ui_header(&mut tui);
-    app.chat_widget.empty_state_animation.borrow_mut().start_fresh();
+    app.chat_widget
+        .empty_state_animation
+        .borrow_mut()
+        .start_fresh();
     draw(&mut app, &mut tui, size)?;
     assert!(!has_blossom(&tui));
     app.local_settings.tui.effects.welcome = true;

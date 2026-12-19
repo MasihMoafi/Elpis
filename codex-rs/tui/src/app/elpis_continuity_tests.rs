@@ -39,7 +39,11 @@ fn workspace(app: &App) -> std::path::PathBuf {
     .expect("workspace context directory")
 }
 
-fn item_completed(thread_id: ThreadId, turn_id: &str, item: ThreadItemPayload) -> ServerNotification {
+fn item_completed(
+    thread_id: ThreadId,
+    turn_id: &str,
+    item: ThreadItemPayload,
+) -> ServerNotification {
     ServerNotification::ItemCompleted(ItemCompletedNotification::new(
         thread_id.to_string(),
         turn_id.to_string(),

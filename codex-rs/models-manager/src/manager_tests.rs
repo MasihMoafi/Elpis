@@ -520,23 +520,44 @@ async fn account_outage_cannot_recover_an_unscoped_mismatched_or_invalidated_cat
         (None, version.as_str(), expired),
         (Some("other-account"), version.as_str(), expired),
         (Some("test-provider"), "other-version", expired),
-        (Some("test-provider"), version.as_str(), DateTime::<Utc>::MIN_UTC),
+        (
+            Some("test-provider"),
+            version.as_str(),
+            DateTime::<Utc>::MIN_UTC,
+        ),
     ] {
         let home = tempdir().unwrap();
-        let cache = FileModelsCache::new(home.path().join(MODEL_CACHE_FILE), DEFAULT_MODEL_CACHE_TTL);
+        let cache =
+            FileModelsCache::new(home.path().join(MODEL_CACHE_FILE), DEFAULT_MODEL_CACHE_TTL);
         let entry = ModelsCacheEntry {
             fetched_at,
             etag: None,
             client_version: Some(client_version.into()),
             identity: identity.map(str::to_owned),
-            models: vec![remote_model("private-model", "Private model", /*priority*/ 0)],
+            models: vec![remote_model(
+                "private-model",
+                "Private model",
+                /*priority*/ 0,
+            )],
         };
         cache.store(&entry).await.unwrap();
         let endpoint = TestModelsEndpoint::new(Vec::new());
-        endpoint.responses.lock().unwrap().push_back(Err(CodexErr::RequestTimeout));
+        endpoint
+            .responses
+            .lock()
+            .unwrap()
+            .push_back(Err(CodexErr::RequestTimeout));
         let manager = openai_manager_for_tests(home.path().to_owned(), endpoint);
-        assert!(manager.refresh_now(DEFAULT_HTTP_CLIENT_FACTORY).await.is_err());
-        assert_eq!(manager.get_remote_models().await, load_remote_models_from_file().unwrap());
+        assert!(
+            manager
+                .refresh_now(DEFAULT_HTTP_CLIENT_FACTORY)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            manager.get_remote_models().await,
+            load_remote_models_from_file().unwrap()
+        );
         assert!(manager.refreshed_model_catalog().is_none());
     }
 }

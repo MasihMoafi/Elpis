@@ -1,10 +1,10 @@
 //! Reviews external runtime actions through the native synchronous Guardian host.
-use super::runtime::ReviewRuntime;
 use super::ApprovalRequestReasons;
 use super::GuardianApprovalRequest;
 use super::GuardianReviewContext;
 use super::GuardianReviewOptions;
 use super::new_guardian_review_id;
+use super::runtime::ReviewRuntime;
 use codex_guardian_reviewer::GuardianReviewOutcome;
 use codex_guardian_reviewer::GuardianReviewSessionLimits;
 use codex_guardian_reviewer::ReviewDeadline;
@@ -144,6 +144,9 @@ pub(crate) async fn review(
         }
         host.emit(EventMsg::GuardianAssessment(event)).await;
     }
-    anyhow::ensure!(!cancellation.is_cancelled(), "automatic review was cancelled");
+    anyhow::ensure!(
+        !cancellation.is_cancelled(),
+        "automatic review was cancelled"
+    );
     result
 }

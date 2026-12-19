@@ -209,10 +209,9 @@ impl CatalogRequestProcessor {
             let config =
                 config_for_provider(&self.config_manager, params.model_provider.as_deref()).await?;
             // A named catalog must not replace the default provider's disk cache.
-            let manager = self.thread_manager.temporary_models_manager_for_config(
-                &config,
-                &ModelCatalogSettings::default(),
-            );
+            let manager = self
+                .thread_manager
+                .temporary_models_manager_for_config(&config, &ModelCatalogSettings::default());
             (config, manager)
         };
         // Gate the same provider used by the catalog, including when its model cache is warm.

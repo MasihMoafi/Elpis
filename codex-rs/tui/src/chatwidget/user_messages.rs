@@ -257,7 +257,9 @@ impl ThreadInputState {
             {
                 target.recovered_queue |= self.recovered_queue;
                 target.queued_user_messages.push_back(message);
-                target.queued_user_message_history_records.push_back(history);
+                target
+                    .queued_user_message_history_records
+                    .push_back(history);
             } else {
                 self.queued_user_messages.push_back(message);
                 self.queued_user_message_history_records.push_back(history);

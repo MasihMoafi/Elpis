@@ -42,7 +42,10 @@ impl App {
                 provider_id,
                 request_id,
             } => {
-                if self.chat_widget.provider_popup_request_is_current(request_id) {
+                if self
+                    .chat_widget
+                    .provider_popup_request_is_current(request_id)
+                {
                     self.elpis_browse_provider(app_server, provider_id, request_id);
                 }
             }
@@ -51,7 +54,10 @@ impl App {
                 request_id,
                 result,
             } => {
-                if !self.chat_widget.provider_popup_request_is_current(request_id) {
+                if !self
+                    .chat_widget
+                    .provider_popup_request_is_current(request_id)
+                {
                     return;
                 }
                 // Every provider's live list is kept for effort lookups once a model there runs.
@@ -422,7 +428,9 @@ impl App {
             }
         };
         if thread.session.model_provider_id != provider_id {
-            let _ = app_server.thread_unsubscribe(thread.session.thread_id).await;
+            let _ = app_server
+                .thread_unsubscribe(thread.session.thread_id)
+                .await;
             self.chat_widget.add_error_message(format!(
                 "Could not switch to {name}: the server selected a different provider."
             ));

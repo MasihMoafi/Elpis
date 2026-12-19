@@ -781,8 +781,10 @@ impl RuntimeKeymap {
         contexts: KeymapContextSet,
     ) -> bool {
         let ctrl_x = key_hint::ctrl(KeyCode::Char('x'));
-        self.has_single_binding(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL), contexts)
-            || (config.global.leader.is_some() && self.chords.leader.contains(&ctrl_x))
+        self.has_single_binding(
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            contexts,
+        ) || (config.global.leader.is_some() && self.chords.leader.contains(&ctrl_x))
             || self.chords.bindings.iter().any(|binding| {
                 binding.chord.prefix == ctrl_x
                     && contexts.contains_action(binding.action)

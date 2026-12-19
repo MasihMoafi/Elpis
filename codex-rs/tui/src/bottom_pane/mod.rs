@@ -2069,7 +2069,10 @@ impl BottomPane {
         &self,
     ) -> Option<crate::empty_state_animation::ComposerState> {
         if self.has_active_view()
-            || self.questions.as_ref().is_some_and(|questions| questions.expanded)
+            || self
+                .questions
+                .as_ref()
+                .is_some_and(|questions| questions.expanded)
             || self.inline_banner_accepts_dismissal()
         {
             return None;

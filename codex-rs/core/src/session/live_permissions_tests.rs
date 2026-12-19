@@ -274,7 +274,10 @@ async fn rejected_grant_preserves_running_permissions_and_recovery() {
         .await
         .expect("tool call step");
     assert!(!turn.has_current_full_access());
-    assert_eq!(current.settings.approval_policy(), AskForApproval::OnRequest);
+    assert_eq!(
+        current.settings.approval_policy(),
+        AskForApproval::OnRequest
+    );
     assert_eq!(
         profile_id(&current.inherited_environments),
         Some(BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string())

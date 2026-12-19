@@ -891,13 +891,16 @@ pub(crate) async fn run_turn(
                         Ok(true) if needs_follow_up => {
                             // A compacted window can still exceed the pressure threshold.
                             // Suppress only that trigger until the pressure subsides.
-                            let compacted_status = super::context_window::context_window_token_status(
-                                sess.as_ref(),
-                                turn_context.as_ref(),
-                            )
-                            .await;
-                            pressure_compaction_suppressed =
-                                crate::pressure_compaction::reached(&turn_context, &compacted_status);
+                            let compacted_status =
+                                super::context_window::context_window_token_status(
+                                    sess.as_ref(),
+                                    turn_context.as_ref(),
+                                )
+                                .await;
+                            pressure_compaction_suppressed = crate::pressure_compaction::reached(
+                                &turn_context,
+                                &compacted_status,
+                            );
                             if run_pending_session_start_hooks(
                                 &sess,
                                 &turn_context,

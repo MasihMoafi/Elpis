@@ -909,11 +909,17 @@ env_http_headers = { "X-Fixture-Env" = "FIXTURE_HEADER" }
     );
     assert_eq!(route.upstream_base_url, "http://127.0.0.1:9/anthropic/v1");
     assert_eq!(route.env_key.as_deref(), Some("FIXTURE_ANTHROPIC_API_KEY"));
-    assert_eq!(Some(route), codex_model_provider_info::gateway_route(direct));
+    assert_eq!(
+        Some(route),
+        codex_model_provider_info::gateway_route(direct)
+    );
     let headers = provider.http_headers.as_ref().expect("gateway headers");
     assert!(headers.contains_key(codex_model_provider_info::GATEWAY_TOKEN_HEADER));
     assert_eq!(headers["x-elpis-fwd-x-fixture"].as_str(), "value");
-    let env_headers = provider.env_http_headers.as_ref().expect("forwarded headers");
+    let env_headers = provider
+        .env_http_headers
+        .as_ref()
+        .expect("forwarded headers");
     assert_eq!(env_headers["x-elpis-fwd-x-fixture-env"], "FIXTURE_HEADER");
     Ok(())
 }

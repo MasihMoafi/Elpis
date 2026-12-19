@@ -76,8 +76,7 @@ impl Overlay {
         mouse_scroll_speed: f64,
         bidi_layout: bool,
     ) -> Self {
-        let mut overlay =
-            Self::transcript_pager(cells, keymap, copy_on_select, mouse_scroll_speed);
+        let mut overlay = Self::transcript_pager(cells, keymap, copy_on_select, mouse_scroll_speed);
         overlay.view.bidi_layout = bidi_layout;
         Self::Transcript(overlay)
     }
@@ -126,7 +125,9 @@ impl Overlay {
         };
         tui.set_mouse_capture(mouse_capture)?;
         let result = match self {
-            Overlay::Transcript(o) | Overlay::PruneReport(o) => o.handle_event(tui, event).map(drop),
+            Overlay::Transcript(o) | Overlay::PruneReport(o) => {
+                o.handle_event(tui, event).map(drop)
+            }
             Overlay::Static(o) => o.handle_event(tui, event),
             Overlay::Analytics(o) => o.handle_event(tui, event),
         };

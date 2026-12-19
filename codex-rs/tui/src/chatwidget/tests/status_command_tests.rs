@@ -880,8 +880,7 @@ async fn thread_change_dismisses_status_during_usage_refresh() {
 /// The report names the account used by the active subscription bridge.
 #[tokio::test]
 async fn status_names_the_subscription_account_of_a_bridged_chat() {
-    let (mut chat, _rx, _op_rx) =
-        make_chatwidget_manual(Some("agy/gemini-3.8-flash-high")).await;
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("agy/gemini-3.8-flash-high")).await;
     chat.status_account_display = Some(StatusAccountDisplay::ChatGpt {
         email: Some("gpt@example.com".to_string()),
         plan: Some("Pro".to_string()),

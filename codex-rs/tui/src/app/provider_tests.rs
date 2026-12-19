@@ -179,9 +179,10 @@ async fn d_saves_once_retries_and_preserves_the_current_chat() -> Result<()> {
 
     app.chat_widget.handle_key_event(KeyCode::Home.into());
     app.chat_widget.handle_key_event(KeyCode::Char(' ').into());
-    assert!(!std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
-        matches!(event, AppEvent::Provider(Event::Write { .. }))
-    }));
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| { matches!(event, AppEvent::Provider(Event::Write { .. })) })
+    );
 
     // Disconnection after the picker opened must release its write guard for retry.
     app.reconnect.offline = true;

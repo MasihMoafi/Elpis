@@ -135,10 +135,7 @@ pub(super) async fn apply_smart_prune_backfill(
         .acquire()
         .await
         .map_err(thread_history_error)?;
-    let mut transaction = pool
-        .begin_immediate()
-        .await
-        .map_err(thread_history_error)?;
+    let mut transaction = pool.begin_immediate().await.map_err(thread_history_error)?;
     let thread_id = thread_id.to_string();
     let end_offset = sqlite_integer(end_offset, "Smart Prune backfill offset")?;
     let projected_offset = sqlx::query_scalar::<_, i64>(

@@ -1298,7 +1298,9 @@ async fn review_guardian_mcp_elicitation(
                 // must not regain Full Access through the cached Never-policy fallback.
                 if !scoped
                     && let Some(live) = turn_context.live_permissions.load_full()
-                    && (live.approval_policy.is_some_and(|policy| policy != approval_policy)
+                    && (live
+                        .approval_policy
+                        .is_some_and(|policy| policy != approval_policy)
                         || live.profile.as_ref().is_some_and(|profile| {
                             profile.permission_profile() != permission_profile
                         }))

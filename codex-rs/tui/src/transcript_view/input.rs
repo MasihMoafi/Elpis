@@ -749,7 +749,9 @@ impl TranscriptView {
             let can_select_from_padding = clicks == 3
                 && !self.is_select_mode()
                 && visible.is_some_and(|row| {
-                    row.layout.table_cell_at(row.row, column, position).is_some()
+                    row.layout
+                        .table_cell_at(row.row, column, position)
+                        .is_some()
                 });
             if !can_select_from_padding {
                 return None;

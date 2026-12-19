@@ -526,7 +526,8 @@ async fn last_prompt_jump_survives_a_page_of_tool_output_and_stops_at_the_latest
     app.scrollback_has_older_history = true;
     app.transcript_view.history = TranscriptHistoryState::Partial;
     let view = app.thread_views.current_mut();
-    view.transcript_view.jump_to_last_prompt(&view.transcript_cells);
+    view.transcript_view
+        .jump_to_last_prompt(&view.transcript_cells);
     app.prepend_older_transcript_cells(vec![tool_output()]);
     app.finish_owned_history_page(&mut tui, &mut server, thread_id);
     assert_eq!(
@@ -540,7 +541,8 @@ async fn last_prompt_jump_survives_a_page_of_tool_output_and_stops_at_the_latest
     assert!(app.transcript_view.is_following());
 
     let view = app.thread_views.current_mut();
-    view.transcript_view.jump_to_last_prompt(&view.transcript_cells);
+    view.transcript_view
+        .jump_to_last_prompt(&view.transcript_cells);
     app.prepend_older_transcript_cells(vec![
         user_cell("Earlier prompt"),
         user_cell("Newest prompt"),

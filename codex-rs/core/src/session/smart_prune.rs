@@ -1338,7 +1338,8 @@ impl StandaloneOptimizer {
         config: Arc<crate::config::Config>,
         auth_manager: Arc<codex_login::AuthManager>,
     ) -> Self {
-        let models_manager = crate::build_models_manager(&config, Arc::clone(&auth_manager), /*runtime*/ None);
+        let models_manager =
+            crate::build_models_manager(&config, Arc::clone(&auth_manager), /*runtime*/ None);
         Self {
             config,
             auth_manager,

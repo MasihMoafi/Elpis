@@ -237,9 +237,8 @@ impl AgentsOverviewView {
                             );
                         }
                     }
-                    ThreadItemPayload::McpToolCall { .. } | ThreadItemPayload::DynamicToolCall { .. } => {
-                        tools.calls += 1
-                    }
+                    ThreadItemPayload::McpToolCall { .. }
+                    | ThreadItemPayload::DynamicToolCall { .. } => tools.calls += 1,
                     ThreadItemPayload::FileChange {
                         changes, status, ..
                     } => {

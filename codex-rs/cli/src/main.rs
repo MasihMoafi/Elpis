@@ -3719,7 +3719,8 @@ enabled = true
             "hello",
         ])
         .expect("parse provider route");
-        let usage = codex_utils_cli::OverrideUsage::capture(&cli.config_overrides).expect("capture");
+        let usage =
+            codex_utils_cli::OverrideUsage::capture(&cli.config_overrides).expect("capture");
         config_override_args::expand_flags(&mut cli).expect("expand");
         assert_eq!(usage.explicit_entries(), 1);
         assert_eq!(

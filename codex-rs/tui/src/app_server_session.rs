@@ -3,8 +3,8 @@
 //! This module owns the typed JSON-RPC calls needed by the TUI and keeps
 //! request/response plumbing out of `App` and `ChatWidget`.
 
-mod claude_accounts;
 mod account;
+mod claude_accounts;
 pub(crate) use account::SessionAccount;
 #[cfg(test)]
 #[path = "app_server_session/cloud_project_tests.rs"]
@@ -6390,10 +6390,7 @@ mod tests {
                 codex_app_server_protocol::SandboxPolicy::DangerFullAccess,
                 PermissionProfile::Disabled,
             ),
-            (
-                response.sandbox.clone(),
-                PermissionProfile::read_only(),
-            ),
+            (response.sandbox.clone(), PermissionProfile::read_only()),
         ] {
             start.sandbox = sandbox;
             let session = thread_session_state_from_thread_start_response(

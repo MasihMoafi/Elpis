@@ -17,7 +17,8 @@ pub(super) async fn open_thread_link(
     {
         return Ok(AppRunControl::Continue);
     }
-    let Some((root_session, ancestors)) = resolve_thread_link(app, app_server, thread_id).await else {
+    let Some((root_session, ancestors)) = resolve_thread_link(app, app_server, thread_id).await
+    else {
         return Ok(AppRunControl::Continue);
     };
     let root = root_session.thread_id;

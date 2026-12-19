@@ -245,12 +245,12 @@ mod elpis_providers;
 // Elpis: GOAL.md and the ES.md turn checkpoint follow the app-server notifications.
 mod elpis_continuity;
 // Elpis: the App side of the Context Ledger.
-mod elpis_ledger;
 mod daybreak;
 mod document;
+mod elpis_ledger;
 // Elpis: the work graph under /agent.
-mod elpis_work_graph;
 mod dots;
+mod elpis_work_graph;
 mod empty_state_policy;
 mod event_dispatch;
 mod exit_summary;
@@ -2014,9 +2014,9 @@ impl Drop for App {
     }
 }
 
-pub(crate) mod terminal_resume;
 #[cfg(test)]
 mod rewind_tests;
+pub(crate) mod terminal_resume;
 #[cfg(test)]
 pub(super) mod test_support;
 #[cfg(test)]

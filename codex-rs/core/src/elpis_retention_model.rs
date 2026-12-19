@@ -87,9 +87,9 @@ pub(in crate::compact_remote_v2) async fn rank(
             stream.next_for_turn(cancellation).await
         {
             match event {
-                Ok(ResponseEvent::OutputItemDone(ResponseItem::Message { role, content, .. }))
-                    if role == "assistant" =>
-                {
+                Ok(ResponseEvent::OutputItemDone(ResponseItem::Message {
+                    role, content, ..
+                })) if role == "assistant" => {
                     answer = crate::compact::content_items_to_text(&content);
                 }
                 Ok(ResponseEvent::Completed {
@@ -132,7 +132,8 @@ pub(in crate::compact_remote_v2) async fn rank(
                 metadata.as_ref(),
             )
             .await;
-            sess.record_rollout_budget_usage(&turn.sub_id, &usage).await?;
+            sess.record_rollout_budget_usage(&turn.sub_id, &usage)
+                .await?;
             Ok(answer)
         }
         Ok(Err(err))

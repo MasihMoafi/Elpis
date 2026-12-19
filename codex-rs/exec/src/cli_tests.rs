@@ -39,7 +39,11 @@ fn parent_requires_a_persisted_worker() {
 
 #[test]
 fn parent_requires_a_new_local_chat() {
-    let base = ["codex-exec", "--parent", "0199e643-657b-7000-8000-000000000001"];
+    let base = [
+        "codex-exec",
+        "--parent",
+        "0199e643-657b-7000-8000-000000000001",
+    ];
     for args in [
         vec!["--cloud", "worker"],
         vec!["--remote", "unix://", "worker"],
