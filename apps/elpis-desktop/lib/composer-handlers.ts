@@ -90,11 +90,12 @@ export function createComposerHandlers({
       }
       return;
     }
-    // Shift+↑/↓ steps the reasoning effort.
+    // Leave Shift+arrows to text selection whenever there is anything to edit.
     if (e.shiftKey && plain && turnEfforts.length && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      if (e.currentTarget.value || textRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       e.stopPropagation();
-      stepEffort(e.key === "ArrowUp" ? 1 : -1);
+      if (!e.repeat) stepEffort(e.key === "ArrowUp" ? 1 : -1);
       return;
     }
     if (mention.onKeyDown(e) || slash.onKeyDown(e) || promptKeys.onKeyDown(e)) return;

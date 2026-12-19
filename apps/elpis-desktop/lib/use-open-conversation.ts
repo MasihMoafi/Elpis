@@ -63,7 +63,7 @@ export function useOpenConversation({
     completedTurns,
     setLiveError,
   } = runtime;
-  const { select, remember, patchThread, upsertThread, statusRevisions } = conversations;
+  const { select, captureSettings, patchThread, upsertThread, statusRevisions } = conversations;
   const {
     liveRevision,
     liveVersions,
@@ -81,7 +81,7 @@ export function useOpenConversation({
   }, []);
   const reconcileLiveThread = useCallback(
     (id: string, live: Live) => {
-      const thread = remember(live.thread);
+      const thread = live.thread;
       upsertThread(thread);
       if (selectedRef.current?.id === id) select({ ...selectedRef.current, ...thread });
       if (live.thread.status) statusRevisions.current[id] = { ...live.thread.status };
@@ -100,6 +100,7 @@ export function useOpenConversation({
   // Subscribe without reopening the composer. A newer event owns its turn and mode.
   const resumeLive = useCallback(async (id: string, current: () => boolean, signal?: AbortSignal) => {
     const turn = turnRevisions.current[id], mode = modeRevisions.current[id];
+    const reconcileSettings = captureSettings(id);
     const before = selectedRef.current?.id === id ? selectedRef.current.cwd : undefined;
     const live = await api<Live>(`/threads/${encodeURIComponent(id)}/resume`, {}, signal);
     if (!current()) return;
@@ -110,13 +111,14 @@ export function useOpenConversation({
     const selected = selectedRef.current;
     const moved = selected?.id === id && selected.cwd !== before ? selected.cwd : undefined;
     if (turnRevisions.current[id] === turn) {
+      live.thread = reconcileSettings(live.thread);
       if (moved) live.thread = { ...live.thread, cwd: moved };
       reconcileLiveThread(id, live);
     } else if (selected?.id === id && !moved && live.thread.cwd && live.thread.cwd !== selected.cwd) {
       patchThread(id, { cwd: live.thread.cwd });
     }
     return live;
-  }, [rememberFollowing, reconcileLiveThread, patchThread]);
+  }, [captureSettings, rememberFollowing, reconcileLiveThread, patchThread]);
 
   const loadThread = useCallback(
     async (thread: Thread) => {
@@ -166,11 +168,12 @@ export function useOpenConversation({
             setItemCursor(prefetched.cursor);
           }
         }
+        const reconcileSettings = captureSettings(thread.id);
         const result = await api<HistoryPage & { thread: Thread }>(historyPath(thread.id));
         if (!Array.isArray(result.data)) throw unreadable("conversations");
         if (!result.thread || result.thread.id !== thread.id) throw unreadable("conversation");
         if (request.current !== id) return;
-        select(remember(result.thread));
+        select(reconcileSettings(result.thread));
         const recovered = result.thread.desktopAccess?.mode === "unavailable";
         if (recovered) liveVersions.current.clear();
         applyHistoryPage(thread.id, result, historyRevision, !recovered && switching && hasShown);
@@ -243,6 +246,7 @@ export function useOpenConversation({
     },
     [
       select,
+      captureSettings,
       removeThreads,
       setText,
       resumeLive,

@@ -102,7 +102,8 @@ test('rejoining a working chat clears its previous failure without a start event
     await open('chat-b');
     running = true;
     await open('chat-a');
-    await page.locator('[data-working]').waitFor();
+    const working = page.locator('.chat-view[data-working]');
+    await working.waitFor();
     await eventually(async () => assert.equal(await card(page).count(), 0));
     await captureReview(page, 'chat-rejoined');
     await page.evaluate(() => {
@@ -110,7 +111,7 @@ test('rejoining a working chat clears its previous failure without a start event
         data: JSON.stringify({ method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 'later', status: 'completed' } } }),
       }));
     });
-    await eventually(async () => assert.equal(await page.locator('[data-working]').count(), 0));
+    await working.waitFor({ state: 'detached' });
     assert.equal(await card(page).count(), 0);
     assert.equal(await composer.inputValue(), 'Keep through reconnect');
     assert.equal(posts.filter(p => p.path.endsWith('/revert')).length, 0);
