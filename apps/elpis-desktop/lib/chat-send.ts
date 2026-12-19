@@ -57,6 +57,7 @@ type SendInputs = {
   browser: { adoptSession: (from: string, to: string) => Promise<void> };
   assignProject: (ids: string | string[], destination: string | null | undefined) => Promise<void>;
   pending: NextTurn | undefined;
+  turnEffort: string;
   loadThread: (thread: Thread) => Promise<void>;
   restoreComposerFocus: (origin: Element | null) => number;
   sendAfterFiles: (followUp?: Preferences["followUp"]) => Promise<void>;
@@ -96,12 +97,13 @@ export function createChatSend({
   browser,
   assignProject,
   pending,
+  turnEffort,
   loadThread,
   sendAfterFiles,
 }: SendInputs) {
   const { selected, busy, sending, setBusy, request, stickToBottom, setSubmissions, entries, selectedRef, setDisplayedThreadId } =
     session;
-  const { model, newMode, effort, newPlan, setThreadPlans, setNewPlan, setNextTurn } = options;
+  const { model, newMode, newPlan, setThreadPlans, setNewPlan, setNextTurn } = options;
   const { draftCheck, cwd, projectId } = projectState;
   const { shellMode, textRef, setText, pickedMentions, dictating } = composer;
   const { select, settingsOf, patchThread, upsertThread } = conversations;
@@ -278,12 +280,10 @@ export function createChatSend({
         await browser.adoptSession(browserDraft, thread.id);
         if (projectId) await assignProject(thread.id, projectId);
       }
-      const used: (NextTurn & { effort?: string }) | undefined = selected
-        ? pending
-        : effort || newPlan
-          ? { ...(effort ? { effort } : {}), ...(newPlan ? { plan: true } : {}) }
-          : undefined;
-      const requestedEffort = conversations.savingEfforts.current.get(thread.id)?.value ?? used?.effort;
+      const used: NextTurn | undefined = selected ? pending : newPlan ? { plan: true } : undefined;
+      const requestedEffort = selected && !used?.model
+        ? conversations.savingEfforts.current.get(thread.id)?.value
+        : turnEffort;
       const turnOptions: FollowUpOptions = {
         ...(used?.model ? { model: used.model } : {}),
         ...(requestedEffort ? { effort: requestedEffort } : {}),
@@ -375,7 +375,10 @@ export function createChatSend({
         }
         if (selected && used) {
           setNextTurn(prev => without(prev, selected.id));
-          const effective = { ...settingsOf.current[thread.id], ...(used.model ? { model: used.model } : {}) };
+          const effective = {
+            ...settingsOf.current[thread.id],
+            ...(used.model ? { model: used.model, reasoningEffort: requestedEffort || null } : {}),
+          };
           settingsOf.current[thread.id] = effective;
           patchThread(thread.id, effective);
         }

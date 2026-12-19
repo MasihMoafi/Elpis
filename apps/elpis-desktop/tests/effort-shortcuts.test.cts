@@ -28,6 +28,34 @@ test('Shift+Up/Down steps reasoning effort from the model default, clamps at the
   } finally { await f.close(); }
 });
 
+test('switching to credits keeps Send beside the model and carries the chosen effort into the request', async () => {
+  const id = 'openai-credits/gpt-6.3-astra';
+  const credits = { ...model, id, model: id, displayName: 'gpt-6.3-astra (OpenAI API credits)' };
+  const thread = { id: 'chat-a', name: 'Report', cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai',
+    reasoningEffort: 'xhigh', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };
+  const f = await fixture({ width: 1400, threads: [thread],
+    storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif' }) },
+    routes: { ...routes, '/api/models': () => ({ data: [model, credits] }), '/api/voice': () => ({ available: true }) },
+  });
+  try {
+    await f.open('chat-a');
+    await f.composer.fill('Keep this draft');
+    const picker = f.page.getByRole('combobox', { name: 'Model', exact: true });
+    await picker.click();
+    await f.page.getByRole('option', { name: /gpt-6\.3-astra/ }).click();
+    await picker.getByText('Credits', { exact: true }).waitFor();
+    const send = f.page.getByRole('button', { name: 'Send message', exact: true });
+    const [left, right] = await Promise.all([picker.boundingBox(), send.boundingBox()]);
+    assert.ok(left && right && Math.abs(left.y - right.y) < 2, 'the model and Send share a row');
+    assert.equal(await controlValue(f.page.getByLabel('Reasoning effort', { exact: true })), 'xhigh');
+    assert.equal(await f.composer.inputValue(), 'Keep this draft');
+    const post = f.page.waitForRequest('**/threads/chat-a/turns');
+    await send.click();
+    const request = (await post).postDataJSON();
+    assert.deepEqual([request.model, request.effort], [id, 'xhigh']);
+  } finally { await f.close(); }
+});
+
 test('an effort picked in an existing chat is saved at once, survives a reload, and a refused save puts the old one back', async () => {
   const thread = { id: 'chat-a', name: 'Effort chat', cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai', reasoningEffort: 'medium', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };
   let refuse = false;

@@ -104,6 +104,23 @@ test('inherited subscription defaults retain their provider identity while exact
   const trigger = elements(explicit.render()).find(element => element.props['aria-label'] === 'Model'); assert.ok(trigger); assert.equal(trigger.props.title, 'Own model · Local server');
 });
 
+test('the model and its credit route appear once, even while the catalog loads', () => {
+  const model = 'openai-credits/gpt-6.3-astra', label = 'OpenAI API credits';
+  const entry = { model, id: model, displayName: `gpt-6.3-astra (${label})` };
+  for (const data of [[], [entry]]) {
+    const credits = { id: 'openai-credits/', label, models: data };
+    const view = fixture('components/model-picker.tsx', 'ModelPicker', {
+      ...pickerProps, choices: [credits], models: data, choiceId: credits.id, model,
+    });
+    const trigger = elements(view.render()).find(node => node.props['aria-label'] === 'Model');
+    assert.ok(trigger);
+    assert.equal(trigger.props.title, 'gpt-6.3-astra · OpenAI API credits');
+    assert.equal(trigger.props['data-value'], model);
+    assert.ok(elements(trigger).some(node => node.props.children === 'Credits'));
+    view.dispose();
+  }
+});
+
 test('a saved connection revision replaces its catalog without remounting or changing the selected model', async () => {
   const previous = globalThis.fetch; let calls = 0;
   setMockFetch(connectionsOnly(async () => ({ ok: true, json: async () => ({ data: [{ id: 'model-' + ++calls, model: 'model-' + calls, displayName: 'Reported model ' + calls }] }) })));

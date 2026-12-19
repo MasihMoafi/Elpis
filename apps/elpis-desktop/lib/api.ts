@@ -82,7 +82,7 @@ export type ProviderSettings = {
   version?: string | null;
   main: { model: string | null; provider: string | null };
   providers: { id: string; displayName: string; needsKey?: boolean }[];
-  options?: { defaultPermissions: string | null; serviceTier?: string | null };
+  options?: { defaultPermissions: string | null; serviceTier?: string | null; reasoningEffort?: string | null };
   managed?: PermissionRequirements & { modelProvider: string | null };
 };
 export type Approval = {

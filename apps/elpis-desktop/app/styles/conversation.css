@@ -582,7 +582,14 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* The composer's toolbar controls (permissions, model, effort) are one pill: height, corner, text size and hover. */
 .composer-pill, .composer .model-select { height:var(--control-h); font-size:var(--text-xs); }
 .composer-pill:hover:not(:disabled), .composer .model-select:hover:not(:disabled) { background:var(--hover); color:var(--foreground); border-color:var(--hairline); }
-.composer .model-trigger-provider { display:none; }
+.model-trigger-credits, .composer .model-trigger-provider { display:none; }
+.composer .model-trigger-credits {
+  display:inline;
+  flex:none;
+  border-inline-start:1px solid var(--border);
+  padding-inline-start:var(--space-1);
+  font-size:var(--text-small);
+}
 /* The row lists only explicit choices. Unlisted controls keep their normal layout. */
 .composer-controls[data-labeled-controls~="add"] .composer-plus { width:auto; padding-inline:8px; gap:6px; font-size:var(--text-xs); }
 [data-labeled-controls~="add"] .composer-plus [data-control-label] { display:inline; }

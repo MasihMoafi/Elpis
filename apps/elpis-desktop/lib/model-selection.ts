@@ -46,7 +46,6 @@ export function modelSelection({ catalogs, models, providerSettings, selected, c
     selected ? selected.modelProvider : newChoice?.provider,
     providerSettings?.main.provider,
   );
-  const turnEffort = selected ? (selected.reasoningEffort ?? "") : effort;
   // The connection's own list, else the engine's: a ChatGPT default carries no list of its own since 2 Nov (fc2cd0fa6), and
   // without one a text-only model was not known as such (5 Nov: an image went to it with no notice).
   const targetModel = turnModel || providerSettings?.main.model;
@@ -55,6 +54,13 @@ export function modelSelection({ catalogs, models, providerSettings, selected, c
     findCatalogModel(catalogFor(catalogs, connection)?.data ?? connection?.models ?? [], targetModel) ??
     findCatalogModel(models, targetModel);
   const turnEfforts = knownModel?.supportedReasoningEfforts?.map(item => item.reasoningEffort) ?? [];
+  // Resolve a switch against the destination's catalog without changing the saved chat or draft before send.
+  const configured = providerSettings?.options?.reasoningEffort ?? "";
+  const preferred = selected ? (selected.reasoningEffort ?? (pending?.model ? configured : "")) : effort;
+  const switching = selected ? pending?.model : model;
+  const turnEffort = switching && preferred && !turnEfforts.includes(preferred)
+    ? (turnEfforts.includes(configured) ? configured : "")
+    : preferred;
   // Fast is always on screen; it is only switched off for a chat whose model offers no Fast tier (Claude's Fast bills extra usage, not the plan), so it never vanishes without a reason.
   const fastAvailable = dictationProvider === "openai" && !!fastServiceTier(knownModel);
   const fastOn = ["fast", "priority"].includes(

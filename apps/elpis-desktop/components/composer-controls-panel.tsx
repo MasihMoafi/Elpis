@@ -211,7 +211,7 @@ function ControlsRow({
                 setOverride(selected.id, { model: choice.model });
                 setFailedTurns(previous => without(previous, selected.id));
               } else {
-                options.setChoice(choice);
+                options.setChoice(choice, providerSettings?.options?.reasoningEffort ?? "");
               }
             }}
           />
