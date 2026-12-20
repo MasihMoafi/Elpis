@@ -17,7 +17,7 @@ const params = (v: unknown): v is GlobalParams => wireObject(v)
     v.scriptPath, v.resumeFromRunId, v.sortDirection, v.itemsView, v.cursor, v.turnId, v.beforeTurnId, v.lastTurnId,
     v.queuedSubmissionId, v.objective, v.status, v.instructions, v.ancestorThreadId, v.sortKey, v.searchTerm,
     v.elpisParentThreadId, v.elpisRequestedScope, v.parentThreadId].every(x => optional(x, string))
-  && [v.model, v.effort, v.script, v.clientUserMessageId].every(x => optional(x, y => nullable(y, string)))
+  && [v.model, v.effort, v.serviceTier, v.script, v.clientUserMessageId].every(x => optional(x, y => nullable(y, string)))
   && [v.excludeTurns, v.includeTurns, v.archived].every(x => optional(x, bool))
   && optional(v.approvalPolicy, isApprovalPolicy)
   && optional(v.limit, number) && [v.budget, v.tokenBudget].every(x => optional(x, y => nullable(y, number)))

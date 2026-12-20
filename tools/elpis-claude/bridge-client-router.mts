@@ -11,7 +11,7 @@ import type { GlobalRequest } from "./bridge-types.mts";
 import type { ClientRouterDependencies } from "./bridge-connection.mts";
 
 /** Route one frontend connection's requests to its owning provider or engine. */
-export function createClientRouter({ AGENTS, catalogFor, HOME, acps, activeTurns, agentOf, answerChild, appMcpConfig, assertSubscriptionAllowed, archiveProvider, archivingThreads, boundAccess, cancelClaudeSteers, cancelWaitingClaudeSteers, checkIdle, childIds, childThreads, claimProvider, claudeAccountsRequest, claudeEffort, claudeModel, claudeSubscriptionRequest, claudeTurn, context, contexts, deleteThread, deletedThreads, deletingThreads, dropThreadSession, enforceHelper, engine, engineCall, explicitChatChoices, forkProviderChat, goalRequest, helperConns, helperScope, isBridged, listProviderHistory, loadStore, loadStoreSnapshot, log, markHelpers, now, openingEnvironment, openingMcp, openingReplies, ownHelpers, pendingArchive, pendingChildList, pendingConfigRead, pendingHelperMark, pendingHelperTurns, pendingItemsList, pendingLimitsRead, pendingMirrors, pendingModelList, pendingNativeRoutes, pendingResume, pendingSteers, pendingThreadList, pendingTurnsList, permissionWrites, providerContextFiles, providerHistory, providerOwners, queueRequest, queues, recoverClaudeTurn, relayed, rememberStart, resumeOptions, resumeResults, resumeThread, revertThread, reviewClaude, runWorkGraph, sendClient, sessions, settleRelay, signedOutModel, startThread, steerClaude, storeChain, structured, structuredClaude, subscriptions, threadCollab, threadEnvironment, threadMcp, threadSeen, toTui, updateStore, viewers, workflowRequest, workflowToolConns, ws }: ClientRouterDependencies) {
+export function createClientRouter({ AGENTS, catalogFor, HOME, acps, activeTurns, agentOf, answerChild, appMcpConfig, assertSubscriptionAllowed, archiveProvider, archivingThreads, boundAccess, cancelClaudeSteers, cancelWaitingClaudeSteers, checkIdle, childIds, childThreads, claimProvider, claudeAccountsRequest, claudeEffort, claudeModel, claudeServiceTier, claudeSubscriptionRequest, claudeTurn, context, contexts, deleteThread, deletedThreads, deletingThreads, dropThreadSession, enforceHelper, engine, engineCall, explicitChatChoices, forkProviderChat, goalRequest, helperConns, helperScope, isBridged, listProviderHistory, loadStore, loadStoreSnapshot, log, markHelpers, now, openingEnvironment, openingMcp, openingReplies, ownHelpers, pendingArchive, pendingChildList, pendingConfigRead, pendingHelperMark, pendingHelperTurns, pendingItemsList, pendingLimitsRead, pendingMirrors, pendingModelList, pendingNativeRoutes, pendingResume, pendingSteers, pendingThreadList, pendingTurnsList, permissionWrites, providerContextFiles, providerHistory, providerOwners, queueRequest, queues, reconnects, recoverClaudeTurn, relayed, rememberStart, resumeOptions, resumeResults, resumeThread, revertThread, reviewClaude, runWorkGraph, sendClient, sessions, settleRelay, signedOutModel, startThread, steerClaude, storeChain, structured, structuredClaude, subscriptions, threadCollab, threadEnvironment, threadMcp, threadSeen, toTui, updateStore, viewers, workflowRequest, workflowToolConns, ws }: ClientRouterDependencies) {
   const stringRecord = (value: unknown): value is Record<string, string> => wireObject(value) && Object.values(value).every(v => typeof v === "string");
   const bridgedModel = (value: string) => isBridged(value);
   function prepareOpening(msg: GlobalRequest) {
@@ -266,7 +266,41 @@ export function createClientRouter({ AGENTS, catalogFor, HOME, acps, activeTurns
         if (running?.acp && running.sessionId) running.acp.call("session/set_config_option", { sessionId: running.sessionId, configId: "effort", value: effort }).catch((e) => log(`effort ${effort}: ${e.message}`));
         p.effort = null;
       }
+      if (!pendingNativeRoutes.has(msg.id) && p.serviceTier && agentOf(claudeModel.get(p.threadId))?.key === "openai-credits") {
+        const serviceTier = p.serviceTier;
+        claudeServiceTier.set(p.threadId, serviceTier);
+        updateStore((st) => { st[p.threadId] = { ...st[p.threadId], serviceTier }; });
+        const running = activeTurns.get(p.threadId);
+        if (running?.acp && running.sessionId) running.acp.call("session/set_config_option", { sessionId: running.sessionId, configId: "service_tier", value: serviceTier }).catch((e) => log(`service_tier ${serviceTier}: ${e.message}`));
+        p.serviceTier = null;
+      }
       engine.stdin.write(JSON.stringify(msg) + "\n");
+      return;
+    }
+    if (msg.method === "turn/settings/update" && claudeModel.has(msg.params?.threadId)) {
+      const tid = msg.params.threadId;
+      const running = activeTurns.get(tid);
+      if (!running || (msg.params.turnId && running.turnId !== msg.params.turnId) || !running.acp || !running.sessionId) {
+        toTui({ id: msg.id, result: { status: "targetUnavailable" } });
+        return;
+      }
+      const updates: Promise<unknown>[] = [];
+      if (typeof msg.params.serviceTier === "string" && agentOf(claudeModel.get(tid))?.key === "openai-credits") {
+        const serviceTier = msg.params.serviceTier;
+        claudeServiceTier.set(tid, serviceTier);
+        updateStore((st) => { st[tid] = { ...st[tid], serviceTier }; });
+        updates.push(running.acp.call("session/set_config_option", { sessionId: running.sessionId, configId: "service_tier", value: serviceTier }));
+      }
+      if (typeof msg.params.effort === "string") {
+        const effort = msg.params.effort;
+        claudeEffort.set(tid, effort);
+        updateStore((st) => { st[tid] = { ...st[tid], effort }; });
+        updates.push(running.acp.call("session/set_config_option", { sessionId: running.sessionId, configId: "effort", value: effort }));
+      }
+      void Promise.all(updates).then(
+        () => toTui({ id: msg.id, result: { status: "applied" } }),
+        (e: { message?: string }) => toTui({ id: msg.id, error: { code: -32602, message: e?.message ?? "Could not update the running turn." } }),
+      );
       return;
     }
     if (msg.method === "turn/start") {
@@ -312,6 +346,9 @@ export function createClientRouter({ AGENTS, catalogFor, HOME, acps, activeTurns
         claudeModel.set(tid, msg.params.model);
         claimProvider(tid);
         if (msg.params.effort) claudeEffort.set(tid, msg.params.effort);
+        if (msg.params.serviceTier && agentOf(msg.params.model)?.key === "openai-credits") claudeServiceTier.set(tid, msg.params.serviceTier);
+      } else if (msg.params?.serviceTier && agentOf(claudeModel.get(tid))?.key === "openai-credits") {
+        claudeServiceTier.set(tid, msg.params.serviceTier);
       }
       if (claudeModel.has(tid) && String(msg.id).startsWith("temporary-structured-turn")) { structuredClaude(msg); return; }
       if (claudeModel.has(tid)) {
@@ -359,6 +396,8 @@ export function createClientRouter({ AGENTS, catalogFor, HOME, acps, activeTurns
     if (/^thread\/queue\//.test(msg.method) && claudeModel.has(msg.params?.threadId)) { queueRequest(msg); return; }
     const running = activeTurns.get(msg.params.threadId);
     if (msg.method === "turn/interrupt" && running) {
+      clearTimeout(reconnects.get(msg.params.threadId));
+      reconnects.delete(msg.params.threadId);
       running.cancelled = true;
       running.endFollowup?.({ stopReason: "cancelled" });
       cancelWaitingClaudeSteers(msg.params.threadId, [...(pendingSteers.get(msg.params.threadId)?.keys() ?? [])]);

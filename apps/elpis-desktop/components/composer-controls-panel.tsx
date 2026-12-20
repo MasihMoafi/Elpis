@@ -1,6 +1,6 @@
 import { ComposerRow, composerVisibility, useComposerDisplay } from "@/components/composer-visibility";
 import { useEffect, useState, type RefObject } from "react";
-import { LoaderCircle, Zap } from "lucide-react";
+import { Check, LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
 import { ContextUsage } from "@/components/context-usage";
 import { Dictation } from "@/components/dictation";
@@ -9,7 +9,14 @@ import type { useMentionMenu } from "@/components/mention-menu";
 import { EffortPicker, ModelPicker } from "@/components/model-picker";
 import type { useSlashMenu } from "@/components/slash-menu";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Voice } from "@/components/voice";
+import { speedTierLabel } from "@/lib/service-tier.mts";
 import type { Model, ProviderSettings, Thread } from "@/lib/api";
 import { ATTACHMENT_LIMITS } from "@/lib/attachments";
 import type { createCommandActions } from "@/lib/command-actions";
@@ -110,8 +117,19 @@ function ControlsRow({
   editDraft,
   stop,
 }: Props & { statusHost: HTMLDivElement | null }) {
-  const { fastAvailable, fastOn, modelChoices, turnModel, selectedChoice, turnEfforts, turnEffort, dictationProvider } =
-    selectedModel;
+  const {
+    availableSpeedTiers,
+    activeServiceTier,
+    fastAvailable,
+    fastOn,
+    knownModel,
+    modelChoices,
+    turnModel,
+    selectedChoice,
+    turnEfforts,
+    turnEffort,
+    dictationProvider,
+  } = selectedModel;
   const { setPlan, permissionsLocked, choosePermissions, setOverride, saveEffort } = settings;
   const { chooseFast } = commands;
   const { ready, connected, setFailedTurns } = runtime;
@@ -226,28 +244,81 @@ function ControlsRow({
           />
         )}
         {visible("fast") && !selected?.motherAgent && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="fast-toggle"
-            data-composer-control="fast"
-            data-unavailable={fastAvailable ? undefined : ""}
-            aria-label="Fast mode"
-            aria-pressed={fastAvailable && fastOn}
-            title={
-              !fastAvailable
-                ? "Fast is not offered for this model. GPT models have it; Claude's Fast bills extra usage, so it stays off."
-                : fastOn
-                  ? "Fast is on. Turn off Fast."
-                  : "Turn on Fast. Applies from the next model request, including during this turn."
-            }
-            disabled={!fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun}
-            onClick={() => void chooseFast(fastOn ? "off" : "on")}
-          >
-            <Zap size={16} fill={fastAvailable && fastOn ? "currentColor" : "none"} aria-hidden="true" />
-            {composerLabel(display, "fast") && <span data-control-label="">Fast</span>}
-          </Button>
+          availableSpeedTiers.length > 1 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="fast-toggle"
+                    data-composer-control="fast"
+                    aria-label="Fast mode"
+                    aria-pressed={fastOn}
+                    title={
+                      fastOn
+                        ? `${speedTierLabel(knownModel, activeServiceTier)} is on. Choose speed tier.`
+                        : "Choose speed tier. Applies from the next model request, including during this turn."
+                    }
+                    disabled={!ready || !connected || busy || projectChanging || readOnlyRun}
+                  />
+                }
+              >
+                <Zap size={16} fill={fastOn ? "currentColor" : "none"} aria-hidden="true" />
+                {composerLabel(display, "fast") && (
+                  <span data-control-label="">{fastOn ? speedTierLabel(knownModel, activeServiceTier) : "Speed"}</span>
+                )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="hud-menu w-72" finalFocus={composerRef}>
+                <p className="hud-menu-title">Speed</p>
+                <DropdownMenuItem onClick={() => void chooseFast("default")}>
+                  <span className="hud-option-text">
+                    <span className="hud-option-label">Standard</span>
+                    <span className="hud-option-description">Default response speed</span>
+                  </span>
+                  {!fastOn && <Check size={14} className="hud-option-check" aria-hidden="true" />}
+                </DropdownMenuItem>
+                {availableSpeedTiers.map(tier => {
+                  const active =
+                    activeServiceTier === tier.id ||
+                    (tier.id === "priority" && activeServiceTier === "fast");
+                  return (
+                    <DropdownMenuItem key={tier.id} onClick={() => void chooseFast(tier.id)}>
+                      <span className="hud-option-text">
+                        <span className="hud-option-label">{tier.name}</span>
+                        {tier.description && <span className="hud-option-description">{tier.description}</span>}
+                      </span>
+                      {active && <Check size={14} className="hud-option-check" aria-hidden="true" />}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="fast-toggle"
+              data-composer-control="fast"
+              data-unavailable={fastAvailable ? undefined : ""}
+              aria-label="Fast mode"
+              aria-pressed={fastAvailable && fastOn}
+              title={
+                !fastAvailable
+                  ? "Speed tiers are not offered for this model."
+                  : fastOn
+                    ? "Fast is on. Turn off Fast."
+                    : "Turn on Fast. Applies from the next model request, including during this turn."
+              }
+              disabled={!fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun}
+              onClick={() => void chooseFast(fastOn ? "off" : "on")}
+            >
+              <Zap size={16} fill={fastAvailable && fastOn ? "currentColor" : "none"} aria-hidden="true" />
+              {composerLabel(display, "fast") && <span data-control-label="">Fast</span>}
+            </Button>
+          )
         )}
         <div className="composer-actions">
           {ready && selected && (visible("voice") || voiceBusy) && (

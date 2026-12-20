@@ -5,6 +5,7 @@ import { ClaudeAccounts } from "./claude-accounts.mts";
 import { execFile } from "node:child_process";
 import { hasCreditKey } from "./openai-credits.mts";
 import { existsSync } from "node:fs";
+import { redactSecrets } from "./log-redaction.mts";
 export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claudeAccounts, log }: {
     HOME: string;
     STATE_DIR: string;
@@ -60,22 +61,37 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
     const signedOutModel = (model: unknown) => agentOf(model)?.signedOut?.() === true;
     const refuseSignedOut = (agent: ProviderAgent | undefined) => { if (agent?.signedOut?.())
         throw Object.assign(new Error(claudeUnavailable() ? "The Claude account is unavailable. Check its account access in Models & accounts, or choose another model." : SIGNED_OUT_MESSAGE), { signedOut: true }); };
+    // A dropped or timed-out connection is no error to show: the chat retries on its own (any message retries at once).
+    const RECONNECT_MS = Number(process.env.ELPIS_RECONNECT_MS) || 180000;
+    const CONNECTION_ERROR_RE = /connection(?: error| reset| refused| closed| lost| terminated)?|timed? ?out|timeout|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|ERR_STREAM_DESTROYED|socket hang up|fetch failed|network|premature close|other side closed|stream ended before the response completed|bad gateway|service unavailable|gateway timeout|\b(?:502|503|504)\b|ACP adapter exited|acp closed|^closed$/i;
+    const NON_CONNECTION_ERROR_RE = /\b(?:400|401|403|404|422|429)\b|rate[-_ ]?limit|usage limit|quota|unauthorized|forbidden|invalid[_ ]api[_ ]key|invalid[_ ]request|authentication|sign(?:ed)? out|permission|reading claude context files timed out/i;
+    const connectionDropped = (e: {
+        signedOut?: boolean;
+        message?: string;
+    } | null | undefined) => {
+        if (e?.signedOut) return false;
+        const msg = typeof e?.message === "string" ? e.message.trim() : "";
+        return Boolean(msg) && CONNECTION_ERROR_RE.test(msg) && !NON_CONNECTION_ERROR_RE.test(msg);
+    };
+    const RECONNECT_NOTE = `Connection lost. Retrying in ${RECONNECT_MS >= 60000 ? `${RECONNECT_MS / 60000} minutes` : `${RECONNECT_MS / 1000} seconds`}; send a message to retry now.`;
     const acpErrorMessage = (e: {
         signedOut?: boolean;
         message?: string;
     } | null | undefined, agent = AGENTS[0]) => {
-        if (agent.key === "claude" && /account (?:can't|cannot) receive replies|portal\.anthropic\.com\/verify|(?:account|organization).{0,60}(?:disabled|suspended|banned)/i.test(e?.message ?? ""))
+        const raw = typeof e?.message === "string" ? e.message.trim() : "";
+        if (agent.key === "claude" && /account (?:can't|cannot) receive replies|portal\.anthropic\.com\/verify|(?:account|organization).{0,60}(?:disabled|suspended|banned)/i.test(raw))
             rejectClaudeAccount();
-        return e?.signedOut ? e.message : `${agent.speaker} (ACP) error: ${e?.message ?? JSON.stringify(e)}`;
+        if (e?.signedOut) return e.message;
+        if (connectionDropped(e)) return RECONNECT_NOTE;
+        const cleaned = redactSecrets(raw)
+            .replace(/^[^:\n]+ \(ACP\) error:\s*/i, "")
+            .replace(/\s+Is it installed at\s+\S+\??/gi, "")
+            .trim();
+        if (!cleaned || /^\{[\s\S]*\}$/.test(cleaned) || /ACP adapter exited|acp closed|^closed$/i.test(cleaned)) {
+            return `${agent.speaker} could not finish this reply. Try again.`;
+        }
+        return cleaned;
     };
-    // A dropped or timed-out connection is no error to show: the chat retries on its own (any message retries at once).
-    const RECONNECT_MS = Number(process.env.ELPIS_RECONNECT_MS) || 180000;
-    const connectionDropped = (e: {
-        message?: string;
-    } | null | undefined) => /API Error/.test(e?.message ?? "") && /connection|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|fetch failed|network/i.test((e as {
-        message: string;
-    }).message);
-    const RECONNECT_NOTE = `Connection lost. Retrying in ${RECONNECT_MS >= 60000 ? `${RECONNECT_MS / 60000} minutes` : `${RECONNECT_MS / 1000} seconds`}; send a message to retry now.`;
     async function readJson(path: string): Promise<Catalog | null> { try {
         const { readFile } = await import("node:fs/promises");
         return JSON.parse(await readFile(path, "utf8")) as Catalog;
@@ -155,9 +171,10 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
         collaborationMode?: {
             settings?: object;
         } | null;
-    }, model: string, effort: string | null | undefined) {
-        Object.assign(result, { model, reasoningEffort: effort ?? null });
-        Object.assign(result.thread, { model, reasoningEffort: effort ?? null });
+    }, model: string, effort: string | null | undefined, serviceTier?: string | null) {
+        const tierPatch = serviceTier ? { serviceTier } : {};
+        Object.assign(result, { model, reasoningEffort: effort ?? null, ...tierPatch });
+        Object.assign(result.thread, { model, reasoningEffort: effort ?? null, ...tierPatch });
         const settings = result.collaborationMode?.settings;
         if (settings)
             Object.assign(settings, { model, reasoning_effort: effort ?? null });

@@ -1,0 +1,48 @@
+.local-audio-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface, var(--card));
+  color: var(--foreground);
+  font-size: 13px;
+  min-height: 36px;
+}
+
+.local-audio-icon {
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.local-audio-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 280px;
+}
+
+.local-audio-status {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.local-audio-status[data-error] {
+  color: var(--destructive);
+}
+
+.local-audio-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.local-audio-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}

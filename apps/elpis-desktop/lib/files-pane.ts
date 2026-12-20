@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { resolveRef, type FileRef } from "@/lib/file-refs";
 import { fileRecovery, type Recovery } from "./file-recovery.ts";
 import { isAudioPath } from "./audio-path.mts";
-import { MATILDA_CHANGED } from "@/lib/matilda";
+import { playLocalAudio } from "./local-audio";
 import { errorText, plainMessage } from "./error-text.mts";
 
 export type Entry = { name: string; dir: boolean; link?: boolean };
@@ -399,10 +399,7 @@ export function openRef(
   if (!attached || !cwd) return false;
   const found = resolveRef(ref, cwd);
   if (!asText && isAudioPath(found.abs)) {
-    void api("/love-spot/companion", { action: "play-file", page: "global", path: found.abs }).then(
-      () => window.dispatchEvent(new Event(MATILDA_CHANGED)),
-      (cause: unknown) => onError?.(message(cause)),
-    );
+    void playLocalAudio(found.abs, { onError });
     return true;
   }
   if (!asText && pageOpener && /\.html?$/i.test(found.abs) && found.line === undefined) {

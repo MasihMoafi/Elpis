@@ -17,7 +17,13 @@ import { beginCompaction } from "@/lib/follow-ups";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
 import type { modelSelection } from "@/lib/model-selection";
-import { fastServiceTier } from "@/lib/service-tier.mts";
+import {
+  fastServiceTier,
+  isOpenAISpeedProvider,
+  isSpeedTierActive,
+  serviceTierById,
+  speedTierLabel,
+} from "@/lib/service-tier.mts";
 import { reloadSettings, saveSettings } from "@/lib/settings-store";
 import { conversationMarkdown, exportFileName } from "@/lib/slash";
 import type { useConversationList } from "@/lib/use-conversation-list";
@@ -182,18 +188,35 @@ export function createCommandActions({
       }
     };
     const choice = args?.trim().toLowerCase();
-    if (choice && choice !== "on" && choice !== "off") {
-      notify("Use /fast, /fast on or /fast off.");
-      return;
-    }
+    const targetModel = turnModel || providerSettings?.main.model;
     const provider = chatProvider(
       turnModel,
       selected ? selected.modelProvider : newChoice?.provider,
       providerSettings?.main.provider,
     );
-    if (provider !== "openai") {
+    if (!isOpenAISpeedProvider(provider, targetModel)) {
       notify("/fast is available for OpenAI models.");
       return;
+    }
+    const chosenModel = knownModel ?? models.find(item => item.model === targetModel);
+    let requestBody: { enabled?: boolean; serviceTier?: string };
+    let settingsTier: string | null = null;
+    if (!choice) {
+      requestBody = {};
+    } else if (choice === "on" || choice === "off") {
+      requestBody = { enabled: choice === "on" };
+      settingsTier = choice === "on" ? "fast" : "default";
+    } else if (choice === "default" || choice === "standard") {
+      requestBody = { serviceTier: "default" };
+      settingsTier = "default";
+    } else {
+      const matched = serviceTierById(chosenModel, choice);
+      if (!matched) {
+        notify("Use /fast, /fast on or /fast off.");
+        return;
+      }
+      requestBody = { serviceTier: matched.id };
+      settingsTier = matched.id === "priority" ? "fast" : matched.id;
     }
     setBusy(true);
     notify("");
@@ -204,7 +227,7 @@ export function createCommandActions({
       if (selected) {
         const applied = await api<{ serviceTier: string; activeTurnApplied?: boolean; warning?: string }>(
           `/threads/${encodeURIComponent(selected.id)}/service-tier`,
-          choice ? { enabled: choice === "on" } : {},
+          requestBody,
         );
         serviceTier = applied.serviceTier;
         activeTurnApplied = applied.activeTurnApplied === true;
@@ -212,17 +235,22 @@ export function createCommandActions({
         patchThread(selected.id, { serviceTier });
       } else {
         const current = await reloadSettings();
-        const enabled = choice ? choice === "on" : !["fast", "priority"].includes(current.options?.serviceTier ?? "");
-        const chosen = models.find(item => item.model === (turnModel || current.main.model));
-        if (enabled && !fastServiceTier(chosen)) throw new Error("This model does not offer Fast on this account.");
+        const resolved =
+          settingsTier ??
+          (isSpeedTierActive(current.options?.serviceTier) ? "default" : "fast");
+        if (resolved !== "default") {
+          const matched = resolved === "fast" ? fastServiceTier(chosenModel) : serviceTierById(chosenModel, resolved)?.id;
+          if (!matched) throw new Error("This model does not offer that speed tier on this account.");
+        }
         const confirmed = await saveSettings("/settings", {
           version: current.version,
-          options: { serviceTier: enabled ? "fast" : "default" },
+          options: { serviceTier: resolved },
         });
         serviceTier = confirmed.options?.serviceTier ?? "default";
       }
-      const notice = ["fast", "priority"].includes(serviceTier)
-        ? "Fast is on. It uses plan limits faster."
+      const label = speedTierLabel(chosenModel, serviceTier);
+      const notice = isSpeedTierActive(serviceTier)
+        ? `${label} is on. It uses plan limits faster.`
         : "Fast is off. Standard speed is selected.";
       notify(warning || notice + (activeTurnApplied ? " Applies from the next request in this turn." : ""));
     } catch (error) {

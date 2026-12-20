@@ -2,7 +2,13 @@ import { inboxRoute } from "./session-mail.mts";
 import { AGENT_RUN_NOTICE } from "../lib/agent-runs.mts";
 import { BridgeError, object, text, threadId } from "./validate.mts";
 import { attachmentInput } from "./attachments.mts";
-import { fastServiceTier } from "../lib/service-tier.mts";
+import {
+  fastServiceTier,
+  isOpenAISpeedProvider,
+  isSpeedTierActive,
+  serviceTierById,
+  speedTierLabel,
+} from "../lib/service-tier.mts";
 import fs from "node:fs";
 import { grantedPermissions } from "./client-approvals.mts";
 import path from "node:path";
@@ -147,8 +153,9 @@ async function runningTurnId(client: DesktopClient, state: ClientState, threadId
 
 /** Change the current chat's speed through the engine; this never starts a model turn. */
 export async function impl_setServiceTier(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {
-  const body = object(raw, ["enabled"]) as { enabled?: unknown };
+  const body = object(raw, ["enabled", "serviceTier"]) as { enabled?: unknown; serviceTier?: unknown };
   if ("enabled" in body && typeof body.enabled !== "boolean") throw new BridgeError("Choose Fast on or off");
+  if ("serviceTier" in body && typeof body.serviceTier !== "string") throw new BridgeError("Choose a valid speed tier");
   return internal_mutate(clientState, id, async () => {
     const thread = await internal_current.call(this, clientState, id);
     if (!thread.desktopAccess.writable) throw new BridgeError("Only this agent's parent can change its speed.", 409);
@@ -157,16 +164,38 @@ export async function impl_setServiceTier(this: DesktopClient, clientState: Clie
       excludeTurns: true,
       ...internal_browserOptions.call(this, clientState, id as string),
     });
-    if (current.modelProvider !== "openai") throw new BridgeError("/fast is available for OpenAI models.", 409);
-    const enabled = body.enabled ?? !["fast", "priority"].includes(current.serviceTier as string);
-    let fastTier;
-    if (enabled) {
-      const models = await this.models();
-      const model = models.data?.find((model: { model?: unknown }) => model.model === current.model);
-      fastTier = fastServiceTier(model as Parameters<typeof fastServiceTier>[0]);
-      if (!fastTier) throw new BridgeError(`${current.model} does not offer Fast on this account.`, 409);
+    if (!isOpenAISpeedProvider(current.modelProvider as string | undefined, current.model as string | undefined))
+      throw new BridgeError("/fast is available for OpenAI models.", 409);
+    let serviceTier: string;
+    let tierLabel = "Standard speed";
+    if (typeof body.serviceTier === "string") {
+      const requested = body.serviceTier.trim().toLowerCase();
+      if (requested === "default" || requested === "standard" || requested === "off") {
+        serviceTier = "default";
+      } else {
+        const models = await this.models();
+        const model = models.data?.find((item: { model?: unknown }) => item.model === current.model);
+        const matched = serviceTierById(model as Parameters<typeof serviceTierById>[0], requested);
+        if (!matched) {
+          const wanted = requested === "priority" || requested === "fast" ? "Fast" : requested === "ultrafast" ? "Ultrafast" : body.serviceTier;
+          throw new BridgeError(`${current.model} does not offer ${wanted} on this account.`, 409);
+        }
+        serviceTier = matched.id;
+        tierLabel = matched.name;
+      }
+    } else {
+      const enabled = body.enabled ?? !isSpeedTierActive(current.serviceTier as string);
+      if (enabled) {
+        const models = await this.models();
+        const model = models.data?.find((item: { model?: unknown }) => item.model === current.model);
+        const fastTier = fastServiceTier(model as Parameters<typeof fastServiceTier>[0]);
+        if (!fastTier) throw new BridgeError(`${current.model} does not offer Fast on this account.`, 409);
+        serviceTier = fastTier;
+        tierLabel = speedTierLabel(model as Parameters<typeof speedTierLabel>[0], fastTier);
+      } else {
+        serviceTier = "default";
+      }
     }
-    const serviceTier = enabled ? fastTier : "default";
     // Capture the running turn before saving: a turn that ends during this change is never retargeted.
     const turnId = thread.status?.type === "active" ? await runningTurnId(this, clientState, id) : null;
     await internal_rpc(this, clientState, "thread/settings/update", { threadId: id, serviceTier });
@@ -198,7 +227,7 @@ export async function impl_setServiceTier(this: DesktopClient, clientState: Clie
         return {
           serviceTier,
           activeTurnApplied: false,
-          warning: `${enabled ? "Fast" : "Standard speed"} is saved for later turns, but the running turn could not change speed. ${plain.slice(0, 1000)}`.trim(),
+          warning: `${tierLabel} is saved for later turns, but the running turn could not change speed. ${plain.slice(0, 1000)}`.trim(),
         };
       }
     }

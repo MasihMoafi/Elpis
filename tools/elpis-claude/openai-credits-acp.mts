@@ -9,7 +9,7 @@ import type { ResponseInputItem } from "openai/resources/responses/responses";
 import type { Ceiling } from "./bridge-types.mts";
 import { withFileLock } from "./file-lock.mts";
 import { redactSecrets } from "./log-redaction.mts";
-import { buildCreditRequestParams, createCreditClient, creditEffortsForModel, creditModels, parseCreditEffort, promptContent, streamCreditResponse, type CreditReasoningEffort } from "./openai-credits.mts";
+import { buildCreditRequestParams, createCreditClient, creditEffortsForModel, creditModels, parseCreditEffort, parseCreditServiceTier, promptContent, streamCreditResponse, type CreditReasoningEffort } from "./openai-credits.mts";
 import { CreditTools } from "./openai-credits-tools.mts";
 
 const api = createCreditClient();
@@ -22,6 +22,7 @@ type Session = {
   model: string;
   models: string[];
   effort?: CreditReasoningEffort;
+  serviceTier?: string;
   mode: string;
   sandbox: Ceiling;
   noBuiltinTools: boolean;
@@ -102,6 +103,13 @@ function readToolsDisabled(meta: Record<string, unknown> | null | undefined): bo
   return Array.isArray(options.tools) && options.tools.length === 0;
 }
 
+function readInitialServiceTier(meta: Record<string, unknown> | null | undefined): string | undefined {
+  const elpis = meta?.elpis;
+  const raw = elpis && typeof elpis === "object" && "initialServiceTier" in elpis ? elpis.initialServiceTier : undefined;
+  const parsed = parseCreditServiceTier(raw);
+  return parsed.ok ? parsed.serviceTier : undefined;
+}
+
 let inventory: Promise<string[]> | undefined;
 async function start(params: Pick<NewSessionRequest, "cwd" | "mcpServers" | "_meta">, id: string, history?: History) {
   inventory ??= creditModels(api).catch(e => { inventory = undefined; throw e; });
@@ -109,12 +117,14 @@ async function start(params: Pick<NewSessionRequest, "cwd" | "mcpServers" | "_me
   if (!models.length) throw new Error("The credit organization has no supported GPT models.");
   const extra = params._meta?.systemPrompt;
   const instructions = typeof extra === "string" ? extra : extra && typeof extra === "object" && "append" in extra && typeof extra.append === "string" ? extra.append : "";
+  const initialServiceTier = readInitialServiceTier(params._meta);
   const s: Session = {
     cwd: params.cwd,
     servers: params.mcpServers,
     instructions,
     model: models[0]!,
     models,
+    ...(initialServiceTier ? { serviceTier: initialServiceTier } : {}),
     mode: "default",
     sandbox: readSandbox(params._meta),
     noBuiltinTools: readToolsDisabled(params._meta),
@@ -150,6 +160,13 @@ const app = agent({ name: "elpis-openai-credits" })
       else delete s.effort;
       return { configOptions: config(s) };
     }
+    if (params.configId === "service_tier") {
+      const parsed = parseCreditServiceTier(params.value);
+      if (!parsed.ok) throw RequestError.invalidParams(undefined, "Unsupported service tier for this credit model.");
+      if (parsed.serviceTier) s.serviceTier = parsed.serviceTier;
+      else delete s.serviceTier;
+      return { configOptions: config(s) };
+    }
     throw RequestError.invalidParams(undefined, "Unavailable credit setting.");
   })
   .onRequest("session/set_mode", async ({ params }) => {
@@ -174,7 +191,7 @@ const app = agent({ name: "elpis-openai-credits" })
       const items: ResponseInputItem[] = [...s.history.items, { role: "user", content }];
       let inputTokens = 0, outputTokens = 0;
       for (;;) {
-        const requestParams = buildCreditRequestParams({ model: s.model, effort: s.effort, instructions: s.instructions, input: items, tools: tools.definitions });
+        const requestParams = buildCreditRequestParams({ model: s.model, effort: s.effort, serviceTier: s.serviceTier, instructions: s.instructions, input: items, tools: tools.definitions });
         const response = await streamCreditResponse(api, requestParams, signal,
           text => notify(id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
         inputTokens += response.usage?.input_tokens ?? 0;

@@ -209,22 +209,51 @@ export function WorkspaceTranscript({
             }
           }
           // A person opening work wants to read from its heading. Release auto-follow
-          // before the native disclosure and its lazily drawn children resize the chat.
+          // before the native disclosure and its lazily drawn children resize the chat,
+          // unless they are already at the bottom opening tool work in the newest turn.
           if (event.target instanceof Element && event.target.closest("details:not([open]) > summary, [data-preserve-scroll]")) {
-            followingBottom.current = false;
-            stickToBottom.current = false;
-            announceScrollIntent();
+            const openingNewestWork =
+              !!detail &&
+              !detail.open &&
+              detail.matches(".activity-group, .worked-for, .step") &&
+              !detail.closest(".turn")?.matches(".turn:has(~ .turn)") &&
+              stillAtEnd(scroller, stickToBottom.current);
+            if (openingNewestWork) {
+              followingBottom.current = true;
+              stickToBottom.current = true;
+              scroller.dataset.followEnd = "true";
+              const thread = scroller.dataset.thread;
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  const keep = scroller.dataset.followEnd === "true";
+                  delete scroller.dataset.followEnd;
+                  followingBottom.current = false;
+                  if (!keep || !detail.open || !scroller.contains(detail) || thread !== scroller.dataset.thread || scroller.hasAttribute("data-switching")) return;
+                  stickToBottom.current = true;
+                  followEnd(scroller);
+                }),
+              );
+            } else {
+              delete scroller.dataset.followEnd;
+              followingBottom.current = false;
+              stickToBottom.current = false;
+              announceScrollIntent();
+            }
           }
         }}
-        onWheel={() => {
+        onWheel={event => {
+          delete event.currentTarget.dataset.followEnd;
           followingBottom.current = false;
         }}
-        onPointerDown={() => {
+        onPointerDown={event => {
+          delete event.currentTarget.dataset.followEnd;
           followingBottom.current = false;
         }}
         onKeyDown={event => {
-          if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key))
+          if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key)) {
+            delete event.currentTarget.dataset.followEnd;
             followingBottom.current = false;
+          }
         }}
         onScrollEnd={event => {
           if (followingBottom.current) {

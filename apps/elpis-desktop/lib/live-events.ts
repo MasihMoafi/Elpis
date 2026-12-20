@@ -76,17 +76,20 @@ export function mergeHistoryWithLive(
 ): Entry[] {
   const merged = new Map<string, Entry>();
   for (const entry of snapshot) merged.set(itemKey(entry.turnId, entry.item.id), entry);
-  for (const entry of current) {
+  const snapshotKeys = new Set(merged.keys());
+  const firstShared = current.findIndex(entry => snapshotKeys.has(itemKey(entry.turnId, entry.item.id)));
+  for (let index = 0; index < current.length; index++) {
+    const entry = current[index]!;
     const key = itemKey(entry.turnId, entry.item.id);
     const changed = changedSinceRead.has(key);
     if (!changed && !previouslyLive.has(key)) continue;
+    if (!changed && !snapshotKeys.has(key) && snapshot.length > 0 && (firstShared < 0 || index < firstShared)) continue;
     const baseline = merged.get(key);
     if (unbasedItems.has(entry.item) && baseline && !unbasedItems.has(baseline.item)) continue;
     if (!changed && baseline && !cachedLiveIsNewer(entry, baseline)) continue;
     merged.set(key, entry);
   }
   const result = [...merged.values()];
-  const snapshotKeys = new Set(snapshot.map(entry => itemKey(entry.turnId, entry.item.id)));
   // A saved page can have advanced while the chat was hidden. Missing cached stream items
   // belong after their preceding shared item, before the page's newer work.
   let previous: string | undefined;

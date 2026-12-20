@@ -30,6 +30,7 @@ type JsonRpc = {
 type RecordedRequest = {
   model?: string;
   reasoning?: { effort?: string };
+  service_tier?: string;
   tools?: { name?: string }[];
   input?: unknown[];
 };
@@ -220,6 +221,19 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
   const none = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { claudeCode: { options: { tools: [] } } } });
   await acp.call("session/prompt", { sessionId: none.sessionId, prompt: [{ type: "text", text: "no tools" }] });
   assert.deepEqual(mock.requests[8]!.tools, []);
+
+  // Speed tiers from catalog reach the actual OpenAI Responses request body.
+  const fastSession = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { claudeCode: { options: { tools: [] } } } });
+  await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "model", value: "gpt-6.2-sol" });
+  await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "priority" });
+  await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "fast ping" }] });
+  assert.equal(mock.requests[9]!.service_tier, "priority");
+  await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "ultrafast" });
+  await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "ultrafast ping" }] });
+  assert.equal(mock.requests[10]!.service_tier, "ultrafast");
+  await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "default" });
+  await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "standard ping" }] });
+  assert.equal(mock.requests[11]!.service_tier, undefined);
 });
 
 test("bridge model/list exposes credit efforts without ultra, preserves sign-in models, and refreshes stale agy catalog", { timeout: 25_000 }, async t => {
@@ -329,11 +343,15 @@ test("bridge model/list exposes credit efforts without ultra, preserves sign-in 
 
   await rpc("initialize", { clientInfo: { name: "credits-bridge-test", version: "0.1.0" }, capabilities: { experimentalApi: true } });
   const list = await rpc("model/list", {});
-  const models = list.data as { id: string; defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string }[] }[];
+  const models = list.data as { id: string; defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string }[]; serviceTiers?: { id: string; name?: string }[] }[];
   const astra = models.find(m => m.id === "openai-credits/gpt-6.2-astra");
   assert.ok(astra, "openai-credits/gpt-6.2-astra should be listed");
   assert.deepEqual(astra.supportedReasoningEfforts?.map(e => e.reasoningEffort), ["low", "medium", "high", "xhigh", "max"]);
   assert.equal(astra.defaultReasoningEffort, "low");
+  assert.deepEqual(astra.serviceTiers?.map(t => t.id), ["priority"]);
+  const sol = models.find(m => m.id === "openai-credits/gpt-6.2-sol");
+  assert.ok(sol, "openai-credits/gpt-6.2-sol should be listed");
+  assert.deepEqual(sol.serviceTiers?.map(t => t.id), ["priority", "ultrafast"]);
 
   const signInAstra = models.find(m => m.id === "gpt-6-astra");
   assert.ok(signInAstra, "native sign-in model remains in model/list untouched");

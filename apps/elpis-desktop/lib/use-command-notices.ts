@@ -13,7 +13,7 @@ export function useCommandNotices(
   useEffect(() => {
     setSlashNotice("");
   }, [scope]);
-  const fastSuccess = /^Fast is (on|off)\./.exec(slashNotice);
+  const fastSuccess = /^(?:Fast|Ultrafast|[A-Z][a-z]+(?: [A-Z][a-z]+)?) is (on|off)\./.exec(slashNotice);
   const visibleSlashNotice =
     fastSuccess && (fastNoticeOwner.current !== scope || (fastSuccess[1] === "on") !== fastOn) ? "" : slashNotice;
   return { commandNoticeOwner, fastNoticeOwner, fastSuccess, visibleSlashNotice };

@@ -414,4 +414,21 @@ test("preview assets require the app session and canonical project path and serv
     (await fetch(asset("report.pdf"), { headers: { ...headers, Origin: "https://example.invalid" } })).status,
     403,
   );
+  // Local audio streaming endpoint: requires session auth, supports Range requests, and rejects non-audio/missing files.
+  const flacBytes = Buffer.from("fLaC\x00\x00\x00\x22synthetic-flac-fixture");
+  const flacPath = path.join(root, "clip.flac");
+  await fs.writeFile(flacPath, flacBytes);
+  const audioUrl = (target: string) => `${origin}/api/audio/file?${new URLSearchParams({ path: target })}`;
+  assert.equal((await fetch(audioUrl(flacPath))).status, 401);
+  const fullAudio = await fetch(audioUrl(flacPath), { headers });
+  assert.equal(fullAudio.status, 200);
+  assert.equal(fullAudio.headers.get("content-type"), "audio/flac");
+  assert.equal(fullAudio.headers.get("accept-ranges"), "bytes");
+  assert.deepEqual(Buffer.from(await fullAudio.arrayBuffer()), flacBytes);
+  const partialAudio = await fetch(audioUrl(flacPath), { headers: { ...headers, Range: "bytes=0-3" } });
+  assert.equal(partialAudio.status, 206);
+  assert.equal(partialAudio.headers.get("content-range"), `bytes 0-3/${flacBytes.length}`);
+  assert.deepEqual(Buffer.from(await partialAudio.arrayBuffer()), Buffer.from("fLaC"));
+  assert.equal((await fetch(audioUrl(path.join(root, "README.md")), { headers })).status, 400);
+  assert.equal((await fetch(audioUrl(path.join(root, "missing.flac")), { headers })).status, 404);
 });

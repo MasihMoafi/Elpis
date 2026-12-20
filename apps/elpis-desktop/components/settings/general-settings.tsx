@@ -154,6 +154,7 @@ function Speed() {
             values={[
               { value: "default", label: "Standard" },
               { value: "fast", label: "Fast" },
+              { value: "ultrafast", label: "Ultrafast" },
             ]}
             disabled={!editable(settings) || saver.pending !== null}
             onSave={patch =>

@@ -71,6 +71,8 @@ export type Model = {
   supportedReasoningEfforts?: { reasoningEffort: string; description?: string }[];
   defaultReasoningEffort?: string;
   serviceTiers?: { id: string; name: string; description?: string }[];
+  additionalSpeedTiers?: string[];
+  defaultServiceTier?: string | null;
 };
 export type PermissionRequirements = {
   allowedApprovalPolicies?: string[] | null;

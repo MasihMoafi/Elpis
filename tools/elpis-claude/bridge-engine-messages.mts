@@ -18,7 +18,7 @@ const errorMessage = (value: unknown) => wireObject(value) && typeof value.messa
 const rpcError = (value: unknown) => wireObject(value) && typeof value.code === "number" && Number.isInteger(value.code);
 
 /** Reconcile native-engine replies and notifications with bridge state. */
-export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscriptionLimits, adoptHelper, agentOf, announceLimits, archivingThreads, authorityOf, automaticThreads, blockedAutomaticThreads, catalogFor, chatAccess, chatBack, checkIdle, claimProvider, claudeEffort, claudeModel, connectionId, deletingThreads, dropThreadSession, engine, engineCall, engineReqs, engineTurns, explicitChatChoices, failHelper, forkParent, fullFor, helperConns, helperScope, helperThreads, loadStore, log, markHelpers, missingThreadUntil, nameModel, noteAccess, notePlan, notify, now, openHelper, openingEnvironment, openingMcp, ownModel, pendingAdopt, pendingArchive, pendingChildList, pendingConfigRead, pendingDelegation, pendingHelperMark, pendingHelperTurns, pendingHelpers, pendingItemsList, pendingLimitsRead, pendingModelList, pendingNativeRoutes, pendingResume, pendingStart, pendingThreadList, pendingTurnsList, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, queues, relayToTui, relayed, replayPlan, restrictHelper, resumeHistory, resumeOptions, resumeResults, sessions, settleRelay, shareHelper, signedOutModel, smartPrune, startingProviders, stopIfReduced, storeChain, storedChildren, subscriptions, threadCwd, threadEnvironment, threadMcp, threadPolicy, threadSeen, toOthers, toTui, unlistedClaudeThreads, updateStore, ws }: EngineMessageDependencies) {
+export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscriptionLimits, adoptHelper, agentOf, announceLimits, archivingThreads, authorityOf, automaticThreads, blockedAutomaticThreads, catalogFor, chatAccess, chatBack, checkIdle, claimProvider, claudeEffort, claudeModel, claudeServiceTier, connectionId, deletingThreads, dropThreadSession, engine, engineCall, engineReqs, engineTurns, explicitChatChoices, failHelper, forkParent, fullFor, helperConns, helperScope, helperThreads, loadStore, log, markHelpers, missingThreadUntil, nameModel, noteAccess, notePlan, notify, now, openHelper, openingEnvironment, openingMcp, ownModel, pendingAdopt, pendingArchive, pendingChildList, pendingConfigRead, pendingDelegation, pendingHelperMark, pendingHelperTurns, pendingHelpers, pendingItemsList, pendingLimitsRead, pendingModelList, pendingNativeRoutes, pendingResume, pendingStart, pendingThreadList, pendingTurnsList, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, queues, relayToTui, relayed, replayPlan, restrictHelper, resumeHistory, resumeOptions, resumeResults, sessions, settleRelay, shareHelper, signedOutModel, smartPrune, startingProviders, stopIfReduced, storeChain, storedChildren, subscriptions, threadCwd, threadEnvironment, threadMcp, threadPolicy, threadSeen, toOthers, toTui, unlistedClaudeThreads, updateStore, ws }: EngineMessageDependencies) {
   return async (line: string) => {
     let value: unknown;
     try { value = JSON.parse(line); } catch { ws.send(line); return; }
@@ -363,7 +363,8 @@ export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscrip
       if (saved?.model || saved?.providerHistory) {
         if (saved.model) claudeModel.set(result.thread.id, saved.model);
         if (saved.effort) claudeEffort.set(result.thread.id, saved.effort);
-        if (saved.model) { nameModel(result, saved.model, saved.effort); claimProvider(result.thread.id, result); }
+        if (saved.serviceTier) claudeServiceTier.set(result.thread.id, saved.serviceTier);
+        if (saved.model) { nameModel(result, saved.model, saved.effort, saved.serviceTier); claimProvider(result.thread.id, result); }
         try { parsed.result = await resumeHistory(result, result.thread.id, await loadStore(), requestedResume); }
         catch (error) { toTui({ id: parsed.id, error: rpcError(error) ? error : { code: -32603, message: errorMessage(error) } }); return; }
         log(`resume ${result.thread.id} -> ${saved.model}`);
@@ -375,7 +376,12 @@ export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscrip
     }
     if (parsed?.method === "thread/settings/updated" && parsed.params?.threadId && claudeModel.has(parsed.params.threadId) && ![...pendingNativeRoutes.values()].some(route => route.threadId === parsed.params?.threadId)) {
       const tid = parsed.params.threadId;
-      parsed.params.threadSettings = { ...parsed.params.threadSettings, model: claudeModel.get(tid), effort: claudeEffort.get(tid) ?? parsed.params.threadSettings?.effort ?? null };
+      parsed.params.threadSettings = {
+        ...parsed.params.threadSettings,
+        model: claudeModel.get(tid),
+        effort: claudeEffort.get(tid) ?? parsed.params.threadSettings?.effort ?? null,
+        ...(claudeServiceTier.has(tid) ? { serviceTier: claudeServiceTier.get(tid) } : {}),
+      };
       ws.send(JSON.stringify(parsed));
       return;
     }
