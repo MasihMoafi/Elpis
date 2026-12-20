@@ -383,7 +383,7 @@ if ${confirms ? "True" : "False"}:
       const result = await companion.act({ action: "play-file", page: "page", path: audio });
       assert.equal(required(result.music).uri, pathToFileURL(audio).href);
       assert.deepEqual(JSON.parse(await fs.readFile(argsFile, "utf8")), [
-        "--headless",
+        "--show-main-window",
         "--play",
         pathToFileURL(audio).href,
       ]);
