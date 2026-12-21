@@ -420,6 +420,11 @@ test("preview assets require the app session and canonical project path and serv
   await fs.writeFile(flacPath, flacBytes);
   const audioUrl = (target: string) => `${origin}/api/audio/file?${new URLSearchParams({ path: target })}`;
   assert.equal((await fetch(audioUrl(flacPath))).status, 401);
+  const headAudio = await fetch(audioUrl(flacPath), { method: "HEAD", headers });
+  assert.equal(headAudio.status, 200);
+  assert.equal(headAudio.headers.get("content-type"), "audio/flac");
+  assert.equal(headAudio.headers.get("content-length"), String(flacBytes.length));
+  assert.equal((await fetch(audioUrl(path.join(root, "missing.flac")), { method: "HEAD", headers })).status, 404);
   const fullAudio = await fetch(audioUrl(flacPath), { headers });
   assert.equal(fullAudio.status, 200);
   assert.equal(fullAudio.headers.get("content-type"), "audio/flac");
