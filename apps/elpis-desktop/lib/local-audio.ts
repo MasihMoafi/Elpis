@@ -51,7 +51,7 @@ export function closeLocalAudio() {
 
 export async function playLocalAudio(
   absPath: string,
-  { onError }: { onError?: (message: string) => void } = {},
+  { onError }: { onError?: ((message: string) => void) | undefined } = {},
 ): Promise<boolean> {
   const requestId = ++sequence;
   const src = `/api/audio/file?path=${encodeURIComponent(absPath)}`;
