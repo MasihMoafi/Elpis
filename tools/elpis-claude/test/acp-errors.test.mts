@@ -37,7 +37,7 @@ test("connection errors recover cleanly without exposing raw ACP wording while p
     STATE_DIR: dir,
     CLAUDE: "claude",
     ADAPTER: "adapter",
-    claudeAccounts: new ClaudeAccounts(dir, () => {}),
+    claudeAccounts: new ClaudeAccounts({ home: dir, dir }),
     log: () => {},
   });
   for (const raw of [

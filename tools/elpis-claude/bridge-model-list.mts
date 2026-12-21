@@ -47,7 +47,9 @@ export async function addSubscriptionModels(data: Record<string, unknown>[], AGE
           defaultServiceTier: entry.defaultServiceTier ?? null,
         });
       }
-      const cachedTiers = nativeTiers.size === 0 && AGENTS.some(agent => agent.key === "openai-credits") ? readCachedOpenAiTiers() : null;
+      const cachedTiers = AGENTS.some(agent => agent.key === "openai-credits") ? readCachedOpenAiTiers() : null;
+      const nonEmptyTiers = (info: TierInfo | undefined) =>
+        info && (info.serviceTiers.length > 0 || info.additionalSpeedTiers.length > 0) ? info : null;
       const tpl = data[0] ?? {};
       const added: Record<string, unknown>[] = [];
       AGENTS.forEach((agent, i) => {
@@ -58,7 +60,7 @@ export async function addSubscriptionModels(data: Record<string, unknown>[], AGE
           const catalogTiers = agent.key === "openai-credits"
             ? (m.serviceTiers?.length || m.additionalSpeedTiers?.length
               ? { additionalSpeedTiers: m.additionalSpeedTiers ?? [], serviceTiers: m.serviceTiers ?? [], defaultServiceTier: m.defaultServiceTier ?? null }
-              : (nativeTiers.get(m.value) ?? cachedTiers?.get(m.value) ?? { additionalSpeedTiers: [], serviceTiers: [], defaultServiceTier: null }))
+              : (nonEmptyTiers(nativeTiers.get(m.value)) ?? nonEmptyTiers(cachedTiers?.get(m.value)) ?? { additionalSpeedTiers: [], serviceTiers: [], defaultServiceTier: null }))
             : { additionalSpeedTiers: [], serviceTiers: [], defaultServiceTier: null };
           added.push({ ...tpl, id, model: id, inputModalities: ["text", "image"], displayName: `${m.name} (${agent.label})`, description: m.description ?? agent.description, hidden: false, isDefault: false, upgrade: null, upgradeInfo: null, supportedReasoningEfforts: e.levels, defaultReasoningEffort: e.current ?? "default",
             // The template's GPT-only options, which a subscription model does not have (Claude's

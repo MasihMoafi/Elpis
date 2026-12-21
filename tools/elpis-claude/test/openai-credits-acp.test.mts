@@ -265,6 +265,12 @@ test("bridge model/list exposes credit efforts without ultra, preserves sign-in 
     fallback: { levels: [], current: null },
     modes: null,
   }));
+  fs.writeFileSync(path.join(elpisHome, "models_cache.json"), JSON.stringify({
+    models: [
+      { slug: "gpt-6.2-sol", additional_speed_tiers: ["fast", "ultrafast"], service_tiers: [{ id: "priority", name: "Fast" }, { id: "ultrafast", name: "Ultrafast" }] },
+      { slug: "gpt-6.2-astra", additional_speed_tiers: ["fast"], service_tiers: [{ id: "priority", name: "Fast" }] },
+    ],
+  }));
   fs.writeFileSync(path.join(elpisHome, "config.toml"), [
     'model="gpt-6-astra"',
     'model_provider="offline"',
@@ -352,6 +358,9 @@ test("bridge model/list exposes credit efforts without ultra, preserves sign-in 
   const sol = models.find(m => m.id === "openai-credits/gpt-6.2-sol");
   assert.ok(sol, "openai-credits/gpt-6.2-sol should be listed");
   assert.deepEqual(sol.serviceTiers?.map(t => t.id), ["priority", "ultrafast"]);
+  const uncachedSol = models.find(m => m.id === "openai-credits/gpt-6-sol");
+  assert.ok(uncachedSol, "openai-credits/gpt-6-sol should be listed");
+  assert.deepEqual(uncachedSol.serviceTiers, [], "speed tiers come from catalog, not hardcoded defaults");
 
   const signInAstra = models.find(m => m.id === "gpt-6-astra");
   assert.ok(signInAstra, "native sign-in model remains in model/list untouched");

@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import OpenAI from "openai";
-import { buildCreditRequestParams, creditEffortsForModel, creditModels, creditServiceTiersForModel, parseCreditEffort, parseCreditServiceTier, promptContent, streamCreditResponse } from "../openai-credits.mts";
+import { buildCreditRequestParams, creditEffortsForModel, creditModels, parseCreditEffort, parseCreditServiceTier, promptContent, streamCreditResponse } from "../openai-credits.mts";
 import { CreditTools } from "../openai-credits-tools.mts";
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 
@@ -37,18 +37,14 @@ test("credit effort metadata excludes sign-in-only ultra and builds validated re
   assert.equal(unsupported.reasoning, undefined);
 });
 
-test("credit service tiers come from the model catalog and forward service_tier to Responses requests", () => {
-  const solTiers = creditServiceTiersForModel("gpt-6.2-sol");
-  assert.deepEqual(solTiers.map(tier => tier.id), ["priority", "ultrafast"]);
-  const astraTiers = creditServiceTiersForModel("gpt-6.2-astra");
-  assert.deepEqual(astraTiers.map(tier => tier.id), ["priority"]);
-  assert.deepEqual(creditServiceTiersForModel("gpt-unknown"), []);
-
-  assert.deepEqual(parseCreditServiceTier("gpt-6.2-sol", "fast"), { ok: true, serviceTier: "priority" });
-  assert.deepEqual(parseCreditServiceTier("gpt-6.2-sol", "priority"), { ok: true, serviceTier: "priority" });
-  assert.deepEqual(parseCreditServiceTier("gpt-6.2-sol", "ultrafast"), { ok: true, serviceTier: "ultrafast" });
-  assert.deepEqual(parseCreditServiceTier("gpt-6.2-sol", "default"), { ok: true, serviceTier: undefined });
-  assert.deepEqual(parseCreditServiceTier("gpt-6.2-astra", "ultrafast"), { ok: false });
+test("credit service tiers validate values and forward service_tier to Responses requests", () => {
+  assert.deepEqual(parseCreditServiceTier("fast"), { ok: true, serviceTier: "priority" });
+  assert.deepEqual(parseCreditServiceTier("priority"), { ok: true, serviceTier: "priority" });
+  assert.deepEqual(parseCreditServiceTier("ultrafast"), { ok: true, serviceTier: "ultrafast" });
+  assert.deepEqual(parseCreditServiceTier("default"), { ok: true, serviceTier: undefined });
+  assert.deepEqual(parseCreditServiceTier("auto"), { ok: true, serviceTier: undefined });
+  assert.deepEqual(parseCreditServiceTier(null), { ok: true, serviceTier: undefined });
+  assert.deepEqual(parseCreditServiceTier("not valid!"), { ok: false });
 
   const fastReq = buildCreditRequestParams({ model: "gpt-6.2-sol", serviceTier: "fast", input: [], tools: [] });
   assert.equal(fastReq.service_tier, "priority");
@@ -56,8 +52,8 @@ test("credit service tiers come from the model catalog and forward service_tier 
   assert.equal(ultraReq.service_tier, "ultrafast");
   const defaultReq = buildCreditRequestParams({ model: "gpt-6.2-sol", serviceTier: "default", input: [], tools: [] });
   assert.equal(defaultReq.service_tier, undefined);
-  const unsupportedReq = buildCreditRequestParams({ model: "gpt-6.2-astra", serviceTier: "ultrafast", input: [], tools: [] });
-  assert.equal(unsupportedReq.service_tier, undefined);
+  const invalidReq = buildCreditRequestParams({ model: "gpt-6.2-astra", serviceTier: "not valid!", input: [], tools: [] });
+  assert.equal(invalidReq.service_tier, undefined);
 });
 
 test("the API receives the attached image and the accompanying text", () => {
