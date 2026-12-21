@@ -1,10 +1,10 @@
 import { ComposerRow, composerVisibility, useComposerDisplay } from "@/components/composer-visibility";
 import { useEffect, useState, type RefObject } from "react";
-import { Check, LoaderCircle, Zap } from "lucide-react";
+import { LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
 import { ContextUsage } from "@/components/context-usage";
 import { Dictation } from "@/components/dictation";
-import { SendIcon, StopIcon } from "@/components/elpis-icons";
+import { CheckIcon, SendIcon, StopIcon } from "@/components/elpis-icons";
 import type { useMentionMenu } from "@/components/mention-menu";
 import { EffortPicker, ModelPicker } from "@/components/model-picker";
 import type { useSlashMenu } from "@/components/slash-menu";
@@ -277,7 +277,7 @@ function ControlsRow({
                     <span className="hud-option-label">Standard</span>
                     <span className="hud-option-description">Default response speed</span>
                   </span>
-                  {!fastOn && <Check size={14} className="hud-option-check" aria-hidden="true" />}
+                  {!fastOn && <CheckIcon size={14} className="hud-option-check" aria-hidden="true" />}
                 </DropdownMenuItem>
                 {availableSpeedTiers.map(tier => {
                   const active =
@@ -289,7 +289,7 @@ function ControlsRow({
                         <span className="hud-option-label">{tier.name}</span>
                         {tier.description && <span className="hud-option-description">{tier.description}</span>}
                       </span>
-                      {active && <Check size={14} className="hud-option-check" aria-hidden="true" />}
+                      {active && <CheckIcon size={14} className="hud-option-check" aria-hidden="true" />}
                     </DropdownMenuItem>
                   );
                 })}

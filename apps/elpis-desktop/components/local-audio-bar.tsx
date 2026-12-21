@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Pause, Play, Square, Volume2, X } from "lucide-react";
+import { CloseIcon, PauseIcon, PlayIcon, SoundIcon, StopIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { closeLocalAudio, updateLocalAudio, useLocalAudio, type LocalAudioStatus } from "@/lib/local-audio";
 import "@/components/local-audio-bar.css";
@@ -142,7 +142,7 @@ export function LocalAudioBar() {
           });
         }}
       />
-      <Volume2 size={15} className="local-audio-icon" aria-hidden="true" />
+      <SoundIcon size={15} className="local-audio-icon" aria-hidden="true" />
       <span className="local-audio-name" title={track.path}>
         {track.name}
       </span>
@@ -157,11 +157,11 @@ export function LocalAudioBar() {
       <div className="local-audio-controls">
         {isPlaying ? (
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Pause" title="Pause" onClick={pause}>
-            <Pause size={14} aria-hidden="true" />
+            <PauseIcon size={14} aria-hidden="true" />
           </Button>
         ) : (
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Play" title="Play" onClick={play}>
-            <Play size={14} aria-hidden="true" />
+            <PlayIcon size={14} aria-hidden="true" />
           </Button>
         )}
         <Button
@@ -173,7 +173,7 @@ export function LocalAudioBar() {
           disabled={!canStop}
           onClick={stop}
         >
-          <Square size={13} aria-hidden="true" />
+          <StopIcon size={13} aria-hidden="true" />
         </Button>
         <Button
           type="button"
@@ -186,7 +186,7 @@ export function LocalAudioBar() {
             closeLocalAudio();
           }}
         >
-          <X size={14} aria-hidden="true" />
+          <CloseIcon size={14} aria-hidden="true" />
         </Button>
       </div>
     </div>

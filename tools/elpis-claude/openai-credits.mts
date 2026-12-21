@@ -100,7 +100,7 @@ export function buildCreditRequestParams({ model, effort, serviceTier, instructi
     tools,
     ...(parsed.ok && parsed.effort ? { reasoning: { effort: parsed.effort } } : {}),
     ...(parsedTier.ok && parsedTier.serviceTier
-      ? { service_tier: parsedTier.serviceTier as ResponseCreateParamsStreaming["service_tier"] }
+      ? { service_tier: parsedTier.serviceTier as NonNullable<ResponseCreateParamsStreaming["service_tier"]> }
       : {}),
   };
 }
