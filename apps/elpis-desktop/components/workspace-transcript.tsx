@@ -1,5 +1,5 @@
 import { FollowReply } from "@/components/streaming-reply";
-import { announceScrollIntent, followEnd, stillAtEnd } from "@/lib/scroll-intent";
+import { announceScrollIntent, cancelToolOpen, followEnd, followToolOpen, stillAtEnd } from "@/lib/scroll-intent";
 import { useCallback, useMemo } from "react";
 import type React from "react";
 import { useChatPageKeys } from "@/lib/use-chat-page-keys";
@@ -196,7 +196,8 @@ export function WorkspaceTranscript({
           const scroller = event.currentTarget;
           const trigger = event.target instanceof Element ? event.target.closest("summary, .tool-collapse") : null;
           const detail = trigger?.closest("details");
-          if (detail?.open && detail.matches(".activity-group, .worked-for, .step")) {
+          const tool = detail?.matches(".activity-group, .worked-for, .step, .step-input");
+          if (detail?.open && tool) {
             const turn = detail.closest(".turn");
             if (turn && !turn.matches(".turn:has(~ .turn)")) {
               const thread = scroller.dataset.thread;
@@ -215,43 +216,33 @@ export function WorkspaceTranscript({
             const openingNewestWork =
               !!detail &&
               !detail.open &&
-              detail.matches(".activity-group, .worked-for, .step") &&
+              tool &&
               !detail.closest(".turn")?.matches(".turn:has(~ .turn)") &&
               stillAtEnd(scroller, stickToBottom.current);
+            followingBottom.current = false;
             if (openingNewestWork) {
-              followingBottom.current = true;
               stickToBottom.current = true;
-              scroller.dataset.followEnd = "true";
-              const thread = scroller.dataset.thread;
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => {
-                  const keep = scroller.dataset.followEnd === "true";
-                  delete scroller.dataset.followEnd;
-                  followingBottom.current = false;
-                  if (!keep || !detail.open || !scroller.contains(detail) || thread !== scroller.dataset.thread || scroller.hasAttribute("data-switching")) return;
-                  stickToBottom.current = true;
-                  followEnd(scroller);
-                }),
-              );
+              // The transcript resize observer follows ordinary layout changes. Lazy tool
+              // results also reveal themselves on mount, before that observer can run.
+              if (!detail.matches(".worked-for")) followToolOpen(scroller, detail);
             } else {
-              delete scroller.dataset.followEnd;
-              followingBottom.current = false;
+              cancelToolOpen(scroller);
               stickToBottom.current = false;
               announceScrollIntent();
             }
           }
         }}
         onWheel={event => {
-          delete event.currentTarget.dataset.followEnd;
+          cancelToolOpen(event.currentTarget);
           followingBottom.current = false;
         }}
         onPointerDown={event => {
-          delete event.currentTarget.dataset.followEnd;
+          cancelToolOpen(event.currentTarget);
           followingBottom.current = false;
         }}
         onKeyDown={event => {
           if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key)) {
-            delete event.currentTarget.dataset.followEnd;
+            cancelToolOpen(event.currentTarget);
             followingBottom.current = false;
           }
         }}

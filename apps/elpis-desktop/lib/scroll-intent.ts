@@ -24,6 +24,33 @@ export function stillAtEnd(element: HTMLElement, following: boolean) {
   return false;
 }
 
+// A native toggle can arrive several frames before React mounts the result.
+// Remember which disclosure owns the pending jump until its own content is ready.
+const opening = new WeakMap<HTMLElement, {
+  detail: HTMLDetailsElement;
+  thread: string | undefined;
+  cancelled: boolean;
+}>();
+
+export function followToolOpen(scroll: HTMLElement, detail: HTMLDetailsElement) {
+  opening.set(scroll, { detail, thread: scroll.dataset.thread, cancelled: false });
+}
+
+export function cancelToolOpen(scroll: HTMLElement) {
+  const pending = opening.get(scroll);
+  if (pending) pending.cancelled = true;
+}
+
+export function finishToolOpen(scroll: HTMLElement, body: HTMLElement) {
+  const pending = opening.get(scroll);
+  if (!pending || pending.detail !== body.closest("details")) return false;
+  opening.delete(scroll);
+  if (!pending.cancelled && pending.detail.open && pending.thread === scroll.dataset.thread && !scroll.hasAttribute("data-switching"))
+    followEnd(scroll);
+  // A cancelled jump must not fall through to scrolling the result into view.
+  return true;
+}
+
 export function announceScrollIntent() {
   for (const scroller of document.querySelectorAll(".chat-scroll")) scroller.dispatchEvent(new Event(SCROLL_INTENT));
 }

@@ -37,9 +37,31 @@ test('opening live command output reveals its final command and reselecting the 
     await f.open('chat-a');
     const header = page.locator('.activity-group > summary');
     await header.waitFor();
+    // Deliver the native toggle late, as on a busy renderer. The empty disclosure
+    // has already settled by the time the command cards mount.
+    await header.evaluate(element => {
+      const group = element.closest('details')!;
+      const defer = (event: Event) => {
+        if (event.target !== group || !group.open) return;
+        event.stopImmediatePropagation();
+        document.removeEventListener('toggle', defer, true);
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() =>
+          group.dispatchEvent(new Event('toggle')),
+        )));
+      };
+      document.addEventListener('toggle', defer, true);
+    });
     await header.click();
     await page.locator('.activity-group-body').waitFor();
     await page.waitForTimeout(160);
+    // Browser zoom rounds scrollHeight and clientHeight independently. Measure
+    // actual remaining movement rather than tolerating a small numerical gap.
+    assert.equal(await page.evaluate(() => {
+      const scroll = document.querySelector('.chat-scroll')!;
+      const before = scroll.scrollTop;
+      scroll.scrollTop = scroll.scrollHeight;
+      return scroll.scrollTop - before;
+    }), 0, 'opening delayed tool output leaves no downward travel');
     assert.ok(await page.evaluate(() => {
       const viewport = document.querySelector('.chat-scroll')!.getBoundingClientRect();
       const last = document.querySelector('.activity-group-body > .tool-collapse')!.getBoundingClientRect();
