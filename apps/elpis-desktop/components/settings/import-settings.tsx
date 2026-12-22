@@ -49,7 +49,7 @@ export function ImportSettings({ active = true, onImported }: { active?: boolean
     <>
       <SettingsHeader
         title="Import chats"
-        description="Bring your Claude Code and Codex chats over as Elpis chats. For fx, import saved text only, without images or tool logs. Originals stay on this device unchanged."
+        description="Bring your Claude Code and Codex chats over as Elpis chats. fx imports saved text only, without images or tool logs. Originals stay untouched."
       />
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
       {/* The page never waits silently (Settings spec S5): it says what it is reading, or that nothing was found. */}
