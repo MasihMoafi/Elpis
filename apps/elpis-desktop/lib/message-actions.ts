@@ -7,6 +7,7 @@ import { entryKey, type SubmittedMessage } from "@/lib/submitted-messages";
 import type { useComposerState } from "@/lib/use-composer-state";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useDraftStore, useSubmitOnce } from "@/lib/use-drafts";
+import type { useOpenConversation } from "@/lib/use-open-conversation";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
 import { without } from "@/lib/utils";
@@ -36,7 +37,7 @@ type Inputs = {
   setRewindBusy: Setter<boolean>;
   setRewindActions: Setter<Record<string, "undo" | "redo" | undefined>>;
   setMessageVersions: Setter<Record<string, MessageVersion[]>>;
-  loadThread: (thread: Thread) => Promise<void>;
+  loadThread: ReturnType<typeof useOpenConversation>["loadThread"];
   editDraft: (value: string) => void;
   focusComposer: () => void;
   restoreComposerFocus: (origin: Element | null) => void;
@@ -165,7 +166,7 @@ export function createMessageActions({
       // The Elpis chat sends an edit as a new message and keeps what is above it.
       if (destination.id !== thread.id) {
         const draft = textRef.current;
-        await replaceShownChat(thread, destination);
+        await replaceShownChat(thread, destination, true);
         if (selectedRef.current?.id === destination.id && draft.trim() && !textRef.current.trim()) editDraft(draft);
       } else if (!result.kept) setEntries(prev => prev.filter(entry => !stale.has(entry.turnId)));
     }
@@ -220,7 +221,7 @@ export function createMessageActions({
     focusComposer();
   }
   /** The chat on screen gives way to `next` (a rewound copy or another version): read afresh, and the old one leaves the list. */
-  async function replaceShownChat(previous: Thread, next: Thread) {
+  async function replaceShownChat(previous: Thread, next: Thread, afterReplacement = false) {
     transcripts.current.delete(next.id);
     hidden.current.delete(next.id);
     upsertThread(next);
@@ -229,7 +230,7 @@ export function createMessageActions({
       setThreads(prev => prev.filter(item => item.id !== previous.id));
     }
     setEntries([]);
-    await loadThread(next);
+    await loadThread(next, { afterReplacement });
   }
   async function switchRewind(
     body: { action: string; beforeTurnId?: string; beforeUserMessageId?: string; mode?: RestoreMode; version?: string; keepVersion?: boolean },

@@ -339,16 +339,25 @@ test('partial history stays blocked and a complete follow-up edits only the chos
 test('editing a follow-up stays on the revision when the source archives before the response', async t => {
   const next = { ...thread, id: 'chat-b', name: 'Follow-up version' };
   let archive!: () => void;
+  let resumed = false;
   await using(t, {
     '/api/threads/chat-a/revert': async () => {
       archive();
       await new Promise(resolve => setTimeout(resolve, 100));
       return { thread: next, turn: { id: 'revised' } };
     },
-    '/api/threads/chat-b/resume': () => ({ thread: next, activeTurnId: null }),
-    '/api/threads/chat-b': () => ({ thread: next, nextCursor: null, data: [
-      reply('revised', 'Revision received'), user('revised', 'new-item', 'Shorten the labels'), user('latest', 'latest-user', PROMPT),
-    ] }),
+    '/api/threads/chat-b/resume': () => {
+      resumed = true;
+      return { thread: next, activeTurnId: null };
+    },
+    '/api/threads/chat-b': () => ({
+      thread: resumed ? next : { ...next, status: { type: 'active' } },
+      nextCursor: null,
+      data: [
+        ...(resumed ? [reply('revised', 'Revision received'), user('revised', 'new-item', 'Shorten the labels')] : []),
+        user('latest', 'latest-user', PROMPT),
+      ],
+    }),
   }, async (f, { history }) => {
     archive = () => f.emit('message', { method: 'thread/archived', params: { threadId: 'chat-a' } });
     history.push(user('latest', 'delivered-user', 'Fix the labels'));
