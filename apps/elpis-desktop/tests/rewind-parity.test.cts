@@ -107,7 +107,7 @@ test('a stopped turn edits and rewinds each visible message when recorded items 
       await f.page.getByRole('menuitem', { name: 'Rewind to here', exact: true }).click();
       await dialog.getByText(text, { exact: true }).waitFor();
       await dialog.getByText('No checkpoint', { exact: true }).waitFor();
-      assert.deepEqual(f.posts.filter(p => p.body.action === 'preview').at(-1)?.body, {
+      assert.deepEqual(f.posts.filter((p: { body: Body }) => p.body.action === 'preview').at(-1)?.body, {
         action: 'preview', beforeTurnId: 't-new', beforeUserMessageId: id,
       });
       await f.page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });

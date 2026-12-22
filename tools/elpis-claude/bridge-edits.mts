@@ -44,7 +44,24 @@ export function createProviderEdits({ agentOf, claudeModel, claudeAccounts, ensu
       const parent = claudeTurnsOf(await loadStoreSnapshot(), threadId);
       const mark = beforeTurnId ?? lastTurnId, at = mark ? parent.findIndex((t) => t.id === mark) : -1;
       const params = { ...msg.params };
+      const pick = pendingStart.get(msg.id);
+      if (pick && (!mark || at >= 0)) pick.forkTurns = structuredClone(at >= 0 ? parent.slice(0, beforeTurnId ? at : at + 1) : parent);
       if (at >= 0) {
+        if (params.beforeUserMessageId !== undefined) {
+          const source = parent[at];
+          const index = source?.items.findIndex(item =>
+            item.type === "userMessage" && item.id === params.beforeUserMessageId,
+          ) ?? -1;
+          if (!source || !pick?.forkTurns || !beforeTurnId || index < 1 ||
+              !source.items.slice(0, index).some(item => item.type === "userMessage"))
+            throw new Error("The selected follow-up is unavailable.");
+          // The provider owns this turn. Never carry the discarded reply's session ID into its prefix.
+          pick.forkTurns.push({
+            id: beforeTurnId, status: "interrupted", startedAt: source.startedAt ?? null,
+            items: structuredClone(source.items.slice(0, index)),
+          });
+          delete params.beforeUserMessageId;
+        }
         delete params.beforeTurnId; delete params.lastTurnId;
         const cut = parent[beforeTurnId ? at : at + 1];
         if (cut) {
@@ -53,8 +70,6 @@ export function createProviderEdits({ agentOf, claudeModel, claudeAccounts, ensu
           if (engineCut?.id) params.beforeTurnId = engineCut.id;
         }
       }
-      const pick = pendingStart.get(msg.id);
-      if (pick && (!mark || at >= 0)) pick.forkTurns = structuredClone(at >= 0 ? parent.slice(0, beforeTurnId ? at : at + 1) : parent);
       engine.stdin.write(JSON.stringify({ ...msg, params }) + "\n");
     } catch (e) {
       pendingStart.delete(msg.id); startingProviders.get(`${connectionId}:${msg.id}`)?.resolve(); startingProviders.delete(`${connectionId}:${msg.id}`);

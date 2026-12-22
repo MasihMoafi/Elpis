@@ -562,7 +562,7 @@ test("Antigravity does not send stopped follow-ups in place of the next message"
   assert.ok(!answer.includes('first follow-up') && !answer.includes('second follow-up'));
 });
 
-test("a stopped turn with two delivered follow-ups can replace its first message", { timeout: 20000 }, async t => {
+async function stoppedWithFollowUps(t: TestContext) {
   const f = await fixture(t);
   const { turn } = await sendTurn(f.client, f.id, { text: "[wait] original long turn" });
   await until(() => f.agent().some(e => e.method === "session/prompt"), "the long turn starts");
@@ -572,6 +572,24 @@ test("a stopped turn with two delivered follow-ups can replace its first message
   await until(() => f.ended(turn.id), "the turn stops");
   const history = await f.client.readThread(f.id);
   assert.deepEqual([...history.data].reverse().filter(e => e.turnId === turn.id && e.item.type === "userMessage").map(e => firstText(e.item)), ["[wait] original long turn", "first follow-up", "second follow-up"]);
+  return { f, turn, history };
+}
+
+test("a provider follow-up can be rewound without replaying the preceding messages", { timeout: 20000 }, async t => {
+  const { f, turn, history } = await stoppedWithFollowUps(t);
+  const target = required(history.data.find(entry => entry.item.type === "userMessage" && firstText(entry.item) === "second follow-up"));
+  const restored = await f.client.rewind(f.id, {
+    action: "restore", beforeTurnId: turn.id, beforeUserMessageId: target.item.id, mode: "conversation", keepVersion: true,
+  });
+  assert.ok(restored && "thread" in restored && restored.thread);
+  const after = await f.client.readThread(restored.thread.id);
+  assert.deepEqual([...after.data].reverse().filter(e => e.item.type === "userMessage").map(e => firstText(e.item)),
+    ["[wait] original long turn", "first follow-up"]);
+  assert.equal(f.agent().filter(e => e.method === "session/prompt").length, 1);
+});
+
+test("a stopped turn with two delivered follow-ups can replace its first message", { timeout: 20000 }, async t => {
+  const { f, turn } = await stoppedWithFollowUps(t);
   const replaced = await f.client.revert(f.id, { beforeTurnId: turn.id, text: "replacement" });
   assert.ok(replaced && "turn" in replaced, replaced && "sendError" in replaced ? replaced.sendError : undefined);
   await until(() => f.ended(replaced.turn.id), "the replacement is answered");
