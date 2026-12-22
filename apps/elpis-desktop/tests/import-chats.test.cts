@@ -34,6 +34,29 @@ test('Import chats offers Claude Code and Codex with their chats, imports on pre
   } finally { await f.close(); }
 });
 
+test('fx imports saved text, refreshes the count and explains an unavailable command', async () => {
+  let chats = 1;
+  const posts: unknown[] = [];
+  const f = await fixture({ routes: { '/api/import-chats': (body: unknown) => {
+    if (!body) return { days: 30, atATime: 50, sources: [
+      { id: 'fx', name: 'fx', chats, ...(chats ? {} : { unavailable: 'fx is unavailable.' }) },
+    ] };
+    posts.push(body);
+    chats = 0;
+    return { imported: 1, skipped: [] };
+  } } });
+  try {
+    await openSettings(f.page, 'Import chats');
+    const button = f.page.getByRole('button', { name: 'Import fx chats' });
+    await button.click();
+    await f.page.getByText('Imported 1 chat from fx.').waitFor();
+    await f.page.getByText('fx is unavailable.', { exact: true }).waitFor();
+    assert.equal(await button.isDisabled(), true);
+    assert.deepEqual(posts, [{ source: 'fx' }]);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 // Live check, 28 Oct: chats that arrived while the window was open (or an import made elsewhere) left the old counts in place;
 // switching tabs or leaving Settings kept them, and only a reload showed the new ones.
 test('the counts are read again each time Import chats is shown, not only when the window loads', async () => {
