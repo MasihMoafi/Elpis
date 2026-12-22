@@ -4,10 +4,10 @@ import { createHash, randomUUID } from "node:crypto";
 
 type Thread = {
   id: string;
-  name?: string | null;
-  preview?: string | null;
-  model?: string | null;
-  modelProvider?: string;
+  name?: string | null | undefined;
+  preview?: string | null | undefined;
+  model?: string | null | undefined;
+  modelProvider?: string | undefined;
 };
 type State = {
   original: string;
@@ -15,7 +15,7 @@ type State = {
   current: string;
   action: string;
   tips: Record<string, string | null>;
-  continuation?: { turnId: string; inherited: string[] };
+  continuation?: { turnId: string; inherited: string[]; messageId?: string };
   invalid?: boolean;
   hidden?: boolean;
 };
@@ -109,11 +109,13 @@ export class RewindHistory {
     beforeTurnId: string,
     restoreFiles: (id: string) => Promise<unknown>,
     inherited?: string[],
+    beforeUserMessageId?: string,
   ) {
     const tip = await this.tip(thread.id);
     const fork = await this.rpc("thread/fork", {
       threadId: thread.id,
       beforeTurnId,
+      ...(beforeUserMessageId ? { beforeUserMessageId } : {}),
       excludeTurns: true,
       ...(thread.model ? { model: thread.model } : {}),
       ...(thread.modelProvider ? { modelProvider: thread.modelProvider } : {}),
@@ -130,6 +132,9 @@ export class RewindHistory {
       await this.rpc("thread/name/set", { threadId: forkThread.id, name });
       forkThread.name = name;
       const prefixTip = await this.tip(forkThread.id);
+      // Older engines ignore unknown fields. Never switch to a fork that dropped the whole turn.
+      if (beforeUserMessageId && prefixTip !== beforeTurnId)
+        throw new Error("The running engine cannot rewind individual follow-ups. Your original chat is unchanged.");
       if ((await this.tip(thread.id)) !== tip) throw new Error("The conversation changed. Close Rewind and try again.");
       await restoreFiles(forkThread.id);
       const state = {
@@ -137,7 +142,9 @@ export class RewindHistory {
         prefix: forkThread.id,
         current: forkThread.id,
         action: "undo",
-        ...(inherited ? { continuation: { turnId: beforeTurnId, inherited } } : {}),
+        ...(inherited ? {
+          continuation: { turnId: beforeTurnId, inherited, ...(beforeUserMessageId ? { messageId: beforeUserMessageId } : {}) },
+        } : {}),
         tips: { [thread.id]: tip, [forkThread.id]: prefixTip },
       };
       await this.save(state);

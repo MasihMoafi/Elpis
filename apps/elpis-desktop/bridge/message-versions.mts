@@ -3,7 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 // Shared earlier turns can appear on several branches. threadId is the last one visited.
-type Version = { threadId: string; turnId: string; branches?: string[] };
+type Version = { threadId: string; turnId: string; messageId?: string; branches?: string[] };
 type VersionState = { groups: Version[][]; listed: string[] };
 
 function contains(version: Version, id: string) {
@@ -18,7 +18,8 @@ function prefer(version: Version, id: string) {
 
 function appendVersion(state: VersionState, original: Version, threadId: string, turnId: string | null | undefined) {
   let group = state.groups.find(versions =>
-    versions.some(version => contains(version, original.threadId) && version.turnId === original.turnId),
+    versions.some(version => contains(version, original.threadId) && version.turnId === original.turnId &&
+      version.messageId === original.messageId),
   );
   if (!group) {
     group = [original];
@@ -77,15 +78,16 @@ export class MessageVersions {
     });
   }
   /** A rewind keeps the original chat intact. Its first new prompt starts a sibling version. */
-  continued(original: string, turnId: string, prefix: string, newTurnId: string, inherited: string[]) {
+  continued(original: string, turnId: string, prefix: string, newTurnId: string, inherited: string[], messageId?: string) {
     return this.update(state => {
       const retained = new Set(inherited);
       for (const version of state.groups.flat()) {
         if (!contains(version, original)) continue;
-        if (version.turnId === turnId) prefer(version, original);
+        if (version.turnId === turnId && messageId && !version.messageId) prefer(version, prefix);
+        else if (version.turnId === turnId) prefer(version, original);
         else if (retained.has(version.turnId)) prefer(version, prefix);
       }
-      appendVersion(state, { threadId: original, turnId }, prefix, newTurnId);
+      appendVersion(state, { threadId: original, turnId, ...(messageId ? { messageId } : {}) }, prefix, newTurnId);
     });
   }
   switched(from: string, to: string) {
@@ -107,6 +109,7 @@ export class MessageVersions {
           ? [
               {
                 turnId: version.turnId,
+                ...(version.messageId ? { messageId: version.messageId } : {}),
                 index: at + 1,
                 count: group.length,
                 ...(at > 0 ? { previous: group[at - 1]!.threadId } : {}),

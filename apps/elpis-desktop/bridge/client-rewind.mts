@@ -33,8 +33,9 @@ const EFFORT = /^[a-z]{2,16}$/;
 export async function impl_revert(this: DesktopClient, clientState: ClientState, id?: unknown, raw?: unknown) {
   const body = raw as Record<string, unknown>;
   const rewind = body?.text === undefined && body?.model === undefined && body?.effort === undefined;
-  object(body, rewind ? ["beforeTurnId"] : ["beforeTurnId", "text", "model", "effort"]);
+  object(body, rewind ? ["beforeTurnId"] : ["beforeTurnId", "beforeUserMessageId", "text", "model", "effort"]);
   const beforeTurnId = text(body.beforeTurnId, "turn ID", 200);
+  const beforeUserMessageId = body.beforeUserMessageId === undefined ? undefined : text(body.beforeUserMessageId, "message ID", 200);
   const typed =
     rewind || (typeof body.text === "string" && !body.text.trim())
       ? []
@@ -84,7 +85,7 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
     }
     if (!complete)
       throw new BridgeError("This turn is too large to verify for replacement in this app. Nothing was replaced.", 409);
-    const eligibility = replacementEligibility(entries, beforeTurnId, { historyComplete: true });
+    const eligibility = replacementEligibility(entries, beforeTurnId, { historyComplete: true, beforeUserMessageId });
     if (!eligibility.allowed) throw new BridgeError(eligibility.reason, 409);
     // The edited text goes first; the message's files, images and quoted replies go with it, unchanged.
     const input = [...typed, ...eligibility.kept];
@@ -105,6 +106,28 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
     }
     // As ChatGPT does, the chat as it was stays one click away (‹ 1/2 ›): an archived copy keeps it.
     const { earlier, moved } = await internal_turnIdsFrom.call(this, clientState, id, beforeTurnId);
+    if (beforeUserMessageId) {
+      // Only a native fork can retain part of a turn, including its tool history.
+      const restored = await clientState.rewindHistory.restore(
+        thread, beforeTurnId, forkId => clientState.rewindSnapshots.inherit(thread.id, forkId),
+        earlier, beforeUserMessageId,
+      );
+      const next = internal_decorate.call(this, clientState, restored.thread);
+      try {
+        await internal_attach.call(this, clientState, next.id);
+        const started = await internal_startTurn.call(this, clientState, next, {
+          threadId: next.id, input, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        }, "send");
+        return { ...started, thread: next };
+      } catch (error) {
+        const undo = await clientState.rewindHistory.status(next.id).catch(() => null);
+        return {
+          thread: next, rewound: true, beforeTurnId,
+          ...(undo?.action === "undo" ? { undo: "undo" as const } : {}),
+          sendError: `The edited follow-up was not confirmed. ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+    }
     const copy = await internal_keepVersion.call(this, clientState, thread);
     const prefix = thread.id;
     const recover = async (error: unknown, acknowledged: boolean) => {
@@ -255,9 +278,10 @@ export async function impl_versions(
 
 /** Claude's restore scopes. File checkpoints are bridge-owned; native forks keep Undo/Redo lossless. */
 export async function impl_rewind(this: DesktopClient, clientState: ClientState, id?: unknown, raw?: unknown) {
-  const body = object(raw, ["action", "beforeTurnId", "mode", "version", "keepVersion"]) as {
+  const body = object(raw, ["action", "beforeTurnId", "beforeUserMessageId", "mode", "version", "keepVersion"]) as {
     action?: unknown;
     beforeTurnId?: unknown;
+    beforeUserMessageId?: unknown;
     mode?: unknown;
     version?: unknown;
     keepVersion?: unknown;
@@ -279,6 +303,11 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
         return { ...result, thread: internal_decorate.call(this, clientState, result.thread) };
       }
       const turn = text(body.beforeTurnId, "turn ID", 200);
+      const messageId = body.beforeUserMessageId === undefined ? undefined : text(body.beforeUserMessageId, "message ID", 200);
+      if (messageId) {
+        if (body.action === "preview") return { available: false, reason: "File checkpoints are saved only at the start of a turn." };
+        if (body.mode !== "conversation") throw new BridgeError("Follow-ups can only rewind the conversation.");
+      }
       if (body.action === "preview") return await clientState.rewindSnapshots.preview(id as string, turn, thread.cwd);
       if (!["both", "conversation", "code"].includes(body.mode as string))
         throw new BridgeError("Choose what to restore.");
@@ -313,6 +342,7 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
         turn,
         files,
         inherited,
+        messageId,
       );
       return {
         ...result,
@@ -376,8 +406,8 @@ export async function internal_startTurn(
     clientState.liveTurnModels.set(`${thread.id}:${result.turn.id}`, model);
   const continuation = await clientState.rewindHistory.invalidate(thread.id);
   if (source === "send" && result.turn?.id && continuation) {
-    const { original, turnId, inherited } = continuation;
-    await clientState.versions.continued(original, turnId, thread.id, result.turn.id, inherited);
+    const { original, turnId, inherited, messageId } = continuation;
+    await clientState.versions.continued(original, turnId, thread.id, result.turn.id, inherited, messageId);
   }
   if (snapshot && result.turn?.id)
     await clientState.rewindSnapshots.alias(thread.id, pending, result.turn.id).catch(() => {});

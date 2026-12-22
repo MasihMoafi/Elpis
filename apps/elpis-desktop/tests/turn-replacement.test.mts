@@ -5,7 +5,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { replacementEligibility, editableMessage, editBlocked, versionControl } from '../lib/turn-replacement.ts';
+import { replacementEligibility, editableMessage, messageOption, versionControl } from '../lib/turn-replacement.ts';
 
 const text = (value: string, extra = {}) => ({ type: 'text', text: value, ...extra });
 const entry = (content: unknown[], id = 'user', turnId = 'turn') => ({ turnId, item: { id, type: 'userMessage', content } });
@@ -36,12 +36,22 @@ test('replacement edits the typed text and keeps attachments, images, mentions a
   assert.equal(imageOnly.allowed, true); assert.equal(imageOnly.prompt, '');
 });
 
-test('a turn with delivered follow-ups is edited from its first message only', () => {
-  const entries = [entry([text('Starting prompt')]), entry([text('Delivered follow-up')], 'follow-up')];
+test('a delivered follow-up selects its own text and attachments and respects the turn guard', () => {
+  const attachment = { type: 'localImage', path: '/tmp/second.png' };
+  const followUp = entry([text('Delivered follow-up'), attachment], 'follow-up');
+  const entries = [entry([text('Starting prompt')]), followUp];
   const result = replacementEligibility(entries, 'turn', complete);
   assert.deepEqual(result, { allowed: true, prompt: 'Starting prompt', kept: [], messageId: 'user' });
-  assert.equal(editableMessage(result, 'user'), true); assert.equal(editableMessage(result, 'follow-up'), false);
-  assert.equal(editBlocked(result, 'user'), undefined); assert.match(editBlocked(result, 'follow-up') ?? '', /first message/);
+  const selected = replacementEligibility(entries, 'turn', { ...complete, beforeUserMessageId: 'follow-up' });
+  assert.deepEqual(selected, { allowed: true, prompt: 'Delivered follow-up', kept: [attachment], messageId: 'follow-up' });
+  assert.deepEqual(messageOption(result, followUp), selected);
+  const partial = replacementEligibility(entries, 'turn', { historyComplete: false });
+  assert.equal(messageOption(partial, followUp)?.allowed, false);
+  for (const beforeUserMessageId of ['missing', 'user'])
+    assert.equal(replacementEligibility(entries, 'turn', { ...complete, beforeUserMessageId }).allowed, false);
+  const versions = [{ turnId: 'turn', messageId: 'follow-up', index: 1, count: 2, next: 'newer' }];
+  assert.equal(versionControl(versions, 'turn', result, 'user', true, () => {}), undefined);
+  assert.equal(versionControl(versions, 'turn', result, 'follow-up', true, () => {})?.index, 1);
 });
 
 test('replacement refuses incomplete, absent and malformed turn input', () => {

@@ -681,3 +681,41 @@ test("returning through an earlier edit reopens the specific continuation just l
   await reopened.switched("live", "original");
   assert.equal((await reopened.of("original"))[0]?.next, "live");
 });
+
+test("editing a follow-up preserves earlier work in a fork and sends just the selected attachment", async () => {
+  const attachment = { type: "localImage", path: "/tmp/follow-up.png" };
+  const entry = (id: string, file: object) => ({
+    turnId: "turn-1", item: { type: "userMessage", id, content: [{ type: "text", text: id }, file] },
+  });
+  const { client, socket, threads } = fixture({ replacementPages: {
+    start: { data: [entry("original", { type: "localImage", path: "/tmp/original.png" })], nextCursor: "next" },
+    next: { data: [entry("delivered", attachment)], nextCursor: null },
+  } });
+  try {
+    await client.initialize();
+    const send = socket.send;
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (request.method !== "thread/turns/list") return send(raw);
+      const result = { data: [{ id: "turn-1", status: "completed" }], nextCursor: null };
+      queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, result })));
+    };
+    const target = { beforeTurnId: "turn-1", beforeUserMessageId: "delivered" };
+    await assert.rejects(client.revert(ROOT, { ...target, beforeUserMessageId: "gone", text: "Revised" }), /no longer available/);
+    await assert.rejects(client.rewind(ROOT, { action: "restore", ...target, mode: "both" }), /only rewind the conversation/);
+    assert.equal(socket.sent.some(row => row.method === "thread/fork"), false);
+    await client.revert(ROOT, { ...target, text: "Revised" });
+    assert.equal(required(required(socket.sent.find(row => row.method === "thread/fork")).params).beforeUserMessageId, "delivered");
+    assert.equal(socket.sent.some(row => row.method === "thread/revert"), false);
+    const start = required(required(socket.sent.find(row => row.method === "turn/start")).params);
+    assert.equal(start.threadId, FORK);
+    assert.deepEqual(start.input, [{ type: "text", text: "Revised", text_elements: [] }, attachment]);
+    assert.equal(threads.get(ROOT)?.archived, true);
+    assert.deepEqual((await client.versions(ROOT, { action: "list" })).versions, [
+      { turnId: "turn-1", messageId: "delivered", index: 1, count: 2, next: FORK },
+    ]);
+    assert.deepEqual((await client.versions(FORK, { action: "list" })).versions, [
+      { turnId: "new-turn", index: 2, count: 2, previous: ROOT },
+    ]);
+  } finally { client.close(); }
+});

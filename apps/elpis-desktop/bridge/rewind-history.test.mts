@@ -82,3 +82,16 @@ test("a file restoration failure archives the unused fork and leaves the origina
   assert.equal(f.chats.get("prefix")!.archived, true);
   assert.equal(await f.history.status("original"), null);
 });
+
+test("an older engine dropping the whole turn cannot replace the original follow-up", async () => {
+  const f = await fixture();
+  try {
+    await assert.rejects(
+      f.history.restore(f.chats.get("original")!, "two", async () => assert.fail("files must stay intact"), [], "second"),
+      /cannot rewind individual follow-ups/,
+    );
+    assert.equal(f.chats.get("original")?.archived, undefined);
+    assert.equal(f.chats.get("prefix")?.archived, true);
+    assert.equal(await f.history.status("original"), null);
+  } finally { await fs.rm(f.home, { recursive: true, force: true }); }
+});

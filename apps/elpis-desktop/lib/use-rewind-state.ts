@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "@/lib/api";
-import type { MessageVersion } from "@/lib/turn-replacement";
+import type { MessageVersion, RewindTarget } from "@/lib/turn-replacement";
 import type { createMessageActions } from "@/lib/message-actions";
 
 export function useRewindState() {
-  /** The message whose "Rewind to here" is awaiting confirmation (its turn). */
-  const [rewindTurn, setRewindTurn] = useState<string | null>(null);
+  /** The message whose "Rewind to here" is awaiting confirmation. */
+  const [rewindTurn, setRewindTurn] = useState<RewindTarget | null>(null);
   const [rewindActions, setRewindActions] = useState<Record<string, "undo" | "redo" | undefined>>({});
   /** ChatGPT's ‹ 1/2 › under an edited message, per chat: its versions by turn (bridge/message-versions.mts). */
   const [messageVersions, setMessageVersions] = useState<Record<string, MessageVersion[]>>({});

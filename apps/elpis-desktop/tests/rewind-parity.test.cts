@@ -72,8 +72,10 @@ for (const colorScheme of ['light']) for (const [width, height] of [[900, 700]] 
   } finally { await f.close(); }
 });
 
-test('a stopped turn still edits its first visible message when recorded items arrive out of order', async () => {
-  const f = await fixture();
+test('a stopped turn edits and rewinds each visible message when recorded items arrive out of order', async () => {
+  const f = await fixture({ routes: {
+    '/api/threads/chat-a/rewind': (body: Body) => body.action === 'preview' ? { available: false, reason: 'No checkpoint' } : {},
+  } });
   try {
     await f.open('chat-a');
     for (const text of ['original message', 'first follow-up', 'second follow-up']) {
@@ -98,8 +100,20 @@ test('a stopped turn still edits its first visible message when recorded items a
     await f.page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });
     await first.getByRole('button', { name: 'Edit message', exact: true }).click();
     assert.equal(await f.page.getByRole('textbox', { name: 'Edited message', exact: true }).inputValue(), 'original message');
-    for (const text of ['first follow-up', 'second follow-up']) {
-      assert.equal(await f.page.locator('.user-turn', { hasText: text }).getByRole('button', { name: 'Why editing is unavailable' }).count(), 1);
+    await f.page.keyboard.press('Escape');
+    for (const [id, text] of [['follow-1', 'first follow-up'], ['follow-2', 'second follow-up']] as const) {
+      const row = f.page.locator('.user-turn', { hasText: text });
+      await row.locator('.message.user').click({ button: 'right' });
+      await f.page.getByRole('menuitem', { name: 'Rewind to here', exact: true }).click();
+      await dialog.getByText(text, { exact: true }).waitFor();
+      await dialog.getByText('No checkpoint', { exact: true }).waitFor();
+      assert.deepEqual(f.posts.filter(p => p.body.action === 'preview').at(-1)?.body, {
+        action: 'preview', beforeTurnId: 't-new', beforeUserMessageId: id,
+      });
+      await f.page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });
+      await row.getByRole('button', { name: 'Edit message', exact: true }).click();
+      assert.equal(await f.page.getByRole('textbox', { name: 'Edited message', exact: true }).inputValue(), text);
+      await f.page.keyboard.press('Escape');
     }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

@@ -309,7 +309,7 @@ test('a complete recent Claude turn edits with an older cursor; Cancel/Escape an
   assert.equal(await composer.inputValue(), 'Unrelated composer draft');
 }));
 
-test('the potentially incomplete first turn and a complete turn with delivered follow-ups stay blocked', t => using(t, {}, async (f, { history }) => {
+test('partial history stays blocked and a complete follow-up edits only the chosen message', t => using(t, {}, async (f, { history }) => {
   const { page } = f;
   const first = page.locator('.user-turn').filter({ hasText: 'Earlier input' });
   await first.locator('.message-body').click();
@@ -323,11 +323,17 @@ test('the potentially incomplete first turn and a complete turn with delivered f
   history.push(user('latest', 'delivered-user', 'Delivered instruction must stay'));
   await reopenChat(page);
   const delivered = page.locator('.user-turn').filter({ hasText: 'Delivered instruction must stay' });
-  await delivered.getByRole('button', { name: 'Why editing is unavailable', exact: true }).click();
-  await delivered.getByRole('status').filter({ hasText: /\S/ }).waitFor();
-  assert.equal(await delivered.getByRole('button', { name: 'Edit message', exact: true }).count(), 0);
-  assert.equal(f.posts.filter(post => post.path.endsWith('/revert')).length, 0);
-  assert.equal(await page.locator('.user-turn').count(), 3, 'the restriction never changes history');
+  await delivered.getByRole('button', { name: 'Edit message', exact: true }).click();
+  const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+  assert.equal(await edit.inputValue(), 'Delivered instruction must stay');
+  await edit.fill('Edited follow-up');
+  await edit.press('Enter');
+  await eventually(async () => assert.deepEqual(f.posts.filter(post => post.path.endsWith('/revert')).map(p => p.body), [
+    { beforeTurnId: 'latest', beforeUserMessageId: 'delivered-user', text: 'Edited follow-up' },
+  ]));
+  await page.getByRole('alert', {}).filter({ hasText: 'Private replacement refused' }).waitFor();
+  assert.equal(await edit.inputValue(), 'Edited follow-up');
+  assert.equal(await page.locator('.user-turn').count(), 3, 'a refusal leaves the entire turn intact');
 }));
 
 test('Send shows the edit once through a held replacement, acknowledgement and delayed recording', async t => {

@@ -174,21 +174,14 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
             />
             <RewindDialog
               threadId={workspace.selected?.id}
-              turnId={workspace.rewindTurn}
-              prompt={
-                workspace.rewindTurn
-                  ? (workspace.turnEntries
-                      .get(workspace.rewindTurn)
-                      ?.find(entry => entry.item.type === "userMessage")
-                      ?.item.content?.map(part => part.text ?? "")
-                      .join("\n") ?? "")
-                  : ""
-              }
+              turnId={workspace.rewindTurn?.turnId ?? null}
+              beforeUserMessageId={workspace.rewindTurn?.beforeUserMessageId}
+              prompt={workspace.rewindTurn?.prompt ?? ""}
               turns={
                 workspace.rewindTurn
                   ? Math.max(
                       1,
-                      workspace.turnEntries.size - [...workspace.turnEntries.keys()].indexOf(workspace.rewindTurn),
+                      workspace.turnEntries.size - [...workspace.turnEntries.keys()].indexOf(workspace.rewindTurn.turnId),
                     )
                   : null
               }

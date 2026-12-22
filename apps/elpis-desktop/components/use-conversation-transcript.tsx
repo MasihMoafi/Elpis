@@ -17,7 +17,8 @@ import { entryKey } from "@/lib/submitted-messages";
 import { pendingQuestions } from "@/lib/question-reply";
 import {
   editableMessage,
-  editBlocked,
+  messageOption,
+  type RewindTarget,
   versionControl,
   type MessageVersion,
   type replacementEligibility,
@@ -32,7 +33,7 @@ type Handlers = {
   forkFrom: ReturnType<typeof createConversationActions>["forkFrom"];
   showVersion: ReturnType<typeof createMessageActions>["showVersion"];
   deleteFrom: ReturnType<typeof createMessageActions>["deleteFrom"];
-  setRewindTurn: Setter<string | null>;
+  setRewindTurn: Setter<RewindTarget | null>;
   setMessageEdits: Setter<Record<string, string>>;
   setError: Setter<string>;
   beginReply: (entry: Entry, quote?: string) => void;
@@ -150,24 +151,24 @@ export function useConversationTranscript({
                 : undefined;
             const mediaBase = selected ? mediaUrl(selected.id, e) : undefined;
             const editDraft = pendingDrafts[editKey] ? undefined : messageEdits[editKey];
+            const first = replacementOptions.get(e.turnId);
+            const option = e.item.type === "userMessage" ? messageOption(first, e) : undefined;
+            const followUp = first?.allowed && first.messageId !== e.item.id ? e.item.id : undefined;
             const onEdit =
               !e.clientPending &&
               editable &&
               e.item.type === "userMessage" &&
-              editableMessage(replacementOptions.get(e.turnId), e.item.id)
+              editableMessage(option, e.item.id)
                 ? async (text: string) => {
                     setEditErrors(previous => without(previous, editKey));
                     try {
-                      await live.current.replaceFrom(e.turnId, text, editKey);
+                      await live.current.replaceFrom(e.turnId, text, editKey, undefined, followUp);
                     } catch (error) {
                       setEditErrors(previous => ({ ...previous, [editKey]: errorText(error) }));
                     }
                   }
                 : undefined;
-            const editBlockedReason =
-              editable && e.item.type === "userMessage"
-                ? editBlocked(replacementOptions.get(e.turnId), e.item.id)
-                : undefined;
+            const editBlockedReason = editable && option && !option.allowed ? option.reason : undefined;
             const version =
               e.item.type === "userMessage"
                 ? versionControl(
@@ -187,8 +188,10 @@ export function useConversationTranscript({
                 ? () => void live.current.forkFrom(selected, e.turnId, e.item.id)
                 : undefined;
             const onRewind =
-              !elpis && !e.clientPending && replaceable && e.item.type === "userMessage" && e.item.id !== newestPrompt
-                ? () => live.current.setRewindTurn(e.turnId)
+              !elpis && !e.clientPending && replaceable && option?.allowed && (followUp || e.item.id !== newestPrompt)
+                ? () => live.current.setRewindTurn({
+                    turnId: e.turnId, prompt: option.prompt, ...(followUp ? { beforeUserMessageId: followUp } : {}),
+                  })
                 : undefined;
             let onDelete: DeleteControl | undefined;
             if (selected && displayedThreadId === selected.id && !elpis && !e.clientPending) {
@@ -196,11 +199,11 @@ export function useConversationTranscript({
                 if (e.item.type === "userMessage" ||
                     (e.item.type === "agentMessage" && e.turnId !== activeTurn && e.item.status !== "inProgress"))
                   onDelete = { hide: () => changeVisibility(true) };
-              } else if (replaceable && e.item.type === "userMessage") {
+              } else if (replaceable && option?.allowed) {
                 onDelete = {
                   label: e.item.id === newestPrompt ? "Delete message" : "Delete from here",
                   run: () => {
-                    live.current.deleteFrom(e.turnId).catch(error => live.current.setError(String(errorText(error))));
+                    live.current.deleteFrom(e.turnId, followUp).catch(error => live.current.setError(String(errorText(error))));
                   },
                 };
               }

@@ -1,6 +1,6 @@
 type ReplacementEntry = { turnId: string; item: unknown };
 type InputPart = Record<string, unknown>;
-/** `prompt` is the typed text of the turn's first message; `kept` is everything else it carried (files, images,
+/** `prompt` is the typed text of the selected message; `kept` is everything else it carried (files, images,
  * quoted replies, mentions), resent unchanged after the edited text. `messageId` is the message that offers Edit. */
 type ReplacementEligibility =
   { allowed: true; prompt: string; kept: InputPart[]; messageId: string } | { allowed: false; reason: string };
@@ -10,12 +10,12 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const elementsOf = (part: InputPart) =>
   [part.textElements, part.text_elements].filter(elements => elements !== undefined);
 
-/** As in ChatGPT, any earlier turn can be replaced: its first message's text is edited and its attachments are kept.
- * Follow-ups delivered into the turn go with it; the edit keeps the earlier version, so nothing is lost. */
+/** An ordinary edit starts over from the first prompt. A delivered follow-up has its own cut point. */
+export type RewindTarget = { turnId: string; beforeUserMessageId?: string; prompt: string };
 export function replacementEligibility(
   entries: readonly ReplacementEntry[],
   turnId: string,
-  { historyComplete }: { historyComplete: boolean },
+  { historyComplete, beforeUserMessageId }: { historyComplete: boolean; beforeUserMessageId?: string | undefined },
 ): ReplacementEligibility {
   if (!historyComplete)
     return { allowed: false, reason: "Load all earlier messages before editing or regenerating this turn." };
@@ -25,13 +25,16 @@ export function replacementEligibility(
       allowed: false,
       reason: "The complete input for this turn is unavailable, so it cannot be replaced here.",
     };
-  const first = items.find((item): item is Record<string, unknown> => record(item) && item.type === "userMessage");
-  if (!first)
+  const users = items.filter((item): item is Record<string, unknown> => record(item) && item.type === "userMessage");
+  const selected = beforeUserMessageId === undefined ? users[0] : users.find(item => item.id === beforeUserMessageId);
+  if (beforeUserMessageId !== undefined && (!selected || selected === users[0]))
+    return { allowed: false, reason: "This follow-up is no longer available. Reload the conversation." };
+  if (!selected)
     return {
       allowed: false,
       reason: "The original user message is unavailable, so this turn cannot be replaced here.",
     };
-  const content = first.content;
+  const content = selected.content;
   if (
     !Array.isArray(content) ||
     !content.length ||
@@ -55,27 +58,24 @@ export function replacementEligibility(
       .join("\n"),
     kept = parts.filter(part => !typed(part));
   if (!prompt.trim() && !kept.length) return { allowed: false, reason: "This message has no text to replace." };
-  return { allowed: true, prompt, kept, messageId: typeof first.id === "string" ? first.id : "" };
+  return { allowed: true, prompt, kept, messageId: typeof selected.id === "string" ? selected.id : "" };
 }
 
-/** Edit sits on the turn's first message; a follow-up delivered into the turn says where to edit instead. */
+/** Pending and partial history block the entire turn, including its follow-ups. */
+export function messageOption(option: ReplacementEligibility | undefined, entry: ReplacementEntry) {
+  if (!option?.allowed || !record(entry.item) || entry.item.id === option.messageId) return option;
+  return replacementEligibility([entry], entry.turnId, { historyComplete: true });
+}
+
 export function editableMessage(option: ReplacementEligibility | undefined, messageId: unknown): boolean {
   return !!option?.allowed && option.messageId === messageId;
 }
-export function editBlocked(option: ReplacementEligibility | undefined, messageId: unknown): string | undefined {
-  if (!option) return undefined;
-  if (!option.allowed) return option.reason;
-  return option.messageId === messageId
-    ? undefined
-    : "This follow-up went into the turn above it. Edit that turn's first message to replace both.";
-}
-
 /** Renderer-only key for a replacement whose acknowledgement is still in flight. */
 export const replacementPendingKey = (threadId: string, turnId: string) => `replace:${threadId}:${turnId}`;
 export const isReplacementPendingKey = (key: string, threadId: string) => key.startsWith(`replace:${threadId}:`);
 
 /** One edited message's place among its versions (bridge/message-versions.mts); `previous`/`next` are their chats. */
-export type MessageVersion = { turnId: string; index: number; count: number; previous?: string; next?: string };
+export type MessageVersion = { turnId: string; messageId?: string; index: number; count: number; previous?: string; next?: string };
 export type VersionControl = { index: number; count: number; onPrevious?: () => void; onNext?: () => void };
 export function versionControl(
   versions: readonly MessageVersion[] | undefined,
@@ -85,8 +85,10 @@ export function versionControl(
   enabled: boolean,
   show: (threadId: string) => void,
 ): VersionControl | undefined {
-  const version = versions?.find(candidate => candidate.turnId === turnId);
-  if (!version || version.count < 2 || (option?.allowed && option.messageId !== messageId)) return undefined;
+  const version = versions?.find(candidate =>
+    candidate.turnId === turnId && (candidate.messageId ?? (option?.allowed ? option.messageId : undefined)) === messageId,
+  );
+  if (!version || version.count < 2) return undefined;
   const { previous, next } = version;
   return {
     index: version.index,

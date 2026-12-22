@@ -33,6 +33,7 @@ type Preview = {
 export function RewindDialog({
   threadId,
   turnId,
+  beforeUserMessageId,
   prompt,
   turns,
   onConfirm,
@@ -40,6 +41,7 @@ export function RewindDialog({
 }: {
   threadId?: string | undefined;
   turnId: string | null;
+  beforeUserMessageId?: string | undefined;
   prompt: string;
   turns: number | null;
   onConfirm: (mode: RestoreMode, version?: string) => Promise<void>;
@@ -55,7 +57,9 @@ export function RewindDialog({
     setPreview(null);
     setMode("both");
     setError("");
-    api<Preview>(`/threads/${encodeURIComponent(threadId)}/rewind`, { action: "preview", beforeTurnId: turnId })
+    api<Preview>(`/threads/${encodeURIComponent(threadId)}/rewind`, {
+      action: "preview", beforeTurnId: turnId, ...(beforeUserMessageId ? { beforeUserMessageId } : {}),
+    })
       .then(value => {
         if (disposed) return;
         setPreview(value);
@@ -70,7 +74,7 @@ export function RewindDialog({
     return () => {
       disposed = true;
     };
-  }, [threadId, turnId]);
+  }, [threadId, turnId, beforeUserMessageId]);
   async function rewind() {
     setBusy(true);
     setError("");
