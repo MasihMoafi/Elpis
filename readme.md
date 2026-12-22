@@ -8,13 +8,15 @@
 <p align="center"><b>The ultimate harness: the perfect home for your agents.</b></p>
 <p align="center"><i>You put an agent into an Elpis, and it becomes Elpis. Be Elpis, my friend.</i></p>
 
-<p align="center">A coding agent should see only what you chose to show it, and a team of agents should touch only what each was given. Elpis is an agent harness for Linux, built on OpenAI's Codex, for people who run coding agents: a terminal app and a desktop app where you decide what every agent knows, design teams of agents on a board, and watch every step they take.</p>
+<p align="center">Elpis is an open-source AI coding agent harness for Linux built on OpenAI Codex. Run a team in the Electron desktop app or the Rust terminal. Choose which files go into a prompt, give each agent a folder to work in and review the changes together.</p>
 
 <p align="center">Alpha · v0.5.4 · Linux x86_64 · in daily use by its author</p>
 
 <p align="center"><a href="https://github.com/MasihMoafi/Elpis/releases">Releases</a> · <a href="https://elpis.masihmoafi.com">Website</a> · <a href="docs/GUIDE.md">Technical guide</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="LICENSE">License</a></p>
 
 ## Demo
+
+[Try the Context Ledger in your browser](https://elpis.masihmoafi.com/#context). Click **Project AGENTS.md**. The instructions for the next request drop from about 5,400 tokens to 3,500. The current conversation stays the same. Click again to put the file back.
 
 <p align="center"><img src="website/assets/technical/elpis-demo.gif" alt="Elpis in the terminal: the agent reads the project, a long search result is shortened before the model sees it, and the reply arrives with 87% of the context left"></p>
 
@@ -167,7 +169,7 @@ Upstream Codex gives Elpis its Rust turn loop, tool execution, patch handling, s
 <!-- more-projects:start -->
 ## More projects
 
-- [Rustidian](https://github.com/MasihMoafi/rustidian): a native Markdown notebook for Linux that opens Obsidian-format vaults
+- [Rustidian](https://github.com/MasihMoafi/rustidian): a native Markdown editor for Obsidian vaults on Linux, with a [macOS preview](https://masihmoafi.com/projects/rustidian)
 - [rag-mcp](https://github.com/MasihMoafi/rag-mcp): local hybrid search over your documents, as a CLI and MCP server
 - [Skills](https://github.com/MasihMoafi/skills): SKILL.md workflows for coding agents
 - [WhisperType](https://github.com/MasihMoafi/WhisperType): local voice input for developers
