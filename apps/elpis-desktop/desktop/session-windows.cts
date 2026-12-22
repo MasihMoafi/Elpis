@@ -212,7 +212,7 @@ function createSessionWindowsImpl({
     openers.set(window, { threads, newChats, loveSpot, workflows });
     if (newSession) newChats.queue("");
     if (onPrimary) onPrimary({ threads, newChats });
-    const disposeState = registerState({ host: window, origin, ipcMain, dialog, store });
+    const disposeState = registerState({ host: window, origin, ipcMain, dialog, store, commandHome });
     const disposeFiles = registerFiles({ host: window, origin, ipcMain, shell });
     const disposeDocuments = documents.attach({ host: window, origin, ipcMain, session: () => browser.sessionId });
     const disposeScreenCapture = screenCapture.attach({

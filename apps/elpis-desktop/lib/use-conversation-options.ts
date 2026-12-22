@@ -19,8 +19,11 @@ export function useConversationOptions({ activeId, tabs }: ChatTabs) {
       return kept.length === Object.keys(previous).length ? previous : Object.fromEntries(kept);
     });
   }, [tabs]);
-  const setChoice = ({ choiceId, model }: Pick<DraftModel, "choiceId" | "model">) =>
-    setDrafts(previous => ({ ...previous, [activeId]: { choiceId, model, effort: "" } }));
+  const setChoice = ({ choiceId, model }: Pick<DraftModel, "choiceId" | "model">, defaultEffort: string) =>
+    setDrafts(previous => ({
+      ...previous,
+      [activeId]: { choiceId, model, effort: previous[activeId]?.effort ?? defaultEffort },
+    }));
   const setEffort = (effort: string) =>
     setDrafts(previous => ({ ...previous, [activeId]: { ...(previous[activeId] ?? defaults), effort } }));
   const [nextTurn, setNextTurn] = useState<Record<string, NextTurn>>({});

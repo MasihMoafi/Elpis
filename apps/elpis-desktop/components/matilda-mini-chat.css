@@ -19,11 +19,14 @@
 .matilda-mini-inbox > button { min-height:var(--row-h); }
 /* Short panels keep the inline controls so the history still has room to scroll. */
 .matilda-mini-composer {
+  position:relative;
   display:grid; grid-template-columns:auto minmax(0, 1fr) auto auto; flex:none; align-items:center; column-gap:4px; padding:4px; margin-top:var(--mini-gap);
   background:var(--composer); border:1px solid var(--hud-edge); box-shadow:var(--elevation-composer);
   border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel);
 }
 .matilda-mini-composer:has(textarea:focus-visible) { border-color:var(--primary); box-shadow:var(--composer-shadow); }
+.matilda-mini-composer .slash-name { min-width:0; }
+.matilda-mini-composer .slash-description { white-space:normal; }
 .matilda-mini-composer > [data-slot="attachment-chips"] {
   grid-column:1 / -1; min-width:0; max-height:min(20cqh, 6rem); overflow:auto;
   padding:0; margin-bottom:var(--draft-attachment-gap);

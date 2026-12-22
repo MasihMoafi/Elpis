@@ -2,7 +2,7 @@ import { announceScrollIntent } from "@/lib/scroll-intent";
 import { startThread } from "@/lib/start-thread";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { PermissionMode } from "@/components/composer-controls";
-import { api, title, unconfirmedDelivery, type ProviderChoice, type Thread } from "@/lib/api";
+import { api, subscriptionOf, title, unconfirmedDelivery, type ProviderChoice, type Thread } from "@/lib/api";
 import { TEXT_ONLY_NOTICE, type Attachment } from "@/lib/attachments";
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import type { ChatTabs } from "@/lib/chat-tabs";
@@ -57,6 +57,7 @@ type SendInputs = {
   browser: { adoptSession: (from: string, to: string) => Promise<void> };
   assignProject: (ids: string | string[], destination: string | null | undefined) => Promise<void>;
   pending: NextTurn | undefined;
+  turnEffort: string;
   loadThread: (thread: Thread) => Promise<void>;
   restoreComposerFocus: (origin: Element | null) => number;
   sendAfterFiles: (followUp?: Preferences["followUp"]) => Promise<void>;
@@ -96,12 +97,13 @@ export function createChatSend({
   browser,
   assignProject,
   pending,
+  turnEffort,
   loadThread,
   sendAfterFiles,
 }: SendInputs) {
   const { selected, busy, sending, setBusy, request, stickToBottom, setSubmissions, entries, selectedRef, setDisplayedThreadId } =
     session;
-  const { model, newMode, effort, newPlan, setThreadPlans, setNewPlan, setNextTurn } = options;
+  const { model, newMode, newPlan, setThreadPlans, setNewPlan, setNextTurn } = options;
   const { draftCheck, cwd, projectId } = projectState;
   const { shellMode, textRef, setText, pickedMentions, dictating } = composer;
   const { select, settingsOf, patchThread, upsertThread } = conversations;
@@ -278,12 +280,12 @@ export function createChatSend({
         await browser.adoptSession(browserDraft, thread.id);
         if (projectId) await assignProject(thread.id, projectId);
       }
-      const used: (NextTurn & { effort?: string }) | undefined = selected
-        ? pending
-        : effort || newPlan
-          ? { ...(effort ? { effort } : {}), ...(newPlan ? { plan: true } : {}) }
-          : undefined;
-      const requestedEffort = conversations.savingEfforts.current.get(thread.id)?.value ?? used?.effort;
+      const used: NextTurn | undefined = selected ? pending : newPlan ? { plan: true } : undefined;
+      // Native models share the chat's saved effort. Bridged connections keep their own copy.
+      const needsEffort = !selected || (used?.model && (
+        subscriptionOf(used.model) || subscriptionOf(selected.model) || turnEffort !== (selected.reasoningEffort ?? "")
+      ));
+      const requestedEffort = needsEffort ? turnEffort : conversations.savingEfforts.current.get(thread.id)?.value;
       const turnOptions: FollowUpOptions = {
         ...(used?.model ? { model: used.model } : {}),
         ...(requestedEffort ? { effort: requestedEffort } : {}),
@@ -375,7 +377,10 @@ export function createChatSend({
         }
         if (selected && used) {
           setNextTurn(prev => without(prev, selected.id));
-          const effective = { ...settingsOf.current[thread.id], ...(used.model ? { model: used.model } : {}) };
+          const effective = {
+            ...settingsOf.current[thread.id],
+            ...(used.model ? { model: used.model, reasoningEffort: turnEffort || null } : {}),
+          };
           settingsOf.current[thread.id] = effective;
           patchThread(thread.id, effective);
         }

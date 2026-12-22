@@ -1,23 +1,26 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
-const { chooseOption, controlValue } = require('./controls.cts');
+const { chooseOption, controlValue, widenSidePanel } = require('./controls.cts');
 
 const model = { id: 'sol', model: 'sol', displayName: 'Sol', defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map(reasoningEffort => ({ reasoningEffort })) };
 const routes = { '/api/models': () => ({ data: [model], nextCursor: null }), '/api/settings': () => ({ background: {}, memory: {}, smartPrune: { explicitOverride: {} }, write: { available: false }, main: { model: 'sol', provider: 'openai' }, providers: [{ id: 'openai', displayName: 'OpenAI' }] }) };
 
-test('Shift+Up/Down steps reasoning effort from the model default, clamps at the ends, and preserves the draft', async () => {
+test('Shift+Up/Down steps effort in an empty composer and selects text in a draft', async () => {
   const f = await fixture({ routes }), { page } = f;
   try {
     const input = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     const effort = page.getByLabel('Reasoning effort', { exact: true });
     await effort.waitFor();
-    await input.fill('Keep this draft\nمتن فارسی'); await input.focus();
+    await input.focus();
     const step = async (key: string, expected: string) => { await input.press(key); assert.equal(await controlValue(effort), expected); assert.equal(await input.evaluate((node: Element) => node === document.activeElement), true); };
     await step('Shift+ArrowUp', 'high');
     await step('Shift+ArrowUp', 'xhigh'); await step('Shift+ArrowUp', 'xhigh');
     await step('Shift+ArrowDown', 'high'); await step('Shift+ArrowDown', 'medium');
     await step('Shift+ArrowDown', 'low'); await step('Shift+ArrowDown', 'low');
+    await input.fill('Keep this draft\nمتن فارسی');
+    await step('Shift+ArrowUp', 'low');
+    assert.ok(await input.evaluate((box: HTMLTextAreaElement) => box.selectionEnd > box.selectionStart));
     assert.equal(await input.inputValue(), 'Keep this draft\nمتن فارسی');
     await step('Control+Shift+ArrowUp', 'low'); await step('Alt+Shift+ArrowUp', 'low');
     const search = page.getByRole('textbox', { name: 'Search conversations', exact: true });
@@ -25,6 +28,98 @@ test('Shift+Up/Down steps reasoning effort from the model default, clamps at the
     assert.equal(await controlValue(effort), 'low', 'selection outside the composer does not change effort');
     assert.equal(f.posts.filter((post: { path: string; body: { effort: string } }) => post.path.endsWith('/turns')).length, 0, 'shortcuts do not send a message');
     assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a pinned chat keeps the saved effort through a late resume and draft selection', async () => {
+  const thread = { id: 'chat-a', name: 'Report', cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai',
+    reasoningEffort: 'medium', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ threads: [thread], storage: { 'elpis-pinned-chats-v1': '["chat-a"]' }, routes: { ...routes,
+    '/api/threads/chat-a/resume': async () => {
+      const old = { ...thread, name: 'Reconnected report' };
+      await waiting;
+      return { thread: old, activeTurnId: null };
+    },
+    '/api/threads/chat-a/effort': (body: { effort: string }) => {
+      thread.reasoningEffort = body.effort;
+      return { reasoningEffort: body.effort };
+    },
+  } });
+  try {
+    const started = f.page.waitForRequest('**/api/threads/chat-a/resume');
+    await f.open(thread.id);
+    await started;
+    const effort = f.page.getByLabel('Reasoning effort', { exact: true });
+    const saved = f.page.waitForResponse('**/api/threads/chat-a/effort');
+    await chooseOption(effort, 'high');
+    await (await saved).finished();
+    const draft = 'First line\nSecond line';
+    await f.composer.fill(draft);
+    release();
+    await f.page.locator('.thread-row.active').getByText('Reconnected report', { exact: true }).waitFor();
+    assert.equal(await controlValue(effort), 'high');
+    // Ctrl+Home scrolls the transcript. Collapse the draft selection at its start instead.
+    await f.composer.press('Control+a');
+    await f.composer.press('ArrowLeft');
+    assert.equal(await f.composer.evaluate((box: HTMLTextAreaElement) => box.selectionEnd), 0);
+    await f.composer.press('Shift+ArrowDown');
+    assert.ok(await f.composer.evaluate((box: HTMLTextAreaElement) => box.selectionEnd > box.selectionStart));
+    assert.equal(await f.composer.inputValue(), draft);
+    assert.equal(await controlValue(effort), 'high');
+    const changes = f.posts.filter((post: { path: string }) => post.path.endsWith('/effort'));
+    assert.deepEqual(changes.map((post: { body: unknown }) => post.body), [{ effort: 'high' }]);
+    assert.deepEqual(f.errors, []);
+  } finally { release(); await f.close(); }
+});
+
+test('switching to credits keeps Send beside the model and carries the chosen effort into the request', async () => {
+  const id = 'openai-credits/gpt-6.3-astra';
+  const credits = { ...model, id, model: id, displayName: 'gpt-6.3-astra (OpenAI API credits)' };
+  const thread = { id: 'chat-a', name: 'Report', cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai',
+    reasoningEffort: 'xhigh', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };
+  const native = { ...model, displayName: 'GPT-6.3-Astra' };
+  const f = await fixture({ width: 1480, threads: [thread],
+    storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif' }) },
+    routes: { ...routes, '/api/models': () => ({ data: [native, credits] }), '/api/voice': () => ({ available: true }) },
+  });
+  try {
+    await f.open('chat-a');
+    await f.composer.fill('Keep this draft');
+    const picker = f.page.getByRole('combobox', { name: 'Model', exact: true });
+    const send = f.page.getByRole('button', { name: 'Send message', exact: true });
+    const row = f.page.getByRole('group', { name: 'Chat controls', exact: true });
+    await row.getByRole('button', { name: 'Start voice chat' }).waitFor();
+    await f.page.getByRole('button', { name: 'Show side panel' }).click();
+    await f.page.getByRole('button', { name: 'New side panel tab', exact: true }).click();
+    await f.page.getByRole('menuitem', { name: 'Files', exact: true }).click();
+    await widenSidePanel(f.page, 787);
+    const checkRow = async () => {
+      await row.getByRole('button', { name: 'Dictate message', exact: true }).waitFor();
+      const bounds = await row.boundingBox();
+      const controls = await row.locator('button:visible').evaluateAll((buttons: HTMLElement[]) =>
+        buttons.map(button => button.getBoundingClientRect().toJSON()));
+      assert.ok(bounds && controls.every((box: DOMRect) => box.x >= bounds.x - 1 &&
+        box.right <= bounds.x + bounds.width + 1 && Math.abs(box.y - bounds.y) < 2), 'one row entirely inside the composer');
+      assert.match(await picker.innerText(), /astra/i);
+    };
+    assert.ok((await row.boundingBox()).width < 380, 'Files leaves a narrow chat');
+    await checkRow();
+    await picker.click();
+    await f.page.getByRole('option', { name: /gpt-6\.3-astra/ }).filter({ hasText: /credits/i }).click();
+    await picker.getByText('Credits', { exact: true }).waitFor();
+    await checkRow();
+    await f.page.getByRole('button', { name: 'Close side panel', exact: true }).click();
+    await picker.getByText('gpt-6.3-astra', { exact: true }).waitFor();
+    const [left, right] = await Promise.all([picker.boundingBox(), send.boundingBox()]);
+    assert.ok(left && right && Math.abs(left.y - right.y) < 2, 'the model and Send share a row');
+    assert.equal(await controlValue(f.page.getByLabel('Reasoning effort', { exact: true })), 'xhigh');
+    assert.equal(await f.composer.inputValue(), 'Keep this draft');
+    const post = f.page.waitForRequest('**/threads/chat-a/turns');
+    await send.click();
+    const request = (await post).postDataJSON();
+    assert.deepEqual([request.model, request.effort], [id, 'xhigh']);
   } finally { await f.close(); }
 });
 
@@ -45,7 +140,7 @@ test('an effort picked in an existing chat is saved at once, survives a reload, 
     const effort = page.getByLabel('Reasoning effort', { exact: true });
     const input = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     await chooseOption(effort, 'low');
-    await input.fill('Use the selected effort'); await input.press('Shift+ArrowUp');
+    await input.press('Shift+ArrowUp');
     assert.equal(await controlValue(effort), 'medium');
     await input.press('Shift+ArrowUp'); assert.equal(await controlValue(effort), 'high');
     for (let tries = 0; saved().length < 3 && tries < 50; tries++) await page.waitForTimeout(20);

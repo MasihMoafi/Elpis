@@ -55,8 +55,14 @@ async function internal_appendChatMessage(
         throw new BridgeError("Only this agent’s parent can write to this chat.", 409);
       const page = await internal_itemsPage.call(this, clientState, { threadId: id, limit: 1, sortDirection: "desc" });
       const latest = page.data[0];
-      const entry = clientState.chatHistory.append(id, reply, latest ? `${latest.turnId}:${latest.item.id}` : "", role);
-      this.emit("event", { type: "message", data: { method: "item/completed", params: { threadId: id, ...entry } } });
+      const { entry, inserted } = clientState.chatHistory.appendWithStatus(
+        id,
+        reply,
+        latest ? `${latest.turnId}:${latest.item.id}` : "",
+        role,
+      );
+      if (inserted)
+        this.emit("event", { type: "message", data: { method: "item/completed", params: { threadId: id, ...entry } } });
       return entry;
     },
     true,

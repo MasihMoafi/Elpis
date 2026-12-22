@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { speechChunks } from "./speech-chunks.mts";
+import { speechChunks, speechPassages } from "./speech-chunks.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ServerResponse } from "node:http";
 import { BridgeError, missingThread, object, text, threadId } from "./validate.mts";
@@ -159,7 +159,17 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
       source,
       conversation,
     };
-    const chunks = readAloud && !source ? speechChunks(input.text as string) : [];
+    const chunks: string[] = [];
+    const readings = readAloud && !source ? [speechPassages(input.text as string)] : [];
+    // Keep the next passage ready while the current one plays. The voice
+    // service treats a second active append as an interruption.
+    const prepareNext = () => {
+      while (!current.stopped && !chunks.length && readings.length) {
+        const next = readings[0]!.next();
+        if (next.done) readings.shift();
+        else chunks.push(next.value);
+      }
+    };
     const handoffs: string[] = [],
       seenHandoffs = new Set<string>();
     let relay: Relay | null = null,
@@ -268,6 +278,7 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
     };
     const append = () => {
       if (current.stopped || !current.ready || !current.speech || !current.startComplete || current.pending) return;
+      prepareNext();
       if (!chunks.length) {
         clearTimeout(timeout);
         if (readAloud && current.finished && !current.complete) {
@@ -285,6 +296,7 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
         .appendSpeech(current.speech.id, chunks.shift())
         .then(() => {
           if (readAloud) send({ type: "cue" });
+          prepareNext();
         })
         .catch(() => fail("Read aloud delivery is uncertain. Stop and try again explicitly."));
     };
@@ -299,7 +311,12 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
     if (readAloud && !source)
       current.more = value => {
         if (value === null) current.finished = true;
-        else chunks.push(...speechChunks(value));
+        else {
+          // A reused live call has a new end marker. A gap between sentences is not the end of the reply.
+          if (current.complete && input.streaming) current.finished = false;
+          readings.push(speechPassages(value));
+          prepareNext();
+        }
         current.complete = false;
         append();
       };

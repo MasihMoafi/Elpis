@@ -247,6 +247,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     browser,
     assignProject,
     pending,
+    turnEffort: selectedModel.turnEffort,
     loadThread,
   });
   const send: typeof submitChat = (...args) =>

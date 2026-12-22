@@ -16,8 +16,9 @@ export type SlashCommand = {
 const MENU_ID = "slash-menu";
 
 /** The command menu a leading "/" opens, as in the ChatGPT app's Codex composer: the name typed in full, then names that start with the typed text, then names that contain it. */
-export function useSlashMenu(text: string, commands: SlashCommand[], clear: () => void,
-  picker: { slashSkills: (reserved: SlashCommand[]) => MentionItem[]; chooseSlashSkill: (skill: MentionItem) => void },
+export function useSlashMenu(text: string, commands: SlashCommand[], clear: (() => void) | null,
+  picker?: { slashSkills: (reserved: SlashCommand[]) => MentionItem[]; chooseSlashSkill: (skill: MentionItem) => void },
+  id = MENU_ID,
 ) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [cursor, setCursor] = useState({ query: "", index: 0 });
@@ -27,14 +28,14 @@ export function useSlashMenu(text: string, commands: SlashCommand[], clear: () =
   const usable =
     query === undefined || dismissed === text ? [] : commands.filter(command => command.available !== false);
   // The name typed in full comes first, so Enter on "/prune" runs /prune and not /pruner-model.
-  const completions = query === undefined || dismissed === text ? [] : picker.slashSkills(commands)
+  const completions = !picker || query === undefined || dismissed === text ? [] : picker.slashSkills(commands)
     .map(skill => ({ name: skill.name, description: skill.detail, run: () => picker.chooseSlashSkill(skill) }));
   const matches = query === undefined ? [] : commandMatches([...usable, ...completions], query);
   const open = matches.length > 0;
   const active = cursor.query === query ? Math.min(cursor.index, matches.length - 1) : 0;
   const select = (index: number) => setCursor({ query: query ?? "", index });
   const run = (command: SlashCommand, args?: string) => {
-    if (commands.includes(command)) clear();
+    if (commands.includes(command)) clear?.();
     setDismissed(null);
     command.run(args);
   };
@@ -68,6 +69,7 @@ export function useSlashMenu(text: string, commands: SlashCommand[], clear: () =
     return true;
   }
   return {
+    id,
     open,
     matches,
     active,
@@ -78,8 +80,8 @@ export function useSlashMenu(text: string, commands: SlashCommand[], clear: () =
     close: () => setDismissed(text),
     inputProps: {
       "aria-autocomplete": "list" as const,
-      "aria-controls": open ? MENU_ID : undefined,
-      "aria-activedescendant": open && matches[active] ? `${MENU_ID}-${matches[active].name}` : undefined,
+      "aria-controls": open ? id : undefined,
+      "aria-activedescendant": open && matches[active] ? `${id}-${matches[active].name}` : undefined,
     },
   };
 }
@@ -150,7 +152,7 @@ export function SlashMenu({ menu }: { menu: ReturnType<typeof useSlashMenu> }) {
   if (!menu.open) return null;
   return (
     <OptionList
-      id={MENU_ID}
+      id={menu.id}
       label="Slash commands"
       options={menu.matches.map(command => ({
         key: command.name,

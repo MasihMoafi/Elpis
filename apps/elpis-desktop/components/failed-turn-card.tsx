@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { Model } from "@/lib/api";
-import { errorText } from "@/lib/error-text.mts";
+import { errorText, plainMessage } from "@/lib/error-text.mts";
 import { failureKind, plainResetTime } from "@/lib/failed-turn";
 
 export type FailedTurn = {
@@ -24,6 +24,7 @@ export function FailedTurnCard({
   currentModel,
   disabled,
   blockedReason,
+  onDismiss,
   onRetry,
 }: {
   failure: FailedTurn;
@@ -31,6 +32,7 @@ export function FailedTurnCard({
   currentModel?: string | null;
   disabled: boolean;
   blockedReason?: string;
+  onDismiss: () => void;
   onRetry?: (model?: string) => Promise<void>;
 }) {
   const [pending, setPending] = useState(false),
@@ -39,6 +41,8 @@ export function FailedTurnCard({
   const sending = useRef(false);
   const info = failure.error.codexErrorInfo;
   const { overloaded, usage, limited } = failureKind(info);
+  const message = plainMessage(failure.error.message);
+  const historyTimeout = /^(?:.+ \(ACP\) error: )?Reading saved sessions timed out\. Retry \/resume\.$/.test(message);
   const alternatives = [
     ...new Map(models.filter(model => model.model !== currentModel).map(model => [model.model, model])).values(),
   ];
@@ -51,7 +55,7 @@ export function FailedTurnCard({
       await onRetry(model);
       setSent(true);
     } catch (cause) {
-      setError(errorText(cause));
+      setError(plainMessage(errorText(cause)));
     } finally {
       sending.current = false;
       setPending(false);
@@ -66,12 +70,14 @@ export function FailedTurnCard({
         <p>
           {overloaded
             ? "Service is busy. Try again in a moment, or switch to a different model."
-            : plainResetTime(failure.error.message) || "The turn could not finish. Try again in a moment."}
+            : historyTimeout
+              ? "Elpis took too long to open this chat’s history."
+              : plainResetTime(message) || "The turn could not finish. Try again in a moment."}
         </p>
         {blockedReason && <p className="text-muted-foreground">{blockedReason}</p>}
         {error && <p className="text-destructive">{error}</p>}
-        {onRetry && (
-          <div className="mt-1 flex flex-wrap gap-2">
+        <div className="mt-1 flex flex-wrap gap-2">
+          {onRetry && (
             <Button
               type="button"
               variant={usage ? "outline" : "default"}
@@ -81,31 +87,34 @@ export function FailedTurnCard({
             >
               {pending ? "Trying again…" : sent ? "Trying again" : "Try again"}
             </Button>
-            {(overloaded || usage) && alternatives.length > 0 && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant={usage ? "default" : "outline"}
-                      size="sm"
-                      disabled={disabled || pending || sent}
-                    />
-                  }
-                >
-                  {usage ? "Switch model" : "Switch model and retry"}
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  {alternatives.map(model => (
-                    <DropdownMenuItem key={model.model} onClick={() => void retry(model.model)}>
-                      {model.displayName || model.model}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        )}
+          )}
+          {onRetry && (overloaded || usage) && alternatives.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant={usage ? "default" : "outline"}
+                    size="sm"
+                    disabled={disabled || pending || sent}
+                  />
+                }
+              >
+                {usage ? "Switch model" : "Switch model and retry"}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                {alternatives.map(model => (
+                  <DropdownMenuItem key={model.model} onClick={() => void retry(model.model)}>
+                    {model.displayName || model.model}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <Button type="button" variant="ghost" size="sm" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </div>
       </div>
     </div>
   );

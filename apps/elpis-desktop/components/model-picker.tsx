@@ -52,6 +52,16 @@ type Choice = {
   providerLabel: string;
   description?: string | undefined;
 };
+
+// The bridge appends the billing route to its display name. The picker has a separate provider field.
+function pickerName(model: string, label: string) {
+  const route = subscriptionOf(model);
+  if (route?.id !== "openai-credits") return modelName(label);
+  const suffix = ` (${route.label})`;
+  if (label === model) return model.slice(route.prefix.length);
+  return label.endsWith(suffix) ? label.slice(0, -suffix.length) : label;
+}
+
 /** Where each built-in API provider issues keys, as the terminal's /provider names them. */
 const KEY_PAGES: Record<string, string> = {
   openrouter: "openrouter.ai/keys",
@@ -306,7 +316,7 @@ export function ModelPicker({
               key: `${choice.id}:${item.model}`,
               model: item.model,
               choiceId: choice.id,
-              label: modelName(item.displayName || item.model),
+              label: pickerName(item.model, item.displayName || item.model),
               providerLabel: choice.label,
               description: item.description,
             })),
@@ -318,9 +328,10 @@ export function ModelPicker({
   const currentModel = model || defaultModel || "";
   const connection = choiceById(choices, choiceId);
   const current = available.find(item => item.model === currentModel && item.choiceId === connection?.id) ?? null;
-  const currentLabel = current?.label || modelLabel(currentModel, models);
+  const currentLabel = current?.label || pickerName(currentModel, modelLabel(currentModel, models));
   const currentProvider = current?.providerLabel || subscriptionOf(currentModel)?.label || connection?.label;
   const triggerLabel = currentModel ? currentLabel : placeholder;
+  const prefix = triggerLabel.match(/^GPT-\d+(?:\.\d+)?-(?=[a-z])/i)?.[0];
   const triggerDescription = [triggerLabel, currentProvider].filter(Boolean).join(" · ");
   const rows = useMemo(() => tab === "all" ? available : available.filter(item => item.choiceId === tab), [available, tab]);
   const groups = connectionOrder(choices);
@@ -370,7 +381,13 @@ export function ModelPicker({
         className="model-picker-trigger model-select"
       >
         <Logo model={currentModel} name={currentLabel} fallback />
-        <span data-control-label="" className="model-trigger-label">{triggerLabel}</span>
+        <span data-control-label="" className="model-trigger-label">
+          {prefix && <span className="model-version">{prefix}</span>}
+          {triggerLabel.slice(prefix?.length ?? 0)}
+        </span>
+        {subscriptionOf(currentModel)?.id === "openai-credits" && (
+          <span data-control-label="" className="model-trigger-credits">Credits</span>
+        )}
         {currentProvider && <span data-control-label="" className="model-trigger-provider">{currentProvider}</span>}
         {loadingLabel ? (
           <LoaderCircle data-control-chevron="" size={16} aria-hidden="true" className="motion-safe:animate-spin" />

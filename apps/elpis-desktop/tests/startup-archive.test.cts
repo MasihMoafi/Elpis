@@ -118,7 +118,7 @@ async function fixture(t: import('node:test').TestContext, { modelFailure = fals
   await page.goto(`http://127.0.0.1:${address.port}/`);
   const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
   const ready = () => eventually(async () => assert.equal(await composer.isEnabled(), true, 'A healthy runtime must become ready independently of its model catalogue'));
-  const open = async (id: string) => { await leaveSettings(page); await page.locator('.thread-link').filter({ hasText: `Availability chat ${id.toUpperCase()}` }).click(); await eventually(async () => assert.equal(await page.locator('.user-turn, form[aria-label="Edit message"]').count(), 1)); };
+  const open = async (id: string) => { await leaveSettings(page); await page.locator('.thread-link').filter({ hasText: `Availability chat ${id.toUpperCase()}` }).click(); await eventually(async () => assert.equal(await page.locator('.user-turn').count(), 1)); };
   const archivedPage = async () => { await leaveSettings(page); await openSettings(page); await page.getByRole('tab', { name: 'Archived chats', exact: true }).click(); };
   const restore = async (id: string, reopen = true) => { await archivedPage(); await page.getByRole('button', { name: `Unarchive Availability chat ${id.toUpperCase()}`, exact: true }).click(); if (reopen) await open(id); };
   const permanent = async (id: string) => {

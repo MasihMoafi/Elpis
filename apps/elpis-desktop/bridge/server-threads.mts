@@ -1,5 +1,5 @@
 import { cachedCodebaseReport, openingCodebaseReport, savedCodebaseReport } from "./codebase.mts";
-import { codebaseProjects, repositoryOf, type CodebaseProject } from "./codebase-projects.mts";
+import { codebaseProjects, repositoryOf, selectedCodebaseRepository, withSelectedRepositories, type CodebaseProject } from "./codebase-projects.mts";
 import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
 import { createHash } from "node:crypto";
@@ -239,7 +239,7 @@ export async function handleThreadRoutes(
     );
     return true;
   }
-  // The Codebase page's project chooser: the Git projects his chats use, and the one of the chat he picked, if any.
+  // Explicit Codebase selections never enter the chat discovery cache or a Ledger response.
   if (url.pathname === "/api/codebase/projects" && method === "GET") {
     const id = url.searchParams.get("thread");
     const [projects, current] = await Promise.all([
@@ -251,13 +251,14 @@ export async function handleThreadRoutes(
           )
         : null,
     ]);
+    const includeLedger = url.searchParams.get("includeLedger") === "1";
     const entries = url.searchParams.get("ledger") === "1"
       ? await Promise.all(projects.map(async project => ({
           ...project,
           hasLedger: await lstat(join(project.root, ".elpis-ledger.json")).then(info => info.isFile(), () => false),
         })))
-      : projects;
-    const initialRoot = url.searchParams.get("includeLedger") === "1"
+      : includeLedger ? projects : await withSelectedRepositories(options?.elpisHome ?? elpisHome(), projects);
+    const initialRoot = includeLedger
       ? preferredLedgerRoot(entries, url.searchParams.get("preferred"), current)
       : undefined;
     // Only roots found above are eligible. A damaged ledger must not block the chooser.
@@ -267,17 +268,19 @@ export async function handleThreadRoutes(
     json(response, 200, { projects: entries, current, initialLedger });
     return true;
   }
-  // The Board may read a saved project's Ledger before its first chat. Full scans still require discovery.
+  // Saved sidebar projects grant only Ledger access. Native Codebase selections grant only report access.
   if ((url.pathname === "/api/codebase/report" || url.pathname === "/api/codebase/ledger") && method === "GET") {
     const root = url.searchParams.get("root") ?? "";
     const listed = (projects: { root: string }[]) => projects.some(project => project.root === root);
-    const savedLedger = url.pathname === "/api/codebase/ledger" && savedProject(state, root);
-    if (!savedLedger && !listed(codebaseProjectsSeen.get(client) ?? []) && !listed(await knownCodebaseProjects(client)))
-      throw new BridgeError("None of your chats works in this project.", 404);
-    if (url.pathname === "/api/codebase/ledger") {
+    const ledger = url.pathname === "/api/codebase/ledger";
+    const home = options?.elpisHome ?? elpisHome();
+    const allowed = listed(codebaseProjectsSeen.get(client) ?? []) ||
+      (ledger ? savedProject(state, root) : await selectedCodebaseRepository(home, root));
+    if (!allowed && !listed(await knownCodebaseProjects(client)))
+      throw new BridgeError("This project is unavailable.", 404);
+    if (ledger) {
       json(response, 200, await client.projectLedger(root));
     } else {
-      const home = options.elpisHome ?? elpisHome();
       json(response, 200, await readCodebase(root, home, "This folder", url.searchParams));
     }
     return true;
@@ -352,9 +355,10 @@ export async function handleThreadRoutes(
       if (query.cursor) query.cursor = historyCursors.resolve(id, query.cursor);
       const page = await client.readThread(id, query);
       await checkChat(page.thread);
+      const effort = await loveSpot.linkedEffort(id);
       json(response, 200, {
         ...page,
-        thread: state.mother.decorate(page.thread),
+        thread: state.mother.decorate(effort ? { ...page.thread, reasoningEffort: effort } : page.thread),
         nextCursor: historyCursors.expose(id, page.nextCursor),
       });
       return true;
@@ -411,7 +415,18 @@ export async function handleThreadRoutes(
       }
       await prepareLoveSpotTurn(loveSpot, id, operation, input);
       const result = await state.mother.mutate(id, operation, () => client[operation](id, input));
-      if (operation === "resume") await checkChat((result as { thread?: { id: string } }).thread);
+      if (operation === "setEffort") {
+        // Only a successful engine write can update the preference shared with the pin.
+        await loveSpot.linkedEffort(id, { saved: input.effort });
+      }
+      if (operation === "resume") {
+        const resumed = result as { thread?: { id: string; reasoningEffort?: string } };
+        await checkChat(resumed.thread);
+        if (resumed.thread?.id === id) {
+          const effort = await loveSpot.linkedEffort(id, { resumed: resumed.thread.reasoningEffort });
+          if (effort) resumed.thread = { ...resumed.thread, reasoningEffort: effort };
+        }
+      }
       json(
         response,
         200,

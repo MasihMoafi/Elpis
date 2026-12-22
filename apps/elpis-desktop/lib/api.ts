@@ -71,6 +71,8 @@ export type Model = {
   supportedReasoningEfforts?: { reasoningEffort: string; description?: string }[];
   defaultReasoningEffort?: string;
   serviceTiers?: { id: string; name: string; description?: string }[];
+  additionalSpeedTiers?: string[];
+  defaultServiceTier?: string | null;
 };
 export type PermissionRequirements = {
   allowedApprovalPolicies?: string[] | null;
@@ -82,7 +84,7 @@ export type ProviderSettings = {
   version?: string | null;
   main: { model: string | null; provider: string | null };
   providers: { id: string; displayName: string; needsKey?: boolean }[];
-  options?: { defaultPermissions: string | null; serviceTier?: string | null };
+  options?: { defaultPermissions: string | null; serviceTier?: string | null; reasoningEffort?: string | null };
   managed?: PermissionRequirements & { modelProvider: string | null };
 };
 export type Approval = {
@@ -133,6 +135,8 @@ class SessionError extends Error {
     this.retryable = retryable;
   }
 }
+export const expiredReading = (error: unknown) =>
+  error instanceof RequestError && error.status === 409 && error.message === "This Read aloud session has ended.";
 export const goneChat = (error: unknown) => error instanceof RequestError && error.status === 410;
 export const unconfirmedDelivery = (error: unknown) => error instanceof RequestError && error.status === 0;
 export const retryableSessionError = (error: unknown) => error instanceof SessionError && error.retryable;

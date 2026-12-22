@@ -44,6 +44,9 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
   const listing = result?.key === key ? result.listing : recentListings.get(key);
   const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState<string | null>(null);
+  // The native picker can finish before chat discovery. Keep its confirmed choices
+  // visible even if an older list arrives afterwards.
+  const [added, setAdded] = useState<CodebaseProject[]>([]);
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
@@ -87,7 +90,11 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
     );
     return () => controller.abort();
   }, [threadId, active, ledgerOnly, includeLedger, attempt, key]);
-  const projects = listing?.projects ?? [];
+  const discovered = listing?.projects ?? [];
+  const projects = ledgerOnly || !added.length ? discovered : [
+    ...added.filter(item => !discovered.some(project => project.root === item.root)),
+    ...discovered,
+  ];
   const listed = (root: string | null | undefined) => (root && projects.some(project => project.root === root) ? root : null);
   // The newest commit, not the first by name (14 Nov: it opened on artface-demo).
   const newest = projects.reduce<CodebaseProject | null>(
@@ -97,8 +104,8 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
   // A Codebase project without a ledger must not hide an existing checklist on first open.
   const saved = listed(remembered());
   const ledger = ledgerOnly && listing ? preferredLedgerRoot(projects, saved, listing.current) : null;
-  const root = listing
-    ? (listed(choice) ?? ledger ?? saved ?? listed(listing.current) ?? newest?.root ?? null)
+  const root = listing || projects.length
+    ? (listed(choice) ?? ledger ?? saved ?? listed(listing?.current) ?? newest?.root ?? null)
     : null;
   const choose = (next: string) => {
     setChoice(next);
@@ -112,7 +119,11 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
     if (listing) setResult({ key, listing: { ...listing, status: "refreshing" } });
     setAttempt(value => value + 1);
   }
-  return { loading: !listing || listing.status === "refreshing", failed: listing?.status === "failed", projects, root, choose, refresh };
+  function include(project: CodebaseProject) {
+    setAdded(previous => [project, ...previous.filter(item => item.root !== project.root)]);
+    choose(project.root);
+  }
+  return { loading: !listing || listing.status === "refreshing", failed: listing?.status === "failed", projects, root, choose, refresh, include };
 }
 
 export function CodebaseProjectPicker({

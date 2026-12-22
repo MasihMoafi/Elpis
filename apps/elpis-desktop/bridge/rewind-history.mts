@@ -114,6 +114,7 @@ export class RewindHistory {
     const fork = await this.rpc("thread/fork", {
       threadId: thread.id,
       beforeTurnId,
+      excludeTurns: true,
       ...(thread.model ? { model: thread.model } : {}),
       ...(thread.modelProvider ? { modelProvider: thread.modelProvider } : {}),
     });

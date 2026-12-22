@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fxChats, importFx, readFx } from "./import-fx.mts";
 import { BridgeError, object, text } from "./validate.mts";
 
 // Settings → Import chats follows Cloudroom's approach of preserving the original chats and their history.
@@ -17,12 +18,14 @@ const CHAT_SOURCES = new Set(["cli", "vscode"]); // not exec runs or sub-agents 
 const SOURCES = [
   ["claude-code", "Claude Code"],
   ["codex", "Codex"],
+  ["fx", "fx"],
 ] as const;
 type Rollout = { file: string; relative: string; modified: number; size: number };
 type Chat = { files: Rollout[]; head: Rollout; modified: number };
 type ImportClient = {
   externalSessions(): Promise<unknown[]>;
   importExternalSessions?(chats: unknown[]): Promise<{ imported: number; skipped: unknown[] }>;
+  renameThread?(id: string, body: { name: string }): Promise<unknown>;
   registerRollout?(file: string): Promise<unknown>;
 };
 const ROLLOUT =
@@ -100,12 +103,14 @@ export function createImportChats({
   client,
   codexHome = path.join(os.homedir(), ".codex"),
   elpisHome = process.env.ELPIS_HOME || path.join(os.homedir(), ".elpis-next"),
+  fxJson = readFx,
   now = Date.now,
   largest = LARGEST,
 }: {
   client: ImportClient;
   codexHome?: string;
   elpisHome?: string;
+  fxJson?: typeof readFx;
   now?: () => number;
   largest?: number;
 }) {
@@ -140,36 +145,64 @@ export function createImportChats({
       throw cause;
     }
   }
-  const listers = { "claude-code": () => client.externalSessions(), codex: codexChats };
+  async function candidates(source: "codex" | "fx") {
+    if (source === "codex") return (await codexChats()).map(chat => ({
+      label: path.basename(chat.head.file), run: () => importCodex(chat),
+    }));
+    const chats = await fxChats(elpisHome, now() - DAYS * 86_400_000, fxJson);
+    return chats.map(target => ({
+      label: target.chat.id,
+      async run() {
+        await importFx(target, fxJson, file => client.registerRollout!(file));
+        const name = target.chat.title?.trim().slice(0, 120);
+        if (name && client.renameThread) {
+          // Registration has committed the chat. A failed rename must not roll it back.
+          try {
+            await client.renameThread(target.id, { name });
+          } catch {
+            return "The chat was imported without its fx title.";
+          }
+        }
+      },
+    }));
+  }
   return {
-    /** Both apps, each with how many chats could be imported now (none is a count of 0: the option is always there, as in Cloudroom). */
     async list() {
       const sources = [];
-      for (const [id, name] of SOURCES) sources.push({ id, name, chats: (await listers[id]()).length });
+      for (const [id, name] of SOURCES) {
+        try {
+          const chats = id === "claude-code" ? await client.externalSessions() : await candidates(id);
+          sources.push({ id, name, chats: chats.length });
+        } catch (cause) {
+          if (id !== "fx") throw cause;
+          sources.push({ id, name, chats: 0, unavailable: "fx is unavailable. Check your local fx installation." });
+        }
+      }
       return { days: DAYS, atATime: AT_A_TIME, sources };
     },
     /** Imports up to 50 of one app's chats; the rest wait for the next press. */
-    async run(body: unknown) {
+    async run(body: unknown): Promise<{ imported: number; skipped: unknown[]; warnings?: string[] }> {
       const request = object(body, ["source"]) as { source?: unknown };
-      text(request.source, "source", 40);
-      if (request.source !== "claude-code" && request.source !== "codex")
-        throw new BridgeError("Choose Claude Code or Codex.", 400);
+      const source = text(request.source, "source", 40);
+      if (source !== "claude-code" && source !== "codex" && source !== "fx")
+        throw new BridgeError("Choose Claude Code, Codex or fx.", 400);
       if (running) throw new BridgeError("An import is already running.", 409);
       running = true;
       try {
-        const chats = (await listers[request.source]()).slice(0, AT_A_TIME);
-        if (request.source === "claude-code") return await client.importExternalSessions!(chats);
-        const skipped = [];
+        if (source === "claude-code")
+          return await client.importExternalSessions!((await client.externalSessions()).slice(0, AT_A_TIME));
+        const skipped = [], warnings = [];
         let imported = 0;
-        for (const chat of chats as Chat[]) {
+        for (const chat of (await candidates(source)).slice(0, AT_A_TIME)) {
           try {
-            await importCodex(chat as Chat);
+            const warning = await chat.run();
+            if (warning) warnings.push(`${chat.label}: ${warning}`);
             imported++;
           } catch (cause) {
-            skipped.push(`${path.basename(chat.head.file)}: ${cause instanceof Error ? cause.message : String(cause)}`);
+            skipped.push(`${chat.label}: ${cause instanceof Error ? cause.message : String(cause)}`);
           }
         }
-        return { imported, skipped };
+        return { imported, skipped, ...(warnings.length ? { warnings } : {}) };
       } finally {
         running = false;
       }

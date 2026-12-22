@@ -250,6 +250,38 @@ test('closing the newest work returns to the end without pulling a reader out of
   } finally { await f.close(); }
 });
 
+test('opening tool work while already at the bottom stays pinned to the bottom without extra downward scroll', async () => {
+  const filler = Array.from({ length: 12 }, (_, i) => ['fill-' + i, `Question ${i}`, `Answer ${i}.`, []]);
+  const work = [
+    command('c1', { description: 'Inspect tool output', aggregatedOutput: Array.from({ length: 18 }, (_, i) => `line ${i + 1}`).join('\n') }),
+    command('c2', { description: 'Check second output', aggregatedOutput: 'second output' }),
+  ];
+  const f = await fixture({ height: 640, chat: [...filler, ['last', 'Check the latest run.', 'All clear.', work]] });
+  try {
+    await f.open('chat-a');
+    const page: import('playwright-core').Page = f.page;
+    const gap = () => page.locator('.chat-scroll').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+    const atEnd = () => page.waitForFunction(() => {
+      const el = document.querySelector('.chat-scroll')!;
+      return el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+    });
+    await atEnd();
+    const fold = page.locator('.worked-for > summary').last();
+    await fold.click();
+    await atEnd();
+    assert.ok((await gap()) <= 2, 'opening Worked for while at the bottom leaves no extra downward scroll');
+    const groupHead = page.locator('.activity-group > summary').last();
+    await groupHead.click();
+    await atEnd();
+    assert.ok((await gap()) <= 2, 'opening an activity group while at the bottom leaves no extra downward scroll');
+    const stepHead = page.locator('.step > summary').last();
+    await stepHead.click();
+    await atEnd();
+    assert.ok((await gap()) <= 2, 'opening a step card while at the bottom leaves no extra downward scroll');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('fast commands advance the group count without flashing the raw script', async () => {
   const f = await fixture({ running: true });
   try {

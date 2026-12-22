@@ -134,7 +134,7 @@ const TABS = [
     label: "Import chats",
     group: "integrations",
     Icon: ChatIcon,
-    words: "import claude code codex bring chats history sessions",
+    words: "import claude code codex fx bring chats history sessions",
   },
   { id: "hooks", label: "Hooks", group: "coding", Icon: WorkflowsIcon, words: "hook trust" },
   {

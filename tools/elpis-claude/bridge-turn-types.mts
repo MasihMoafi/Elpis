@@ -62,6 +62,7 @@ export type Dependencies = {
     threadEnvironment: Map<string, Record<string, string>>;
     claudeModel: Map<string, string>;
     claudeEffort: Map<string, string>;
+    claudeServiceTier: Map<string, string>;
     materializedProviders: Set<string>;
     sessionModel: Map<string, string>;
     threadAccess: Map<string, {

@@ -867,12 +867,12 @@ jobs:
         with:
           name: elpis-linux-x86_64
           path: dist
-      - name: Publish verified release
+      - name: Stage the terminal files for desktop and clean-install checks
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' codex-rs/cli/Cargo.toml | head -n 1)
           test "$GITHUB_REF_NAME" = "v$version"
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft \
             --repo "$GITHUB_REPOSITORY" --notes-file .github/RELEASE_NOTES.md \
             --title "Elpis $GITHUB_REF_NAME"

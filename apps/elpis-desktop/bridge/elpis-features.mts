@@ -37,7 +37,7 @@ export const CONFIG_OPTIONS = {
   webSearch: { keyPath: "web_search", values: ["disabled", "cached", "indexed", "live"] },
   verbosity: { keyPath: "model_verbosity", values: ["low", "medium", "high"] },
   reasoningSummary: { keyPath: "model_reasoning_summary", values: ["auto", "concise", "detailed", "none"] },
-  serviceTier: { keyPath: "service_tier", values: ["default", "fast", "flex"] },
+  serviceTier: { keyPath: "service_tier", values: ["default", "fast", "ultrafast", "flex"] },
   developerInstructions: { keyPath: "developer_instructions", text: 32000 },
   projectRootMarkers: { keyPath: "project_root_markers", names: 16 },
   worktreeRoot: { keyPath: "desktop.git-worktree-root", absolutePath: 4096 },

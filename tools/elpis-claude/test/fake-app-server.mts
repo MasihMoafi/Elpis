@@ -25,6 +25,7 @@ type Thread = {
   historyMode: string; turns: Turn[]; name?: string | undefined; archived?: boolean;
 };
 type Params = {
+  itemsView?: string; limit?: number; cursor?: string;
   protocolVersion?: string | number; threadId?: string; cwd?: string; model?: string; modelProvider?: string;
   config?: Record<string, McpConfig>; edits?: { keyPath: string; value: unknown }[]; lastTurnId?: string;
   name?: string; archived?: boolean; includeTurns?: boolean; expectedTurnId?: string; turnId?: string;
@@ -277,10 +278,21 @@ function handle(msg: Wire, socket?: WebSocket) {
     case "thread/read": {
       if (!threads.has(threadId())) return send({ id: msg.id, error: { code: -32600, message: `thread not loaded: ${p.threadId}` } }, socket);
       if (p.includeTurns && process.env.FAKE_ENGINE_FAIL_MATERIALIZE) return error("persistence refused");
+      if (p.includeTurns && process.env.FAKE_ENGINE_LARGE_HISTORY) return error("full history would exceed the connection limit");
       if (p.includeTurns) persist();
       return reply({ thread: threads.get(threadId()) });
     }
-    case "thread/turns/list": return reply({ data: currentThread().turns, nextCursor: null });
+    case "thread/turns/list": {
+      if (process.env.FAKE_ENGINE_LARGE_HISTORY) {
+        if (p.itemsView === "notLoaded" && process.env.FAKE_ENGINE_STALL_HISTORY) return;
+        if (p.itemsView === "full" || !p.limit || p.limit > 4) return error("history page too large");
+        const id = p.cursor ? "earlier" : "latest";
+        const prefix = p.cursor ? "omit this old text" + "a".repeat(12_000) : "";
+        const items = p.itemsView === "notLoaded" ? [] : [{ id, type: "agentMessage", text: prefix + id + " saved answer" }];
+        return reply({ data: [{ id, items, status: "completed", startedAt: p.cursor ? 1 : 2 }], nextCursor: p.cursor ? null : "previous" });
+      }
+      return reply({ data: currentThread().turns, nextCursor: null });
+    }
     case "thread/items/list": return reply({ data: [], nextCursor: null });
     case "thread/unsubscribe": follow(threadId(), socket, false); return reply({});
     // A provider chat's effort stays with the bridge; the engine only acknowledges the request.

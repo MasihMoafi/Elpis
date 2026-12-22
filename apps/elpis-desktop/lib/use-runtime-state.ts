@@ -14,6 +14,10 @@ export function useRuntimeState() {
   // reconnects and start acknowledgments, must see the latest turn identity.
   const [activeTurns, renderActiveTurns] = useState<Record<string, string>>({});
   const activeTurnsRef = useRef(activeTurns);
+  const [failedTurns, setFailedTurns] = useState<Record<string, FailedTurn>>({});
+  const dismissFailure = (id: string, turnId: string) => {
+    setFailedTurns(previous => previous[id]?.turnId === turnId ? without(previous, id) : previous);
+  };
   // The pending request belongs to one turn. Replayed starts and resume
   // snapshots for that same turn must leave both its progress and any refusal intact.
   type StopRequest = { turnId: string; error?: string };
@@ -24,8 +28,13 @@ export function useRuntimeState() {
     renderStops(next);
   };
   const setActiveTurns = (update: (previous: Record<string, string>) => Record<string, string>) => {
-    const next = update(activeTurnsRef.current);
+    const previous = activeTurnsRef.current;
+    const next = update(previous);
     activeTurnsRef.current = next;
+    // Both a start reply and a reconnect can arrive without a live turn/started event.
+    for (const [id, turnId] of Object.entries(next)) {
+      if (previous[id] !== turnId) setFailedTurns(failures => without(failures, id));
+    }
     for (const [id, stop] of Object.entries(stops.current))
       if (next[id] !== stop.turnId) writeStops(without(stops.current, id));
     renderActiveTurns(next);
@@ -59,7 +68,6 @@ export function useRuntimeState() {
   const [activity, setActivity] = useState<Record<string, string>>({});
   const [liveError, setLiveError] = useState<Record<string, { message: string; resume: "retry" | "refused" | "ready" }>>({});
   const [historyOnly, setHistoryOnly] = useState<Record<string, boolean>>({});
-  const [failedTurns, setFailedTurns] = useState<Record<string, FailedTurn>>({});
   const [stoppedTurns, setStoppedTurns] = useState<Record<string, string>>({});
   const [accountRefresh, setAccountRefresh] = useState(0);
   const [replays, setReplays] = useState<WorkflowReplay[]>([]);
@@ -95,6 +103,7 @@ export function useRuntimeState() {
     historyOnly,
     setHistoryOnly,
     failedTurns,
+    dismissFailure,
     setFailedTurns,
     stoppedTurns,
     setStoppedTurns,

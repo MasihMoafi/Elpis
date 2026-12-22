@@ -13,8 +13,10 @@ export function useCommandNotices(
   useEffect(() => {
     setSlashNotice("");
   }, [scope]);
-  const fastSuccess = /^Fast is (on|off)\./.exec(slashNotice);
+  const fastSuccess =
+    /^(?:.+ is (on)\. It uses plan limits faster\.|Fast is (off)\. Standard speed is selected\.)/.exec(slashNotice);
+  const fastNoticeState = fastSuccess?.[1] ?? fastSuccess?.[2];
   const visibleSlashNotice =
-    fastSuccess && (fastNoticeOwner.current !== scope || (fastSuccess[1] === "on") !== fastOn) ? "" : slashNotice;
+    fastNoticeState && (fastNoticeOwner.current !== scope || (fastNoticeState === "on") !== fastOn) ? "" : slashNotice;
   return { commandNoticeOwner, fastNoticeOwner, fastSuccess, visibleSlashNotice };
 }

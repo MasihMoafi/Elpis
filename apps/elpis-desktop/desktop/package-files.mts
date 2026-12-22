@@ -34,6 +34,7 @@ export const productionFiles = [
   "bridge/resources/proxy-env.mts",
   "bridge/resources/workflow-concurrency.mts",
   "bridge/import-chats.mts",
+  "bridge/import-fx.mts",
   "bridge/settings-files.mts",
   "bridge/antigravity-usage.mts",
   "bridge/app-identity.mts",

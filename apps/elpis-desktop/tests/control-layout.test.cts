@@ -253,6 +253,9 @@ test('A reply leaves the current model, effort, permissions and Context readable
   for (const width of [1340, 470, 455, 350]) {
     await page.setViewportSize({ width, height: 740 });
     await assertUiFit(row, `Chat controls at ${width}px`);
+    const buttons = await row.locator('button:visible').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().top));
+    assert.ok(Math.max(...buttons) - Math.min(...buttons) < 2, `Stop and Send stay on the same row at ${width}px`);
     await assertReachable(permissions.or(context), `Context and permissions at ${width}px`);
     for (const label of ['.model-trigger-label', '[data-composer-control="effort"] [data-slot="select-value"]']) {
       assert.ok(await row.locator(label).evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1),

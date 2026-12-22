@@ -189,8 +189,9 @@ export function createContextWriter() {
   return async (
     request: import("node:http").IncomingMessage,
     write: (input: Record<string, unknown>) => Promise<unknown>,
+    limit?: number,
   ) => {
-    const input = await body(request);
+    const input = await body(request, limit);
     const key = request.headers["idempotency-key"];
     if (key === undefined) return write(input);
     if (typeof key !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(key)) throw new BridgeError("Invalid change ID");
@@ -200,7 +201,7 @@ export function createContextWriter() {
       if (previous.fingerprint !== fingerprint) throw new BridgeError("This ID belongs to another change.", 409);
       return previous.result;
     }
-    if (pending.size >= 256) throw new BridgeError("Too many settings changes. Try again in a moment.", 429);
+    if (pending.size >= 256) throw new BridgeError("Too many requests. Try again in a moment.", 429);
     const result = write(input);
     pending.set(key, { fingerprint, result });
     try {

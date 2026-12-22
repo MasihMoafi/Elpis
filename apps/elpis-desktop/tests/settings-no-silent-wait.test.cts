@@ -13,7 +13,7 @@ test('Import chats says what it reads while the bridge is slow, then shows the c
     await f.open('chat-a');
     await openSettings(page);
     await page.getByRole('tab', { name: 'Import chats', exact: true }).click();
-    const reading = page.getByText('Reading your Claude Code and Codex chats…', { exact: true });
+    const reading = page.getByText('Reading your Claude Code, Codex and fx chats…', { exact: true });
     await reading.waitFor({ timeout: 300 + 1000 });
     release();
     await page.getByText('3 chats from the last 30 days.', { exact: true }).waitFor();

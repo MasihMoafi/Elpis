@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   DropdownMenuCheckboxItem,
@@ -41,6 +41,32 @@ const rowControls = {
   "composer-meta": ["project", "branch", "smartPrune", "subagents", "rag"],
 } satisfies Record<string, Control[]>;
 
+// A model switch or a new Stop button can change the space needed without resizing the pane.
+function fitChatControls(row: HTMLElement) {
+  const fit = () => {
+    delete row.dataset.fit;
+    if (!row.clientWidth || getComputedStyle(row).flexWrap !== "nowrap") return;
+    for (const mode of ["compact", "short", "symbol", "icons"]) {
+      if (row.scrollWidth <= row.clientWidth) break;
+      row.dataset.fit = mode;
+    }
+  };
+  const size = new ResizeObserver(fit);
+  size.observe(row);
+  const contents = new MutationObserver(fit);
+  contents.observe(row, {
+    childList: true, subtree: true, characterData: true,
+    attributes: true, attributeFilter: ["data-labeled-controls", "data-icon-controls", "data-unavailable", "aria-busy"],
+  });
+  document.fonts.addEventListener("loadingdone", fit);
+  fit();
+  return () => {
+    size.disconnect();
+    contents.disconnect();
+    document.fonts.removeEventListener("loadingdone", fit);
+  };
+}
+
 export function ComposerRow({ className, children }: { className: keyof typeof rowControls; children: ReactNode }) {
   const zen = useContext(ZenSession);
   const frame = className === "composer-frame";
@@ -53,6 +79,10 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
     rowControls[className].filter(key => composerLabel(preferences, key) === show).join(" ") || undefined;
   const [error, setError] = useState<"visibility" | "labels" | null>(null);
   const main = className === "composer-controls";
+  const toolbar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (main && toolbar.current) return fitChatControls(toolbar.current);
+  }, [main, preferences.interfaceFont, preferences.interfaceFontName, preferences.interfaceSize]);
   const failure = <p role="alert" className="px-2 text-xs text-destructive">Could not save chat controls. Try again.</p>;
 
   function save(patch: Partial<Preferences>, menu: "visibility" | "labels" = "visibility") {
@@ -70,6 +100,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
   return (
     <ContextMenu onOpenChange={() => setError(null)}>
       <ContextMenuTrigger
+        ref={toolbar}
         className={className}
         customizeEmptySelection={frame && zen}
         data-labeled-controls={keysFor(true)}

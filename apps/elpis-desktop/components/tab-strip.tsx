@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type MouseEvent, type ReactElement, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MoreMenu, RightClickMenu, type MenuAction } from "@/components/action-menu";
@@ -37,11 +37,26 @@ export function TabStrip({
   children: ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    list.current
-      ?.querySelector('.task-tab.active > [role="tab"]')
-      ?.closest(".task-tab")
-      ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  useLayoutEffect(() => {
+    const strip = list.current;
+    if (!strip) return;
+    // Opening a side panel shrinks the strip without changing the selected chat.
+    // Scroll this strip only, leaving the conversation and other panes in place.
+    const reveal = () => {
+      const tab = strip.querySelector(".task-tab.active");
+      if (!tab || strip.scrollWidth <= strip.clientWidth) return;
+      const bounds = strip.getBoundingClientRect();
+      const box = tab.getBoundingClientRect();
+      const padding = parseFloat(getComputedStyle(strip).paddingLeft);
+      const right = box.right - bounds.right + padding;
+      const left = box.left - bounds.left - padding;
+      if (right > 0) strip.scrollLeft += Math.ceil(right);
+      else if (left < 0 && box.width + 2 * padding <= bounds.width) strip.scrollLeft += Math.floor(left);
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
   }, [activeKey]);
   return (
     <div className="tab-strip">

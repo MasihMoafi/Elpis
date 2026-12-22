@@ -34,7 +34,11 @@ export function useSpokenTurn({
     const state = reading.current;
     if (!enabled && speech?.active && state.said.has(speech.active)) speech.stop();
     const replies = herReplies(entries.filter(entry => entry.turnId === turnId && !entry.item.id.startsWith("notice-")), new Set());
-    speakReplies(state, replies, { busy, enabled, open: id => speech?.live(id, threadId) ?? null });
+    speakReplies(state, replies, {
+      busy, enabled,
+      warm: () => speech?.warm(threadId),
+      open: id => speech?.live(id, threadId) ?? null,
+    });
   }, [threadId, turnId, busy, entries, disabled, speech, pending, voice.muted, voice.pending]);
   return speech?.error && reading.current.said.has(speech.error.id) ? speech.error.message : "";
 }

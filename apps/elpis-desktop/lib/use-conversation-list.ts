@@ -32,7 +32,7 @@ export function useConversationList(
   // Reported routes are authoritative; remembered settings fill list rows that omit model metadata.
   const savingEfforts = useRef(new Map<string, { value: string }>());
   const settingsOf = useRef<Record<string, Pick<Thread, "model" | "modelProvider" | "reasoningEffort">>>({});
-  const remember = (thread: Thread) => {
+  const remember = useCallback((thread: Thread) => {
     // History, resume and list reads can still report the last saved effort while a pick is in flight.
     const pending = savingEfforts.current.get(thread.id);
     if (pending) thread = { ...thread, reasoningEffort: pending.value };
@@ -43,7 +43,16 @@ export function useConversationList(
         reasoningEffort: thread.reasoningEffort ?? null,
       };
     return thread;
-  };
+  }, []);
+  // A read started before or during a save can arrive after the write has finished.
+  const captureSettings = useCallback((id?: string) => {
+    const before = id ? { [id]: settingsOf.current[id] } : { ...settingsOf.current };
+    for (const pending of savingEfforts.current.keys()) delete before[pending];
+    return (thread: Thread) => {
+      const current = settingsOf.current[thread.id];
+      return current && current !== before[thread.id] ? { ...thread, ...current } : remember(thread);
+    };
+  }, [remember]);
   const threadsRef = useRef<Thread[]>([]);
   useEffect(() => {
     threadsRef.current = threads;
@@ -93,14 +102,13 @@ export function useConversationList(
     [],
   );
   const refreshThreads = useCallback(async () => {
-    const routesAtRequest = { ...settingsOf.current };
+    const reconcileSettings = captureSettings();
     const status = captureStatuses();
     const result = await loadConversationPage(api);
     result.data = result.data.filter(thread => !hidden.current.has(thread.id));
     // Preserve an event or local acknowledgment that arrived after this list request began.
     for (const thread of result.data)
-      if (thread.model && settingsOf.current[thread.id] === routesAtRequest[thread.id])
-        remember({ ...settingsOf.current[thread.id], ...thread });
+      if (thread.model) reconcileSettings({ ...settingsOf.current[thread.id], ...thread });
     // Listed rows omit forkedFromId (native stored rows); keep what thread/read or a fork already reported.
     const known = (t: Thread, prev: Thread[]) => ({
       ...t,
@@ -130,7 +138,7 @@ export function useConversationList(
         ...settingsOf.current[updated.id],
         forkedFromId: updated.forkedFromId ?? selectedRef.current?.forkedFromId ?? null,
       });
-  }, [select, captureStatuses]);
+  }, [select, captureSettings, captureStatuses]);
 
   const loadMoreConversations = useCallback(async () => {
     if (!nextCursor || rootPaging.current) return;
@@ -155,6 +163,7 @@ export function useConversationList(
     settingsOf,
     savingEfforts,
     remember,
+    captureSettings,
     threadsRef,
     statusRevisions,
     captureStatuses,

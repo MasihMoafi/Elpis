@@ -124,3 +124,60 @@ test("a finished Read aloud call kept open yields to a new voice call instead of
   assert.doesNotMatch(rest, /"error"/, "the idle call ends quietly");
   await until(() => f.methods("thread/unsubscribe").length >= 1);
 });
+
+test("retransmitted speech is consumed once and intentional repetition stays intact", async t => {
+  const f = await fixture(t);
+  const { controller, reader, next } = await f.open("Start.", { streaming: true });
+  const { id } = await next();
+  await next();
+  const post = (key: string, text = "Again.") => f.post("voice/read-aloud/more", { id, text }, undefined, key);
+  const done = (text: string) => f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text });
+  try {
+    await f.post("voice/read-aloud/ready", { id });
+    await until(() => f.methods("thread/realtime/appendSpeech").length === 1);
+    const deliveries = await Promise.all([post("first"), post("first"), post("second")]);
+    assert.deepEqual(deliveries.map(reply => reply.status), [200, 200, 200]);
+    assert.equal((await post("first", "Wrong text.")).status, 409);
+    await f.post("voice/read-aloud/more", { id, done: true });
+    done("Start.");
+    await until(() => f.methods("thread/realtime/appendSpeech").length === 2);
+    done("Again.");
+    await until(() => f.methods("thread/realtime/appendSpeech").length === 3);
+    done("Again.");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.methods("thread/realtime/appendSpeech").map(row => row.params.text), ["Start.", "Again.", "Again."]);
+    assert.equal((await next()).type, "complete");
+  } finally { controller.abort(); await reader.cancel().catch(() => {}); }
+});
+
+test("a second streamed reply on the same connection waits for its own last words", async t => {
+  const f = await fixture(t);
+  const { controller, reader, next } = await f.open("One.", { streaming: true });
+  const { id } = await next();
+  assert.equal((await next()).type, "sdp");
+  const post = (body: { text: string } | { done: true }) => f.post("voice/read-aloud/more", { id, ...body });
+  const spoke = (text: string) => f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text });
+  const cues = (count: number) => until(() => f.controls.filter(event => event.type === "cue").length === count);
+  try {
+    await f.post("voice/read-aloud/ready", { id });
+    await cues(1);
+    await post({ done: true });
+    spoke("One.");
+    assert.equal((await next()).type, "complete");
+    await post({ text: "Two." });
+    await cues(2);
+    spoke("Two.");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.controls.filter(event => event.type === "complete").length, 1, "there is more text coming");
+    await post({ text: "Three." });
+    await cues(3);
+    await post({ done: true });
+    spoke("Three.");
+    assert.equal((await next()).type, "complete");
+    assert.equal(f.methods("thread/realtime/start").length, 1);
+    assert.deepEqual(f.methods("thread/realtime/appendSpeech").map(row => row.params.text), ["One.", "Two.", "Three."]);
+  } finally {
+    controller.abort();
+    await reader.cancel().catch(() => {});
+  }
+});

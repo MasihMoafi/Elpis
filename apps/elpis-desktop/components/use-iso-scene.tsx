@@ -12,7 +12,6 @@ export function useIsoScene(previous: IsoBoardState) {
     hot,
     selected,
     size,
-    renaming,
     titleOf,
     family,
     workflowIdentity,
@@ -55,13 +54,14 @@ export function useIsoScene(previous: IsoBoardState) {
   const full = new Set<string>(),
     taken: Box[] = [],
     labelPositions = new Map<string, Point>();
-  const labelBox = (at: Point, width: number, labelHeight = LABEL.height): Box => ({
+  const labelHeight = LABEL.height;
+  const labelBox = (at: Point, width: number): Box => ({
     left: at.x - width / 2,
     top: at.y - labelHeight,
     right: at.x + width / 2,
     bottom: at.y,
   });
-  const labelAt = (place: IsoPlace, width: number, labelHeight = LABEL.height) => {
+  const labelAt = (place: IsoPlace, width: number) => {
     const at = anchor(place);
     return {
       x: Math.max(width / 2 + 6, Math.min((size?.width ?? Infinity) - width / 2 - 6, at.x)),
@@ -70,18 +70,14 @@ export function useIsoScene(previous: IsoBoardState) {
   };
   for (const place of [...places].sort((a, b) => Number(kept(b)) - Number(kept(a)))) {
     // A pillar adds 5px of left padding; the workflow mark also occupies 9px + 6px margins + the 6px gap.
-    const width =
-      renaming === place.id
-        ? LABEL.max
-        : Math.min(
-            LABEL.max,
-            textWidth(titleOf(place.id), family) +
-              LABEL.chrome +
-              (place.kind === "agent" ? LABEL.badge : 5 + (place.kind === "mother" && workflowIdentity ? 21 : 0)),
-          );
-    const labelHeight = renaming === place.id ? 36 : LABEL.height;
-    let at = labelAt(place, width, labelHeight),
-      box = labelBox(at, width, labelHeight);
+    const width = Math.min(
+      LABEL.max,
+      textWidth(titleOf(place.id), family) +
+        LABEL.chrome +
+        (place.kind === "agent" ? LABEL.badge : 5 + (place.kind === "mother" && workflowIdentity ? 21 : 0)),
+    );
+    let at = labelAt(place, width),
+      box = labelBox(at, width);
     if (
       place.id === hot ||
       (selected.length === 1 && selected.includes(place.id)) ||
@@ -89,8 +85,8 @@ export function useIsoScene(previous: IsoBoardState) {
     )
       full.add(place.id);
     else if (place.kind === "agent") {
-      at = labelAt(place, LABEL.badge, labelHeight);
-      box = labelBox(at, LABEL.badge, labelHeight);
+      at = labelAt(place, LABEL.badge);
+      box = labelBox(at, LABEL.badge);
     } else full.add(place.id);
     const usedWidth = full.has(place.id) ? width : LABEL.badge;
     // A dense graph keeps wave badges; if even those meet, move a label to the nearest free row.
@@ -101,7 +97,7 @@ export function useIsoScene(previous: IsoBoardState) {
       const y = original.y + offset;
       if (y < labelHeight + 6 || y > (size?.height ?? Infinity) - INSET.bottom) continue;
       at = { ...original, y };
-      box = labelBox(at, usedWidth, labelHeight);
+      box = labelBox(at, usedWidth);
     }
     // A short board may have no free row above this pedestal. Use the nearest free slot to either side instead of
     // leaving a badge on its own block, where it would intercept the block's mouse and keyboard interactions.
@@ -116,12 +112,12 @@ export function useIsoScene(previous: IsoBoardState) {
           (a, b) => Math.hypot(a.x - original.x, a.y - original.y) - Math.hypot(b.x - original.x, b.y - original.y),
         );
       const free = slots.find(slot => {
-        const box = labelBox(slot, usedWidth, labelHeight);
+        const box = labelBox(slot, usedWidth);
         return !taken.some(other => meet(other, box)) && !places.some(other => meet(block(other), box));
       });
       if (free) {
         at = free;
-        box = labelBox(at, usedWidth, labelHeight);
+        box = labelBox(at, usedWidth);
       }
     }
     taken.push(box);

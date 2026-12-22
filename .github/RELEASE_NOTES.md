@@ -1,25 +1,24 @@
-Elpis 0.5.4 builds the AppImage and desktop `.deb` on Ubuntu 22.04 (glibc 2.35), removes idle provider adapter workers, and fixes Matilda tidy dismissal and Workflows sidebar visibility.
+Elpis 0.5.5 lets you turn open Ledger tasks into an editable workflow. Draw the plan, inspect what each worker can change and decide when to run it.
 
-## Which file do I need?
+[Watch both desktop demos](https://elpis.masihmoafi.com/#demo) · [Installation guide](https://github.com/MasihMoafi/Elpis/tree/v0.5.5#quick-start)
 
-| File | What it is |
+## What changed
+
+- **Board and Map.** Edit the plan before anyone starts. Open a worker’s conversation from the Map, follow Mother’s review and retry the affected steps when a check fails. Workflows keep the original request and the review history.
+- **Voice.** Matilda can reuse a ChatGPT voice connection for her next reply in the same chat. Read Aloud keeps playing when you switch chats. Both readers wait less before prompting a silent voice to start.
+- **Recovery.** Elpis reconnects to a live chat without resending the draft. After an interrupted settings save, it checks what was actually saved.
+- **Long conversations.** Compaction keeps recent corrections and interruption notices with their turns. Reopening or forking a chat no longer stacks copies of the helper instructions.
+- **Desktop.** Open large folders with fewer redraws. Resize Matilda’s chat and open a drawing beside your draft. Context links wrap and switches stay readable at different text sizes.
+
+## Downloads for Linux x86_64
+
+| If you want | Download |
 | --- | --- |
-| `elpis_0.5.4_amd64.deb` | Terminal app (TUI) and the engine, for Ubuntu and Debian |
-| `elpis-desktop_0.5.4_amd64.deb` | Desktop app, for Ubuntu and Debian (carries its own engine) |
-| `Elpis-0.5.4-x86_64.AppImage` | Both apps in one file, for Fedora, Arch, Omarchy and any other Linux (`Elpis-0.5.4-x86_64.AppImage.zsync` for AppImageUpdate) |
-| `elpis-linux-x86_64`, `elpis-code-mode-host-linux-x86_64`, `elpis-bwrap-linux-x86_64` | The terminal app's own files, used by the install script and the npm package |
-| `*.sha256` | A checksum for each file |
+| The desktop on Ubuntu or Debian | `elpis-desktop_0.5.5_amd64.deb` with its own engine |
+| The terminal on Ubuntu or Debian | `elpis_0.5.5_amd64.deb` |
+| One portable file for both apps | `Elpis-0.5.5-x86_64.AppImage` |
+| The terminal through npm | Run `npm install -g elpis-cli`, then `elpis` |
 
-Install (Linux x86_64):
-- Ubuntu, Debian: `sudo apt install ./elpis_0.5.4_amd64.deb ./elpis-desktop_0.5.4_amd64.deb`, then `elpis-app`
-- Fedora, Arch, Omarchy, any Linux: `chmod +x Elpis-0.5.4-x86_64.AppImage && ./Elpis-0.5.4-x86_64.AppImage` (add `elpis` for the terminal app)
-- Terminal app only: `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.4/scripts/install-elpis.sh | bash`
-- Terminal app with npm: `npm install -g elpis-cli`, then `elpis`
+For the AppImage, run `chmod +x Elpis-0.5.5-x86_64.AppImage`, then `./Elpis-0.5.5-x86_64.AppImage`. Add `elpis` to open the terminal. The `.zsync` file is update metadata.
 
-Fixed in 0.5.4
-- Desktop packages (`Elpis-0.5.4-x86_64.AppImage` and `elpis-desktop_0.5.4_amd64.deb`) are now built on Ubuntu 22.04 for glibc 2.35 and newer, carry their own engine, embed AppImage update metadata (`.zsync`), and smoke-launch on Ubuntu 22.04 and 24.04.
-- Opening Elpis, opening terminals, and listing cached models no longer leave idle Claude (`context-agent.mts`) or Antigravity (`agy-acp.mts`) adapter processes running; adapters start on demand and release when idle or closed.
-- Matilda's tidy notification returns to her pinned button on `OK`, `Later`, or `Tidy`, and scheduled workflow runs appear in the sidebar `Workflows` section by default with `Workflows · ` names.
-- Carries forward v0.5.3's self-contained OpenSSL build for Arch and Omarchy.
-
-Claude models run through your own Claude Code install. Every file has a SHA-256 checksum.
+The desktop packages support glibc 2.35 or later. The separate terminal Debian package requires glibc 2.39 and libssl3t64. Each executable and package has a matching `.sha256` file.

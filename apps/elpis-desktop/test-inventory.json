@@ -510,6 +510,7 @@
     "tests/love-spot-signin.test.cts",
     "tests/matilda-chat-unlock.test.cts",
     "tests/read-aloud-kokoro.test.cts",
+    "tests/read-aloud-continuity.test.cts",
     "tests/canvas-keys.test.cts",
     "tests/chat-organize.test.cts",
     "tests/attachments-ui.test.cts",

@@ -187,6 +187,8 @@ test("replacement resends the edited text with the message's attachments and kee
           undefined,
           "the copy is the whole chat",
         );
+        assert.equal(required(socket.sent.find(row => row.method === "thread/fork")).params?.excludeTurns, true,
+          "the copy stays in the engine without returning the full transcript");
         assert.deepEqual((await client.versions(ROOT, { action: "list" })).versions, [
           { turnId: "new-turn", index: 2, count: 2, previous: FORK },
         ]);

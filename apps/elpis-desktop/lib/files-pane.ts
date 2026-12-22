@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { resolveRef, type FileRef } from "@/lib/file-refs";
 import { fileRecovery, type Recovery } from "./file-recovery.ts";
 import { isAudioPath } from "./audio-path.mts";
-import { MATILDA_CHANGED } from "@/lib/matilda";
+import { playLocalAudio } from "./local-audio";
 import { errorText, plainMessage } from "./error-text.mts";
 
 export type Entry = { name: string; dir: boolean; link?: boolean };
@@ -75,6 +75,7 @@ let state: State = { host: { attached: false, cwd: "" }, panes: {}, docs: {}, di
 const listeners = new Set<() => void>(),
   requests = new Set<() => void>();
 const docRequests = new Map<string, AbortController>();
+let imageRevision = 0;
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
   for (const listener of listeners) listener();
@@ -186,11 +187,15 @@ export function toggleDir(cwd: string, dir: string) {
   patchPane(cwd, { expanded: open ? pane.expanded.filter(item => item !== dir) : [...pane.expanded, dir] });
   if (!open) void loadDir(cwd, dir, pane.hidden);
 }
-/** Reads the tree and the names again (the agent adds and removes files). */
+/** Refresh the tree and any failed or replaced picture, leaving editors alone. */
 export function refresh(cwd: string) {
   const pane = paneOf(cwd);
   for (const dir of ["", ...pane.expanded]) void loadDir(cwd, dir, pane.hidden, true);
   if (state.names[cwd]) void loadNames(cwd, true);
+  if (pane.active) {
+    const status = state.docs[docKey(cwd, pane.active)]?.status;
+    if (status === "image" || status === "error") void loadDoc(cwd, pane.active);
+  }
 }
 export function setHidden(cwd: string, hidden: boolean) {
   patchPane(cwd, { hidden });
@@ -245,7 +250,11 @@ export async function loadDoc(cwd: string, path: string) {
       return;
     }
     if (result.preview === "pdf" || result.preview === "image") {
-      set({ docs: { ...state.docs, [key]: { status: result.preview, src: fileAssetUrl(source.cwd, source.path) } } });
+      // An immediate refresh can leave the same image mounted. The file at this path
+      // may have changed, even when the browser still holds the decoded pixels.
+      const url = fileAssetUrl(source.cwd, source.path);
+      const src = result.preview === "image" ? `${url}&revision=${++imageRevision}` : url;
+      set({ docs: { ...state.docs, [key]: { status: result.preview, src } } });
       return;
     }
     if (typeof result.image === "string" && result.image.startsWith("data:image/")) {
@@ -390,10 +399,7 @@ export function openRef(
   if (!attached || !cwd) return false;
   const found = resolveRef(ref, cwd);
   if (!asText && isAudioPath(found.abs)) {
-    void api("/love-spot/companion", { action: "play-file", page: "global", path: found.abs }).then(
-      () => window.dispatchEvent(new Event(MATILDA_CHANGED)),
-      (cause: unknown) => onError?.(message(cause)),
-    );
+    void playLocalAudio(found.abs, { onError });
     return true;
   }
   if (!asText && pageOpener && /\.html?$/i.test(found.abs) && found.line === undefined) {

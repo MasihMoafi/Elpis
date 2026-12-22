@@ -142,8 +142,8 @@
 /* Tabs, as in the ChatGPT app and Obsidian: the top strip (chats) and the side panel's (terminals and pages) share one style. */
 .tab-strip { display:flex; align-items:center; gap:2px; min-width:0; flex:1 1 auto; }
 .task-tabs { display:flex; align-items:center; gap:2px; min-width:0; overflow-x:auto; scrollbar-width:none; padding:0; }
-/* Let the glow extend into the header padding without shifting the tabs or the add button. */
-.task-tabs:has(.chat-tab) { padding:5px; margin:-5px; scroll-padding:5px; }
+/* Allow for the tab glow without putting the close button under the add button. */
+.task-tabs:has(.chat-tab) { padding:5px; margin:-5px; margin-inline-end:0; scroll-padding:5px; }
 .task-tab { display:flex; align-items:center; gap:2px; min-width:128px; width:192px; flex:0 1 auto; border:1px solid transparent; color:var(--muted-foreground); padding:0 2px 0 0; position:relative; }
 .task-tab > button[role="tab"] { display:flex; flex:1 1 auto; align-items:center; gap:6px; min-width:0; border:0; background:none; color:inherit; font:inherit; font-size:var(--text-sm); height:var(--control-h); padding:0 6px 0 8px; }
 .task-tab > button[role="tab"] span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -212,6 +212,7 @@
 }
 @container composer (max-width:640px) { .pill-long { display:none; } .pill-short { display:inline; } }
 @container workspace (max-width:520px) { .composer-wrap { padding-inline:12px; } }
+@container workspace (max-width:380px) { .composer-wrap { padding-inline:6px; } }
 @media(min-width:761px) { @container workspace (max-width:520px) { .chat-scroll { padding-inline:12px; } } }
 .effort-short { display:none; }
 @container composer (max-width:780px) {
@@ -245,6 +246,47 @@
   .composer-right > .fast-toggle { display:none; }
   .composer-actions:has([aria-label="End voice chat"]) > .dictation-control:has([aria-label="Dictate message"]):not(:has([aria-label="Cancel dictation"])),
   .composer-actions:has([aria-label="Cancel dictation"]) > .dictation-control:has([aria-label="Start voice chat"]) { display:none; }
+}
+/* Fit the actual controls in order of importance. Keep the route visible even at icon size. */
+.composer-controls[data-fit] {
+  --composer-control-gap:2px;
+  & .model-select { padding-inline:2px; gap:2px; }
+  & .composer-actions > .send-button { margin-inline-start:0; }
+  & .composer-pill { padding-inline:var(--space-1); }
+  & .composer-pill :is(.pill-long, .pill-short),
+  & [data-control-chevron]:not(.animate-spin),
+  & [data-composer-control="effort"] > [data-slot="select-value"] + span,
+  & .composer-action-label { display:none; }
+  & .followup-send-icon { display:block; }
+  & :is(.send-button, .stop-button) { width:var(--control-h); padding-inline:0; }
+}
+.composer-controls[data-fit="short"] {
+  & .model-version,
+  &:not([data-icon-controls~="model"]) .model-logo { display:none; }
+}
+.composer-controls:is([data-fit="symbol"], [data-fit="icons"]) {
+  & .model-trigger-label { display:none; }
+  & .model-picker-trigger { min-width:var(--control-h); justify-content:center; }
+  & .model-picker-trigger [data-control-glyph] { display:block; }
+}
+.composer-controls[data-fit="icons"] {
+  --composer-control-gap:0px;
+  & .model-select { padding-inline:0; }
+  & [data-composer-control="effort"] {
+    width:var(--control-h);
+    & [data-control-label] { display:none; }
+    & [data-control-glyph] { display:block; margin-inline:auto; }
+  }
+}
+@container composer (max-width:330px) {
+  .composer-controls[data-fit="short"] {
+    --composer-control-gap:0px;
+    & .model-select { padding-inline:1px; }
+  }
+  .composer-controls[data-fit="icons"] .model-picker-trigger:has(.model-trigger-credits) {
+    & .model-logo { display:none; }
+    & .model-trigger-credits { padding-inline-start:0; border:0; }
+  }
 }
 /* Custom labels must never push a control out of the composer. Let complete controls
    wrap in the same order as keyboard navigation, keeping each recording group intact. */

@@ -3,6 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { Acp } from "../bridge-acp.mts";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
 import { connectAppServer } from "../app-server-connection.mts";
@@ -17,6 +20,59 @@ const proxy = {
     http_proxy: "http://127.0.0.1:9", https_proxy: "http://127.0.0.1:9", all_proxy: "socks5://127.0.0.1:9",
     NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1", NODE_USE_ENV_PROXY: "1",
 };
+
+test("the Credits adapter reaches the model directory via the launcher proxy", { timeout: 15000 }, async t => {
+    const root = createTestTempDir(path.join(os.tmpdir(), "credit-proxy-"));
+    let throughProxy = false;
+    const server = createServer((req, res) => {
+        if (req.url?.startsWith("http://")) throughProxy = true;
+        const path = new URL(req.url ?? "/", "http://localhost").pathname;
+        if (path !== "/v1/models") return res.writeHead(404).end();
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            object: "list", data: [{ id: "gpt-6.2-astra", object: "model" }],
+        }));
+    });
+    // Both endpoints are this loopback server. A direct request also works, but
+    // only a proxied one uses CONNECT or the absolute form of the request target.
+    server.on("connect", (_req, socket) => {
+        throughProxy = true;
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        server.emit("connection", socket);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const endpoint = `http://127.0.0.1:${address.port}`;
+    const vars = { HTTP_PROXY: endpoint, HTTPS_PROXY: endpoint, http_proxy: endpoint, https_proxy: endpoint,
+        NO_PROXY: "", no_proxy: "", NODE_USE_ENV_PROXY: "1" };
+    const original = Object.entries(vars).map(([name]) => ({ name, value: process.env[name] }));
+    Object.assign(process.env, vars);
+    t.after(() => {
+        for (const { name, value } of original) {
+            if (value === undefined) delete process.env[name]; else process.env[name] = value;
+        }
+        server.closeAllConnections();
+        server.close();
+        removeTestTempDir(root);
+    });
+    const adapter = new Acp({
+        key: "openai-credits", speaker: "OpenAI", prefix: "openai-credits/", label: "Credits", description: "",
+        adapter: fileURLToPath(new URL("../openai-credits-acp.mts", import.meta.url)), catalogFile: "",
+        env: { ELPIS_HOME: root, HOME: root, OPENAI_CREDITS_BASE_URL: endpoint + "/v1", OPENAI_CREDITS_API_KEY: "test-only" },
+        limits: async () => [],
+    }, () => {});
+    try {
+        await adapter.ready;
+        const session = await adapter.call("session/new", { cwd: root, mcpServers: [], _meta: { ephemeral: true } }, 8000);
+        assert.ok(session.sessionId);
+        assert.equal(throughProxy, true, "Credits bypassed the selected proxy");
+    } finally {
+        const closed = once(adapter.proc, "close");
+        adapter.kill();
+        await closed;
+    }
+});
 
 test("shared subscription chat preserves the launcher proxy while private and credit engines stay direct", { timeout: 15000 }, async t => {
     const root = createTestTempDir(path.join(os.tmpdir(), "native-proxy-"));

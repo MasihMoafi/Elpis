@@ -217,16 +217,13 @@ const probe = (page: { evaluate<T>(fn: () => T): Promise<T> }) => page.evaluate(
   const workspace = box(q('.workspace-body')), composer = box(q('.composer')), wrap = q('.composer-wrap');
   const visible = (element: Element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
   const controls = [...q('.composer-controls').querySelectorAll('button, select, [role="combobox"]')].filter(visible).map(element => ({ ...box(element).toJSON(), label: element.getAttribute('aria-label') || element.textContent }));
-  const approval = box(q('button.composer-pill')), model = box(q('.model-picker-trigger'));
   return {
     shown: composer.width > 0 && composer.height > 0, toolbarWidth: q('.composer-controls').clientWidth, workspace: Math.round(workspace.width), inset: getComputedStyle(wrap).paddingLeft,
     permission: q('.composer-pill .pill-long').offsetParent ? q('.composer-pill .pill-long').textContent : q('.composer-pill .pill-short').textContent,
     model: q('.model-picker-trigger').innerText, providerLabel: !!q('.composer .model-trigger-provider') && visible(q('.composer .model-trigger-provider')),
     leaks: controls.filter(rect => rect.left < composer.left - 0.5 || rect.right > composer.right + 0.5).length,
-    // A wrapped second row must still sit inside the box: nothing is cut off at the top or bottom.
     cut: controls.filter(rect => rect.top < composer.top - 0.5 || rect.bottom > composer.bottom + 0.5).length,
     page: document.documentElement.scrollWidth > innerWidth,
-    rowOffset: Math.abs((approval.top + approval.bottom - model.top - model.bottom) / 2),
     toolbarRows: new Set(controls.map(rect => Math.round((rect.top + rect.bottom) / 2))).size,
     overlaps: controls.flatMap((a, i) => controls.slice(i + 1).filter(b => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)).length,
     overlapPairs: controls.flatMap((a, i) => controls.slice(i + 1).filter(b => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5).map(b => [a.label, b.label, a, b])),
@@ -250,7 +247,7 @@ for (const colorScheme of ['light']) for (const running of [false, true]) test(`
     await f.page.setViewportSize({ width, height: 700 });
     await waitForDraftFit(f.page);
     const m = await probe(f.page);
-    assert.ok(m.rowOffset <= 4 || m.toolbarWidth <= 380 && m.toolbarRows <= 2, `controls share a row or wrap at the tight width ${width}px`);
+    assert.equal(m.toolbarRows, 1, `controls share a row at ${width}px`);
     assert.equal(await f.page.locator('.composer .context-ring').isVisible(), true, 'the context icon stays visible');
     assert.equal(await f.page.locator('.composer .fast-toggle').isVisible(), m.toolbarWidth > 380, 'Fast stays visible except in a genuinely tight composer');
     assert.equal(m.leaks, 0, `controls stay inside the composer at ${width}px`);
@@ -263,8 +260,7 @@ for (const colorScheme of ['light']) for (const running of [false, true]) test(`
     await waitForDraftFit(f.page);
     const floating = await probe(f.page);
     if (process.env.ELPIS_PARITY_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_PARITY_SHOTS}/composer-${colorScheme}-${running ? 'running' : 'idle'}-${width}.png` });
-    assert.ok(floating.toolbarRows >= 1 && floating.toolbarRows <= (floating.toolbarWidth <= 380 ? 2 : 1), `controls fit the ${width}px composer without hiding context`);
-    assert.ok(floating.rowOffset <= 4 || floating.toolbarWidth <= 380, 'only the tight composer can wrap its control groups');
+    assert.equal(floating.toolbarRows, 1, `controls fit the ${width}px composer without hiding context`);
     const context = f.page.locator('.composer .context-ring');
     assert.equal(await context.count(), 1); assert.equal(await context.isVisible(), true);
     assert.equal(await f.page.locator('.composer .fast-toggle').isVisible(), floating.toolbarWidth > 380, 'Fast remains on the toolbar when there is room');

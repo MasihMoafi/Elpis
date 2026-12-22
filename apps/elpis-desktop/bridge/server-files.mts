@@ -1,3 +1,6 @@
+import { createReadStream } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { extractZip } from "./attachment-zip.mts";
 import { BridgeError, object } from "./validate.mts";
 import { ATTACHMENT_BODY_LIMIT, PDF_BODY_LIMIT, extractPdf } from "./attachments.mts";
@@ -7,6 +10,7 @@ import { listFolders, projectDirectory } from "./folders.mts";
 import { isRepository } from "./git.mts";
 import { dismissPersonalTip, openPersonal, personalStatus } from "./personal.mts";
 import { body, cwdOf, json } from "./server-http.mts";
+import { audioMimeType, isAudioPath } from "../lib/audio-path.mts";
 
 export async function handleFileRoutes(
   state: import("./server-http.mts").ServerState,
@@ -117,8 +121,98 @@ export async function handleFileRoutes(
     json(response, 200, await searchFiles(cwdOf(url, "q"), url.searchParams.get("q") ?? ""));
     return true;
   }
+  if (url.pathname === "/api/audio/file" && (method === "GET" || method === "HEAD")) {
+    if ([...url.searchParams.keys()].some(key => key !== "path") || url.searchParams.getAll("path").length !== 1)
+      throw new BridgeError("Choose an audio file.");
+    const requested = url.searchParams.get("path") ?? "";
+    if (!requested || !isAbsolute(requested) || /[\x00-\x1f\x7f]/.test(requested) || !isAudioPath(requested))
+      throw new BridgeError("Choose an audio file.");
+    let resolved: string;
+    let info: Awaited<ReturnType<typeof stat>>;
+    try {
+      resolved = await realpath(requested);
+      info = await stat(resolved);
+    } catch {
+      throw new BridgeError("This audio file is unavailable.", 404);
+    }
+    if (!info.isFile()) throw new BridgeError("This audio file is unavailable.", 404);
+    if (!isAudioPath(resolved) || /[\x00-\x1f\x7f]/.test(resolved))
+      throw new BridgeError("Choose an audio file.");
+    const mimeType = audioMimeType(resolved);
+    const total = info.size;
+    const baseHeaders = {
+      "Content-Type": mimeType,
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "no-store",
+    };
+    if (method === "HEAD") {
+      response.writeHead(200, { ...baseHeaders, "Content-Length": total });
+      response.end();
+      return true;
+    }
+    const range = request.headers.range;
+    let start = 0;
+    let end = total > 0 ? total - 1 : 0;
+    let statusCode = 200;
+    if (typeof range === "string" && total > 0) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!match) {
+        response.writeHead(416, { "Content-Range": `bytes */${total}` });
+        response.end();
+        return true;
+      }
+      const from = match[1] ? Number(match[1]) : undefined;
+      const to = match[2] ? Number(match[2]) : undefined;
+      if (from === undefined && to !== undefined) {
+        start = Math.max(0, total - to);
+        end = total - 1;
+      } else {
+        start = from ?? 0;
+        end = to === undefined ? total - 1 : Math.min(total - 1, to);
+      }
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= total) {
+        response.writeHead(416, { "Content-Range": `bytes */${total}` });
+        response.end();
+        return true;
+      }
+      statusCode = 206;
+    }
+    const length = total === 0 ? 0 : end - start + 1;
+    response.writeHead(statusCode, {
+      ...baseHeaders,
+      "Content-Length": length,
+      ...(statusCode === 206 ? { "Content-Range": `bytes ${start}-${end}/${total}` } : {}),
+    });
+    if (total === 0) {
+      response.end();
+      return true;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const stream = createReadStream(resolved, { start, end });
+      const stop = () => stream.destroy();
+      response.once("close", stop);
+      stream.once("error", err => {
+        response.off("close", stop);
+        if (!response.headersSent) reject(err);
+        else {
+          response.destroy(err);
+          resolve();
+        }
+      });
+      response.once("finish", () => {
+        response.off("close", stop);
+        resolve();
+      });
+      stream.pipe(response);
+    });
+    return true;
+  }
   if (url.pathname === "/api/file/asset" && method === "GET") {
-    const asset = await readFileAsset(cwdOf(url, "path"), url.searchParams.get("path") ?? "");
+    // The preview revision distinguishes reloads in the browser. It never selects a file.
+    const cwd = cwdOf(url, "path", "revision");
+    const revision = url.searchParams.get("revision");
+    if (revision !== null && !/^\d{1,16}$/.test(revision)) throw new BridgeError("Invalid preview revision.");
+    const asset = await readFileAsset(cwd, url.searchParams.get("path") ?? "");
     // Only these validated passive assets may be framed by the private app. Other routes retain DENY.
     response.setHeader("X-Frame-Options", "SAMEORIGIN");
     response.setHeader(

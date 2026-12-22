@@ -104,6 +104,34 @@ test("the next report says which checks moved, and two identical files are one s
   assert.deepEqual(again.changed.length, 2, "a report that says the same keeps comparing with the one before the change");
 });
 
+test("Codebase reviews Zig sources and leaves dedicated test files out of suggestions", async t => {
+  const p = project();
+  t.after(p.done);
+  const contents = "pub fn render(a: u8, b: u8, c: u8, d: u8, e: u8) void {}\n";
+  p.write("src/render.zig", contents);
+  p.write("src/render_test.zig", contents);
+  p.write("tests/fixture.zig", contents);
+  p.git("2026-07-02", "add", "src/render.zig", "src/render_test.zig", "tests/fixture.zig");
+  const report = await codebaseReport(p.root, p.home);
+  assert.deepEqual(report.review.items.map(item => [item.file, item.kind, item.subject, item.value]),
+    [["src/render.zig", "Arguments", "render", 5]]);
+});
+
+test("a shallow checkout counts actual edits and excludes the artificial first snapshot", async t => {
+  const p = project();
+  t.after(p.done);
+  const copy = join(p.home, "shallow");
+  p.git("2026-06-11", "clone", "--no-local", "--depth", "1", "--quiet", p.root, copy);
+  const first = await codebaseReport(copy, p.home);
+  assert.equal(first.shallow, true);
+  assert.deepEqual(first.churnLog, []);
+  writeFileSync(join(copy, "src/a.ts"), "one\nTWO\nthree\nfour\nfive\n");
+  p.git("2026-06-12", "-C", copy, "commit", "-qm", "add one line", "--", "src/a.ts");
+  const second = await codebaseReport(copy, p.home);
+  assert.deepEqual(second.churnLog, [["2026-06-12", [[0, 1]]]]);
+  assert.equal((await codebaseReport(p.root, p.home)).shallow, false);
+});
+
 test("a folder that is not a Git project is refused", async t => {
   const folder = mkdtempSync(join(tmpdir(), "codebase-none-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));

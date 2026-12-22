@@ -84,7 +84,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   };
   const engine = createEngine();
   engine.stdin.on("error", (e) => log(`engine input: ${e.message}`));
-  const { threadCwd, threadSeen, childThreads, childIds, threadPolicy, smartPrune, threadSandbox, pendingDelegation, pendingHelperTurns, sessions, threadMcp, threadEnvironment, acps, claudeModel, pendingSteers, claudeEffort, resumeResults, materializedProviders } = createThreadState();
+  const { threadCwd, threadSeen, childThreads, childIds, threadPolicy, smartPrune, threadSandbox, pendingDelegation, pendingHelperTurns, sessions, threadMcp, threadEnvironment, acps, claudeModel, pendingSteers, claudeEffort, claudeServiceTier, resumeResults, materializedProviders } = createThreadState();
 
   const childThread = (c: ChildThread) => ({ ...c.thread, status: c.lane && !c.lane.done ? { type: "active", activeFlags: [] } : { type: "idle" }, updatedAt: Math.floor(now() / 1000) });
   async function storedChildren(rootIds: Set<string> | null) {
@@ -112,13 +112,17 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     isBridgeChild: (tid: string) => childThreads.has(tid),
     childrenOf: (ids) => [...childThreads].filter(([, child]) => ids.has(child.rootThreadId) || ids.has(child.thread.parentThreadId as string)).map(([id]) => id),
     forgetThread: (tid: string) => {
+      clearTimeout(reconnects.get(tid));
+      reconnects.delete(tid);
       cancelRelays(ws, tid);
       dropThreadSession(tid);
       for (const cache of [threadCwd, threadSeen, childThreads, childIds, threadPolicy, smartPrune,
-        threadSandbox, claudeModel, claudeEffort, resumeResults, sessionModel,
+        threadSandbox, claudeModel, claudeEffort, claudeServiceTier, resumeResults, sessionModel,
         threadCollab, threadAccess, lastTurnUsage, forkParent, queues, goals, ownHelpers, pendingSteers, materializedProviders]) cache.delete(tid);
     },
     forgetArchived: (tid: string) => {
+      clearTimeout(reconnects.get(tid));
+      reconnects.delete(tid);
       providerOwners.delete(tid); claudeModel.delete(tid); resumeResults.delete(tid);
       threadSeen.delete(tid); queues.delete(tid);
       for (const watched of subscriptions.values()) watched.delete(tid);
@@ -171,6 +175,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       decorate: (thread) => {
         if (claudeModel.has(tid)) {
           thread.model = claudeModel.get(tid); thread.reasoningEffort = claudeEffort.get(tid) ?? null;
+          if (claudeServiceTier.has(tid)) thread.serviceTier = claudeServiceTier.get(tid) ?? null;
           thread.status = owner.status();
         }
       },
@@ -215,6 +220,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     if (saved && isBridged(saved.model) && !providerOwners.has(threadId)) {
       claudeModel.set(threadId, saved.model);
       if (saved.effort) claudeEffort.set(threadId, saved.effort);
+      if (saved.serviceTier) claudeServiceTier.set(threadId, saved.serviceTier);
       claimProvider(threadId);
     }
     // A followup (A37) has no prompt of its own to find in Claude's record.
@@ -328,6 +334,8 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     if (!model || t.model === model) return false;
     t.model = model;
     t.reasoningEffort = (claudeModel.has(t.id) ? claudeEffort.get(t.id) : store?.[t.id]?.effort) ?? null;
+    const tier = claudeModel.has(t.id) ? claudeServiceTier.get(t.id) : store?.[t.id]?.serviceTier;
+    if (tier) t.serviceTier = tier;
     return true;
   }
   async function markHelpers(result: { thread?: EngineThread; data?: (EngineThread | string)[] }, ancestor?: string | null) {
@@ -380,7 +388,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       engineReqs.delete(id);
       // Shared EngineProxy tracks unanswered frames separately from this bridge's callbacks.
       (engine as { inflight?: Map<string, unknown> }).inflight?.delete(JSON.stringify(id));
-      reject(Object.assign(new Error("Reading saved sessions timed out. Retry /resume."), { code: "ETIMEDOUT" }));
+      reject(Object.assign(new Error("Elpis didn’t respond in time."), { code: "ETIMEDOUT" }));
       checkIdle();
     }, timeoutMs) : null;
     engineReqs.set(id, {
@@ -464,7 +472,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   const engineTurns = new BusyMap<string, string>(); // thread id -> its running engine turn
   const structured = new BusyMap<string, { key: string; sessionId?: string; cancelled?: boolean }>();
   const { unlistedClaudeThreads, missingThreadUntil } = createThreadList({ engineCall, activeTurns, ownModel, storeChain, loadStore, now, log });
-  const { claudeTurnsOf, providerHistory, resumeHistory, listProviderHistory, priorTranscript } = createProviderHistory({ forkParent, engineCall, resumeResults, activeTurns, childIds, storedChildren, threadSeen, providerOwners, forwarded, ws, toTui, storeChain, loadStore, textOf, log });
+  const { claudeTurnsOf, providerHistory, resumeHistory, listProviderHistory, priorTranscript } = createProviderHistory({ forkParent, engineCall, resumeResults, activeTurns, childIds, storedChildren, threadSeen, providerOwners, forwarded, ws, toTui, storeChain, loadStore, textOf });
   const { authorityOf, stopIfReduced, confirmations, ownHelpers, releaseHelpers, failHelper, enforceHelper, restrictHelper, openHelper, boundAccess, adoptHelper } = createHelperPermissions({ threadAccess, threadPolicy, UNSANDBOXED, AUTHORITY, accessModeOf, activeTurns, notify, engineCall, log, helperScope, engineTurns, helperConns, ws, context, engine, threadSandbox, claudeModel, lowest, isBridged, claimEngineHelper, explicitChatChoices, updateStore });
   const withPermissions = createClientPermissions({ automaticThreads, blockedAutomaticThreads, boundAccess, ceilingOf, claudeModel, engineCall, explicitChatChoices, handleMessage: data => handleMessage(data), helperConns, helperScope, loadStoreSnapshot, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, toTui, updateStore, ws }); // thread/resume id -> the helper it reopens
   async function resumeThread(msg: ThreadRequest) {
@@ -487,7 +495,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
           if (isBridged(params.model)) { claudeModel.set(tid, params.model); delete params.model; }
           await engineCall("thread/settings/update", params);
         }
-        let result = { ...(resumeResults.get(tid) as ResumeResult), ...(claudeModel.has(tid) && { model: claudeModel.get(tid), reasoningEffort: claudeEffort.get(tid) ?? null }) };
+        let result = { ...(resumeResults.get(tid) as ResumeResult), ...(claudeModel.has(tid) && { model: claudeModel.get(tid), reasoningEffort: claudeEffort.get(tid) ?? null, ...(claudeServiceTier.has(tid) ? { serviceTier: claudeServiceTier.get(tid) } : {}) }) };
         result = await resumeHistory(result, tid, savedStore, msg.params ?? {});
         await markHelpers(result);
         pendingResume.delete(msg.id); resumeOptions.delete(msg.id);
@@ -499,6 +507,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     if (!existing && savedStore[tid]?.model) {
       claudeModel.set(tid, savedStore[tid].model);
       if (savedStore[tid].effort) claudeEffort.set(tid, savedStore[tid].effort);
+      if (savedStore[tid].serviceTier) claudeServiceTier.set(tid, savedStore[tid].serviceTier);
       claimProvider(tid);
     }
     if (d) {
@@ -524,7 +533,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     loadStore, storeChain, updateStore, deletedThreads, claudeAccounts, AGENTS, agentOf, refuseSignedOut,
     acpErrorMessage, RECONNECT_MS, RECONNECT_NOTE, connectionDropped, announceLimits, smartPruneProxy,
     recordAccounts, fullFor, cancelRelays, ws, toTui, notify, threadCwd, threadSeen, childThreads,
-    childIds, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort,
+    childIds, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier,
     materializedProviders, sessionModel, threadAccess, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode,
     tokenSums, ctxChars, devChars, addChars, transcriptOf, lastTurnUsage, sendUsage, ensureAcp, catalogFor,
     engineCall, assertSubscriptionAllowed, elpisInstructions, subagentsAllowed, activeTurns, reconnects, pendingMirrors, priorTranscript,
@@ -705,8 +714,8 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   };
   engine.stdout.on("exit", engineExited);
   (engine as { once?: (event: "exit", listener: () => void) => void }).once?.("exit", engineExited);
-  const router = { AGENTS, catalogFor, HOME, acps, activeTurns, agentOf, answerChild, appMcpConfig, assertSubscriptionAllowed, archiveProvider, archivingThreads, boundAccess, cancelClaudeSteers, cancelWaitingClaudeSteers, checkIdle, childIds, childThreads, claimProvider, claudeAccountsRequest, claudeEffort, claudeModel, claudeSubscriptionRequest, claudeTurn, context, contexts, deleteThread, deletedThreads, deletingThreads, dropThreadSession, enforceHelper, engine, engineCall, explicitChatChoices, forkProviderChat, goalRequest, helperConns, helperScope, isBridged, listProviderHistory, loadStore, loadStoreSnapshot, log, markHelpers, now, openingEnvironment, openingMcp, openingReplies, ownHelpers, pendingArchive, pendingChildList, pendingConfigRead, pendingHelperMark, pendingHelperTurns, pendingItemsList, pendingLimitsRead, pendingMirrors, pendingModelList, pendingNativeRoutes, pendingResume, pendingSteers, pendingThreadList, pendingTurnsList, permissionWrites, providerContextFiles, providerHistory, providerOwners, queueRequest, queues, recoverClaudeTurn, relayed, releaseUnusedAcps, rememberStart, resumeOptions, resumeResults, resumeThread, revertThread, reviewClaude, runWorkGraph, sendClient, sessions, settleRelay, signedOutModel, startThread, steerClaude, storeChain, structured, structuredClaude, subscriptions, threadCollab, threadEnvironment, threadMcp, threadSeen, toTui, updateStore, viewers, workflowRequest, workflowToolConns, ws };
-  const engineMessages = { AGENTS, TOOL_APPROVALS, addSubscriptionLimits, adoptHelper, agentOf, announceLimits, archivingThreads, authorityOf, automaticThreads, blockedAutomaticThreads, catalogFor, chatAccess, chatBack, checkIdle, claimProvider, claudeEffort, claudeModel, connectionId, deletingThreads, dropThreadSession, engine, engineCall, engineReqs, engineTurns, explicitChatChoices, failHelper, forkParent, fullFor, helperConns, helperScope, helperThreads, loadStore, log, markHelpers, missingThreadUntil, nameModel, noteAccess, notePlan, notify, now, openHelper, openingEnvironment, openingMcp, ownModel, pendingAdopt, pendingArchive, pendingChildList, pendingConfigRead, pendingDelegation, pendingHelperMark, pendingHelperTurns, pendingHelpers, pendingItemsList, pendingLimitsRead, pendingModelList, pendingNativeRoutes, pendingResume, pendingStart, pendingThreadList, pendingTurnsList, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, queues, relayToTui, relayed, replayPlan, restrictHelper, resumeHistory, resumeOptions, resumeResults, sessions, settleRelay, shareHelper, signedOutModel, smartPrune, startingProviders, stopIfReduced, storeChain, storedChildren, subscriptions, threadCwd, threadEnvironment, threadMcp, threadPolicy, threadSeen, toOthers, toTui, unlistedClaudeThreads, updateStore, ws };
+  const router = { AGENTS, catalogFor, HOME, acps, activeTurns, agentOf, answerChild, appMcpConfig, assertSubscriptionAllowed, archiveProvider, archivingThreads, boundAccess, cancelClaudeSteers, cancelWaitingClaudeSteers, checkIdle, childIds, childThreads, claimProvider, claudeAccountsRequest, claudeEffort, claudeModel, claudeServiceTier, claudeSubscriptionRequest, claudeTurn, context, contexts, deleteThread, deletedThreads, deletingThreads, dropThreadSession, enforceHelper, engine, engineCall, explicitChatChoices, forkProviderChat, goalRequest, helperConns, helperScope, isBridged, listProviderHistory, loadStore, loadStoreSnapshot, log, markHelpers, now, openingEnvironment, openingMcp, openingReplies, ownHelpers, pendingArchive, pendingChildList, pendingConfigRead, pendingHelperMark, pendingHelperTurns, pendingItemsList, pendingLimitsRead, pendingMirrors, pendingModelList, pendingNativeRoutes, pendingResume, pendingSteers, pendingThreadList, pendingTurnsList, permissionWrites, providerContextFiles, providerHistory, providerOwners, queueRequest, queues, reconnects, recoverClaudeTurn, relayed, releaseUnusedAcps, rememberStart, resumeOptions, resumeResults, resumeThread, revertThread, reviewClaude, runWorkGraph, sendClient, sessions, settleRelay, signedOutModel, startThread, steerClaude, storeChain, structured, structuredClaude, subscriptions, threadCollab, threadEnvironment, threadMcp, threadSeen, toTui, updateStore, viewers, workflowRequest, workflowToolConns, ws };
+  const engineMessages = { AGENTS, TOOL_APPROVALS, addSubscriptionLimits, adoptHelper, agentOf, announceLimits, archivingThreads, authorityOf, automaticThreads, blockedAutomaticThreads, catalogFor, chatAccess, chatBack, checkIdle, claimProvider, claudeEffort, claudeModel, claudeServiceTier, connectionId, deletingThreads, dropThreadSession, engine, engineCall, engineReqs, engineTurns, explicitChatChoices, failHelper, forkParent, fullFor, helperConns, helperScope, helperThreads, loadStore, log, markHelpers, missingThreadUntil, nameModel, noteAccess, notePlan, notify, now, openHelper, openingEnvironment, openingMcp, ownModel, pendingAdopt, pendingArchive, pendingChildList, pendingConfigRead, pendingDelegation, pendingHelperMark, pendingHelperTurns, pendingHelpers, pendingItemsList, pendingLimitsRead, pendingModelList, pendingNativeRoutes, pendingResume, pendingStart, pendingThreadList, pendingTurnsList, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, queues, relayToTui, relayed, replayPlan, restrictHelper, resumeHistory, resumeOptions, resumeResults, sessions, settleRelay, shareHelper, signedOutModel, smartPrune, startingProviders, stopIfReduced, storeChain, storedChildren, subscriptions, threadCwd, threadEnvironment, threadMcp, threadPolicy, threadSeen, toOthers, toTui, unlistedClaudeThreads, updateStore, ws };
   return { router, engineMessages, activate(handler: (data: WebSocket.RawData | string, recovered?: boolean) => void, engineHandler: (line: string) => void) {
     handleMessage = handler;
     lineReader(engine.stdout, engineHandler);

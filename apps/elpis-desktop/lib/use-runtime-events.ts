@@ -350,7 +350,8 @@ export function useRuntimeEvents({
           }
           const currentTurn = threadId && activeTurnsRef.current[threadId];
           const finishing = method === "turn/completed";
-          const endsCurrent = finishing && (!currentTurn || currentTurn === params.turn.id);
+          const repeatedFailure = finishing && params.turn.error && completedTurns.current.has(params.turn.id);
+          const endsCurrent = finishing && !repeatedFailure && (!currentTurn || currentTurn === params.turn.id);
           // Late or repeated completions must not release messages belonging to a newer turn.
           if (threadId && (endsCurrent || method === "turn/started") && !completedTurns.current.has(params.turn.id))
             void sendQueuedFollowUp(method, params).catch(error =>
@@ -395,7 +396,6 @@ export function useRuntimeEvents({
           if (method === "turn/started" && !completedTurns.current.has(params.turn.id)) {
             setActiveTurns(prev => ({ ...prev, [params.threadId]: params.turn.id }));
             setRuntimeNotices(prev => without(prev, params.threadId));
-            setFailedTurns(prev => without(prev, params.threadId));
             patchThread(params.threadId, { status: { type: "active" } });
             setStoppedTurns(prev => without(prev, params.threadId));
           }

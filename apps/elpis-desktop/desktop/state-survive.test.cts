@@ -190,7 +190,7 @@ test("retrying the same value after an actual write failure really persists it",
   assert.equal(createStateStore(file).read()["elpis-projects-v1"], "project input");
 });
 
-test("only the app main frame can read state or choose a folder; cancel has no side effects", async () => {
+test("only the app main frame can read state or choose a folder; cancel has no side effects", async t => {
   const handlers = new Map<string, Handler>(),
     listeners = new Map<string, Handler>();
   const ipcMain = {
@@ -203,15 +203,20 @@ test("only the app main frame can read state or choose a folder; cancel has no s
     webContents = { mainFrame };
   const host = { webContents };
   let dialogs = 0;
+  let selected: string | null = null;
   const dialog = {
     showOpenDialog: async () => {
       dialogs++;
-      return { canceled: true, filePaths: [] };
+      return { canceled: selected === null, filePaths: selected ? [selected] : [] };
     },
   };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "elpis-state-ipc-")), "workspace.json");
+  const dir = path.dirname(file);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const commandHome = path.join(dir, "home");
   const dispose = registerState({
     host,
+    commandHome,
     origin: "http://127.0.0.1:45001",
     ipcMain,
     dialog,
@@ -235,7 +240,18 @@ test("only the app main frame can read state or choose a folder; cancel has no s
     );
   assert.equal(await handlers.get("elpis:folder")!(own), null);
   assert.equal(dialogs, 1);
-  const dir = path.dirname(file);
+  const add = handlers.get("elpis:codebase:add")!;
+  await assert.rejects(() => add(foreign, dir), /application/);
+  const repo = path.join(dir, "chosen");
+  require("node:child_process").execFileSync("git", ["init", "-q", repo]);
+  assert.equal(await add(own, repo), null, "renderer arguments cannot authorize a root on cancel");
+  assert.equal(fs.existsSync(commandHome), false);
+  selected = dir;
+  assert.deepEqual(await add(own, repo), { error: "Choose a Git repository or a folder inside one." });
+  assert.equal(fs.existsSync(commandHome), false);
+  selected = repo;
+  assert.deepEqual(await add(own, dir), { root: fs.realpathSync(repo), name: "chosen", usedAt: 0, committedAt: 0 });
+  assert.equal(fs.existsSync(file), false, "adding a repository leaves the sidebar workspace alone");
   assert.equal(await handlers.get("elpis:folder:resolve")!(own, dir), fs.realpathSync(dir));
   await assert.rejects(() => handlers.get("elpis:folder:resolve")!(own, file), /folder/);
   await assert.rejects(() => handlers.get("elpis:folder:resolve")!(own, "relative"), /absolute/);

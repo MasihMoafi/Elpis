@@ -93,6 +93,10 @@ jobs:
         run: node --test ../../tools/elpis-claude/test/native-proxy.test.mts
       - name: Verify Claude adapter startup, worker isolation and shutdown
         run: node --test --test-concurrency=1 ../../tools/elpis-claude/test/context-agent-worker.test.mts
+      - name: Check provider history and retries with the scripted engine
+        run: >-
+          node --test --test-name-pattern='provider history|failed carrier persistence|completed chat survives'
+          ../../tools/elpis-claude/test/turn-delivery.test.mts
       - name: Verify the agent session directory and bundled tools
         run: node --test ../../tools/elpis-claude/test/matilda-mcp.test.mts
       - name: Verify live delegation changes and explicit workflows through the shared bridge

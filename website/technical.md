@@ -23,7 +23,7 @@ result before the main model sees it (illustrated with fixture data, not a captu
 
 ![Elpis concept walkthrough — launch, Context Ledger, and Smart Prune admission, illustrated](docs/assets/elpis-scroll-demo.gif)
 
-<details><summary>Current development interface · September 9</summary>
+<details><summary>Historical terminal captures · September 9</summary>
 
 ![Elpis startup, Elpising, streaming text, and Context Ledger animations — development widget captures](docs/assets/elpis-context-motion-20260909.gif)
 
@@ -66,12 +66,12 @@ dissolve, and coalescing responses. These changes are newer than the September 5
 
 ## Quickstart
 
-Linux x86_64. Download from the [v0.5.4 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4):
+Linux x86_64. Download from the [v0.5.5 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5):
 
-- **Ubuntu, Debian:** `sudo apt install ./elpis_0.5.4_amd64.deb ./elpis-desktop_0.5.4_amd64.deb`, then `elpis-app`.
-- **Fedora, Arch, Omarchy, any Linux:** `chmod +x Elpis-0.5.4-x86_64.AppImage`, then run it; add `elpis` to run the terminal app.
+- **Ubuntu 24.04 or Debian 13 and later** — `sudo apt install ./elpis_0.5.5_amd64.deb ./elpis-desktop_0.5.5_amd64.deb`, then `elpis-app`.
+- **Fedora, Arch and Omarchy** — Run `chmod +x Elpis-0.5.5-x86_64.AppImage`, then `./Elpis-0.5.5-x86_64.AppImage`. Add `elpis` to open the terminal app.
 - **Arch, Omarchy (native package):** `git clone https://github.com/MasihMoafi/Elpis && cd Elpis/packaging/aur/elpis-bin && makepkg -si`.
-- **Terminal app only:** `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.4/scripts/install-elpis.sh | bash` (read it first).
+- **Terminal app only:** `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.5/scripts/install-elpis.sh | bash` (read it first).
 
 Both apps share one engine and one state folder. Sign in with ChatGPT or Claude, or set up a provider. Claude models run through your own [Claude Code](https://code.claude.com) install.
 
@@ -120,21 +120,29 @@ Elpis keeps OpenAI Codex's Rust turn loop, tool execution, patch handling, sessi
 
 The desktop app runs the same engine as the terminal app and shares its state folder, `~/.elpis-next`.
 
-Chat with GPT, Claude and Gemini models; use your ChatGPT or Claude subscription or an API key, and switch models without losing the thread. Under the composer you choose the Ledger, Smart Prune and subagents. Import chats from Claude Code and Codex.
+Chat with GPT, Claude and Gemini models; use your ChatGPT or Claude subscription or an API key, and switch models without losing the thread. Use Context to inspect the files and instructions included with a message. The project Ledger lives in the sidebar. Import chats from Claude Code and Codex.
 
-Pick a theme (Elpis, Paper, Midnight or Plum), each in light and dark, or build your own in Settings → Appearance.
+Choose a light or dark palette in Settings → Appearance.
 
 ![One Elpis desktop chat in six themes: Elpis dark and light, Midnight dark, Paper light, Plum dark and Midnight light](docs/assets/themes.gif)
 
 ### Workflows
 
-Describe a job. The Mother agent, the planning agent, either does it herself or designs a team of agents that you can see and edit on a board. Each agent owns its own folder, a second agent checks its work, and the Mother agent reviews the combined result before anything reaches your project.
+In Workflows → Board, choose a project and enter “Draw a plan for the open Ledger tasks.” Elpis draws a card for each open item and connects prerequisites. Drawing a plan starts no workers. Check the planned folders and the completion rules on each card. A report-only task writes findings without changing the project files.
 
-![Workflows: the Mother agent designs a team, runs it and checks each agent's work](docs/assets/workflows.gif)
+[Watch the 19-second Board recording](https://elpis.masihmoafi.com/#demo)
+
+![The Board shows two parallel checks and a final review](docs/assets/plan-shown.png)
+
+Open Map, search the team for a task and select its card to read that worker’s conversation. Return through Workflows. Mother keeps her reviews with the run. A rejected change can go back to its writer and checker before you review and apply the result.
+
+[Find a worker’s chat in the Map](https://elpis.masihmoafi.com/#team-map)
 
 ### Love Spot
 
-A drawing board where Matilda, the app's companion, answers and draws with you. Paste screenshots onto the board and draw on them.
+Open Drawing in the side panel to sketch beside a chat, or use Love Spot for the full board. Switching views keeps the drawing and the draft.
+
+Settings → Voice selects the voice for Read Aloud and Matilda. With a supported ChatGPT voice, Matilda can start speaking before the reply finishes. The reader can reuse the connection for up to a minute between replies in the same chat. Switching chats leaves the active passage playing.
 
 ![Love Spot: Matilda answers on the drawing board](docs/assets/lovespot.gif)
 

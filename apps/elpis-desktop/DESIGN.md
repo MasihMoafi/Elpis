@@ -64,6 +64,7 @@ Masih, 29 Oct: "map every style feature of chatgpt app into a clear spec that's 
 ## 4. Shared patterns: reuse before writing
 | Need | Use | Where |
 | --- | --- | --- |
+| Editing text in place | Use the inline variant of `Input` or `Textarea`. Keep the original label or bubble in flow. Match its font, position and dimensions when editing starts. Keep adjacent controls and attachments visible. | `components/ui/input.tsx`, `components/ui/textarea.tsx`, `tests/message-edit.test.cts`, `tests/canvas-keys.test.cts`, `tests/settings-row-layout.test.cts` |
 | A settings page | `SettingsHeader`, `SettingsGroup`, `SettingRow`, `SettingsNotice`, `SettingsEmpty`, `SettingsActions`, `Segmented`, `Choice` | `components/settings/rows.tsx` |
 | A list of items with a state and an action | `CustomizeRow` in `.customize-list` | `components/customize-view.tsx`, `customize-plugins.tsx` |
 | Actions on an item | `MenuAction` with `MoreMenu` / `RightClickMenu`; one action is a button, not a menu | `components/action-menu.tsx`, `thread-actions.tsx` |

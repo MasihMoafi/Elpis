@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { fileAssetUrl } from "@/lib/files-pane";
@@ -9,6 +9,71 @@ import { WindowedFileEditor } from "@/components/windowed-file-editor";
 import { usePreferences } from "@/lib/preferences";
 import type { Marks } from "@/components/file-editor";
 import type { FileRead } from "@/bridge/files.mts";
+
+export function FilePreviewError({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div className="files-note file-preview-error">
+      <p className="files-error" role="alert">{message}</p>
+      <Button type="button" variant="outline" size="sm" onClick={retry}>Retry preview</Button>
+    </div>
+  );
+}
+
+/** Reading the file details and decoding its image are separate requests. */
+export function ImageFilePreview({ src, name, retry }: { src: string; name: string; retry: () => void }) {
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [actual, setActual] = useState(false);
+  const [canEnlarge, setCanEnlarge] = useState(false);
+  const frame = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const target = useRef({ x: 0, y: 0 });
+  useLayoutEffect(() => {
+    const picture = image.current;
+    if (!picture || status !== "ready") return;
+    if (actual) {
+      // Keep the clicked part of a large image visible at its original size.
+      frame.current?.scrollTo(target.current.x, target.current.y);
+      return;
+    }
+    frame.current?.scrollTo(0, 0);
+    const measure = () => setCanEnlarge(picture.clientWidth < picture.naturalWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(picture);
+    return () => observer.disconnect();
+  }, [actual, status]);
+  if (status === "failed") return <FilePreviewError message="Elpis couldn’t display this image." retry={retry} />;
+  const action = actual ? "Fit image to width" : "Show image at actual size";
+  return (
+    <div className="file-image" ref={frame}>
+      {status === "loading" && <p className="files-note" role="status">Loading image…</p>}
+      <Button
+        type="button"
+        variant="surface"
+        disabled={!actual && !canEnlarge}
+        aria-label={action}
+        title={canEnlarge ? action : undefined}
+        data-actual={actual || undefined}
+        onClick={event => {
+          const picture = image.current;
+          if (!picture) return;
+          const box = picture.getBoundingClientRect();
+          const extra = event.detail ? picture.naturalWidth / box.width - 1 : 0;
+          target.current = { x: (event.clientX - box.left) * extra, y: (event.clientY - box.top) * extra };
+          setActual(!actual);
+        }}
+        onKeyDown={event => {
+          if (event.key !== "Escape" || !actual) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setActual(false);
+        }}
+      >
+        <img ref={image} alt={name} src={src} onLoad={() => setStatus("ready")} onError={() => setStatus("failed")} />
+      </Button>
+    </div>
+  );
+}
 
 /** Large files stay out of the editor and only one bounded slice enters the document. */
 export function LargeTextPreview({

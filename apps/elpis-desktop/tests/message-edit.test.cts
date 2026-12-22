@@ -4,12 +4,15 @@ const { reopenChat } = require('./controls.cts');
 import type { TestContext } from 'node:test';
 const { test }: typeof import('node:test') = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture, CWD } = require('./parity-fixture.cts');
+const { fixture, CWD, PNG } = require('./parity-fixture.cts');
 
 const PROMPT = 'Private pencil verdict 714\n\nمتن فارسی';
-const user = (turnId: string, id: string, text: string) => ({ turnId, item: { id, type: 'userMessage', content: [{ type: 'text', text }] } });
+const user = (turnId: string, id: string, text: string, picture = false) => ({ turnId, item: { id, type: 'userMessage', content: [
+  { type: 'text', text },
+  ...(picture ? [{ type: 'image', name: 'sample.png', url: `data:image/png;base64,${PNG.toString('base64')}` }] : []),
+] } });
 const reply = (turnId: string, text: string) => ({ turnId, item: { id: `reply-${turnId}`, type: 'agentMessage', text } });
-type Locator = { evaluate<T>(fn: (element: Element) => T): Promise<T>; locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
+type Locator = { evaluate<T>(fn: (element: Element) => T): Promise<T>; locator(selector: string): Locator; last(): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
 type Page = {
   locator(selector: string): Locator;
   getByRole(role: string, options: object): Locator;
@@ -37,9 +40,9 @@ async function using(
   t: TestContext,
   extra: Record<string, unknown>,
   run: (f: Fixture, control: Control) => Promise<void>,
-  { prompt = PROMPT, colorScheme = 'light', nativeClipboard = false } = {},
+  { prompt = PROMPT, colorScheme = 'light', nativeClipboard = false, picture = false } = {},
 ) {
-  const history: History = [user('earlier', 'earlier-user', 'Earlier input'), reply('earlier', 'Earlier reply'), user('latest', 'latest-user', prompt)];
+  const history: History = [user('earlier', 'earlier-user', 'Earlier input'), reply('earlier', 'Earlier reply'), user('latest', 'latest-user', prompt, picture)];
   let fail = true;
   const f = await fixture({
     ...(process.env.ELPIS_MESSAGE_EDIT_STATIC_DIR ? { staticDir: process.env.ELPIS_MESSAGE_EDIT_STATIC_DIR } : {}),
@@ -171,6 +174,90 @@ test('only the draft has extra room around its text', t => using(t, {}, async ({
   await edit.press('Escape');
   assert.deepEqual(await geometry(sent), compact);
 }));
+
+const layoutTolerance = 0.75;
+async function messageLayout(field: Locator) {
+  return field.evaluate(async element => {
+    const bubble = element.closest('.message.user')!;
+    const image = bubble.querySelector('img');
+    if (image) await image.decode();
+    await document.fonts.ready;
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const scroll = bubble.closest('.chat-scroll')!;
+    const transcript = scroll.getBoundingClientRect();
+    const previous = scroll.querySelector('.message.agent')!.getBoundingClientRect();
+    const frame = bubble.getBoundingClientRect();
+    const box = element.getBoundingClientRect(), style = getComputedStyle(element);
+    const photo = image?.getBoundingClientRect();
+    return {
+      geometry: {
+        x: frame.left - transcript.left, y: frame.top - transcript.top,
+        width: frame.width, height: frame.height,
+        previousReplyY: previous.top - transcript.top,
+        left: box.left - frame.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+        right: frame.right - box.right + parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight),
+        top: box.top - frame.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+        textHeight: box.height - parseFloat(style.borderBlockStartWidth) - parseFloat(style.borderBlockEndWidth)
+          - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+        ...(photo && { imageX: photo.x - frame.x, imageY: photo.y - frame.y, imageWidth: photo.width, imageHeight: photo.height }),
+      },
+      typography: {
+        family: style.fontFamily, size: style.fontSize, weight: style.fontWeight, lineHeight: style.lineHeight,
+        spacing: style.letterSpacing, direction: style.direction,
+      },
+      overflow: element.scrollHeight - element.clientHeight,
+    };
+  });
+}
+
+type MessageLayout = Awaited<ReturnType<typeof messageLayout>>;
+function assertSameLayout(before: MessageLayout, after: MessageLayout) {
+  for (const key of Object.keys(before.geometry) as (keyof MessageLayout['geometry'])[]) {
+    const expected = before.geometry[key]!, actual = after.geometry[key];
+    assert.ok(actual !== undefined && Math.abs(actual - expected) <= layoutTolerance, `${key}: expected ${expected}, got ${actual}`);
+  }
+  assert.deepEqual(after.typography, before.typography);
+  assert.ok(after.overflow <= 1, 'all lines remain visible');
+}
+
+for (const { label, prompt, picture = false } of [
+  { label: 'single glyph', prompt: 'i' },
+  { label: 'short', prompt: 'OK' },
+  { label: 'wrapped', prompt: 'Keep the original line breaks while reviewing this paragraph together. '.repeat(4).trim() },
+  { label: 'mixed Persian and English', prompt: 'لطفاً نسخه English را بررسی کن' },
+  { label: 'attached image', prompt: 'Describe the picture', picture: true },
+]) {
+  test(`sent message Edit keeps the layout in place · ${label}`, t => using(t, {}, async ({ page, composer, posts }) => {
+    const turn = page.locator('.user-turn').last();
+    const body = turn.locator('.message-body');
+    const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+    const draft = 'Keep this separate draft';
+    await composer.fill(draft);
+    assert.equal(await body.innerText(), prompt);
+    const before = await messageLayout(body);
+    const line = parseFloat(before.typography.lineHeight);
+    if (label === 'wrapped') assert.ok(before.geometry.textHeight >= 2 * line - layoutTolerance, 'fixture actually wraps');
+    if (picture) assert.ok((before.geometry.imageWidth ?? 0) > 0, 'attachment is visible');
+
+    await turn.getByRole('button', { name: 'Edit message', exact: true }).click();
+    assert.equal(await edit.inputValue(), prompt);
+    const active = await messageLayout(edit);
+    assertSameLayout(before, active);
+
+    await edit.fill(prompt + '\nA\nB');
+    const expanded = await messageLayout(edit);
+    assert.ok(expanded.geometry.textHeight >= active.geometry.textHeight + 2 * line - layoutTolerance, 'input grows by two lines');
+    assert.ok(expanded.geometry.height > active.geometry.height, 'bubble grows with its input');
+    assert.ok(expanded.overflow <= 1, 'new lines fit without scrolling');
+
+    await page.getByRole('form', { name: 'Edit message', exact: true }).getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(await body.innerText(), prompt);
+    assert.equal(await edit.count(), 0);
+    assertSameLayout(before, await messageLayout(body));
+    assert.equal(await composer.inputValue(), draft);
+    assert.deepEqual(posts.filter(post => /\/(turns|interrupt|revert)$/.test(post.path)), []);
+  }, { prompt, picture }));
+}
 
 test('a complete recent Claude turn edits with an older cursor; Cancel/Escape and failed Send preserve input', t => using(t, {}, async (f, control) => {
   const { page, composer } = f;

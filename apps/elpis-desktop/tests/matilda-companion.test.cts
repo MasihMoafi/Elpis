@@ -10,6 +10,68 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const { checkZenLeaf } = require('./controls.cts');
 const { loveSpotFixture }: { loveSpotFixture(options: LoveSpotOptions): Promise<LoveSpotFixture> } = require('./love-spot-fixture.cts');
 
+test('the pin handles /clear locally and protects an active reply and the main draft', async t => {
+  const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const original = { id: 'chat-a', model: 'sample', modelProvider: 'openai', cwd: '/tmp/fixture' };
+  const earlier = { turnId: 'earlier', item: { id: 'first', type: 'agentMessage', text: 'Previous test answer' } };
+  let thread = original, busy = true, refused = false;
+  const f = await fixture({ width: 1200, height: 800, colorScheme: 'light', routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: thread.id, reason: '' }),
+    '/api/love-spot/talk': () => ({ thread, entries: thread === original ? [earlier] : [], busy }),
+    '/api/love-spot/talk/new': () => {
+      if (busy || refused) return { __http: 409, error: 'Love Spot is already replying. Wait for this turn.' };
+      thread = { ...original, id: 'new-chat' };
+      return { thread };
+    },
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const { page } = f;
+  const pin = page.getByRole('region', { name: 'Pinned Matilda', exact: true });
+  const avatar = pin.getByRole('button', { name: 'Chat with Matilda', exact: true });
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda', exact: true });
+  const field = mini.getByRole('textbox', { name: 'Message Matilda', exact: true });
+  const previous = mini.getByText('Previous test answer', { exact: true });
+  const requests = () => f.posts.filter(post => post.path === '/api/love-spot/talk/new');
+  const shot = async (label: string) => {
+    const dir = process.env.ELPIS_REVIEW_SHOTS;
+    if (dir) await page.screenshot({ path: `${dir}/pin-clear-${label}.png`, animations: 'disabled' });
+  };
+  await f.composer.fill('Unrelated draft');
+  await avatar.click(); await previous.waitFor();
+  await field.fill('/clear'); await field.press('Enter');
+  await mini.getByRole('alert').filter({ hasText: /replying/i }).waitFor({ timeout: 3500 });
+  assert.equal(await field.inputValue(), '/clear');
+  assert.equal(requests().length, 0);
+  await shot('busy');
+  busy = false; refused = true;
+  await mini.getByText('Matilda is replying…', { exact: true }).waitFor({ state: 'detached' });
+  await field.press('Enter');
+  await mini.getByRole('alert').filter({ hasText: 'Wait for this turn' }).waitFor({ timeout: 3500 });
+  assert.equal(requests().length, 1);
+  assert.ok(await previous.isVisible());
+  assert.equal(await field.inputValue(), '/clear');
+  refused = false;
+  await field.fill('/cle');
+  const option = mini.getByRole('option', { name: /\/clear/ });
+  await option.waitFor();
+  await shot('choice');
+  await option.click();
+  await previous.waitFor({ state: 'detached' });
+  assert.equal(await field.inputValue(), '');
+  assert.equal(requests().length, 2);
+  assert.equal((requests()[1]!.body as { threadId?: string }).threadId, original.id);
+  await page.keyboard.press('Escape');
+  await mini.waitFor({ state: 'hidden' });
+  await avatar.click(); await field.waitFor();
+  assert.ok(await pin.isVisible());
+  assert.equal(await previous.count(), 0);
+  assert.equal(await f.composer.inputValue(), 'Unrelated draft');
+  assert.equal(f.posts.filter(post => post.path === '/api/love-spot/talk').length, 0);
+  assert.deepEqual(f.errors, []);
+});
+
 // Fitting her into a narrow window is temporary: it never rewrites where she was put (27 Oct: she "jumps from top
 // right to that position when I opened something").
 test('a narrow window keeps Matilda on screen, then she returns to her place', { timeout: 60000 }, async t => {

@@ -6,6 +6,21 @@ function applyCategoryPalette() {
   CATEGORIES.forEach(category => document.documentElement.style.setProperty(`--category-${category.key}`, category[theme]));
 }
 applyCategoryPalette();
+const recordings = document.querySelectorAll('.release-choices a');
+function selectRecording() {
+  const active = location.hash === '#team-map' ? '#team-map' : '#demo';
+  for (const link of recordings) {
+    const panel = document.getElementById(link.getAttribute('aria-controls'));
+    const selected = link.hash === active;
+    if (!selected) panel.querySelector('video').pause();
+    panel.hidden = !selected;
+    link.setAttribute('aria-current', String(selected));
+  }
+}
+if (recordings.length) {
+  selectRecording();
+  window.addEventListener('hashchange', selectRecording);
+}
 new MutationObserver(applyCategoryPalette).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 const demoLedger = document.querySelector('[data-native-ledger="demo"]');
 if (demoLedger) demoLedger.innerHTML = ledgerMarkup(demoSnapshot(admissionStateAt(0)), { compact: true });

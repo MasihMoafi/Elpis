@@ -36,6 +36,17 @@ export function parseCreditEffort(model: string, value: unknown): { ok: true; ef
   return match ? { ok: true, effort: match.value } : { ok: false };
 }
 
+const CREDIT_SERVICE_TIER_RE = /^[a-z][a-z0-9_-]{1,31}$/;
+
+export function parseCreditServiceTier(value: unknown): { ok: true; serviceTier: string | undefined } | { ok: false } {
+  if (value === undefined || value === null || value === "" || value === "default" || value === "auto") {
+    return { ok: true, serviceTier: undefined };
+  }
+  if (typeof value !== "string") return { ok: false };
+  const normalized = value === "fast" ? "priority" : value;
+  return CREDIT_SERVICE_TIER_RE.test(normalized) ? { ok: true, serviceTier: normalized } : { ok: false };
+}
+
 function loopbackBaseUrl(raw: string | undefined): string {
   const value = raw?.trim();
   if (!value) return "https://api.openai.com/v1";
@@ -69,14 +80,16 @@ export async function creditModels(client: OpenAI) {
   return [...ids].sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
 }
 
-export function buildCreditRequestParams({ model, effort, instructions, input, tools }: {
+export function buildCreditRequestParams({ model, effort, serviceTier, instructions, input, tools }: {
   model: string;
   effort?: unknown;
+  serviceTier?: unknown;
   instructions?: string | undefined;
   input: ResponseInputItem[];
   tools: FunctionTool[];
 }): ResponseCreateParamsStreaming {
   const parsed = parseCreditEffort(model, effort);
+  const parsedTier = parseCreditServiceTier(serviceTier);
   return {
     model,
     ...(instructions ? { instructions } : {}),
@@ -86,21 +99,51 @@ export function buildCreditRequestParams({ model, effort, instructions, input, t
     input,
     tools,
     ...(parsed.ok && parsed.effort ? { reasoning: { effort: parsed.effort } } : {}),
+    ...(parsedTier.ok && parsedTier.serviceTier
+      ? { service_tier: parsedTier.serviceTier as NonNullable<ResponseCreateParamsStreaming["service_tier"]> }
+      : {}),
   };
+}
+
+const TRANSIENT_CREDIT_ERROR = /connection|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|socket hang up|fetch failed|network|premature close|other side closed|stream ended before the response completed|bad gateway|service unavailable|gateway timeout|\b(?:502|503|504)\b/i;
+
+function isTransientCreditError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const status = "status" in error && typeof error.status === "number" ? error.status : undefined;
+  if (status !== undefined) return status === 408 || status === 502 || status === 503 || status === 504;
+  const msg = "message" in error && typeof error.message === "string" ? error.message : String(error);
+  return TRANSIENT_CREDIT_ERROR.test(msg);
 }
 
 export async function streamCreditResponse(client: OpenAI, params: ResponseCreateParamsStreaming, signal: AbortSignal, onText: (delta: string) => Promise<void>) {
   // Preserve the API's output items for the next request, including tool calls and encrypted reasoning.
-  let response: Response | undefined;
-  const stream = await client.responses.create(params, { signal });
-  for await (const event of stream) {
-    if (event.type === "response.output_text.delta" || event.type === "response.refusal.delta") await onText(event.delta);
-    if (event.type === "response.completed" || event.type === "response.failed" || event.type === "response.incomplete") response = event.response;
-    if (event.type === "error") throw new Error(event.message);
+  const baseDelay = Number(process.env.OPENAI_CREDITS_RETRY_MS);
+  const delays = Number.isFinite(baseDelay) && baseDelay >= 0 ? [baseDelay, baseDelay * 2] : [350, 1000];
+  for (let attempt = 0; ; attempt++) {
+    let emitted = false;
+    try {
+      let response: Response | undefined;
+      const stream = await client.responses.create(params, { signal });
+      for await (const event of stream) {
+        if (event.type === "response.output_text.delta" || event.type === "response.refusal.delta") {
+          emitted = true;
+          await onText(event.delta);
+        }
+        if (event.type === "response.completed" || event.type === "response.failed" || event.type === "response.incomplete") response = event.response;
+        if (event.type === "error") throw new Error(event.message);
+      }
+      if (!response) throw new Error("The OpenAI API stream ended before the response completed.");
+      if (response.status !== "completed") throw new Error(response.error?.message || `OpenAI response ${response.status}: ${response.incomplete_details?.reason || "no complete answer"}`);
+      return response;
+    } catch (error) {
+      if (signal.aborted || emitted || attempt >= delays.length || !isTransientCreditError(error)) throw error;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, delays[attempt]);
+        const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new Error("Aborted")); };
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+    }
   }
-  if (!response) throw new Error("The OpenAI API stream ended before the response completed.");
-  if (response.status !== "completed") throw new Error(response.error?.message || `OpenAI response ${response.status}: ${response.incomplete_details?.reason || "no complete answer"}`);
-  return response;
 }
 
 export function promptContent(blocks: ContentBlock[]): ResponseInputMessageContentList {

@@ -380,7 +380,7 @@ export function ChatMessage({
             <MessageButtons actions={actions} />
             {speaking && speech && (
               <OptionSelect size="sm" aria-label="Read aloud speed" value={String(speech.speed)} onChange={event => speech.setSpeed(Number(event.target.value))}>
-                {[0.5, 0.75, 1, 1.25, 1.3, 1.4, 1.5, 1.75, 2].map(value => <option key={value} value={String(value)}>{value}×</option>)}
+                {[0.5, 0.75, 1, 1.1, 1.25, 1.3, 1.4, 1.5, 1.75, 2].map(value => <option key={value} value={String(value)}>{value}×</option>)}
               </OptionSelect>
             )}
           </InkRow>
@@ -399,8 +399,8 @@ export function ChatMessage({
             aria-keyshortcuts={zenReader ? "Shift+F10" : undefined}
             {...(speechAction.length
               ? {
-                  onPointerEnter: speech?.warm,
-                  onFocus: speech?.warm,
+                  onPointerEnter: () => speech?.warm(),
+                  onFocus: () => speech?.warm(),
                   onPointerDownCapture: (event: React.PointerEvent<HTMLElement>) => {
                     if (event.currentTarget.contains(event.target as Node)) captureSelection(event.currentTarget);
                   },

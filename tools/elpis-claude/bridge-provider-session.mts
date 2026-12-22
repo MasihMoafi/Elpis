@@ -1,7 +1,8 @@
+import { ensureProviderHistory } from "./bridge-history.mts";
 import type { Dependencies } from './bridge-turn-types.mts';
 import type { Acp } from "./bridge-acp.mts";
 import type { BridgeError, ClaudeTurnRequest, ProviderAgent, ProviderTurn } from "./bridge-types.mts";
-export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors, threadId, req, followup, agent, accountId, turnState, cwd }: Pick<Dependencies, "log" | "SUBAGENT_TOOLS" | "SUBAGENTS_DISABLED" | "mcpServersFor" | "acpServersFrom" | "loadStore" | "storeChain" | "updateStore" | "refuseSignedOut" | "smartPruneProxy" | "threadCwd" | "threadSeen" | "threadPolicy" | "smartPrune" | "sessions" | "threadMcp" | "threadEnvironment" | "claudeModel" | "claudeEffort" | "materializedProviders" | "sessionModel" | "MODE_NAMES" | "claudeModeOf" | "accessModeOf" | "sandboxOf" | "sessionMode" | "devChars" | "ensureAcp" | "catalogFor" | "dropThreadSession" | "engineCall" | "elpisInstructions" | "subagentsAllowed" | "pendingMirrors"> & {
+export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors, priorTranscript, threadId, req, followup, agent, accountId, turnState, cwd }: Pick<Dependencies, "log" | "SUBAGENT_TOOLS" | "SUBAGENTS_DISABLED" | "mcpServersFor" | "acpServersFrom" | "loadStore" | "storeChain" | "updateStore" | "refuseSignedOut" | "smartPruneProxy" | "threadCwd" | "threadSeen" | "threadPolicy" | "smartPrune" | "sessions" | "threadMcp" | "threadEnvironment" | "claudeModel" | "claudeEffort" | "claudeServiceTier" | "materializedProviders" | "sessionModel" | "MODE_NAMES" | "claudeModeOf" | "accessModeOf" | "sandboxOf" | "sessionMode" | "devChars" | "ensureAcp" | "catalogFor" | "dropThreadSession" | "engineCall" | "elpisInstructions" | "subagentsAllowed" | "pendingMirrors" | "priorTranscript"> & {
     threadId: string;
     req: ClaudeTurnRequest;
     followup: boolean;
@@ -12,11 +13,16 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
 }) {
     await pendingMirrors.get(threadId);
     const carrier = threadSeen.get(threadId);
+    // Keep an explicit switch across a failed history read and reconnect. The
+    // session ID still belongs to the old provider until the new session opens.
+    const model = claudeModel.get(threadId);
+    if (model && !followup && !carrier?.ephemeral) {
+        const effort = claudeEffort.get(threadId) ?? null;
+        const serviceTier = claudeServiceTier.get(threadId) ?? null;
+        await updateStore(st => { st[threadId] = { ...st[threadId], model, effort, ...(serviceTier !== null ? { serviceTier } : {}) }; });
+    }
     if (!carrier?.ephemeral && carrier?.historyMode === "paginated" && !materializedProviders.has(threadId)) {
-        // Native turns persist at TurnStart; provider turns never enter that path.
-        // A full paginated read is the engine's Standard persistence barrier. Wait
-        // before inference so a crash cannot leave Claude's record without its carrier.
-        await engineCall("thread/read", { threadId, includeTurns: true }, 5000);
+        await ensureProviderHistory(engineCall, threadId);
         materializedProviders.add(threadId);
     }
     if (agent.available?.() === false) throw new Error(`Configure ${agent.label} before sending a message in this chat.`);
@@ -41,6 +47,7 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
     const subagents = !managedMain && await subagentsAllowed(cwd);
     let sessionId = null;
     let freshSession = false;
+    let history = "";
     // Smart Prune on: Claude's requests go through the proxy (`smartPruneProxy`).
     const prune = agent.key === "claude" && smartPrune.get(threadId) === true;
     // Capture admitted context at the turn boundary. Changed instructions (including an empty
@@ -53,6 +60,7 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
     const want = claudeModel.get(threadId)?.slice(agent.prefix.length);
     const wantMode = managedMain ? "bypassPermissions" : claudeModeOf(threadId, agent.key, ask);
     const wantEffort = claudeEffort.get(threadId) ?? null;
+    const wantServiceTier = agent.key === "openai-credits" ? (claudeServiceTier.get(threadId) ?? null) : null;
     let applied: { model?: string | null; mode?: string | null; effort?: string | null } | null = null;
     if (followup)
         sessionId = req.sessionId as string;
@@ -70,6 +78,7 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
                 ...(want ? { initialModel: want } : {}),
                 initialMode: wantMode,
                 ...(wantEffort ? { initialEffort: wantEffort } : {}),
+                ...(wantServiceTier ? { initialServiceTier: wantServiceTier } : {}),
             },
             claudeCode: { options, emitRawSDKMessages: [{ type: "system", subtype: "init" }] },
         };
@@ -96,6 +105,7 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
             acp.loading.delete(saved);
         }
         if (!sessionId) {
+            history = await priorTranscript(threadId);
             const created = await acp.call("session/new", { cwd, mcpServers, _meta });
             sessionId = created.sessionId;
             freshSession = true;
@@ -110,7 +120,6 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
         updateStore((st) => { st[threadId] = { ...st[threadId], session: sid, mode, agent: agent.key, ...(agent.key === "claude" && { claudeAccountId: accountId }) }; });
     }
     if (!followup) {
-        updateStore((st) => { st[threadId] = { ...st[threadId], model: claudeModel.get(threadId), effort: claudeEffort.get(threadId) ?? null }; });
         if (want && sessionModel.get(sessionId) !== want) {
             await acp.call("session/set_config_option", { sessionId, configId: "model", value: want });
             sessionModel.set(sessionId, want);
@@ -136,7 +145,12 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
         const known = (await catalogFor(agent)).efforts[want as string];
         if (effort && !alreadyAppliedEffort && (!known || known.levels.some((l) => l.reasoningEffort === effort) || (agent.key === "openai-credits" && effort === "default")))
             await acp.call("session/set_config_option", { sessionId, configId: "effort", value: effort }).catch((e) => log(`effort ${effort}: ${e.message}`));
+        if (agent.key === "openai-credits") {
+            const serviceTier = claudeServiceTier.get(threadId);
+            if (serviceTier)
+                await acp.call("session/set_config_option", { sessionId, configId: "service_tier", value: serviceTier }).catch((e) => log(`service_tier ${serviceTier}: ${e.message}`));
+        }
     }
     turnState.sessionId = sessionId;
-    return { acp, sessionId, freshSession, ask, subagents, policy };
+    return { acp, sessionId, history, ask, subagents, policy };
 }

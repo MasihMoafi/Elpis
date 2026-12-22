@@ -33,6 +33,7 @@ import { MatildaZen } from "@/components/matilda-zen";
 import { WorkspaceChatPage } from "@/components/workspace-chat-page";
 import { AgentTasks } from "@/components/agent-task";
 import { ImprovementActivityProvider } from "@/components/improvement-activity";
+import { LocalAudioBar } from "@/components/local-audio-bar";
 
 /** The workspace page's layout. */
 export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }) {
@@ -302,6 +303,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 chatTab={workspace.chatTab}
                 chatActions={workspace.chatActions}
               />
+              <LocalAudioBar />
               {!workspace.zen.active && workspace.outsideChatApprovals.length > 0 && workspace.pendingInputOpen && (
                 <PendingInputPanel
                   approvals={workspace.outsideChatApprovals}

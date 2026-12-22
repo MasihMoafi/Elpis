@@ -7,7 +7,8 @@ const React = require('react');
 const ts = require('@typescript/typescript6');
 
 type AudioContext = { active: string | null; paused: boolean; play(id: string, text: string): Promise<void>; pause(): void; resume(): void; stop(): void; speed: number; setSpeed(speed: number): void; error: { message: string } | null };
-type StreamPlayer = (audio: HTMLAudioElement, url: string, signal: AbortSignal, response?: Promise<Response>, shouldPlay?: () => boolean) => Promise<void>;
+type StreamPlayer = (audio: HTMLAudioElement, url: string, signal: AbortSignal, response?: Promise<Response>,
+  shouldPlay?: () => boolean, next?: (complete?: Blob) => Promise<Response | undefined>) => Promise<void>;
 function fixture(streamPlayer?: StreamPlayer, preferredSpeed?: number) {
   const slots: unknown[] = [], effects: (() => void)[] = [], listeners = new Map<string, () => void>(); let cursor = 0, available = true;
   const hooks = { ...React,
@@ -185,6 +186,51 @@ test('streaming generates a bounded next queue before playback ends and Stop abo
     assert.equal(requests.length, 3, 'the next two pieces are already generating, without fetching the whole reply');
     value.stop(); await done;
     assert.ok(requests.every(signal => signal.aborted), 'Stop cancels playing and prefetched synthesis');
+    assert.equal(view.render().props.value?.error, null);
+  } finally { view.render().props.value?.stop(); view.dispose(); global.fetch = originalFetch; global.Audio = originalAudio; }
+});
+
+test('one stream receives the opening before its tail and keeps later requests in order', async () => {
+  const originalFetch = global.fetch, originalAudio = global.Audio;
+  const opening = Promise.withResolvers<Response>();
+  const body = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = body.writable.getWriter();
+  const received: string[] = [];
+  let requests = 0, players = 0;
+  const view = fixture(async (_audio, _url, _signal, response, _shouldPlay, next) => {
+    players++;
+    const first = (await response)!.body!.getReader();
+    const decode = new TextDecoder();
+    for (;;) {
+      const { value, done } = await first.read();
+      if (done) break;
+      received.push(decode.decode(value));
+    }
+    let following = await next?.();
+    while (following) {
+      received.push(await following.text());
+      following = await next?.();
+    }
+  });
+  Reflect.set(global, 'Audio', class { pause() {} removeAttribute() {} });
+  global.fetch = async (_url, options) => {
+    if (options?.method === 'DELETE') return new Response(null, { status: 204 });
+    return ++requests === 1 ? opening.promise : new Response(String(requests));
+  };
+  try {
+    view.render(); view.start(); await tick();
+    const value = view.render().props.value!;
+    const done = value.play('reply', ['A', 'B', 'C', 'D'].map(name => name + ' word'.repeat(40) + '.').join(' '));
+    await tick();
+    assert.equal(requests, 1, 'later passages cannot overtake the opening');
+    opening.resolve(new Response(body.readable));
+    await writer.write(new TextEncoder().encode('first')); await tick();
+    assert.deepEqual(received, ['first']);
+    assert.equal(requests, 3, 'prefetch continues before the opening finishes');
+    await writer.write(new TextEncoder().encode('tail'));
+    await writer.close(); await done;
+    assert.deepEqual(received, ['first', 'tail', '2', '3', '4']);
+    assert.equal(players, 1);
     assert.equal(view.render().props.value?.error, null);
   } finally { view.render().props.value?.stop(); view.dispose(); global.fetch = originalFetch; global.Audio = originalAudio; }
 });

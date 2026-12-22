@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Run an agent inside Elpis, and it becomes Elpis." />
+    <meta name="description" content="Turn project tasks into an editable workflow. Open a worker’s chat and review the changes before applying them. Elpis runs on Linux in the desktop and terminal." />
     <meta name="theme-color" content="#0b0e0c" />
     <title>Elpis — Be Elpis my friend.</title>
     <link rel="canonical" href="https://elpis.masihmoafi.com/" />
@@ -11,17 +11,17 @@
     <meta property="og:site_name" content="Elpis" />
     <meta property="og:url" content="https://elpis.masihmoafi.com/" />
     <meta property="og:title" content="Elpis — Be Elpis my friend." />
-    <meta property="og:description" content="Run an agent inside Elpis, and it becomes Elpis." />
-    <meta property="og:image" content="https://elpis.masihmoafi.com/assets/technical/elpis-context-ledger-20261013.png" />
-    <meta property="og:image:alt" content="Elpis Context Ledger showing admitted memory, instructions and context categories." />
+    <meta property="og:description" content="Turn project tasks into an editable workflow. Open a worker’s chat and review the changes before applying them. Elpis runs on Linux in the desktop and terminal." />
+    <meta property="og:image" content="https://elpis.masihmoafi.com/assets/technical/team-map-poster.png" />
+    <meta property="og:image:alt" content="The Elpis Map connects the main chat to three teams in a sample release review." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Elpis — Be Elpis my friend." />
-    <meta name="twitter:description" content="Run an agent inside Elpis, and it becomes Elpis." />
-    <meta name="twitter:image" content="https://elpis.masihmoafi.com/assets/technical/elpis-context-ledger-20261013.png" />
-    <meta name="twitter:image:alt" content="Elpis Context Ledger showing admitted memory, instructions and context categories." />
+    <meta name="twitter:description" content="Turn project tasks into an editable workflow. Open a worker’s chat and review the changes before applying them. Elpis runs on Linux in the desktop and terminal." />
+    <meta name="twitter:image" content="https://elpis.masihmoafi.com/assets/technical/team-map-poster.png" />
+    <meta name="twitter:image:alt" content="The Elpis Map connects the main chat to three teams in a sample release review." />
     <link rel="icon" href="./assets/branding/favicon-amber.svg" />
-    <link rel="stylesheet" href="./styles.css?v=scenes-20261105k" />
-    <script src="./app.js?v=scenes-20261105k" type="module"></script>
+    <link rel="stylesheet" href="./styles.css?v=055" />
+    <script src="./app.js?v=055" type="module"></script>
     <link rel="stylesheet" href="./assets/branding/brand.css?v=amber-20261020" />
     <script src="./assets/branding/brand.js?v=amber-20261020"></script>
   </head>
@@ -63,7 +63,30 @@
         </div>
       </section>
 
-      <section class="grid site-frame gap-8 py-24 lg:grid-cols-[1.15fr_.85fr] lg:items-end" id="demo" aria-labelledby="demo-title">
+      <section class="site-section release-demo" id="demo" aria-labelledby="release-title">
+        <span id="team-map" aria-hidden="true"></span>
+        <div class="release-copy">
+          <p class="section-kicker">Elpis 0.5.5 · Desktop</p>
+          <h2 class="section-title" id="release-title">Follow the<br /><em>work.</em></h2>
+          <p class="section-copy">Start with the plan. Follow any task back to the conversation behind it.</p>
+          <nav aria-label="Desktop recordings" class="release-choices">
+            <a class="btn btn-ghost" href="#demo" aria-controls="plan-video" aria-current="true">Edit a plan <span>0:19</span></a>
+            <a class="btn btn-ghost" href="#team-map" aria-controls="map-video">Find a chat <span>0:26</span></a>
+          </nav>
+        </div>
+        <div class="release-player">
+          <figure id="plan-video">
+            <video controls playsinline preload="none" width="1480" height="840" aria-label="Draw and edit a workflow" aria-describedby="plan-caption" poster="./assets/technical/plan-shown.png" src="./assets/technical/plan-tour.webm"></video>
+            <figcaption id="plan-caption">Four sample Ledger tasks become an editable plan. Two checks can run in parallel.</figcaption>
+          </figure>
+          <figure id="map-video">
+            <video controls playsinline preload="none" width="1664" height="840" aria-label="Find a worker’s chat in the Map" aria-describedby="map-caption" poster="./assets/technical/team-map-poster.png" src="./assets/technical/map-guide.webm"></video>
+            <figcaption id="map-caption">Search a sample team of 18, open the worker’s chat and return to the same Map.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="grid site-frame gap-8 py-24 lg:grid-cols-[1.15fr_.85fr] lg:items-end" id="terminal-demo" aria-labelledby="demo-title">
         <div>
           <h2 id="demo-title" class="section-title">See context change<br /><em><strong class="font-semibold">before</strong> the model does.</em></h2>
         </div>
@@ -224,23 +247,23 @@
       </section>
       <section class="site-section grid gap-12 lg:grid-cols-[.8fr_1.2fr] lg:items-center" id="install" aria-labelledby="install-title">
         <div>
-          <p class="section-kicker">v0.5.4 · Linux x86_64</p>
+          <p class="section-kicker">v0.5.5 · Linux x86_64</p>
           <h2 id="install-title" class="section-title">Install Elpis.</h2>
-          <p class="section-copy mt-7">Ubuntu and Debian install both Debian packages from the release. Fedora, Arch, Omarchy and any other Linux run the AppImage; Arch and Omarchy can also build the native package. The script installs the terminal app only; read it before you run it.</p>
-          <a class="btn btn-ghost mt-5" href="https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4">Download v0.5.4 <span aria-hidden="true">↗</span></a>
+          <p class="section-copy mt-7">On Ubuntu 24.04 or Debian 13 and later, install both Debian packages. On Fedora, Arch or Omarchy, use the AppImage. The desktop packages need glibc 2.35 or later. For the terminal alone, review the script before running it.</p>
+          <a class="btn btn-ghost mt-5" href="https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5">Download v0.5.5 <span aria-hidden="true">↗</span></a>
         </div>
         <div class="mockup-code install-terminal relative bg-neutral text-neutral-content">
           <pre data-prefix="#"><code class="text-neutral-content/70">Ubuntu, Debian</code></pre>
-          <pre data-prefix="$"><code data-command>sudo apt install ./elpis_0.5.4_amd64.deb ./elpis-desktop_0.5.4_amd64.deb &amp;&amp; elpis-app</code></pre>
+          <pre data-prefix="$"><code data-command>sudo apt install ./elpis_0.5.5_amd64.deb ./elpis-desktop_0.5.5_amd64.deb &amp;&amp; elpis-app</code></pre>
           <button type="button" class="btn btn-sm absolute top-4 right-4" data-copy-button aria-describedby="copy-status">Copy</button>
           <span class="sr-only" id="copy-status" data-copy-status role="status" aria-live="polite"></span>
           <pre data-prefix="#"><code class="text-neutral-content/70">Fedora, Arch, Omarchy, any Linux</code></pre>
-          <pre data-prefix="$"><code>chmod +x Elpis-0.5.4-x86_64.AppImage &amp;&amp; ./Elpis-0.5.4-x86_64.AppImage</code></pre>
+          <pre data-prefix="$"><code>chmod +x Elpis-0.5.5-x86_64.AppImage &amp;&amp; ./Elpis-0.5.5-x86_64.AppImage</code></pre>
           <pre data-prefix="#"><code class="text-neutral-content/70">Arch, Omarchy (native package)</code></pre>
           <pre data-prefix="$"><code>git clone https://github.com/MasihMoafi/Elpis &amp;&amp; cd Elpis/packaging/aur/elpis-bin &amp;&amp; makepkg -si</code></pre>
           <pre data-prefix="#"><code class="text-neutral-content/70">Terminal app only</code></pre>
-          <pre data-prefix="$"><code>curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.4/scripts/install-elpis.sh | bash &amp;&amp; ~/.local/bin/elpis</code></pre>
-          <pre data-prefix=""><code class="text-neutral-content/70">Published v0.5.4 · Linux x86_64</code></pre>
+          <pre data-prefix="$"><code>curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.5/scripts/install-elpis.sh | bash &amp;&amp; ~/.local/bin/elpis</code></pre>
+          <pre data-prefix=""><code class="text-neutral-content/70">Published v0.5.5 · Linux x86_64</code></pre>
         </div>
       </section>
     </main>
