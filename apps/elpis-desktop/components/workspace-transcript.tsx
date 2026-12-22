@@ -224,7 +224,7 @@ export function WorkspaceTranscript({
               stickToBottom.current = true;
               // The transcript resize observer follows ordinary layout changes. Lazy tool
               // results also reveal themselves on mount, before that observer can run.
-              if (!detail.matches(".worked-for")) followToolOpen(scroller, detail);
+              if (detail.matches(".activity-group, .step, .step-input:has(> summary:only-child)")) followToolOpen(scroller, detail);
             } else {
               cancelToolOpen(scroller);
               stickToBottom.current = false;
