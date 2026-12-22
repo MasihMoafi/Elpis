@@ -2,6 +2,8 @@
 
 This page explains how to report a bug, build and test the two Elpis apps, and prepare a change. The [README](readme.md) introduces Elpis; the [guide](docs/GUIDE.md) covers its architecture.
 
+Before changing code, read the [engineering principles](AGENTS.md#engineering-principles). For interface work, check [when to use optimistic UI](AGENTS.md#optimistic-ui).
+
 ## Reporting a bug
 
 Use the [bug report form](https://github.com/MasihMoafi/Elpis/issues/new?template=bug_report.yml). It asks for the version (`elpis --version`; in the desktop app, Settings > About shows the version and commit), your Linux distribution, X11 or Wayland, the provider and model, the steps, and what you expected and saw. Attach the logs from the moment it failed:
