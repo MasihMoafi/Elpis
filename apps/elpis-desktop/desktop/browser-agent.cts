@@ -120,13 +120,6 @@ function createBrowserAgentImpl({
         if (messages.length > 200) messages.shift();
       },
     );
-    tab.view.webContents.once("destroyed", () => {
-      logs.delete(tab.id);
-      if (tabId === tab.id) {
-        tabId = null;
-        emit();
-      }
-    });
   };
   async function run(name: string, args: Args, generation: number) {
     guard(generation);
@@ -368,6 +361,10 @@ function createBrowserAgentImpl({
     stop,
     allow,
     observe,
+    forget(id: string) {
+      logs.delete(id);
+      if (tabId === id) tabId = null;
+    },
     dispose() {
       disposed = true;
       epoch++;

@@ -145,7 +145,7 @@ html { font-size:var(--interface-size, 16px); }
   .canvas-inspector-actions kbd, .settings-badge, .choice-key:not([data-radio]), .change-status, .browser-zoom, .annotation-hint kbd) { border-radius:var(--corner-radius-sm, var(--cut-sm) 0); corner-shape:var(--corner-shape, bevel); }
 /* Panels (edge --border) and the accented ones: floating surfaces and the composer (edge --hud-edge, set by each): --cut-lg. */
 :where(.view-error, .customize-list, .file-card, .provider-key-form, .plan-card, .task-list, .canvas-notice, .agent-node,
-  .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card,
+  .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card, .error-banner,
   .thread-row, .task-tab.chat-tab, .message.user, .follow-up-tray, [data-slot="bubble"], .matilda-float-controls,
   .hud-menu, .hud-popover, .hud-dialog, .side-chat, .pending-input-panel, .full-view > .workspace-content, .composer, .composer-meta) { border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel); }
 @layer base { * { box-sizing:border-box; border-color:var(--border); } [hidden] { display:none!important; } }
@@ -390,7 +390,7 @@ button:disabled { cursor:not-allowed; }
 /* The chat-action notices (Deleted with its Undo, Undone, a kept worktree) as a small stack at the sidebar's foot, the window's
    bottom left corner or the title bar; components/workspace-notices.tsx ActionNotices places it, never over the chat. */
 .action-notices { position:fixed; z-index:40; display:flex; flex-direction:column; gap:4px; app-region:no-drag; -webkit-app-region:no-drag; }
-.action-notices > .error-banner { border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel); padding:4px 4px 4px 10px; gap:6px; border:1px solid var(--border); background:var(--card); box-shadow:var(--shadow); font-size:var(--text-xs); animation:quiet-notice-in .2s ease-out; }
+.action-notices > .error-banner { padding:4px 4px 4px 10px; gap:6px; border:1px solid var(--border); background:var(--card); box-shadow:var(--shadow); font-size:var(--text-xs); animation:quiet-notice-in .2s ease-out; }
 .action-notices[data-place="title"] > .error-banner { padding-block:1px; box-shadow:none; }
 .action-notices[data-place="title"] > :not(:first-child) { display:none; }
 /* An error is a quiet line under the chat, not a red band across the window (6 Nov): muted text with a small accent dot,

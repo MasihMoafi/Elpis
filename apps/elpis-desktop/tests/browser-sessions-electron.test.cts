@@ -235,6 +235,13 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     const resumed = await electron.evaluate(() => { const socket = (global as BrowserGlobal).browserSocket; return { path: socket.path, token: socket.scope('chat-a') }; });
     await callBrowser(resumed.path, 'browser_wait', { tabId: agentA, selector: 'button' }, resumed.token);
     assert.ok(requests.includes('/a-agent'), 'agent access resumes its requested tab');
+    const agentPage = electron.context().pages().find(p => p.url() === `${base}/a-agent`);
+    assert.ok(agentPage, 'the resumed agent tab has a native page');
+    await agentPage.close();
+    await page.getByRole('tab', { name: 'Page /a-agent', exact: true }).waitFor({ state: 'detached' });
+    const remaining = await state();
+    assert.equal(remaining.tabs.some(tab => tab.id === agentA), false);
+    assert.equal(remaining.activeId, a.id, 'closing the agent page keeps the selected page');
     await page.getByRole('tab', { name: 'Page /idle-0', exact: true }).click();
     const requestedBy = Date.now() + 5000;
     while (!requests.includes('/idle-0') && Date.now() < requestedBy) await new Promise(resolve => setTimeout(resolve, 20));
