@@ -336,6 +336,34 @@ test('partial history stays blocked and a complete follow-up edits only the chos
   assert.equal(await page.locator('.user-turn').count(), 3, 'a refusal leaves the entire turn intact');
 }));
 
+test('editing a follow-up stays on the revision when the source archives before the response', async t => {
+  const next = { ...thread, id: 'chat-b', name: 'Follow-up version' };
+  let archive!: () => void;
+  await using(t, {
+    '/api/threads/chat-a/revert': async () => {
+      archive();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      return { thread: next, turn: { id: 'revised' } };
+    },
+    '/api/threads/chat-b/resume': () => ({ thread: next, activeTurnId: null }),
+    '/api/threads/chat-b': () => ({ thread: next, nextCursor: null, data: [
+      reply('revised', 'Revision received'), user('revised', 'new-item', 'Shorten the labels'), user('latest', 'latest-user', PROMPT),
+    ] }),
+  }, async (f, { history }) => {
+    archive = () => f.emit('message', { method: 'thread/archived', params: { threadId: 'chat-a' } });
+    history.push(user('latest', 'delivered-user', 'Fix the labels'));
+    await reopenChat(f.page);
+    const followUp = f.page.locator('.user-turn').filter({ hasText: 'Fix the labels' });
+    await followUp.getByRole('button', { name: 'Edit message', exact: true }).click();
+    const edit = f.page.getByRole('textbox', { name: 'Edited message', exact: true });
+    await edit.fill('Shorten the labels');
+    await edit.press('Enter');
+    await f.page.getByText('Revision received', { exact: true }).waitFor();
+    assert.equal(await followUp.count(), 0);
+    assert.equal(await f.page.locator('.user-turn').filter({ hasText: 'Shorten the labels' }).count(), 1);
+  });
+});
+
 test('Send shows the edit once through a held replacement, acknowledgement and delayed recording', async t => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });

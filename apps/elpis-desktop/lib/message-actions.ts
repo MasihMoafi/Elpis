@@ -81,6 +81,12 @@ export function createMessageActions({
   ) {
     const thread = selectedRef.current;
     if (!thread) return;
+    const replace = () => replaceMessage(thread, turnId, replacement, editKey, retryModel, beforeUserMessageId);
+    return beforeUserMessageId ? withArchiveGuard(thread, replace) : replace();
+  }
+  async function replaceMessage(
+    thread: Thread, turnId: string, replacement: string, editKey?: string, retryModel?: string, beforeUserMessageId?: string,
+  ) {
     const originalFocus = document.activeElement,
       originalRequest = request.current;
     if (savedDraft(`recovery-${thread.id}`) || savedAttachments(`recovery-${thread.id}`).length)
@@ -268,13 +274,20 @@ export function createMessageActions({
       })
       .catch(() => {});
   }
+  // The old chat can be archived before the replacement arrives. Keep it selected until the switch completes.
+  async function withArchiveGuard<T>(thread: Thread, switchChat: () => Promise<T>) {
+    rewindSwitch.current = thread.id;
+    try {
+      return await switchChat();
+    } finally {
+      if (rewindSwitch.current === thread.id) rewindSwitch.current = null;
+    }
+  }
   /** ‹ / ›: the chat shows another version of an edited message; that version's chat takes this one's place. */
   async function showVersion(target: string) {
     const thread = selectedRef.current;
     if (!thread) return;
-    // The switch archives this chat; its archive notice must not close the chat that replaces it (as for Rewind).
-    rewindSwitch.current = thread.id;
-    try {
+    return withArchiveGuard(thread, async () => {
       const result = await api<{ thread: Thread }>(`/threads/${encodeURIComponent(thread.id)}/versions`, {
         action: "switch",
         threadId: target,
@@ -282,9 +295,7 @@ export function createMessageActions({
       if (!result.thread || typeof result.thread.id !== "string") throw unreadable("version");
       if (selectedRef.current?.id !== thread.id) return;
       await replaceShownChat(thread, result.thread);
-    } finally {
-      rewindSwitch.current = null;
-    }
+    });
   }
   return { replaceFrom, rewindFrom, deleteFrom, switchRewind, loadVersions, showVersion };
 }
