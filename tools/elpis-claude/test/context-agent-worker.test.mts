@@ -45,26 +45,39 @@ const members = (pgid: number) => fs.readdirSync('/proc').filter(name => /^\d+$/
 
 type Response = { id: number; method?: string; result?: unknown; error?: unknown };
 
-async function startAgent(t: TestContext, env: NodeJS.ProcessEnv = {}) {
+async function startAgent(t: TestContext, env: NodeJS.ProcessEnv = {}, args = [AGENT]) {
   const root = createTestTempDir(path.join(os.tmpdir(), 'elpis-worker-'));
   const claude = path.join(root, 'claude'), home = path.join(root, 'home');
   fs.writeFileSync(claude, FAKE_CLAUDE, { mode: 0o755 });
   fs.mkdirSync(home);
-  const child = spawn(process.execPath, [AGENT], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'],
+  const child = spawn(process.execPath, args, { cwd: root, stdio: ['pipe', 'pipe', 'pipe'],
     env: { PATH: process.env.PATH, HOME: home, TMPDIR: root, CLAUDE_CODE_EXECUTABLE: claude, ...env } });
   let stderr = '';
   child.stderr.on('data', data => { stderr += data; });
-  const replies = new Map<number, (response: Response) => void>();
+  const replies = new Map<number, PromiseWithResolvers<Response>>();
+  let stopped: Error | undefined;
+  const stop = (error: Error) => {
+    stopped = error;
+    for (const reply of replies.values()) reply.reject(error);
+    replies.clear();
+  };
+  child.once('error', stop);
+  child.once('close', (code, signal) => stop(new Error(`Adapter exited (${signal ?? code}): ${stderr}`)));
   let nextId = 1;
   readline.createInterface({ input: child.stdout }).on('line', line => {
     const msg: Response = JSON.parse(line);
-    if (!msg.method) replies.get(msg.id)?.(msg);
+    if (msg.method) return;
+    replies.get(msg.id)?.resolve(msg);
+    replies.delete(msg.id);
   });
-  const call = (method: string, params: object) => new Promise<Response>(resolve => {
+  const call = (method: string, params: object) => {
+    if (stopped) return Promise.reject<Response>(stopped);
     const id = nextId++;
-    replies.set(id, resolve);
+    const reply = Promise.withResolvers<Response>();
+    replies.set(id, reply);
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-  });
+    return reply.promise;
+  };
   t.after(async () => {
     // A failed run must not leave its sleeps either.
     const [worker, pgid, ...pids] = fs.existsSync(path.join(root, 'tree')) ? fs.readFileSync(path.join(root, 'tree'), 'utf8').trim().split(' ').map(Number) : [];
@@ -104,6 +117,10 @@ async function assertEnded({ root, worker, pgid, pids, survivor }: Awaited<Retur
   assert.ok(survivorGone - term >= 1500, `the SIGTERM survivor lived ${survivorGone - term} ms after SIGTERM: SIGKILL waits 2 s`);
 }
 
+test('an adapter that exits before initialize reports its startup error', { timeout: 5000 }, async t => {
+  await assert.rejects(startAgent(t, {}, ['-e', 'console.error("adapter failed to load"); process.exit(1)']), /adapter failed to load/);
+});
+
 test('every session start loads only the MCP servers it is given', { timeout: 60000 }, async t => {
   for (const [label, env, strict] of [['by default', {}, true], ['with ELPIS_WORKER_USER_MCP=1', { ELPIS_WORKER_USER_MCP: '1' }, false]] as const) {
     const agent = await startAgent(t, env);
@@ -132,10 +149,11 @@ test('a worker that exits takes every process below it along', { timeout: 60000 
 
 test('an adapter that shuts down ends its workers and every process below them', { timeout: 60000 }, async t => {
   const agent = await startAgent(t, { FAKE_TREE: 'stay' });
-  void agent.call('session/new', { cwd: agent.root, mcpServers: [] }); // the worker never answers
+  const pending = agent.call('session/new', { cwd: agent.root, mcpServers: [] }).catch(error => error);
   const tree = await readTree(agent.root);
   const exited = once(agent.child, 'exit');
   agent.child.kill('SIGTERM'); // as the bridge stops an adapter
   await assertEnded(tree);
   assert.deepEqual(await exited, [0, null], 'the adapter exits once its workers are gone');
+  await pending;
 });

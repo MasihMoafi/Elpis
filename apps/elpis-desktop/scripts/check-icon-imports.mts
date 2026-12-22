@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 // The shared library-count rule cannot distinguish new artwork from an old library import.
 const vendor = /^(?:lucide(?:-react)?|@phosphor-icons\/react|react-icons|@heroicons\/react|@tabler\/icons-react|@radix-ui\/react-icons|@mui\/icons-material)(?:\/|$)/;

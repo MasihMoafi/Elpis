@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import { Commands } from '../bridge/router/infra/commands.mts';
 import * as environment from '../bridge/router/infra/environment.mts';
 

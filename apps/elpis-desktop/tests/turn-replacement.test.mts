@@ -77,7 +77,7 @@ test('the version control shows on the edited message only, and moves only when 
 
 // Load the actual client component in memory: no Next server, browser, files written or remote images.
 const require = createRequire(import.meta.url);
-const { transpileModule, ModuleKind, JsxEmit, ScriptTarget } = require('typescript');
+const { transpileModule, ModuleKind, JsxEmit, ScriptTarget } = require('@typescript/typescript6');
 const { renderToStaticMarkup } = require('react-dom/server');
 const { createElement } = require('react');
 const root = fileURLToPath(new URL('../', import.meta.url));

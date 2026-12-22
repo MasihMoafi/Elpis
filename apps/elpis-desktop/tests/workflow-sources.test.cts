@@ -3,7 +3,7 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const ts = require('typescript');
+const ts = require('@typescript/typescript6');
 const { execFileSync } = require('node:child_process');
 const data: typeof import('../lib/workflow-sources.json') = require('../lib/workflow-sources.json');
 

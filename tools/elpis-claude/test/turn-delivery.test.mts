@@ -2,6 +2,7 @@
 // Default: deterministic engine contract; A124_ENGINE=/absolute/native/binary: real runtime gate.
 // A124: follow-ups, late steering replies and reconnects must retain answers and completion.
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -46,7 +47,21 @@ async function steerNewTurn(client: DesktopClientType, id: unknown, body: unknow
 const source = fileURLToPath(new URL("../", import.meta.url));
 const engine = process.env.A124_ENGINE ?? path.join(source, "test/fake-app-server.mts");
 const standInEngine = /fake-app-server\.mts$/.test(engine);
-const lines = (file: string): Entry[] => fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+const lines = fixtureLog<Entry>;
+
+test("a polled provider log exposes only complete records and rejects malformed lines", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "provider-log-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "events.jsonl");
+  assert.deepEqual(lines(file), []);
+  fs.writeFileSync(file, '{"method":"session/cancel"}\n{"method":"session/');
+  assert.deepEqual(lines(file), [{ method: "session/cancel" }]);
+  fs.appendFileSync(file, 'prompt"}\n');
+  assert.deepEqual(lines(file).map(event => event.method), ["session/cancel", "session/prompt"]);
+  fs.appendFileSync(file, '{invalid}\n');
+  assert.throws(() => lines(file), SyntaxError);
+});
+
 async function until<T>(check: () => T | Promise<T>, label: string, ms = 5000): Promise<Exclude<T, false | 0 | "" | null | undefined>> {
   for (const end = Date.now() + ms; Date.now() < end; await pause(10)) { const value = await check(); if (value) return value as Exclude<T, false | 0 | "" | null | undefined>; }
   assert.fail(label);

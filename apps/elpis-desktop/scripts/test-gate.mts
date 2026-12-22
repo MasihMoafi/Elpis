@@ -4,7 +4,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import { heldByAncestor, missingPlaywright, passRecord, records } from './gate-guards.mts';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));

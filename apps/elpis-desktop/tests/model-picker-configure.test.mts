@@ -15,7 +15,7 @@ type MockResponse = { ok: boolean; json(): Promise<object> };
 type MockFetch = (url: string) => Promise<MockResponse>;
 const setMockFetch = (mock: MockFetch) => { Reflect.set(globalThis, 'fetch', mock); };
 const require = createRequire(import.meta.url), React: typeof import('react') = require('react');
-const { transpileModule, ModuleKind, JsxEmit, ScriptTarget }: typeof import('typescript') = require('typescript');
+const { transpileModule, ModuleKind, JsxEmit, ScriptTarget }: typeof import('@typescript/typescript6') = require('@typescript/typescript6');
 const root = fileURLToPath(new URL('../', import.meta.url));
 function fixture<T = Element>(relative: string, name: string, props: object | string, seed: Record<number, unknown> = {}): View<T> {
   const slots: unknown[] = [], pending: (() => void)[] = [], cache = new Map<string, { exports: Record<string, (props: object | string) => T> }>(); let cursor = 0;

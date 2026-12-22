@@ -2,6 +2,7 @@
 // server) -> bridge -> runner -> helper chats -> the end notice, for an engine chat and a Claude chat, with the
 // Subagents switch off. The engine is this file run as a scripted app-server; Claude is fake-acp-agent.mts.
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -299,7 +300,7 @@ return { a, b }`;
     await t.test("a Claude chat: the same tool through its own MCP server, Claude agents, and the notice as a Claude turn", async () => {
       const parent = (await ok("thread/start", { model: "claude/haiku", cwd: root, approvalPolicy: "never", sandbox: "danger-full-access" })).thread.id;
       await ok("turn/start", { threadId: parent, input: [{ type: "text", text: "[hang] Use a workflow to check the notes", text_elements: [] }] });
-      const session = await until("Claude's session", () => fs.existsSync(acpLog) && fs.readFileSync(acpLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as AcpEntry).find((e) => e.method === "session/new"));
+      const session = await until("Claude's session", () => fixtureLog<AcpEntry>(acpLog).find(e => e.method === "session/new"));
       const server = session.params.mcpServers.find((s) => s.name === "elpis-agents");
       assert.ok(server, "a Claude chat gets the elpis-agents server with the Subagents switch off");
       assert.equal(server.env.find((e) => e.name === "ELPIS_WORKFLOW_TOOL")?.value, "1");

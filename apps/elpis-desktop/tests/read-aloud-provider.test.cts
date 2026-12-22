@@ -4,7 +4,7 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const fs = require('node:fs');
 const path = require('node:path');
 const React = require('react');
-const ts = require('typescript');
+const ts = require('@typescript/typescript6');
 
 type AudioContext = { active: string | null; paused: boolean; play(id: string, text: string): Promise<void>; pause(): void; resume(): void; stop(): void; speed: number; setSpeed(speed: number): void; error: { message: string } | null };
 type StreamPlayer = (audio: HTMLAudioElement, url: string, signal: AbortSignal, response?: Promise<Response>, shouldPlay?: () => boolean) => Promise<void>;

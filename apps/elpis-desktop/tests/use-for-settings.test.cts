@@ -7,7 +7,7 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const fs = require('node:fs');
 const path = require('node:path');
 const React = require('react');
-const ts = require('typescript');
+const ts = require('@typescript/typescript6');
 
 const root = path.resolve(__dirname, '..');
 const ROUTER = { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', auth: { keySet: true } };
