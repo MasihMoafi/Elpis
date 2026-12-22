@@ -29,7 +29,17 @@ if [ -z "$FAKE_TREE" ]; then
 fi
 sleep 300 & child=$!
 sh -c 'sleep 300 & echo $! > "$0/grandchild"; wait' "$dir" & parent=$!
-sh -c 'trap "date +%s%3N > $0/term" TERM; : > "$0/trapped"; while :; do sleep 0.1 & wait $!; done' "$dir" & survivor=$!
+node -e '
+  const fs = require("node:fs"), dir = process.argv[1];
+  let first = true;
+  process.on("SIGTERM", () => {
+    if (!first) return;
+    first = false;
+    fs.writeFileSync(dir + "/term", String(process.hrtime.bigint()));
+  });
+  fs.writeFileSync(dir + "/trapped", "");
+  setInterval(() => {}, 300000);
+' "$dir" & survivor=$!
 until [ -s "$dir/grandchild" ] && [ -e "$dir/trapped" ]; do sleep 0.02; done
 echo "$$ $(cut -d' ' -f5 /proc/$$/stat) $child $parent $(cat "$dir/grandchild") $survivor" > "$dir/tree"
 [ "$FAKE_TREE" = stay ] && wait
@@ -110,14 +120,16 @@ async function assertEnded({ root, worker, pgid, pids, survivor }: Awaited<Retur
   let survivorGone = null;
   for (const deadline = Date.now() + 8000; Date.now() < deadline; await pause(25)) {
     if (stat(survivor)) continue;
-    survivorGone ??= Date.now();
+    survivorGone ??= process.hrtime.bigint();
     if (!members(pgid).length && !pids.some(stat)) break;
   }
   assert.deepEqual(members(pgid), [], 'no process is left in the worker group');
   assert.deepEqual(pids.filter(stat), [], 'no process of the tree is left');
-  const term = Number(fs.readFileSync(path.join(root, 'term'), 'utf8'));
+  const term = BigInt(fs.readFileSync(path.join(root, 'term'), 'utf8'));
+  assert.ok(term > 0n, 'the survivor recorded SIGTERM');
   assert.ok(survivorGone !== null);
-  assert.ok(survivorGone - term >= 1500, `the SIGTERM survivor lived ${survivorGone - term} ms after SIGTERM: SIGKILL waits 2 s`);
+  const elapsedMs = Number(survivorGone - term) / 1e6;
+  assert.ok(elapsedMs >= 1500, `the SIGTERM survivor lived ${elapsedMs} ms after SIGTERM: SIGKILL waits 2 s`);
 }
 
 test('an adapter that exits before initialize reports its startup error', { timeout: 5000 }, async t => {
