@@ -67,7 +67,7 @@
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "2.15.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@tailwindcss/postcss": "4.3.5",
     "@types/jsdom": "21.1.7",
     "@types/node": "^22",
@@ -77,11 +77,11 @@
     "electron": "44.7.0",
     "expect": "30.5.2",
     "jest-mock": "30.5.2",
-    "jscpd": "5.4.3",
-    "jsdom": "31.2.0",
-    "oxlint": "1.97.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "playwright-core": "1.66.0",
+    "jscpd": "5.4.4",
+    "jsdom": "31.3.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "playwright-core": "1.66.1",
     "tailwindcss": "4.3.5",
     "typescript": "^5"
   }
