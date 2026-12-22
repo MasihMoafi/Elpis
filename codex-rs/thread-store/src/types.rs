@@ -209,6 +209,8 @@ pub enum ForkBoundary {
     ThroughTurn(String),
     /// Inherit history preceding the original visible occurrence of this turn.
     BeforeTurn(String),
+    /// Inherit history up to a delivered follow-up within a turn.
+    BeforeUserMessage { turn_id: String, message_id: String },
 }
 
 /// Parameters for freezing the source history used to initialize a fork.

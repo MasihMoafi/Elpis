@@ -1,4 +1,14 @@
+use codex_protocol::items::TurnItem;
+use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HistoryPosition;
+use codex_rollout::RolloutItem;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Read;
+use std::io::Seek;
+use std::io::SeekFrom;
+use std::path::Path;
 use std::sync::Arc;
 
 use super::LocalThreadStore;
@@ -133,6 +143,48 @@ pub(super) async fn history_base_at_boundary(
                     .map_err(|_| invalid_turn_position(turn_id.as_str()))?,
             }
         }
+        ForkBoundary::BeforeUserMessage {
+            turn_id,
+            message_id,
+        } => {
+            // A child may have a synthetic interruption row for this turn. Its delivered
+            // messages live in the original visible segment, bounded by the child's cutoff.
+            let row = find_source_turn(pool, lineage, &turn_id).await?;
+            let segment = lineage
+                .segments()
+                .iter()
+                .find(|segment| segment.rollout_id() == row.rollout_id)
+                .ok_or_else(|| invalid_turn_position(&turn_id))?;
+            let mut end = segment.end.unwrap_or(latest_position);
+            if let Some(offset) = row.rollout_end_byte_offset {
+                end.end_byte_offset = end
+                    .end_byte_offset
+                    .min(u64::try_from(offset).map_err(|_| invalid_turn_position(&turn_id))?);
+            }
+            if let Some(ordinal) = row.rollout_end_ordinal {
+                end.end_ordinal_exclusive = end
+                    .end_ordinal_exclusive
+                    .min(u64::try_from(ordinal).map_err(|_| invalid_turn_position(&turn_id))? + 1);
+            }
+            let start = HistoryPosition {
+                thread_id: row.rollout_id,
+                end_ordinal_exclusive: u64::try_from(row.rollout_ordinal)
+                    .map_err(|_| invalid_turn_position(&turn_id))?,
+                end_byte_offset: u64::try_from(
+                    row.rollout_byte_offset
+                        .ok_or_else(|| missing_turn_position(&turn_id))?,
+                )
+                .map_err(|_| invalid_turn_position(&turn_id))?,
+            };
+            let path = segment.rollout_path.clone();
+            tokio::task::spawn_blocking(move || {
+                before_follow_up(&path, start, end, &turn_id, &message_id)
+            })
+            .await
+            .map_err(|err| ThreadStoreError::Internal {
+                message: format!("failed to join follow-up scan: {err}"),
+            })??
+        }
         ForkBoundary::BeforeTurn(turn_id) => {
             let row = find_source_turn(pool, lineage, turn_id.as_str()).await?;
             if row.rollout_end_ordinal == Some(row.rollout_ordinal) {
@@ -176,6 +228,79 @@ pub(super) async fn history_base_at_boundary(
             Some(position)
         };
     Ok(history_base)
+}
+
+fn before_follow_up(
+    path: &Path,
+    mut cursor: HistoryPosition,
+    end: HistoryPosition,
+    turn_id: &str,
+    message_id: &str,
+) -> ThreadStoreResult<HistoryPosition> {
+    let invalid = || ThreadStoreError::InvalidRequest {
+        message: format!("no unambiguous delivered follow-up '{message_id}' in turn '{turn_id}'"),
+    };
+    let read_error = |err: std::io::Error| ThreadStoreError::Internal {
+        message: format!("failed to read follow-up history: {err}"),
+    };
+    let mut file = codex_rollout::open_rollout_seekable_reader(path).map_err(read_error)?;
+    file.seek(SeekFrom::Start(cursor.end_byte_offset))
+        .map_err(read_error)?;
+    let len = end
+        .end_byte_offset
+        .checked_sub(cursor.end_byte_offset)
+        .ok_or_else(invalid)?;
+    let mut reader = BufReader::new(file.take(len));
+    let mut bytes = Vec::new();
+    let mut started = false;
+    let mut saw_user = false;
+    let mut previous_input = None;
+    let mut found = None;
+    while cursor.end_ordinal_exclusive < end.end_ordinal_exclusive {
+        bytes.clear();
+        let size = reader.read_until(b'\n', &mut bytes).map_err(read_error)?;
+        if !bytes.ends_with(b"\n") {
+            return Err(invalid());
+        }
+        let line = codex_rollout::parse_rollout_line_bytes(&bytes).map_err(|_| invalid())?;
+        if line.ordinal != Some(cursor.end_ordinal_exclusive) {
+            return Err(invalid());
+        }
+        // Model input and visible completion have different IDs. Only an adjacent
+        // user input is safe to remove along with the matching completion.
+        let input = match line.item {
+            RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+                if !started && event.turn_id == turn_id =>
+            {
+                started = true;
+                None
+            }
+            _ if !started => return Err(invalid()),
+            RolloutItem::EventMsg(
+                EventMsg::TurnStarted(_) | EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
+            ) => break,
+            RolloutItem::ResponseItem(response) if matches!(&response.item, ResponseItem::Message {role, ..} if role == "user") => {
+                Some(cursor)
+            }
+            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) if event.turn_id == turn_id => {
+                if let TurnItem::UserMessage(user) = event.item {
+                    if user.id == message_id {
+                        if !saw_user || found.is_some() || message_id.is_empty() {
+                            return Err(invalid());
+                        }
+                        found = Some(previous_input.ok_or_else(invalid)?);
+                    }
+                    saw_user = true;
+                }
+                None
+            }
+            _ => None,
+        };
+        previous_input = input;
+        cursor.end_ordinal_exclusive += 1;
+        cursor.end_byte_offset += u64::try_from(size).map_err(|_| invalid())?;
+    }
+    found.ok_or_else(invalid)
 }
 
 fn missing_turn_position(turn_id: &str) -> ThreadStoreError {

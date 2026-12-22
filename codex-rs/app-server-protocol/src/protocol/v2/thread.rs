@@ -562,6 +562,11 @@ pub struct ThreadForkParams {
     #[ts(optional = nullable)]
     pub before_turn_id: Option<String>,
 
+    /// Cut before this delivered follow-up within `beforeTurnId` in a paginated thread.
+    #[experimental("thread/fork.beforeUserMessageId")]
+    #[ts(optional = nullable)]
+    pub before_user_message_id: Option<String>,
+
     /// [UNSTABLE] Specify the rollout path to fork from.
     /// If specified, the thread_id param will be ignored.
     #[experimental("thread/fork.path")]

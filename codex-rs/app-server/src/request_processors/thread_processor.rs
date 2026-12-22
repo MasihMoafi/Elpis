@@ -5337,6 +5337,7 @@ impl ThreadRequestProcessor {
             thread_id,
             last_turn_id,
             before_turn_id,
+            before_user_message_id,
             path,
             model,
             model_provider,
@@ -5374,6 +5375,11 @@ impl ThreadRequestProcessor {
                 "`beforeTurnId` cannot be combined with `lastTurnId`",
             ));
         }
+        if before_user_message_id.is_some() && (!paginated_source || before_turn_id.is_none()) {
+            return Err(invalid_request(
+                "`beforeUserMessageId` requires `beforeTurnId` and a paginated source thread",
+            ));
+        }
         if ephemeral && defer_goal_continuation {
             return Err(invalid_request(
                 "`deferGoalContinuation` cannot be combined with `ephemeral`",
@@ -5401,9 +5407,13 @@ impl ThreadRequestProcessor {
                 (Some(turn_id), None) => {
                     codex_thread_store::ForkBoundary::ThroughTurn(turn_id.to_string())
                 }
-                (None, Some(turn_id)) => {
-                    codex_thread_store::ForkBoundary::BeforeTurn(turn_id.to_string())
-                }
+                (None, Some(turn_id)) => match before_user_message_id {
+                    Some(message_id) => codex_thread_store::ForkBoundary::BeforeUserMessage {
+                        turn_id: turn_id.to_string(),
+                        message_id,
+                    },
+                    None => codex_thread_store::ForkBoundary::BeforeTurn(turn_id.to_string()),
+                },
                 (None, None) => codex_thread_store::ForkBoundary::Latest,
                 (Some(_), Some(_)) => unreachable!("fork boundaries are mutually exclusive"),
             };

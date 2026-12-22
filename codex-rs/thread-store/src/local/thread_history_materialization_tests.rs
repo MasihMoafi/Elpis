@@ -1141,6 +1141,76 @@ async fn referenced_paginated_rollout_projects_inherited_ordinal_range() {
 }
 
 #[tokio::test]
+async fn fork_before_follow_up_preserves_model_context_and_bounds_inherited_history() {
+    let home = TempDir::new().expect("temp dir");
+    let store = projection_store(home.path()).await;
+    let thread_id = ThreadId::default();
+    create_paginated_thread(&store, thread_id).await;
+    let delivered = |id: &str| {
+        completed_item(
+            thread_id,
+            "turn",
+            TurnItem::UserMessage(UserMessageItem {
+                id: id.into(),
+                client_id: None,
+                content: Vec::new(),
+            }),
+        )
+    };
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            items: vec![
+                turn_started("turn"),
+                user_message("original"),
+                delivered("first"),
+                user_message("retain"),
+                delivered("second"),
+                user_message("exclude"),
+                delivered("third"),
+                delivered("unpaired"),
+                turn_completed("turn"),
+            ],
+        })
+        .await
+        .expect("append follow-ups");
+    let before = |id: &str| ForkBoundary::BeforeUserMessage {
+        turn_id: "turn".into(),
+        message_id: id.into(),
+    };
+    let prepared = prepare_paginated_fork(&store, thread_id, before("third")).await;
+    assert!(contains_user_message(&prepared.model_context, "original"));
+    assert!(contains_user_message(&prepared.model_context, "retain"));
+    assert!(!contains_user_message(&prepared.model_context, "exclude"));
+    let base = prepared.history_base.expect("partial turn");
+    drop(prepared);
+    let child_id = ThreadId::default();
+    create_paginated_subagent_thread(&store, child_id, Some(base), None).await;
+    store
+        .persist_thread(child_id, PersistContext::Standard)
+        .await
+        .expect("persist child");
+    for (source, id) in [
+        (thread_id, "first"),
+        (thread_id, "unpaired"),
+        (child_id, "third"),
+    ] {
+        assert!(matches!(
+            store
+                .prepare_fork(PrepareForkParams {
+                    thread_id: source,
+                    boundary: before(id),
+                })
+                .await,
+            Err(crate::ThreadStoreError::InvalidRequest { .. })
+        ));
+    }
+    let earlier = prepare_paginated_fork(&store, child_id, before("second")).await;
+    assert!(contains_user_message(&earlier.model_context, "original"));
+    assert!(!contains_user_message(&earlier.model_context, "retain"));
+}
+
+#[tokio::test]
 async fn named_fork_boundaries_reject_invisible_and_noncanonical_turns() {
     let home = TempDir::new().expect("temp dir");
     let store = projection_store(home.path()).await;
