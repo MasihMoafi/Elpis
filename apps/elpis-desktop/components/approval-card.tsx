@@ -531,31 +531,29 @@ export function QuestionCard({
                 />
               ))}
               {state.otherOffered && (
-                <ChoiceRow
-                  {...(numbered ? { index: question.options.length } : {})}
-                  label="Other"
-                  checked={state.choice === "other"}
-                  disabled={card.busy}
-                  onClick={() => pick(at, question.options!.length)}
-                />
+                <div className="decision-other">
+                  <ChoiceRow
+                    {...(numbered ? { index: question.options.length } : {})}
+                    label="Other"
+                    checked={state.choice === "other"}
+                    disabled={card.busy}
+                    onClick={() => pick(at, question.options!.length)}
+                  />
+                  <Input
+                    aria-label={`Other answer: ${question.question}`}
+                    placeholder="Your answer"
+                    title=""
+                    onFocus={event => revealAnswer(event.currentTarget)}
+                    type={question.isSecret ? "password" : "text"}
+                    disabled={card.busy}
+                    value={state.other}
+                    onChange={event => onChange(question.id, [OTHER_ANSWER, `user_note: ${event.target.value}`])}
+                    onPaste={paste}
+                    onKeyDown={event => answerKey(event, at)}
+                  />
+                </div>
               )}
             </div>
-            {state.otherOffered && (
-              <div className="decision-other">
-                <Input
-                  aria-label={`Other answer: ${question.question}`}
-                  placeholder="Your answer"
-                  title=""
-                  onFocus={event => revealAnswer(event.currentTarget)}
-                  type={question.isSecret ? "password" : "text"}
-                  disabled={card.busy}
-                  value={state.other}
-                  onChange={event => onChange(question.id, [OTHER_ANSWER, `user_note: ${event.target.value}`])}
-                  onPaste={paste}
-                  onKeyDown={event => answerKey(event, at)}
-                />
-              </div>
-            )}
             {previews}
           </div>
         );

@@ -209,24 +209,40 @@ test('an async choice sends only on Submit, steering the running chat without cl
   assert.deepEqual(f.errors, []);
 });
 
-for (const width of [1280, 480]) test('different option lengths keep aligned number columns at ' + width, async t => {
-  // Open the chat before narrowing the window hides the sidebar.
+for (const width of [1280, 480]) test('answer rows keep whole words and pair Other with its field at ' + width, async t => {
   const f = await using(t, { height: 900 });
   await f.page.setViewportSize({ width, height: 900 });
-  emitItem(f, { ...ask, questions: [{ title: 'Choose a destination', options: [
-    'Near the park', 'Across the street from the station', 'A little further along the river',
-  ] }] });
+  const options = width === 1280
+    ? ['Include both sitemap.xml addresses', 'Update the two landing pages']
+    : ['Near the park', 'Across the street from the station', 'A little further along the river'];
+  emitItem(f, { ...ask, questions: [{ title: 'Which destinations should we include?', options }] });
   const card = cardOf(f);
-  await card.getByRole('radio', { name: 'Other' }).waitFor();
-  const keys = await card.evaluate(node => [...node.querySelectorAll('.choice-key')].map(key => {
-    const rect = key.getBoundingClientRect();
-    return [Math.round(rect.left), Math.round(rect.top)];
-  }));
-  assert.equal(keys.length, 4);
-  assert.equal(keys[0]![0], keys[2]![0]);
-  assert.equal(keys[1]![0], keys[3]![0]);
-  assert.equal(keys[0]![1] === keys[1]![1], width > 500);
-  assert.equal(keys[0]![0] === keys[1]![0], width <= 500);
+  const other = card.getByRole('radio', { name: 'Other' });
+  await other.waitFor();
+  const geometry = () => card.evaluate(node => {
+    const rows = [...node.querySelectorAll('[role="radio"]')];
+    const field = node.querySelector('input')!.getBoundingClientRect();
+    const last = rows.at(-1)!.getBoundingClientRect();
+    const body = node.querySelector('.decision-body')!;
+    return {
+      keys: rows.map(row => Math.round(row.querySelector('.choice-key')!.getBoundingClientRect().left)),
+      tops: rows.map(row => row.getBoundingClientRect().top),
+      lines: rows.map(row => {
+        const label = row.querySelector('.choice-label')!;
+        return Math.round(label.getBoundingClientRect().height / parseFloat(getComputedStyle(label).lineHeight));
+      }),
+      paired: field.left >= last.right && Math.abs(field.top + field.height / 2 - last.top - last.height / 2) < 1,
+      fits: body.scrollWidth <= body.clientWidth,
+    };
+  });
+  const before = await geometry();
+  assert.equal(new Set(before.keys).size, 1, 'all number keys share a left edge');
+  assert.equal(new Set(before.tops).size, options.length + 1, 'each answer has its own row');
+  if (width === 1280) assert.deepEqual(before.lines, [1, 1, 1], 'each label fits on one line');
+  assert.ok(before.paired && before.fits);
+  await other.click();
+  await f.page.waitForFunction(() => document.activeElement?.matches('.decision-other input') === true);
+  assert.deepEqual(await geometry(), before, 'selecting Other leaves the rows in place');
 });
 
 test('short questions fit above the draft and pointer choices keep the reading position', async t => {
