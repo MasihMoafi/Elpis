@@ -4,6 +4,7 @@ import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 // Claude (fake-acp-agent.mts) and engine (fake-app-server.mts); no provider calls.
 // Run: node --test tools/elpis-claude/test/handover-claude.test.mts
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -25,7 +26,7 @@ type BridgeState = { pid?: number; token?: string };
 type Mode = "positive" | "nonproxy" | "mixed" | "reverse" | null;
 const source = fileURLToPath(new URL("..", import.meta.url));
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const lines = (file: string): LogEntry[] => fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+const lines = fixtureLog<LogEntry>;
 async function until(check: () => unknown | Promise<unknown>, label: string, ms = 5000) {
   for (const end = Date.now() + ms; Date.now() < end; await pause(20)) if (await check()) return;
   assert.fail(label);

@@ -414,8 +414,11 @@ test('Voice refreshes account and MCP setup while preserving unsaved transcripti
     await panel.getByText('Transcription settings saved.', { exact: true }).waitFor();
     const latestSave = f.posts.filter(post => post.path === '/api/mcp').at(-1); assert.ok(latestSave); assert.equal(latestSave.body.version, currentVersion, 'the next save uses the newer config version');
     await model.evaluate(input => {
-      const form = (input as HTMLInputElement).form; if (!form) throw Error('Input form is missing'); const autofill = form.querySelector('input[aria-hidden="true"]'); if (!autofill) throw Error('Autofill field is missing');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set; if (!setter) throw Error('Input setter is missing'); setter.call(autofill, 'catalog/whisper');
+      const autofill = input.closest('form')?.elements.namedItem('transcriptionModel');
+      if (!(autofill instanceof HTMLInputElement) || autofill.type === 'hidden') throw Error('Transcription model cannot receive autofill');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setter) throw Error('Input setter is missing');
+      setter.call(autofill, 'catalog/whisper');
       autofill.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await eventually(async () => assert.equal(await model.inputValue(), 'catalog/whisper', 'native autofill still edits the shared select'));

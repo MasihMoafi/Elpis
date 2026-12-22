@@ -432,7 +432,7 @@
   "tests/view-boundaries.test.cts:long": 1,
   "tests/view-errors.test.cts:long": 9,
   "tests/voice-handoff.test.cts:long": 1,
-  "tests/voice.test.cts:long": 25,
+  "tests/voice.test.cts:long": 23,
   "tests/windows-split.test.cts:long": 4,
   "tests/workflow-agent-panel.test.cts:long": 1,
   "tests/workflow-app.runtime.mts:long": 11,

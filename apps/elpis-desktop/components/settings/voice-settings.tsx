@@ -185,6 +185,7 @@ function WhisperTypeSettings({
         }
       >
         <OptionSelect
+          name="transcriptionModel"
           aria-label="OpenRouter transcription model"
           aria-describedby="openrouter-transcription-status"
           className="settings-choice"

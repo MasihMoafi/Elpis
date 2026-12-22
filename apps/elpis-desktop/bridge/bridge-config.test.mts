@@ -143,7 +143,7 @@ test("conversation pages keep a full page of chats when recent agent runs outnum
       f.threads.set(run.id, run);
     }
   }
-  const { transpileModule, ModuleKind } = await import("typescript");
+  const { transpileModule, ModuleKind } = (await import("@typescript/typescript6")).default;
   const source = await fs.readFile(new URL("../lib/conversation-page.ts", import.meta.url), "utf8");
   const compiled = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS } }).outputText;
   const loaded = {} as typeof import("../lib/conversation-page.ts");

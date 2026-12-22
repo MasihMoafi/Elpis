@@ -2,6 +2,7 @@ import { createTestTempDir, removeTestTempDir } from './temp-root.mts';
 // The Elpis ACP agent (elpis-acp-agent.mts) driven by the official ACP SDK client, on a scripted app-server
 // (fake-app-server.mts as ELPIS_ENGINE_BIN). No model calls.
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -68,7 +69,7 @@ function start(t: TestContext, { args = ["--model", "luna-test", "--provider", "
     }
     removeTestTempDir(dir);
   });
-  const engine = (): EngineMessage[] => (fs.existsSync(engineLog) ? fs.readFileSync(engineLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const engine = () => fixtureLog<EngineMessage>(engineLog);
   const updates = (kind?: string) => events.filter((e): e is Extract<Event, { kind: "update" }> => e.kind === "update" && (!kind || e.update.sessionUpdate === kind)).map((e) => e.update);
   const text = (kind = "agent_message_chunk") => updates(kind).map((u) => u.content?.text).join("");
   const open = async (meta?: Record<string, unknown>, mcpServers: McpServer[] = []) => {

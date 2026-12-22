@@ -2,6 +2,7 @@
 // configured server off unless its definition names it (ELPIS_WORKFLOW_USER_MCP=1 keeps them all), and its engine,
 // with that chat and its servers, ends when the agent is done, while a chat's engine stays.
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -106,7 +107,7 @@ test("a workflow agent's engine ends when the agent is done; a chat's engine and
     } catch { return []; }
   });
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  const engineSaw = (method: string): Request[] => (fs.existsSync(engineLog) ? fs.readFileSync(engineLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Request) : []).filter((m) => m.method === method);
+  const engineSaw = (method: string) => fixtureLog<Request>(engineLog).filter(m => m.method === method);
   await until("the bridge listens", () => fs.existsSync(socketPath));
 
   // A chat the person talks to, on the shared engine.

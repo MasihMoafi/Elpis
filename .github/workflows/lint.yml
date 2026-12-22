@@ -91,6 +91,8 @@ jobs:
         run: node bridge/build-resources.mts
       - name: Preserve launcher-selected shared chat routing and private engine isolation
         run: node --test ../../tools/elpis-claude/test/native-proxy.test.mts
+      - name: Verify Claude adapter startup, worker isolation and shutdown
+        run: node --test --test-concurrency=1 ../../tools/elpis-claude/test/context-agent-worker.test.mts
       - name: Verify the agent session directory and bundled tools
         run: node --test ../../tools/elpis-claude/test/matilda-mcp.test.mts
       - name: Verify live delegation changes and explicit workflows through the shared bridge

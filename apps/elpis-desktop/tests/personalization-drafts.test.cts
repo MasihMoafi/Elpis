@@ -2,7 +2,7 @@ const { compileFunction }: typeof import('node:vm') = require('node:vm');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { transpileModule, ModuleKind, ScriptTarget } = require('typescript');
+const { transpileModule, ModuleKind, ScriptTarget } = require('@typescript/typescript6');
 function load(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>) {
   const listeners: { beforeunload: (event: { preventDefault(): void }) => void } = { beforeunload: () => { throw Error('listener not installed'); } };
   const window = { addEventListener: (event: 'beforeunload', fn: typeof listeners.beforeunload) => { listeners[event] = fn; }, __elpisFlushSettings: () => { throw Error('flush not installed'); } };

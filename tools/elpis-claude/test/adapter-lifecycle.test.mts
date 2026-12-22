@@ -1,5 +1,6 @@
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -239,10 +240,6 @@ async function setupFixture(t: TestContext, opts: { preCache?: boolean; acpAdapt
   return { root, tag, stateDir, socketPath, agentLog, agyLog, release, env };
 }
 
-function readJsonl(file: string): Record<string, unknown>[] {
-  if (!fs.existsSync(file)) return [];
-  return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>);
-}
 
 test("cached catalogs: multiple Codex terminals and model/list start zero provider adapters", { timeout: 30000 }, async (t) => {
   const { root, tag, socketPath, agentLog, agyLog } = await setupFixture(t, { preCache: true });
@@ -271,8 +268,8 @@ test("cached catalogs: multiple Codex terminals and model/list start zero provid
   assert.equal(counts.claude.length, 0, "expected 0 Claude adapters");
   assert.equal(counts.agyAcp.length, 0, "expected 0 Agy ACP adapters");
   assert.equal(counts.agyWorker.length, 0, "expected 0 Agy workers");
-  assert.equal(readJsonl(agentLog).length, 0, "fake Claude adapter never spawned");
-  assert.equal(readJsonl(agyLog).length, 0, "fake Agy binary never spawned");
+  assert.equal(fixtureLog(agentLog).length, 0, "fake Claude adapter never spawned");
+  assert.equal(fixtureLog(agyLog).length, 0, "fake Agy binary never spawned");
 });
 
 test("cold discovery deduplicates across connections, deletes scratch session, and kills adapters", { timeout: 30000 }, async (t) => {
@@ -292,7 +289,7 @@ test("cold discovery deduplicates across connections, deletes scratch session, a
   assert.ok(fs.existsSync(path.join(stateDir, "catalog.json")));
   assert.ok(fs.existsSync(path.join(stateDir, "catalog-agy.json")));
 
-  const acpEntries = readJsonl(agentLog);
+  const acpEntries = fixtureLog(agentLog);
   const creates = acpEntries.filter(e => e.method === "session/new");
   assert.equal(creates.length, 1, "only one deduplicated scratch discovery session created");
 
@@ -396,7 +393,7 @@ test("desktop disconnect cleans desktop-only adapters while preserving terminal 
   const sharedStart = await desktop2.request("thread/start", { model: "claude/sonnet", cwd: root });
   const sharedId = (sharedStart.thread as { id: string }).id;
   await desktop2.request("turn/start", { threadId: sharedId, input: [{ type: "text", text: "[wait] keep active" }] });
-  await until(() => readJsonl(agentLog).filter(e => e.method === "session/prompt").length >= 2, "second Claude prompt running");
+  await until(() => fixtureLog(agentLog).filter(e => e.method === "session/prompt").length >= 2, "second Claude prompt running");
 
   // Also subscribe Terminal to sharedId
   await terminal.request("thread/resume", { threadId: sharedId });
