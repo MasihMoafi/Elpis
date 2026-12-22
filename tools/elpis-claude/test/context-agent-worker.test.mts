@@ -22,8 +22,11 @@ const AGENT = fileURLToPath(new URL('../context-agent.mts', import.meta.url));
 const FAKE_CLAUDE = `#!/bin/sh
 dir=$(dirname "$0")
 printf '%s\\n' "$*" >> "$dir/argv.log"
-[ -n "$FAKE_TREE" ] || exit 1
 case "$*" in *--input-format*) ;; *) exit 1 ;; esac
+if [ -z "$FAKE_TREE" ]; then
+  IFS= read -r init && printf '%s\\n' "$init" >> "$dir/initialize.jsonl"
+  exit 1
+fi
 sleep 300 & child=$!
 sh -c 'sleep 300 & echo $! > "$0/grandchild"; wait' "$dir" & parent=$!
 sh -c 'trap "date +%s%3N > $0/term" TERM; : > "$0/trapped"; while :; do sleep 0.1 & wait $!; done' "$dir" & survivor=$!
@@ -130,9 +133,17 @@ test('every session start loads only the MCP servers it is given', { timeout: 60
     await agent.call('session/load', { sessionId: randomUUID(), cwd: agent.root, mcpServers, _meta });
     const runs = fs.readFileSync(path.join(agent.root, 'argv.log'), 'utf8').trim().split('\n').filter(argv => argv.includes('--input-format stream-json'));
     assert.equal(runs.length, 2, `${label}: session/new and session/load each start Claude Code\n${agent.stderr()}`);
+    const requests = fs.readFileSync(path.join(agent.root, 'initialize.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(requests.length, runs.length, `${label}: each worker receives its server configuration`);
+    for (const line of requests) {
+      const { request } = JSON.parse(line);
+      assert.equal(request.subtype, 'initialize');
+      assert.deepEqual(Object.keys(request.mcpServers), ['elpis-agents']);
+      assert.equal(request.mcpServers['elpis-agents'].command, process.execPath);
+      assert.deepEqual(request.mcpServers['elpis-agents'].args, ['elpis-agents-mcp.mts']);
+    }
     for (const argv of runs) {
       assert.equal(argv.split(' ').includes('--strict-mcp-config'), strict, `${label}: strict MCP config ${strict ? 'on' : 'off'}`);
-      assert.match(argv, /--mcp-config \S*"elpis-agents"/, `${label}: the servers Elpis passes still arrive`);
       // The Claude Agent SDK writes it as `--disallowedTools Task` or, since the ACP adapter update (31424f98f), `--disallowedTools=Task,…`.
       assert.match(argv, /--disallowedTools[ =]\S*Task/, `${label}: the caller's own options still arrive`);
     }
