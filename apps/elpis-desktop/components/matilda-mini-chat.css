@@ -101,7 +101,7 @@
   50% { opacity:0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .matilda-mini-status .matilda-signal { display:inline-flex; animation:matilda-pulse 1.2s steps(1, end) infinite; }
+  .matilda-mini-status .matilda-signal { display:inline-flex; animation:matilda-pulse 1.2s ease-in-out infinite; }
 }
 .matilda-mini-error { display:flex; align-items:center; gap:var(--mini-gap); color:var(--destructive); }
 /* Pinned Matilda floats over the app (matilda-companion.tsx): her face moves her, the corner handle resizes her, and

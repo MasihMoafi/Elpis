@@ -279,11 +279,22 @@ for (const colorScheme of ['light'] as const) test(`Matilda mini chat, mute and 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const signal = mini.locator('.matilda-signal');
   await signal.waitFor();
-  for (const opacity of ['1', '0', '1']) {
-    await page.waitForFunction(value => {
-      const heart = document.querySelector('.matilda-signal');
-      return heart && getComputedStyle(heart).opacity === value;
-    }, opacity, { timeout: 3000 });
+  // Inspect the painted opacity between endpoints. A hard blink also visits 1, 0, 1.
+  const fade = await signal.evaluate(heart => {
+    const [pulse] = heart.getAnimations();
+    if (!pulse?.effect) throw Error('Missing reply pulse');
+    const duration = Number(pulse.effect.getComputedTiming().duration);
+    pulse.pause();
+    const samples = Array.from({ length: 9 }, (_, i) => {
+      pulse.currentTime = duration * i / 8;
+      return Number(getComputedStyle(heart).opacity);
+    });
+    pulse.play();
+    return samples;
+  });
+  assert.deepEqual([fade[0], fade[4], fade[8]], [1, 0, 1]);
+  for (let i = 1; i < fade.length; i++) {
+    assert.ok(i <= 4 ? fade[i]! < fade[i - 1]! : fade[i]! > fade[i - 1]!, 'the heart fades out and back in');
   }
   await slowStarted;
   await mini.getByRole('log').getByText('Slow message', { exact: true }).waitFor({ timeout: 1000 });
