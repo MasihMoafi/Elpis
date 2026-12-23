@@ -129,11 +129,13 @@ export function useMentionMenu({
     event.preventDefault();
     return true;
   }
+  const skillStatus = skills ? skills.status || (!matches.length ? "No matching skills." : "") : "Loading skills…";
   return {
     open,
     slashSkills: (reserved: { name: string }[]) => skillChoices(skillItems, reserved),
     chooseSlashSkill: (item: MentionItem) => pick(item, 0, text.length),
-    status: dollar ? (skills ? skills.status || (!matches.length ? "No matching skills." : "") : "Loading skills…") : [listing && listing.cwd === cwd && listing.error ? "Project files could not be loaded." : "",
+    status: dollar ? skillStatus : [
+      listing && listing.cwd === cwd && listing.error ? "Project files could not be loaded." : "",
       integrationsEnabled ? status : "Skill, plugin, and connector mentions are available in regular chats.",
       integrationsEnabled && appsEnabled && apps && apps.thread === currentId ? apps.error : "",
       !matches.length && (!integrationsEnabled || !status) ? "No matching mentions." : ""].filter(Boolean).join(" "),
