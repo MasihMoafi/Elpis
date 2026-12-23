@@ -5,7 +5,7 @@ import { OptionList } from "@/components/slash-menu";
 import { api, title, type Thread } from "@/lib/api";
 import { updateSkillSuggestions, useSkillSuggestions } from "@/lib/use-skill-suggestions";
 import { commandMatches } from "@/lib/slash";
-import { insertMention, integrationMentions, mentionAt, rankMentions, skillChoices, type Mention, type MentionItem } from "@/lib/mentions";
+import { insertMention, integrationMentions, mentionAt, pluginMentions, rankMentions, skillChoices, type Mention, type MentionItem } from "@/lib/mentions";
 
 const MENU_ID = "mention-menu";
 
@@ -29,7 +29,7 @@ export function useMentionMenu({
   currentId?: string | undefined;
   integrationsEnabled?: boolean;
   appsEnabled?: boolean;
-  onPick: (result: { text: string; caret: number; mention: Mention }) => void;
+  onPick: (result: { text: string; caret: number; mention: Mention; entryPath?: string }) => void;
 }) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [cursor, setCursor] = useState({ query: "", index: 0 });
@@ -38,12 +38,14 @@ export function useMentionMenu({
   const [status, setStatus] = useState("");
   const [apps, setApps] = useState<{ thread: string; items: MentionItem[]; error?: string } | null>(null);
   if (dismissed !== null && dismissed !== text) setDismissed(null);
-  const token = mentionAt(text, Math.min(caret, text.length));
+  const end = Math.min(caret, text.length);
+  const skills = useSkillSuggestions(cwd, integrationsEnabled, /(?:^|\s)[@$]\S*$|^\/\S*$/.test(text.slice(0, end)));
+  const skillItems = skills?.items ?? [];
+  const items = pluginMentions(skillItems, integrationsEnabled && integrations.cwd === cwd ? integrations.items : []);
+  const token = mentionAt(text, end, items);
   const dollar = token !== null && text[token.start] === "$";
   const at = dollar && !integrationsEnabled ? null : token;
   const asking = at !== null && !dollar;
-  const skills = useSkillSuggestions(cwd, integrationsEnabled, dollar || /^\/\S*$/.test(text));
-  const skillItems = skills?.items ?? [];
   useEffect(() => {
     if (!asking || !integrationsEnabled || !appsEnabled || !currentId || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(currentId)) return;
     let active = true;
@@ -97,7 +99,6 @@ export function useMentionMenu({
   const chats: MentionItem[] = threads
     .filter(thread => thread.id !== currentId && !thread.parentThreadId)
     .map(thread => ({ kind: "chat", name: title(thread), detail: "Chat", path: `thread://${thread.id}` }));
-  const items = integrationsEnabled && integrations.cwd === cwd ? integrations.items : [];
   const matches = !at || dismissed === text ? [] : dollar ? commandMatches(skillChoices(skillItems), at.query.toLowerCase()) : rankMentions([
     ...files, ...chats, ...skillItems, ...items,
     ...(integrationsEnabled && appsEnabled && apps && apps.thread === currentId ? apps.items : []),
@@ -109,6 +110,7 @@ export function useMentionMenu({
     setDismissed(null);
     onPick({
       ...insertMention(text, start, end, item.name),
+      ...(item.entryPath ? { entryPath: item.entryPath } : {}),
       mention: { name: item.name, path: item.path, ...(item.kind === "skill" ? { kind: "skill" as const } : {}) },
     });
   }
@@ -136,7 +138,7 @@ export function useMentionMenu({
     chooseSlashSkill: (item: MentionItem) => pick(item, 0, text.length),
     status: dollar ? skillStatus : [
       listing && listing.cwd === cwd && listing.error ? "Project files could not be loaded." : "",
-      integrationsEnabled ? status : "Skill, plugin, and connector mentions are available in regular chats.",
+      integrationsEnabled ? (matches.length && status === "Loading integrations…" ? "" : status) : "Skill, plugin, and connector mentions are available in regular chats.",
       integrationsEnabled && appsEnabled && apps && apps.thread === currentId ? apps.error : "",
       !matches.length && (!integrationsEnabled || !status) ? "No matching mentions." : ""].filter(Boolean).join(" "),
     matches,

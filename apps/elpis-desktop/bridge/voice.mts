@@ -320,7 +320,7 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
         current.complete = false;
         append();
       };
-    let hearingCue = false;
+    let hearingCue = false, hasSpokenWords = false;
     const onSide = (message: Message) => {
       const { method, params } = message;
       if (params?.threadId !== current.speech?.id || current.stopped) return;
@@ -358,7 +358,13 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
         if (method === "thread/realtime/transcript/delta") hearingCue = true;
         if (method === "thread/realtime/transcript/done") hearingCue = false;
       }
-      if (method === "thread/realtime/transcript/done" && params.role === "assistant" && current.pending && !hearingCue) {
+      if (params.role !== "assistant" || !current.pending) return;
+      if (method === "thread/realtime/transcript/delta" && params.delta?.trim()) hasSpokenWords = true;
+      if (method === "thread/realtime/transcript/done") {
+        // A final transcript can be empty after streamed words. Only a wholly empty turn leaves the passage pending.
+        const emptyTurn = !hasSpokenWords && params.text !== undefined && !params.text.trim();
+        hasSpokenWords = false;
+        if (hearingCue || (readAloud && emptyTurn)) return;
         current.pending = false;
         append();
       }

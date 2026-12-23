@@ -108,3 +108,28 @@ test('A long catalog error wraps without pushing plugin search out of a narrow p
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Skills searches by plugin and description and keeps disabled matches reachable', async () => {
+  const skill = { id: 'papers:audit', name: 'Audit', path: '/demo/audit/SKILL.md', enabled: false, description: 'Check references', plugin: 'papers@catalog' };
+  const f = await fixture({ routes: {
+    '/api/customize': () => ({
+      skills: { data: [skill, { ...skill, id: 'author', name: 'Author', path: '/demo/author/SKILL.md', plugin: null }] },
+      plugins: { data: [{ id: skill.plugin, name: 'Study Room', enabled: true }] }, connectors: { data: [] },
+    }),
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.startup-splash').waitFor({ state: 'detached' });
+    await page.locator('.nav-list').getByRole('button', { name: 'Customize', exact: true }).click();
+    const search = page.getByLabel('Search skills');
+    await search.fill('STUDY references');
+    await page.getByRole('switch', { name: 'Use Audit' }).waitFor();
+    const rows = page.locator('.customize-name');
+    assert.deepEqual(await rows.allInnerTexts(), ['Audit']);
+    await search.fill('absent');
+    await page.getByText('No matching skills.').waitFor();
+    await search.fill('');
+    assert.deepEqual(await rows.allInnerTexts(), ['Audit', 'Author']);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

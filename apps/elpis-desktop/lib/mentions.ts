@@ -4,17 +4,22 @@
 /** What a message carries for a mention: the engine's native `mention` input (name and path). */
 export type Mention = { name: string; path: string; kind?: "skill" };
 /** One line of the picker: a file or a chat, `detail` being the words shown beside its name. */
-export type MentionItem = { kind: "file" | "chat" | "skill" | "plugin" | "connector" | "app"; name: string; detail: string; path: string };
+export type MentionItem = { kind: "file" | "chat" | "skill" | "plugin" | "connector" | "app"; name: string; detail: string; path: string;
+  pluginEntry?: { id: string; label: string }; entryPath?: string };
 
 /** Only configured, enabled integrations have a runtime identity suitable for an explicit mention. */
 export function integrationMentions(snapshot: {
-  skills?: { data?: { id: string; name: string; path: string; enabled: boolean }[] };
+  skills?: { data?: { id: string; name: string; path: string; enabled: boolean; plugin?: string | null }[] };
   plugins?: { data?: { id: string; name: string; enabled: boolean }[] };
   connectors?: { data?: { name: string; enabled: boolean; transport: string }[] };
 }): MentionItem[] {
   const skills: MentionItem[] = (snapshot.skills?.data ?? [])
     .filter(s => s.enabled === true && typeof s.id === "string" && !!s.id && typeof s.path === "string" && /(?:^|[\\/])SKILL\.md$/i.test(s.path))
-    .map(s => ({ kind: "skill", name: s.id, detail: "Skill", path: s.path }));
+    .map(s => ({
+      kind: "skill", name: s.id, detail: "Skill", path: s.path,
+      ...(s.plugin && s.id.endsWith(":index") && s.name && s.name !== s.id
+        ? { pluginEntry: { id: s.plugin, label: s.name } } : {}),
+    }));
   const plugins: MentionItem[] = (snapshot.plugins?.data ?? [])
     .filter(p => p.enabled === true && typeof p.id === "string" && !!p.id && typeof p.name === "string" && !!p.name)
     .map(p => ({ kind: "plugin", name: p.name, detail: "Plugin", path: `plugin://${p.id}` }));
@@ -24,15 +29,34 @@ export function integrationMentions(snapshot: {
   return [...skills, ...plugins, ...connectors];
 }
 
+// An enabled index skill can be available before the larger connector catalog.
+// Preserve the plugin mention for its tools and attach the exact entry skill for its instructions.
+export function pluginMentions(skills: MentionItem[], integrations: MentionItem[]) {
+  const byPath = new Map(integrations.map(item => [item.path, item]));
+  for (const { pluginEntry, path: entryPath } of skills) {
+    if (!pluginEntry) continue;
+    const path = `plugin://${pluginEntry.id}`;
+    const name = byPath.get(path)?.name || pluginEntry.label;
+    byPath.set(path, { kind: "plugin", name, path, detail: "Plugin", entryPath });
+  }
+  return [...byPath.values()];
+}
+
 const SHOWN = 8,
   CHATS = 3;
 const space = /\s/;
 
 /** @ searches all mentions. $ searches skills at the same word boundaries. */
-export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
+export function mentionAt(text: string, caret: number, integrations: MentionItem[] = []): { start: number; query: string } | null {
   let start = caret;
   while (start > 0 && !space.test(text.charAt(start - 1))) start--;
-  if (start >= caret || (text[start] !== "@" && text[start] !== "$")) return null;
+  if (start >= caret || (text[start] !== "@" && text[start] !== "$")) {
+    const at = text.lastIndexOf("@", caret - 1);
+    if (at < 0 || (at > 0 && !space.test(text[at - 1]!))) return null;
+    const query = text.slice(at + 1, caret);
+    if (!query.includes(" ") || !integrations.some(item => item.name.toLowerCase().startsWith(query.toLowerCase()))) return null;
+    return { start: at, query };
+  }
   if (text[start] === "$" && !/^[\p{L}_][\p{L}\p{N}_:-]*$|^$/u.test(text.slice(start + 1, caret))) return null;
   return { start, query: text.slice(start + 1, caret) };
 }
@@ -41,6 +65,7 @@ export function mentionAt(text: string, caret: number): { start: number; query: 
 function score(item: MentionItem, query: string): number | null {
   const name = item.name.toLowerCase(),
     base = item.kind === "file" ? name.slice(name.lastIndexOf("/") + 1) : name;
+  if (item.kind === "plugin" && (name === query || name.replaceAll(" ", "-") === query)) return -1;
   if (name.startsWith(query)) return 0;
   if (base.startsWith(query)) return 1;
   if (base.includes(query)) return 2;

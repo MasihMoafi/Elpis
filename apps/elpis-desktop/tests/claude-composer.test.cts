@@ -226,3 +226,26 @@ for (const colorScheme of ['light']) for (const running of [false, true]) {
     for (const side of ['right', 'bottom', 'left', 'top'] as const) assert.ok(look[side] >= 6, `${side} edge sits inside the box with room: ${look[side]}px`);
   }));
 }
+
+test('a multiword @ plugin sends its enabled entry skill and native plugin together', async () => {
+  const id = 'design-kit@catalog', name = 'Design Kit', path = '/skills/design-kit/index/SKILL.md';
+  const skills = { data: [{ id: 'design-kit:index', name, path, plugin: id, enabled: true }] };
+  const f = await fixture({ routes: {
+    '/api/customize/skills/mentions': () => skills,
+    '/api/customize': () => ({ skills, plugins: { data: [{ id, name, enabled: true }] }, connectors: { data: [] } }),
+  } });
+  try {
+    await f.open('chat-a');
+    await f.composer.fill('use @Design Kit');
+    const list = picker(f.page);
+    await list.getByRole('option', { name: /Design Kit/ }).waitFor();
+    assert.deepEqual(await listed(list), [name]);
+    await f.page.keyboard.press('Tab');
+    assert.equal(await f.composer.inputValue(), 'use @Design Kit ');
+    await f.page.keyboard.press('Enter');
+    await eventually(async () => assert.deepEqual(sent(f, 'turns')[0]?.body.mentions, [
+      { name, path: 'plugin://' + id }, { name, path, kind: 'skill' },
+    ]));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

@@ -231,11 +231,15 @@ export class CustomizePage {
     if (!plugins || plugins.enabled) return;
     await this.#saveSettings({ version, features: { plugins: true } });
   }
-  async #enablePstackSkills(cwd: string | undefined, explicit: boolean) {
+  async #enablePluginSkills(id: string, cwd: string | undefined, explicit: boolean) {
     const snapshot = await this.customize(cwd);
-    const skills = snapshot.skills.data?.filter(skill => skill.plugin === pstack.id) ?? [];
-    if (!snapshot.plugins.data?.some(plugin => plugin.id === pstack.id && plugin.enabled) || !skills.length)
-      throw new BridgeError("Turn on pstack and reload Customize to load its skills.");
+    const skills = snapshot.skills.data?.filter(skill => skill.plugin === id) ?? [];
+    if (!snapshot.plugins.data?.some(plugin => plugin.id === id && plugin.enabled))
+      throw new BridgeError("Turn on the plugin before enabling its skills.");
+    if (!skills.length) {
+      if (!explicit && !("error" in snapshot.skills)) return;
+      throw new BridgeError("Reload Customize to load the plugin’s skills.");
+    }
     const read = await this.#rpc("config/read", { includeLayers: true }) as EngineRead;
     const entries = read.config?.skills?.config ?? [];
     // Respect individual choices on reinstall. Only an explicit bulk action overrides those choices.
@@ -248,8 +252,8 @@ export class CustomizePage {
     const input = object(raw, ["action", "id", "enabled", "version", "cwd"]) as Input;
     text(input.id, "plugin", 512);
     projectFolder(input.cwd);
-    if (input.action === "enable-skills" && input.id === pstack.id) {
-      await this.#enablePstackSkills(input.cwd, true);
+    if (input.action === "enable-skills") {
+      await this.#enablePluginSkills(input.id, input.cwd, true);
       return { ...(await this.customize(input.cwd)), appsNeedingAuth: [] };
     }
     if (!["install", "uninstall", "enable"].includes(input.action)) throw new BridgeError("Choose a plugin action");
@@ -273,7 +277,7 @@ export class CustomizePage {
           ? { marketplacePath: plugin.marketplacePath }
           : { remoteMarketplaceName: plugin.marketplaceName }),
       })) as { appsNeedingAuth?: { name: string }[] };
-      if (isPstack) await this.#enablePstackSkills(input.cwd, false);
+      await this.#enablePluginSkills(input.id, input.cwd, false);
     } else {
       const snapshot = await this.customize(input.cwd);
       if (!snapshot.plugins.data?.some(plugin => plugin.id === input.id))
@@ -294,6 +298,7 @@ export class CustomizePage {
           expectedVersion: input.version,
           reloadUserConfig: true,
         });
+        if (input.enabled) await this.#enablePluginSkills(input.id, input.cwd, false);
       }
     }
     return {

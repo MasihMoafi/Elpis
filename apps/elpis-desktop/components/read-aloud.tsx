@@ -572,7 +572,7 @@ export function ReadAloud({
           })
           .catch(cause => fail(errorText(cause, "The voice playback cue could not load.")));
       const promptIfQuiet = () => {
-        if (current.complete || handoffTimeout || requests <= speaking || requests <= prompted) return;
+        if (current.complete || requests <= speaking || requests <= prompted) return;
         // The bridge confirms delivery on its own stream. A separate data-channel
         // acknowledgement can shorten the wait, but its absence must not silence playback.
         const sequence = requests;
@@ -593,9 +593,10 @@ export function ReadAloud({
       events.onmessage = message => {
         if (call.current !== current) return;
         try {
-          const event = JSON.parse(String(message.data)) as { type?: string };
+          const event = JSON.parse(String(message.data)) as { type?: string; item?: { text?: string } };
           if (current.tempo?.receive(event)) return;
-          if (event.type === "session.started") {
+          // Both events confirm an active session, even if the data channel opened late.
+          if (event.type === "session.started" || event.type === "session.updated") {
             sessionStarted = true;
             ready();
           }
@@ -603,11 +604,10 @@ export function ReadAloud({
             accepted++;
             promptIfQuiet();
           }
-          if (event.type === "output_transcript.added") heard();
-          // A live voice can request a handoff while audio is already arriving. A reader
-          // never executes it. Only a transport error or missing audio ends the reading.
+          if (event.type === "output_transcript.added" && event.item?.text?.trim()) heard();
+          // A handoff is neither speech nor a reason to suppress the one playback cue.
+          // Keep the timeout for a later passage that stalls after sound has already begun.
           if (event.type === "delegation.created" && !current.complete && !handoffTimeout) {
-            cancelPrompt();
             handoffTimeout = setTimeout(() => {
               if (!detectSpeech()) fail("The voice stopped reading. Elpis did not resend the passage.");
             }, 15000);

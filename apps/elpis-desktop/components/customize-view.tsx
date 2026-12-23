@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { FolderIcon, PlusIcon, SettingsIcon } from "@/components/elpis-icons";
 import { FileRefLink } from "@/components/file-ref";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -126,6 +127,7 @@ export function CustomizeView(props: CustomizeProps) {
   return <ProjectCustomize key={props.cwd ?? ""} {...props} />;
 }
 function ProjectCustomize({ cwd, onCreateSkill, onOpenSettings, onConnectGithub }: CustomizeProps) {
+  const [skillQuery, setSkillQuery] = useState("");
   const [section, setSection] = useState<Section>("skills");
   const [project] = useState(() => lastProject?.cwd === cwd ? lastProject : discovery(cwd));
   const { data, error: loadError } = useSyncExternalStore(project.subscribe, project.get, project.get);
@@ -263,6 +265,12 @@ function ProjectCustomize({ cwd, onCreateSkill, onOpenSettings, onConnectGithub 
   const skills = data.skills.data ?? [],
     plugins = data.plugins.data ?? [],
     connectors = data.connectors.data ?? [];
+  const terms = skillQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visibleSkills = !terms.length ? skills : skills.filter(skill => {
+    const source = plugins.find(plugin => plugin.id === skill.plugin)?.name;
+    const searchable = [skill.id, skill.name, skill.description, skill.plugin, source].join(" ").toLowerCase();
+    return terms.every(term => searchable.includes(term));
+  });
   const own = skills.find(skill => skill.scope === "user");
 
   const reading = data === empty && !loadError && <SettingsNotice>Reading what Elpis has…</SettingsNotice>;
@@ -300,9 +308,10 @@ function ProjectCustomize({ cwd, onCreateSkill, onOpenSettings, onConnectGithub 
               </Button>
             </span>
           </div>
+          <Input type="search" aria-label="Search skills" placeholder="Search skills" value={skillQuery}
+            onChange={event => setSkillQuery(event.target.value)} />
           <p className="customize-note">
-            Skills teach Elpis a way of working. It reads one when a task calls for it, or when you type <code>$</code>{" "}
-            and its name.
+            Type <code>@</code> or <code>$</code> in a chat to choose an enabled skill.
           </p>
           {reading}
           {data.skills.error && <SettingsNotice tone="alert">{data.skills.error}</SettingsNotice>}
@@ -311,8 +320,11 @@ function ProjectCustomize({ cwd, onCreateSkill, onOpenSettings, onConnectGithub 
               Create one, or add a folder with a SKILL.md to your skills folder.
             </SettingsEmpty>
           )}
+          {terms.length > 0 && skills.length > 0 && !visibleSkills.length && (
+            <SettingsNotice>No matching skills.</SettingsNotice>
+          )}
           <ul ref={skillList} className="customize-list">
-            {skills.map(skill => (
+            {visibleSkills.map(skill => (
               <li
                 key={skill.path}
                 className="customize-item"
@@ -337,7 +349,11 @@ function ProjectCustomize({ cwd, onCreateSkill, onOpenSettings, onConnectGithub 
                   {skill.deletable ? (
                     <span className="customize-badge">{SCOPE[skill.scope]}</span>
                   ) : (
-                    !skill.plugin && (
+                    skill.plugin ? (
+                      <span className="customize-badge max-w-40 truncate" title={skill.plugin}>
+                        {plugins.find(plugin => plugin.id === skill.plugin)?.name ?? skill.plugin.split("@")[0]}
+                      </span>
+                    ) : (
                       <Tooltip
                         content={skillOrigin(skill)}
                         detail={<span className="break-all">{skillProtection(skill)}</span>}
