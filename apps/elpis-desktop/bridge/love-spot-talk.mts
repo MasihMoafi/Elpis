@@ -132,6 +132,7 @@ function createSession({
     const selected = !preferAstra && purpose === "send" ? await findModel(client, provider, model) : automatic;
     return { model, provider, connection: provider ?? main.provider, selected };
   }
+  const olderPages: string[] = [];
   const finished = new Set<string>();
   const voiceListeners = new Set<() => void>();
   const listeners = new Set<(value: ReturnType<typeof snapshot> & { heartReaction?: HeartReaction }) => void>(),
@@ -181,6 +182,7 @@ function createSession({
   const snapshot = () => ({
     thread: thread && (receipts()?.project(thread) ?? thread),
     entries: entries.map(shown).filter(entry => entry !== null),
+    ...(olderPages.length ? { hasEarlier: true } : {}),
     busy: !!sending || !!activeTurnId,
     activeTurnId,
     error,
@@ -232,6 +234,7 @@ function createSession({
       if (bb) await talkVoice.refresh();
       matilda = await store.matildaSettings();
       if (bb) noticeLookup = await store.noticeLookup();
+      olderPages.length = 0;
       threadId = await chat();
       // A chat deleted from the sidebar is gone for good once Elpis quits; the next message starts a new one.
       const result =
@@ -247,6 +250,7 @@ function createSession({
         if (result.thread.id !== threadId) throw new BridgeError("Love Spot returned another conversation.", 409);
         thread = result.thread;
         entries = [...result.data].reverse() as Entry[];
+        if (bb && result.nextCursor) olderPages.push(result.nextCursor);
         if (scene) await store.repairPaintings(
           await paintingsToRepair(client, threadId!, scene, {
             entries,
@@ -449,6 +453,7 @@ function createSession({
 
     talkVoice.emit({ type: "stop" });
     writer.cancel();
+    olderPages.length = 0;
     threadId = nextId;
     thread = matilda.effortChosen ? { ...created.thread, reasoningEffort: matilda.effort } : created.thread;
     entries = notices;
@@ -504,6 +509,22 @@ function createSession({
     async read() {
       await load();
       return snapshot();
+    },
+    // Tool activity can fill a whole page. Keep old pages out of live snapshots
+    // and speech, and accept only cursors obtained from this pinned chat.
+    async earlier(id: string, index: number) {
+      await load();
+      const cursor = olderPages[index];
+      if (!bb || !Number.isSafeInteger(index) || !cursor || threadId !== id || await chat() !== id)
+        throw new BridgeError("Reopen the pinned conversation to see earlier messages.", 409);
+      const page = await client.readThread(id, { cursor, limit: 100 });
+      if (page.thread.id !== id || threadId !== id || olderPages[index] !== cursor)
+        throw new BridgeError("The pinned conversation changed.", 409);
+      if (page.nextCursor && !olderPages.includes(page.nextCursor)) olderPages[index + 1] = page.nextCursor;
+      return {
+        entries: ([...page.data].reverse() as Entry[]).map(shown).filter(entry => entry !== null),
+        hasEarlier: !!olderPages[index + 1],
+      };
     },
     async voice() {
       await load();
@@ -589,6 +610,7 @@ function createSession({
         const board = bb ? await store.read() : undefined;
         if (threadId && thread && connection && thread.modelProvider && connection !== thread.modelProvider) {
           stale = threadId;
+          olderPages.length = 0;
           threadId = null;
           thread = null;
           entries = board ? boardNotices(board.scene) : [];

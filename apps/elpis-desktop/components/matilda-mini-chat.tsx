@@ -46,6 +46,7 @@ const notice = (entry: Entry) => entry.item.type === "agentMessage" && entry.ite
 
 type Conversation = {
   entries: Entry[];
+  hasEarlier?: boolean;
   busy: boolean;
   error?: string;
   thread?: Partial<Pick<Thread, "id" | "model" | "modelProvider" | "cwd">> | null;
@@ -495,6 +496,27 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       return () => clearTimeout(timer);
     }
   }, [voiceError]);
+  const threadId = bb ? chat.conversation.thread?.id : undefined;
+  const [past, setPast] = useState<{ id: string; page: number; entries: Entry[]; more: boolean }>();
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState("");
+  const saved = past?.id === threadId ? past : undefined;
+  const morePages = !!threadId && (saved?.more ?? !!chat.conversation.hasEarlier);
+  async function readEarlier() {
+    if (!threadId || !morePages || reading) return;
+    setReading(true);
+    setReadError("");
+    try {
+      const index = saved?.page ?? 0;
+      const path = "/love-spot/talk/earlier?thread=" + encodeURIComponent(threadId) + "&page=" + index;
+      const result = received({ ...await api<Conversation>(path), busy: false }, chat.profile);
+      const older = [...result.entries, ...(saved?.entries ?? [])];
+      setPast({ id: threadId, page: index + 1, entries: older, more: !!result.hasEarlier });
+      reveal();
+    } catch (cause) {
+      setReadError(errorText(cause, "Earlier messages could not load."));
+    } finally { setReading(false); }
+  }
   // Revealing earlier messages keeps what he is reading where it is.
   const reveal = () => {
     if (log.current) fromBottom.current = log.current.scrollHeight - log.current.scrollTop;
@@ -505,20 +527,22 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       log.current.scrollTop = log.current.scrollHeight - fromBottom.current;
     fromBottom.current = null;
   }, [chat.shownEarlier]);
-  const threadId = bb ? chat.conversation.thread?.id : undefined;
-  const seen = new Set<string>();
-  const said = chat.conversation.entries.filter(entry => {
-    const src = pictureUrl(threadId, entry);
-    if (src) {
-      if (seen.has(src)) return false;
-      seen.add(src);
-      return true;
-    }
+  const visibleMessage = (entry: Entry) => {
+    if (entry.item.type === "imageGeneration") return !!pictureUrl(threadId, entry);
     if (entry.item.type === "agentMessage") return shownReply(message(entry)).trim();
     return entry.item.type === "userMessage" && !noticeOf(entry.item) &&
       (entry.item.content?.some(part => part.type === "text" && part.text?.trim()) || messageImages(entry).length);
+  };
+  const unique = (list: Entry[], seen: Set<string>) => list.filter(entry => {
+    const key = entryKey(entry);
+    if (!visibleMessage(entry) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
   });
-  const before: Entry[] = [], fresh: Entry[] = [];
+  const seen = new Set<string>();
+  const said = unique(chat.conversation.entries, seen);
+  const before = chat.history && saved ? unique(saved.entries, seen) : [];
+  const fresh: Entry[] = [];
   for (const entry of said) (chat.earlier && !chat.earlier.has(entry.turnId) ? fresh : before).push(entry);
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
   const current = withSubmittedMessages(fresh, chat.outgoing, chat.profile);
@@ -540,7 +564,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
     window.dispatchEvent(new CustomEvent(MATILDA_CHAT_SHOWN, { detail }));
     return () => { window.dispatchEvent(new CustomEvent(MATILDA_CHAT_SHOWN, { detail: [] })); };
   }, [threadId, visibleTurns, chat.conversation.busy]);
-  const moreEarlier = chat.history && before.length > visible.length;
+  const moreEarlier = chat.history && (before.length > visible.length || morePages);
   // The newest message is in view whenever one arrives, grows or the earlier ones open (29 Oct: they opened at the oldest,
   // her answers below the fold); asking again while she replies changes nothing, so it never moves what he scrolled to.
   const last = entries.at(-1),
@@ -583,7 +607,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
         >
           {!sharedVoice.muted ? <SoundIcon size={14} /> : <SoundOffIcon size={14} />}
         </Button>
-        {before.length > restored.length && (
+        {(before.length > restored.length || morePages || !!saved?.entries.length || chat.history) && (
           <Button
             variant="ghost"
             size="icon-sm"
@@ -592,6 +616,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
             aria-pressed={chat.history}
             onClick={() => {
               if (chat.history) setFillCount(null);
+              setReadError("");
               chat.setHistory(open => !open);
             }}
           >
@@ -600,7 +625,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
         )}
       </div>
       {bb && onNavigate && <ZenDigest close={onNavigate} />}
-      {hasMessages && (
+      {(hasMessages || moreEarlier) && (
         <div
           ref={log}
           onScroll={event => stillAtEnd(event.currentTarget, true)}
@@ -610,7 +635,8 @@ export function MatildaMiniChat({ chat, onNavigate }: {
           aria-live="polite"
           aria-relevant="additions text"
         >
-          {moreEarlier && <LoadOnScroll label="Loading earlier messages" onLoad={reveal} />}
+          {moreEarlier && <LoadOnScroll key={chat.shownEarlier} label="Loading earlier messages" loading={reading} paused={!!readError}
+            onLoad={before.length > visible.length ? reveal : readEarlier} />}
           {entries.map(entry => (
             <Message
               align={entry.item.type === "userMessage" ? "end" : "start"}
@@ -658,6 +684,12 @@ export function MatildaMiniChat({ chat, onNavigate }: {
           {bb && <span className="matilda-signal" aria-hidden="true"><LoveSpotIcon size={20} /></span>}
           <span className={bb ? "sr-only" : undefined}>{name} is replying…</span>
         </p>
+      )}
+      {chat.history && readError && (
+        <div className="matilda-mini-error" role="alert">
+          <span>{readError}</span>
+          <Button variant="ghost" size="xs" onClick={() => void readEarlier()}>Retry</Button>
+        </div>
       )}
       {chat.error && (
         <div className="matilda-mini-error" role="alert">

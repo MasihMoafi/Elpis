@@ -446,6 +446,22 @@ test("a completed drawing reaches the pin once and exposes only its identity aft
   });
   t.after(() => next.close());
   assert.deepEqual((await next.read()).entries.filter(entry => entry.item.type === picture.type), [{ turnId, item: picture }]);
+  next.close();
+  const saved = f.client.readThread;
+  f.client.readThread = async (id, options) => {
+    const page = await saved(id);
+    return options?.cursor === "previous" ? page : { ...page, data: [], nextCursor: "previous" };
+  };
+  const paged = createLoveSpotTalk({
+    client: f.client as unknown as Parameters<typeof createLoveSpotTalk>[0]["client"], store: f.store,
+  });
+  t.after(() => paged.close());
+  assert.equal((await paged.read()).hasEarlier, true);
+  await assert.rejects(paged.earlier("elsewhere", 0), /Reopen/);
+  const old = await paged.earlier("chat", 0);
+  assert.deepEqual(old.entries, [{ turnId, item: picture }]);
+  assert.equal(old.hasEarlier, false);
+  assert.equal((await paged.read()).entries.length, 0, "earlier messages never join live speech");
   assert.deepEqual(recordedPicture("chat", item).bytes, Buffer.from(PNG, "base64"));
   assert.throws(() => recordedPicture("elsewhere", item));
   for (const change of [

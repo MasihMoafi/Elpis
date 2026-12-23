@@ -873,9 +873,11 @@ test('a pinned drawing opens once without a link and survives reload', async (t:
   const picture = { turnId: 'turn', item: { type: 'imageGeneration', id: 'sample' } };
   const answer = { turnId: 'turn', item: { type: 'agentMessage', id: 'answer', text: 'Here is the leaf.' } };
   let entries = [picture, picture, answer];
+  let older = 0;
   const f = await fixture({ routes: {
     '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
-    '/api/love-spot/talk': () => ({ entries, thread: { id: 'chat-a' }, busy: false }),
+    '/api/love-spot/talk': () => ({ entries, thread: { id: 'chat-a' }, busy: false, hasEarlier: entries.length === 1 }),
+    '/api/love-spot/talk/earlier': () => { older++; return { entries: [picture], hasEarlier: false }; },
     '/api/love-spot/talk/pictures/chat-a/turn/sample': () => ({ __asset: { mimeType: 'image/png', bytes: PNG } }),
   } });
   t.after(() => f.close());
@@ -900,4 +902,8 @@ test('a pinned drawing opens once without a link and survives reload', async (t:
   await page.reload();
   await open();
   assert.equal(await drawing.count(), 0);
+  assert.equal(older, 0);
+  await mini.getByRole('button', { name: 'Show earlier messages' }).click();
+  await drawing.waitFor();
+  assert.equal(older, 1);
 });

@@ -96,6 +96,11 @@ export async function handleLoveSpotRoutes(
     json(response, 201, await loveTalk.startFresh(await body(request)));
     return true;
   }
+  if (url.pathname === TALK + "/earlier" && method === "GET") {
+    const id = threadId(url.searchParams.get("thread"));
+    json(response, 200, await loveTalk.earlier(id, Number(url.searchParams.get("page") ?? -1)));
+    return true;
+  }
   if (url.pathname === TALK) {
     json(response, 200, method === "GET" ? await session.read() : await session.send(await body(request, ATTACHMENT_BODY_LIMIT)));
     return true;
