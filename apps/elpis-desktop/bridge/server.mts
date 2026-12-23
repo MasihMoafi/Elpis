@@ -193,9 +193,10 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     definition: () => client.transcriptionDefinition(),
     environment: () => client.transcriptionEnvironment(),
   });
-  const kokoro = options.kokoro ?? createLocalSpeech();
+  const readerHome = options.elpisHome ?? elpisHome();
+  const kokoro = options.kokoro ?? createLocalSpeech({ ...process.env, READ_ALOUD_ELPIS_HOME: readerHome });
   const readAloud = createReadAloudProvider({
-    home: options.elpisHome ?? elpisHome(),
+    home: readerHome,
     kokoro,
     provider: (id: unknown) => client.readAloudProvider(id),
     subscription: () => client.voiceStatus(),

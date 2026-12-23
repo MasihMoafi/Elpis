@@ -149,13 +149,14 @@ test("the selected reader owns every reply, including Matilda, and a switch inva
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const spoken: (string | null)[] = [];
   const reader = createReadAloudProvider({ home, kokoro: {
-    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: true,
+    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: true, hasChatGPTReader: true,
     voices: async () => ["af_ChatGPT", "af_jessica", "qwen_aiden"], canStream: () => true,
     stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
     speak: async (_text, voice) => { spoken.push(voice); return Buffer.from("audio"); },
   }, subscription: async () => ({ available: true, voices: ["sol", "juniper"] }),
   provider: async () => { throw Error("No key-based provider expected"); } });
-  for (const voice of ["qwen_aiden", "af_jessica"]) {
+  assert.equal((await reader.status()).hasChatGPTReader, true);
+  for (const voice of ["qwen_aiden", "af_jessica", "af_ChatGPT"]) {
     await reader.save({ source: "local", model: null, voice });
     const reply = { text: "Hello.", speaker: "matilda", revision: (await reader.status()).revision };
     const ticket = await reader.prepare(reply);

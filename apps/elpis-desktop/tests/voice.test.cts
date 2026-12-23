@@ -91,6 +91,46 @@ test('one Settings choice follows the active reader through two voice changes an
   } finally { await f.close(); }
 });
 
+test('ChatGPT text reading stays selected when a different call voice is saved', async () => {
+  let call = 'juniper', reading = 'af_jessica';
+  const status = () => ({ available: true, voices: ['sol', 'juniper'], voice: call });
+  const f = await fixture({ routes: {
+    '/api/voice': status,
+    '/api/voice/choice': body => {
+      assert.deepEqual(body, { voice: 'sol', callsOnly: true });
+      call = body.voice;
+      return status();
+    },
+    '/api/read-aloud': () => ({
+      source: 'local', voice: reading, available: true, localAvailable: true, hasJessica: true, hasChatGPTReader: true,
+    }),
+    '/api/read-aloud/settings': body => {
+      assert.deepEqual(body, { source: 'local', model: null, voice: 'af_ChatGPT' });
+      reading = body.voice;
+      return body;
+    },
+    '/api/mcp': () => ({ version: '1', write: { available: true }, servers: [] }),
+    '/api/tools/transcription': () => ({ available: false }),
+  } });
+  try {
+    await openSettings(f.page, 'Voice');
+    const picker = (name: string) => f.page.getByRole('combobox', { name, exact: true });
+    const read = picker('Read Aloud'), calls = picker('Voice calls');
+    await calls.waitFor();
+    await chooseOption(read, 'af_ChatGPT');
+    await eventually(async () => assert.equal(reading, 'af_ChatGPT'));
+    assert.equal(call, 'juniper');
+    await chooseOption(calls, 'sol');
+    await eventually(async () => assert.equal(call, 'sol'));
+    await f.page.reload();
+    await openSettings(f.page, 'Voice');
+    await calls.waitFor();
+    assert.equal(await controlValue(calls), 'sol');
+    assert.equal(await controlValue(read), 'af_ChatGPT');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Dictate with changes the open composer without recording, sending or switching chats', async () => {
   let version = 0, catalogs = 0;
   let voice: { backend: string | null; model: string | null; everyChat: boolean } = { backend: null, model: null, everyChat: false };

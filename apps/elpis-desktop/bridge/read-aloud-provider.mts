@@ -71,6 +71,7 @@ export function createReadAloudProvider({
     stream?: (text: string, voice: string | null, signal?: AbortSignal, speed?: number) => Promise<Readable>;
     nativeTempo?: boolean;
     hasJessica?: boolean;
+    hasChatGPTReader?: boolean;
     preferredSpeed?: number;
   };
   provider: (source: string) => Promise<{ baseUrl: string; key: string }>;
@@ -187,6 +188,7 @@ export function createReadAloudProvider({
     const { choice, account } = await selection();
     const base = {
       ...choice, revision: revision(choice), localAvailable: kokoro.available(),
+      ...(kokoro.hasChatGPTReader ? { hasChatGPTReader: true } : {}),
       ...(kokoro.hasJessica ? { hasJessica: true } : {}),
     };
     if (choice.source === "local") {
