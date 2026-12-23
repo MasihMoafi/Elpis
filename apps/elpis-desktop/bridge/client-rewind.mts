@@ -28,6 +28,46 @@ const SUBAGENT_POLICY = {
 
 const EFFORT = /^[a-z]{2,16}$/;
 
+// A page can begin midway through a turn. Only its saved inputs distinguish an
+// opening prompt (whole turn) from a follow-up (keep everything before it).
+async function recordedTarget(
+  client: DesktopClient, clientState: ClientState, id: unknown, beforeTurnId: string, selectedId?: string,
+) {
+  const entries = [],
+    cursors = new Set();
+  let cursor: string | null | undefined;
+  let complete = false;
+  for (let pageIndex = 0; pageIndex < 20; pageIndex++) {
+    const page = await internal_itemsPage.call(client, clientState, {
+      threadId: id,
+      turnId: beforeTurnId,
+      limit: 100,
+      sortDirection: "asc",
+      ...(cursor ? { cursor } : {}),
+    });
+    if (
+      !Array.isArray(page?.data) ||
+      page.data.some((entry: { turnId?: unknown } | null) => entry?.turnId !== beforeTurnId)
+    )
+      throw new BridgeError("Elpis could not verify the original input for this turn. Nothing was replaced.", 409);
+    entries.push(...page.data);
+    if (page.nextCursor === null) {
+      complete = true;
+      break;
+    }
+    if (typeof page.nextCursor !== "string" || !page.nextCursor || cursors.has(page.nextCursor))
+      throw new BridgeError("Elpis could not read the complete turn. Nothing was replaced.", 409);
+    cursor = page.nextCursor;
+    cursors.add(cursor);
+  }
+  if (!complete)
+    throw new BridgeError("This turn is too large to verify for replacement in this app. Nothing was replaced.", 409);
+  const users = entries.filter(entry => entry.item.type === "userMessage");
+  if (selectedId && !users.some(entry => entry.item.id === selectedId))
+    throw new BridgeError("This message is no longer available. Reload the conversation.", 409);
+  return { entries, beforeUserMessageId: selectedId === users[0]?.item.id ? undefined : selectedId };
+}
+
 /** Edit-and-resend and regenerate: Elpis drops the given turn and every later one (thread/revert), then the new text starts a turn.
  * Without `text` it is Rewind to here: the turns are dropped and nothing else happens. */
 export async function impl_revert(this: DesktopClient, clientState: ClientState, id?: unknown, raw?: unknown) {
@@ -35,7 +75,7 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
   const rewind = body?.text === undefined && body?.model === undefined && body?.effort === undefined;
   object(body, rewind ? ["beforeTurnId"] : ["beforeTurnId", "beforeUserMessageId", "text", "model", "effort"]);
   const beforeTurnId = text(body.beforeTurnId, "turn ID", 200);
-  const beforeUserMessageId = body.beforeUserMessageId === undefined ? undefined : text(body.beforeUserMessageId, "message ID", 200);
+  const selectedId = body.beforeUserMessageId === undefined ? undefined : text(body.beforeUserMessageId, "message ID", 200);
   const typed =
     rewind || (typeof body.text === "string" && !body.text.trim())
       ? []
@@ -56,35 +96,7 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
       return { rewound: true, beforeTurnId };
     }
     const model = await internal_chatModel.call(this, clientState, body.model, thread.modelProvider);
-    const entries = [],
-      cursors = new Set();
-    let cursor: string | null | undefined;
-    let complete = false;
-    for (let pageIndex = 0; pageIndex < 20; pageIndex++) {
-      const page = await internal_itemsPage.call(this, clientState, {
-        threadId: id,
-        turnId: beforeTurnId,
-        limit: 100,
-        sortDirection: "asc",
-        ...(cursor ? { cursor } : {}),
-      });
-      if (
-        !Array.isArray(page?.data) ||
-        page.data.some((entry: { turnId?: unknown } | null) => entry?.turnId !== beforeTurnId)
-      )
-        throw new BridgeError("Elpis could not verify the original input for this turn. Nothing was replaced.", 409);
-      entries.push(...page.data);
-      if (page.nextCursor === null) {
-        complete = true;
-        break;
-      }
-      if (typeof page.nextCursor !== "string" || !page.nextCursor || cursors.has(page.nextCursor))
-        throw new BridgeError("Elpis could not read the complete turn. Nothing was replaced.", 409);
-      cursor = page.nextCursor;
-      cursors.add(cursor);
-    }
-    if (!complete)
-      throw new BridgeError("This turn is too large to verify for replacement in this app. Nothing was replaced.", 409);
+    const { entries, beforeUserMessageId } = await recordedTarget(this, clientState, id, beforeTurnId, selectedId);
     const eligibility = replacementEligibility(entries, beforeTurnId, { historyComplete: true, beforeUserMessageId });
     if (!eligibility.allowed) throw new BridgeError(eligibility.reason, 409);
     // The edited text goes first; the message's files, images and quoted replies go with it, unchanged.
@@ -303,7 +315,10 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
         return { ...result, thread: internal_decorate.call(this, clientState, result.thread) };
       }
       const turn = text(body.beforeTurnId, "turn ID", 200);
-      const messageId = body.beforeUserMessageId === undefined ? undefined : text(body.beforeUserMessageId, "message ID", 200);
+      const selectedId = body.beforeUserMessageId === undefined ? undefined : text(body.beforeUserMessageId, "message ID", 200);
+      const messageId = selectedId
+        ? (await recordedTarget(this, clientState, id, turn, selectedId)).beforeUserMessageId
+        : undefined;
       if (messageId) {
         if (body.action === "preview") return { available: false, reason: "File checkpoints are saved only at the start of a turn." };
         if (body.mode !== "conversation") throw new BridgeError("Follow-ups can only rewind the conversation.");

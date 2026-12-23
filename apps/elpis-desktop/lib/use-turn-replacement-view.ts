@@ -11,7 +11,7 @@ type Inputs = {
   connected: boolean;
   busy: boolean;
   loading: boolean;
-  itemCursor: string | null;
+  hasEarlier: boolean;
 };
 
 export function useTurnReplacementView({
@@ -23,7 +23,7 @@ export function useTurnReplacementView({
   connected,
   busy,
   loading,
-  itemCursor,
+  hasEarlier,
 }: Inputs) {
   const editable = !!selected && !continues && connected && !busy;
   // Rewind, delete and version navigation still require an idle chat.
@@ -43,7 +43,7 @@ export function useTurnReplacementView({
         group.some(entry => entry.clientPending && entry.item.type === "userMessage")
           ? { allowed: false as const, reason: "Wait for this turn's messages to be recorded before editing." }
           : replacementEligibility(group, id, {
-              historyComplete: !loading && (itemCursor === null || id !== entries[0]?.turnId),
+              historyComplete: !!selected?.motherAgent || (!loading && (!hasEarlier || id !== entries[0]?.turnId)),
             }),
       ]),
     );
@@ -51,10 +51,11 @@ export function useTurnReplacementView({
     // This key tracks eligibility only; serializing every prompt on each streamed token
     // duplicates large histories and creates avoidable garbage collection.
     const replacementOptionsKey = JSON.stringify(
-      [...replacementOptions].map(([id, option]) => [id, option.allowed, option.allowed ? option.messageId : option.reason]),
+      [...replacementOptions].map(([id, option]) =>
+        [id, option.allowed, option.allowed ? [option.messageId, option.partial] : option.reason]),
     );
     return { turnEntries, replacementOptions, replacementOptionsKey };
-  }, [shownEntries, entries, loading, itemCursor]);
+  }, [shownEntries, entries, loading, hasEarlier, selected?.motherAgent]);
   const regenerate = (() => {
     if (!replaceable) return null;
     const last = entries.at(-1);

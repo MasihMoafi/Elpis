@@ -80,7 +80,6 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     chatTabs,
     entries,
     loading,
-    itemCursor,
     editDraft,
     setMessageEdits,
     composerRef,
@@ -224,7 +223,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     connected,
     busy: mutationBusy,
     loading,
-    itemCursor,
+    hasEarlier: history.hasEarlier,
   });
   const { editable, replaceable, turnEntries, replacementOptions, replacementOptionsKey, regenerate } = replacement;
   const { writePrompt, editLastMessage } = createPromptEditing({

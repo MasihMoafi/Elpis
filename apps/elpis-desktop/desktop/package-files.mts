@@ -76,6 +76,7 @@ export const productionFiles = [
   "bridge/permission-presets.mts",
   "bridge/customize.mts",
   "bridge/skill-trash.mts",
+  "bridge/generated-picture.mts",
   "bridge/github-connector.mts",
   "bridge/elpis-features.mts",
   "bridge/smart-prune.mts",

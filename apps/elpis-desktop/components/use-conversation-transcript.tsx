@@ -153,7 +153,7 @@ export function useConversationTranscript({
             const editDraft = pendingDrafts[editKey] ? undefined : messageEdits[editKey];
             const first = replacementOptions.get(e.turnId);
             const option = e.item.type === "userMessage" ? messageOption(first, e) : undefined;
-            const followUp = first?.allowed && first.messageId !== e.item.id ? e.item.id : undefined;
+            const followUp = first?.allowed && (first.partial || first.messageId !== e.item.id) ? e.item.id : undefined;
             const onEdit =
               !e.clientPending &&
               editable &&

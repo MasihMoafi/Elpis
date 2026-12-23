@@ -309,17 +309,23 @@ test('a complete recent Claude turn edits with an older cursor; Cancel/Escape an
   assert.equal(await composer.inputValue(), 'Unrelated composer draft');
 }));
 
-test('partial history stays blocked and a complete follow-up edits only the chosen message', t => using(t, {}, async (f, { history }) => {
+test('a page beginning inside a turn edits by saved message identity without loading earlier pages', t => using(t, {}, async f => {
   const { page } = f;
   const first = page.locator('.user-turn').filter({ hasText: 'Earlier input' });
-  await first.locator('.message-body').click();
-  assert.equal(await page.getByRole('textbox', { name: 'Edited message', exact: true }).count(), 0);
-  await first.locator('.message-body').dblclick();
-  assert.equal(await page.getByRole('textbox', { name: 'Edited message', exact: true }).count(), 0);
-  assert.equal(await first.getByRole('button', { name: 'Edit message', exact: true }).count(), 0);
-  await first.getByRole('button', { name: 'Why editing is unavailable', exact: true }).click();
-  await first.getByRole('status').filter({ hasText: /Load .*earlier messages/ }).waitFor();
-  assert.equal(await page.getByRole('textbox', { name: 'Edited message', exact: true }).count(), 0);
+  await first.getByRole('button', { name: 'Edit message', exact: true }).click();
+  const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+  assert.equal(await edit.inputValue(), 'Earlier input');
+  await edit.fill('Edited visible message');
+  await edit.press('Enter');
+  await eventually(async () => assert.deepEqual(f.posts.filter(post => post.path.endsWith('/revert')).map(p => p.body), [
+    { beforeTurnId: 'earlier', beforeUserMessageId: 'earlier-user', text: 'Edited visible message' },
+  ]));
+  await page.getByRole('alert', {}).filter({ hasText: 'Private replacement refused' }).waitFor();
+  assert.equal(await edit.inputValue(), 'Edited visible message');
+}));
+
+test('a complete follow-up edits only the chosen message', t => using(t, {}, async (f, { history }) => {
+  const { page } = f;
   history.push(user('latest', 'delivered-user', 'Delivered instruction must stay'));
   await reopenChat(page);
   const delivered = page.locator('.user-turn').filter({ hasText: 'Delivered instruction must stay' });

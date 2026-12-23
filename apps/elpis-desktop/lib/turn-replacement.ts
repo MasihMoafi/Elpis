@@ -3,7 +3,7 @@ type InputPart = Record<string, unknown>;
 /** `prompt` is the typed text of the selected message; `kept` is everything else it carried (files, images,
  * quoted replies, mentions), resent unchanged after the edited text. `messageId` is the message that offers Edit. */
 type ReplacementEligibility =
-  { allowed: true; prompt: string; kept: InputPart[]; messageId: string } | { allowed: false; reason: string };
+  { allowed: true; prompt: string; kept: InputPart[]; messageId: string; partial?: true } | { allowed: false; reason: string };
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -17,8 +17,6 @@ export function replacementEligibility(
   turnId: string,
   { historyComplete, beforeUserMessageId }: { historyComplete: boolean; beforeUserMessageId?: string | undefined },
 ): ReplacementEligibility {
-  if (!historyComplete)
-    return { allowed: false, reason: "Load all earlier messages before editing or regenerating this turn." };
   const items = entries.filter(entry => entry.turnId === turnId).map(entry => entry.item);
   if (!items.length || items.some(item => !record(item) || typeof item.type !== "string"))
     return {
@@ -58,13 +56,20 @@ export function replacementEligibility(
       .join("\n"),
     kept = parts.filter(part => !typed(part));
   if (!prompt.trim() && !kept.length) return { allowed: false, reason: "This message has no text to replace." };
-  return { allowed: true, prompt, kept, messageId: typeof selected.id === "string" ? selected.id : "" };
+  const messageId = typeof selected.id === "string" ? selected.id : "";
+  if (!historyComplete) {
+    // At a page boundary even the first visible message can be a follow-up.
+    // The bridge resolves its exact position from the recorded turn before mutating.
+    if (!messageId) return { allowed: false, reason: "This message has no saved identifier. Reopen the chat." };
+    return { allowed: true, prompt, kept, messageId, partial: true };
+  }
+  return { allowed: true, prompt, kept, messageId };
 }
 
-/** Pending and partial history block the entire turn, including its follow-ups. */
+/** A pending prompt blocks the turn. Recorded messages each keep their own text and attachments. */
 export function messageOption(option: ReplacementEligibility | undefined, entry: ReplacementEntry) {
   if (!option?.allowed || !record(entry.item) || entry.item.id === option.messageId) return option;
-  return replacementEligibility([entry], entry.turnId, { historyComplete: true });
+  return replacementEligibility([entry], entry.turnId, { historyComplete: !option.partial });
 }
 
 export function editableMessage(option: ReplacementEligibility | undefined, messageId: unknown): boolean {
@@ -86,7 +91,8 @@ export function versionControl(
   show: (threadId: string) => void,
 ): VersionControl | undefined {
   const version = versions?.find(candidate =>
-    candidate.turnId === turnId && (candidate.messageId ?? (option?.allowed ? option.messageId : undefined)) === messageId,
+    candidate.turnId === turnId &&
+      (candidate.messageId ?? (option?.allowed && !option.partial ? option.messageId : undefined)) === messageId,
   );
   if (!version || version.count < 2) return undefined;
   const { previous, next } = version;

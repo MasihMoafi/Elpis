@@ -83,7 +83,7 @@ test("replacement checks every native page of the selected turn before reverting
   });
   try {
     await client.initialize();
-    const result = await client.revert(ROOT, { beforeTurnId: "turn-1", text: "Edited prompt" });
+    const result = await client.revert(ROOT, { beforeTurnId: "turn-1", beforeUserMessageId: "prompt", text: "Edited prompt" });
     assert.ok(result && "turn" in result);
     assert.equal(result.turn.id, "new-turn");
     const reads = socket.sent.filter(row => row.method === "thread/items/list");

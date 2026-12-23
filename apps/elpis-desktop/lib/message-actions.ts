@@ -82,8 +82,10 @@ export function createMessageActions({
   ) {
     const thread = selectedRef.current;
     if (!thread) return;
-    const replace = () => replaceMessage(thread, turnId, replacement, editKey, retryModel, beforeUserMessageId);
-    return beforeUserMessageId ? withArchiveGuard(thread, replace) : replace();
+    const option = replacementOptions.get(turnId);
+    const target = beforeUserMessageId ?? (option?.allowed && option.partial ? option.messageId : undefined);
+    const replace = () => replaceMessage(thread, turnId, replacement, editKey, retryModel, target);
+    return target ? withArchiveGuard(thread, replace) : replace();
   }
   async function replaceMessage(
     thread: Thread, turnId: string, replacement: string, editKey?: string, retryModel?: string, beforeUserMessageId?: string,

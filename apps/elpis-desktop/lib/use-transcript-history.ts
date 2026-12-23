@@ -103,7 +103,7 @@ export function useTranscriptHistory(
     historyGaps,
     noteHistoryGap,
     heldEarlier,
-    heldCount,
+    hasEarlier: !!itemCursor || (heldCount >= 0 && !!selected && !!heldEarlier.current.get(selected.id)?.length),
     setHeldCount,
     transcripts,
     prefetching,

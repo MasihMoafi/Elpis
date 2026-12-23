@@ -46,7 +46,8 @@ test('a delivered follow-up selects its own text and attachments and respects th
   assert.deepEqual(selected, { allowed: true, prompt: 'Delivered follow-up', kept: [attachment], messageId: 'follow-up' });
   assert.deepEqual(messageOption(result, followUp), selected);
   const partial = replacementEligibility(entries, 'turn', { historyComplete: false });
-  assert.equal(messageOption(partial, followUp)?.allowed, false);
+  assert.deepEqual(messageOption(partial, followUp), { ...selected, partial: true });
+  assert.deepEqual(replacementEligibility([followUp], 'turn', { historyComplete: false }), { ...selected, partial: true });
   for (const beforeUserMessageId of ['missing', 'user'])
     assert.equal(replacementEligibility(entries, 'turn', { ...complete, beforeUserMessageId }).allowed, false);
   const versions = [{ turnId: 'turn', messageId: 'follow-up', index: 1, count: 2, next: 'newer' }];
@@ -56,7 +57,7 @@ test('a delivered follow-up selects its own text and attachments and respects th
 
 test('replacement refuses incomplete, absent and malformed turn input', () => {
   const cases: [Array<{ turnId: string; item: unknown }>, string, { historyComplete: boolean }][] = [
-    [[entry([text('Visible prompt')])], 'turn', { historyComplete: false }],
+    [[entry([text('Visible prompt')], '')], 'turn', { historyComplete: false }],
     [[entry([text('Other turn')])], 'missing', complete],
     [[entry([])], 'turn', complete],
     [[entry([text('   ')])], 'turn', complete],
@@ -123,7 +124,7 @@ test('a prior message offers Edit while working, but not when pending or the cha
     function View() {
       const view = useTurnReplacementView({
         selected: { id: 'chat', status: { type: 'active' } }, entries, shownEntries: entries,
-        continues, activeTurn: 'running-turn', connected, busy: false, loading: false, itemCursor: null,
+        continues, activeTurn: 'running-turn', connected, busy: false, loading: false, hasEarlier: false,
       });
       if (connected && !continues && !pending) {
         assert.equal(view.editable, true);

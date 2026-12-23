@@ -117,7 +117,7 @@ export function WorkspaceTranscript({
   const { ready, connected, stoppedTurns, failedTurns, approvals } = runtime;
   const stopping = !!selected && runtime.stopping(selected.id);
   const placement = useMemo(() => ({ host: workingHost, stopping }), [workingHost, stopping]);
-  const { itemCursor, heldCount, historyGaps } = history;
+  const { hasEarlier, historyGaps } = history;
   const { project, projects } = projectState;
   const { setRecordedWorkflow, setWorkflowTab } = pages;
   const { workflowCatalog, selectedWorkflow } = sidebarModel;
@@ -141,8 +141,7 @@ export function WorkspaceTranscript({
   };
   const { selectedChoice } = selectedModel;
   const { replaceable, replacementOptions } = replacement;
-  const { earlierHeld, older } = earlier;
-  const hasEarlier = !!itemCursor || (heldCount >= 0 && earlierHeld(selected?.id));
+  const { older } = earlier;
   // The last page may still fit. Keep the same alignment when its loader disappears.
   const paged = hasEarlier || (!!displayedThreadId && history.heldEarlier.current.has(displayedThreadId));
   const workflowIdentity = selectedWorkflow ? workflowCatalog.identities[selectedWorkflow.id] : undefined;
