@@ -56,6 +56,7 @@ export type Entry = {
   clientKey?: string;
   clientTurnKey?: string;
   clientPending?: boolean;
+  canDraftPending?: boolean;
   pendingImages?: PendingImages;
 };
 /** Where the bridge serves an entry's recorded pictures and sounds (`/<index>` after it); it serves only what the

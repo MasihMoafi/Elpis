@@ -1,5 +1,5 @@
 import { isReplyDelta } from "@/lib/live-events";
-import { useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useLayoutEffect, useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
 import { useHiddenMessages } from "@/lib/use-hidden-messages";
 import { ChatMessage, type DeleteControl } from "@/components/chat-message";
@@ -13,7 +13,7 @@ import { mediaUrl, type Entry, type Thread } from "@/lib/api";
 import type { createConversationActions } from "@/lib/conversation-actions";
 import { errorText } from "@/lib/error-text.mts";
 import type { createMessageActions } from "@/lib/message-actions";
-import { entryKey } from "@/lib/submitted-messages";
+import { entryKey, messageEditKey, pendingEditKey } from "@/lib/submitted-messages";
 import { pendingQuestions } from "@/lib/question-reply";
 import {
   editableMessage,
@@ -91,6 +91,20 @@ export function useConversationTranscript({
   const continued = !!selected?.forkedFromId && !selected.motherAgent && !readOnlyRun;
   const hidden = useHiddenMessages(displayedThreadId ?? undefined);
   const pendingMessages = useMemo(() => new Set(pendingQuestions(shownEntries).map(q => q.source)), [shownEntries]);
+  // Move an open draft to its durable identity as soon as the transcript matches the submission.
+  useLayoutEffect(() => {
+    if (!selected || displayedThreadId !== selected.id || !Object.keys(messageEdits).length) return;
+    for (const entry of shownEntries) {
+      if (!entry.clientKey || entry.clientPending) continue;
+      const from = pendingEditKey(selected.id, entry.clientKey);
+      if (messageEdits[from] === undefined) continue;
+      const to = messageEditKey(selected.id, entry);
+      live.current.setMessageEdits(previous => {
+        if (previous[from] === undefined || previous[to] !== undefined) return previous;
+        return { ...without(previous, from), [to]: previous[from] };
+      });
+    }
+  }, [selected, displayedThreadId, shownEntries, messageEdits, live]);
   // The submitted bubble unmounts the editor. Keep a refusal with its draft across that transition.
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
   // The transcript redraws only when what it shows changes; its handlers read the current render through `live`.
@@ -127,7 +141,7 @@ export function useConversationTranscript({
           {...(desktop && selected ? { onViewChanges: openChanges } : {})}
           mediaOf={e => (selected ? mediaUrl(selected.id, e) : undefined)}
           renderItem={e => {
-            const editKey = JSON.stringify([selected?.id, e.turnId, e.item.id]);
+            const editKey = messageEditKey(selected?.id ?? "", e);
             const reference = entryKey(e);
             const changeVisibility = (hide: boolean) =>
               void hidden.change(reference, hide).catch(() => live.current.setError("Could not save message visibility on this device."));
@@ -150,7 +164,8 @@ export function useConversationTranscript({
                 ? () => live.current.beginReply(e)
                 : undefined;
             const mediaBase = selected ? mediaUrl(selected.id, e) : undefined;
-            const editDraft = pendingDrafts[editKey] ? undefined : messageEdits[editKey];
+            const provisional = e.clientKey && selected ? messageEdits[pendingEditKey(selected.id, e.clientKey)] : undefined;
+            const editDraft = pendingDrafts[editKey] ? undefined : messageEdits[editKey] ?? provisional;
             const first = replacementOptions.get(e.turnId);
             const option = e.item.type === "userMessage" ? messageOption(first, e) : undefined;
             const followUp = first?.allowed && (first.partial || first.messageId !== e.item.id) ? e.item.id : undefined;
@@ -237,6 +252,7 @@ export function useConversationTranscript({
                 onOpenThread={id => live.current.openById(id)}
                 {...(editDraft !== undefined ? { editDraft } : {})}
                 editPending={!!pendingDrafts[editKey]}
+                editAwaitingRecord={editable && !!e.canDraftPending && !!option?.allowed}
                 editError={editErrors[editKey]}
                 onEditDraftChange={value => {
                   live.current.setMessageEdits(previous =>

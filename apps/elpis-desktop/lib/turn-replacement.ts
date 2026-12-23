@@ -66,7 +66,7 @@ export function replacementEligibility(
   return { allowed: true, prompt, kept, messageId };
 }
 
-/** A pending prompt blocks the turn. Recorded messages each keep their own text and attachments. */
+/** Each message owns its text and attachments, even while other inputs are in flight. */
 export function messageOption(option: ReplacementEligibility | undefined, entry: ReplacementEntry) {
   if (!option?.allowed || !record(entry.item) || entry.item.id === option.messageId) return option;
   return replacementEligibility([entry], entry.turnId, { historyComplete: !option.partial });

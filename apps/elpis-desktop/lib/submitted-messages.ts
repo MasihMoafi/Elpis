@@ -17,6 +17,13 @@ export type SubmittedMessage = {
   recorded?: string | undefined;
 };
 export const entryKey = (entry: Entry) => JSON.stringify([entry.turnId, entry.item.id]);
+// A local draft must follow its submission even when both the turn and message IDs change.
+export const pendingEditKey = (thread: string, key: string) => JSON.stringify([thread, "", key]);
+export const messageEditKey = (thread: string, entry: Entry) =>
+  entry.clientPending && entry.clientKey
+    ? pendingEditKey(thread, entry.clientKey)
+    : JSON.stringify([thread, entry.turnId, entry.item.id]);
+
 export function submittedContent(text: string, files: Attachment[]): NonNullable<Item["content"]> {
   return [
     ...(text.trim() ? [{ type: "text", text }] : []),
@@ -131,6 +138,7 @@ export function withSubmittedMessages(entries: Entry[], submissions: SubmittedMe
           clientKey: sent.key,
           ...(sent.newTurn ? { clientTurnKey: sent.key } : {}),
           clientPending: true,
+          canDraftPending: !sent.replaces && !sent.failed && !sent.pendingImages,
           ...(sent.pendingImages ? { pendingImages: sent.pendingImages } : {}),
           item: { id: sent.key, type: "userMessage", content: sent.content },
         };

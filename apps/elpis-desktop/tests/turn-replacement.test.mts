@@ -117,7 +117,7 @@ function loadComponent(file: string): ReturnType<NodeJS.Require> {
 const { ChatMessage } = loadComponent(path.join(root, 'components/chat-message.tsx'));
 const { useTurnReplacementView } = loadComponent(path.join(root, 'lib/use-turn-replacement-view.ts'));
 
-test('a prior message offers Edit while working, but not when pending or the chat is unavailable', () => {
+test('a pending message can be drafted while working but cannot submit before confirmation', () => {
   const item = { id: 'prior', type: 'userMessage', content: [text('Original')] };
   function render(connected: boolean, continues: boolean, pending: boolean): string {
     const entries = [{ turnId: 'prior-turn', item, clientPending: pending }];
@@ -134,12 +134,12 @@ test('a prior message offers Edit while working, but not when pending or the cha
       }
       const onEdit = view.editable && !pending && editableMessage(view.replacementOptions.get('prior-turn'), item.id)
         ? async () => {} : undefined;
-      return createElement(ChatMessage, { item, onEdit });
+      return createElement(ChatMessage, { item, onEdit, editAwaitingRecord: pending && view.editable });
     }
     return renderToStaticMarkup(createElement(View));
   }
   assert.match(render(true, false, false), /aria-label="Edit message"/);
-  assert.doesNotMatch(render(true, false, true), /aria-label="Edit message"/);
+  assert.match(render(true, false, true), /aria-label="Edit message"/);
   assert.doesNotMatch(render(false, false, false), /aria-label="Edit message"/);
   assert.doesNotMatch(render(true, true, false), /aria-label="Edit message"/);
 });

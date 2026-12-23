@@ -40,11 +40,9 @@ export function useTurnReplacementView({
     const replacementOptions = new Map(
       [...turnEntries].map(([id, group]) => [
         id,
-        group.some(entry => entry.clientPending && entry.item.type === "userMessage")
-          ? { allowed: false as const, reason: "Wait for this turn's messages to be recorded before editing." }
-          : replacementEligibility(group, id, {
-              historyComplete: !!selected?.motherAgent || (!loading && (!hasEarlier || id !== entries[0]?.turnId)),
-            }),
+        replacementEligibility(group, id, {
+          historyComplete: !!selected?.motherAgent || (!loading && (!hasEarlier || id !== entries[0]?.turnId)),
+        }),
       ]),
     );
     // The transcript already depends on shownEntries for prompt text and attachments.
@@ -62,7 +60,8 @@ export function useTurnReplacementView({
     if (!last) return null;
     const turn = entries.filter(entry => entry.turnId === last.turnId);
     const eligibility = replacementOptions.get(last.turnId);
-    const prompt = eligibility?.allowed ? eligibility.prompt : null;
+    const prompt = eligibility?.allowed && !turnEntries.get(last.turnId)?.some(entry => entry.clientPending)
+      ? eligibility.prompt : null;
     const reply = turn.filter(entry => entry.item.type === "agentMessage").at(-1);
     return prompt && reply ? { turnId: last.turnId, prompt, replyId: reply.item.id } : null;
   })();

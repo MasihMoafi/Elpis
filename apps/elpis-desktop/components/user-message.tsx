@@ -149,6 +149,7 @@ export function UserMessage({
   editDraft,
   onEditDraftChange,
   editPending,
+  editAwaitingRecord,
   editError,
   time,
   onReply,
@@ -174,6 +175,7 @@ export function UserMessage({
   editDraft?: string | undefined;
   onEditDraftChange?: ((value: string | null) => void) | undefined;
   editError?: string | undefined;
+  editAwaitingRecord?: boolean | undefined;
   editPending?: boolean | undefined;
   time?: number | undefined;
 }) {
@@ -242,7 +244,7 @@ export function UserMessage({
   }, [editing]);
   const whole = () => copyText ?? [body, ...attachments].filter(Boolean).join("\n");
   const startEditing = (offset?: number) => {
-    if (!onEdit || busy || editing) return;
+    if ((!onEdit && !editAwaitingRecord) || busy || editing) return;
     editStart.current = { offset, scroll: bodyRef.current?.scrollTop ?? 0 };
     setDraft(body);
     setError("");
@@ -272,7 +274,7 @@ export function UserMessage({
     ...replyAction(onReply),
     copyTextAction(whole, false),
     copyAction("Copy message", whole),
-    ...(onEdit
+    ...(onEdit || editAwaitingRecord
       ? [
           {
             id: "edit",
@@ -386,7 +388,7 @@ export function UserMessage({
           }}
         >
           <span id={`${editForm}-note`} className="text-xs text-muted-foreground">
-            {editNote ?? "Replaces this and later messages."}
+            {editAwaitingRecord ? "Saving the original message…" : editNote ?? "Replaces this and later messages."}
             {!editNote && <span className="sr-only"> Attachments stay with the message. You can reopen the earlier version.</span>}
           </span>
           <div className="flex items-center gap-1">
