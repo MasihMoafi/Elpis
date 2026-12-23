@@ -4,20 +4,23 @@ import { entryKey, rememberSubmittedMessages, type SubmittedMessage } from "./su
 import type { useConversationSession } from "./use-conversation-session";
 
 type Session = Pick<ReturnType<typeof useConversationSession>, "submissions" | "setSubmissions" | "displayedThreadId" | "entries">;
-export const FollowUpContext = createContext<Session | null>(null);
+export const FollowUpContext = createContext<{ session: Session; active: Record<string, string> } | null>(null);
 
 // The engine can accept several follow-ups before emitting their user items. The two
 // views must agree on submission order even when their history snapshots differ.
-export function usePinnedFollowUps(thread: string | undefined, turn: string | null | undefined, entries: Entry[]) {
-  const session = useContext(FollowUpContext);
+export function usePinnedFollowUps(thread: string | undefined, liveTurn: string | null | undefined, entries: Entry[]) {
+  const workspace = useContext(FollowUpContext);
+  const session = workspace?.session;
+  // A reload resumes the main thread even when the floating bar remains closed.
+  const turn = liveTurn === undefined && thread ? workspace?.active[thread] : liveTurn;
   const scope = session && thread && turn ? thread : undefined;
   const submissions = session?.submissions;
   const update = session?.setSubmissions;
   const inMain = session?.displayedThreadId === scope;
   useEffect(() => {
-    if (!scope || inMain || !update) return;
+    if (!scope || !liveTurn || inMain || !update) return;
     update(current => rememberSubmittedMessages(entries, current, scope));
-  }, [scope, entries, inMain, update, submissions]);
+  }, [scope, liveTurn, entries, inMain, update, submissions]);
 
   // Reload can precede recording. Restore accepted plain text only for this exact
   // live turn, never repost it, and discard the temporary copy on acknowledgement.

@@ -87,7 +87,7 @@ function currentPage() {
 }
 
 /** Keep the conversation and unsent text in the companion, independent of popup mounting and the main chat. */
-export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb") {
+export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb", pinnedId?: string | null) {
   const talk = pinnedTalk[profile];
   const bb = profile === "bb";
   const draftKey = `elpis-matilda-mini-draft-${profile}`;
@@ -105,7 +105,8 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     } catch { /* The in-memory draft still survives closing the popup. */ }
   }, [draftKey, draft]);
   const [conversation, setConversation] = useState<Conversation>({ entries: [], busy: false });
-  const shared = usePinnedFollowUps(bb ? conversation.thread?.id : undefined, conversation.activeTurnId, conversation.entries);
+  const currentId = (open && conversation.thread?.id) || pinnedId || undefined;
+  const shared = usePinnedFollowUps(bb ? currentId : undefined, open ? conversation.activeTurnId : undefined, conversation.entries);
   const [error, setError] = useState(""),
     [posting, setPosting] = useState(false);
   const mounted = useRef(false),

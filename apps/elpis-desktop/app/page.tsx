@@ -8,7 +8,7 @@ import { FollowUpContext } from "@/lib/pinned-follow-ups";
 export default function Home() {
   const workspace = useWorkspaceController();
   return (
-    <FollowUpContext.Provider value={workspace.session}>
+    <FollowUpContext.Provider value={{ session: workspace.session, active: workspace.runtime.activeTurns }}>
       <EmojiProvider><WorkspaceShell workspace={workspace} /></EmojiProvider>
     </FollowUpContext.Provider>
   );

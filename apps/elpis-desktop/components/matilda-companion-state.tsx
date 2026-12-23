@@ -12,7 +12,7 @@ import type { Companion } from "./matilda-companion-shared";
 export function useCompanionState() {
   const [state, setState] = useState<Companion | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const mini = useMatildaMiniChat(chatOpen);
+  const mini = useMatildaMiniChat(chatOpen, "bb", state?.threadId);
   const voice = useHerVoice();
   // Pinning and opening the panel change placement, never the active portrait.
   const character = useThemeCharacter();
