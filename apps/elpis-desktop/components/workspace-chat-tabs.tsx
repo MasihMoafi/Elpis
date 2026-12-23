@@ -3,7 +3,7 @@ import { tabCloseActions } from "@/components/tab-strip";
 import type { MenuAction } from "@/components/action-menu";
 import { cloneElement, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { ChatIcon } from "@/components/elpis-icons";
-import { ThreadActions } from "@/components/thread-actions";
+import { ThreadActions, type ThreadOpenActions } from "@/components/thread-actions";
 import { Tab } from "@/components/tab-strip";
 import { WorkflowMark } from "@/components/workflow-identity";
 import type { Thread } from "@/lib/api";
@@ -23,9 +23,6 @@ type Inputs = {
   pins: string[];
   bookmarks: string[];
   renameRequest: boolean;
-  pane: boolean;
-  hasTerminal: boolean;
-  windowAvailable: boolean;
   find: (id?: string | null) => Thread | undefined;
   chatsOf: (ids: string[]) => Thread[];
   attentionFor: (id: string) => NonNullable<React.ComponentProps<typeof ThreadActions>["attention"]>;
@@ -34,10 +31,7 @@ type Inputs = {
   archiveChats: (threads: Thread[]) => void;
   togglePin: (thread: Thread) => void;
   toggleBookmark: (thread: Thread) => void;
-  openInTui: (thread: Thread) => void;
-  openSplit: (thread: Thread) => void;
-  openZen: (thread: Thread) => void;
-  openSessionWindow: (thread: Thread) => void;
+  openActions: ThreadOpenActions;
   setRenameRequest: (value: boolean) => void;
   showTab: (tab: ChatTab) => void;
   closeChatTab: (id: string | string[]) => void;
@@ -53,9 +47,6 @@ export function useWorkspaceChatTabs({
   pins,
   bookmarks,
   renameRequest,
-  pane,
-  hasTerminal,
-  windowAvailable,
   find,
   chatsOf,
   attentionFor,
@@ -64,10 +55,7 @@ export function useWorkspaceChatTabs({
   archiveChats,
   togglePin,
   toggleBookmark,
-  openInTui,
-  openSplit,
-  openZen,
-  openSessionWindow,
+  openActions,
   setRenameRequest,
   showTab,
   closeChatTab,
@@ -95,9 +83,7 @@ export function useWorkspaceChatTabs({
         onPin={togglePin}
         bookmarked={bookmarks.includes(thread.id)}
         onBookmark={toggleBookmark}
-        {...(hasTerminal ? { onOpenInTui: openInTui } : {})}
-        {...(!pane ? { onOpenSplit: openSplit, onOpenZen: openZen } : {})}
-        {...(windowAvailable ? { onOpenWindow: openSessionWindow } : {})}
+        {...openActions}
         renameRequested={shown && renameRequest}
         onRenameRequestHandled={() => setRenameRequest(false)}
         {...organizationActions(thread)}

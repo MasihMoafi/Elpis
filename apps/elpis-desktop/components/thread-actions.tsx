@@ -55,6 +55,8 @@ type Props = {
   attention?: { unread: boolean; planReady: boolean; onToggleRead: () => void; onComplete: () => void };
 };
 
+export type ThreadOpenActions = Pick<Props, "onOpenInTui" | "onOpenSplit" | "onOpenZen" | "onOpenWindow">;
+
 /** A chat's menu: Archive, Rename, Pin and Delete, each through Elpis. One list drawn by the "…" button and by right-click.
  * Failures are shown as Elpis reported them. */
 export function ThreadActions({

@@ -2,7 +2,7 @@ import type React from "react";
 import { Bookmark, ChevronRight } from "lucide-react";
 import { AgentIdentity, chatIdentity, type agentColourSlots } from "@/components/agent-identity";
 import { ReorderItem, type useReorder } from "@/components/reorder";
-import { ThreadActions } from "@/components/thread-actions";
+import { ThreadActions, type ThreadOpenActions } from "@/components/thread-actions";
 import { Button } from "@/components/ui/button";
 import { WorkingMark } from "@/components/working-mark";
 import { ImprovementMark } from "@/components/improvement-activity";
@@ -40,19 +40,13 @@ type Inputs = {
   loadChildren: (id: string, cursor?: string, expand?: boolean) => Promise<void>;
   chatReorder: ReturnType<typeof useReorder>;
   desktop: boolean;
-  hasTerminal: boolean;
-  pane: boolean;
-  windowAvailable: boolean;
   find: (id?: string | null) => Thread | undefined;
   deleteChats: (ids: string[], focusAt?: number) => void;
   renameDisplayedThread: (thread: Thread, name: string, runId?: string) => Promise<void>;
   archiveChats: (chats: Thread[]) => void;
   togglePin: (thread: Thread) => void;
   toggleBookmark: (thread: Thread) => void;
-  openInTui: (thread: Thread) => void;
-  openSplit: (thread: Thread) => void;
-  openZen: (thread: Thread) => void;
-  openSessionWindow: (thread?: Thread) => void;
+  openActions: ThreadOpenActions;
   organizationActions: (
     thread: Thread,
   ) => Pick<ThreadProps, "projectDestinations" | "onNewProject" | "parentDestinations" | "onTakeOut">;
@@ -85,19 +79,13 @@ export function createSidebarThreadRow({
   loadChildren,
   chatReorder,
   desktop,
-  hasTerminal,
-  pane,
-  windowAvailable,
   find,
   deleteChats,
   renameDisplayedThread,
   archiveChats,
   togglePin,
   toggleBookmark,
-  openInTui,
-  openSplit,
-  openZen,
-  openSessionWindow,
+  openActions,
   organizationActions,
   attentionFor,
   chatsOf,
@@ -199,9 +187,7 @@ export function createSidebarThreadRow({
         onArchive={archiveChats}
         pinned={pinned}
         onPin={togglePin}
-        {...(hasTerminal ? { onOpenInTui: openInTui } : {})}
-        {...(!pane ? { onOpenSplit: openSplit, onOpenZen: openZen } : {})}
-        {...(windowAvailable ? { onOpenWindow: openSessionWindow } : {})}
+        {...openActions}
         bookmarked={bookmarked}
         onBookmark={toggleBookmark}
         {...(identity ? { renameDescription: "The workflow name is saved on this device." } : {})}
