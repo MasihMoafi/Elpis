@@ -48,13 +48,22 @@ const space = /\s/;
 
 /** @ searches all mentions. $ searches skills at the same word boundaries. */
 export function mentionAt(text: string, caret: number, integrations: MentionItem[] = []): { start: number; query: string } | null {
+  const token = mentionCandidate(text, caret);
+  if (!token || !token.query.includes(" ")) return token;
+  const query = token.query.toLowerCase();
+  return integrations.some(item => item.name.toLowerCase().startsWith(query)) ? token : null;
+}
+
+// The editor has no catalog. Pass a possible multiword name on to the picker,
+// which checks real names before opening or consuming any keys.
+export function mentionCandidate(text: string, caret: number) {
   let start = caret;
   while (start > 0 && !space.test(text.charAt(start - 1))) start--;
   if (start >= caret || (text[start] !== "@" && text[start] !== "$")) {
     const at = text.lastIndexOf("@", caret - 1);
     if (at < 0 || (at > 0 && !space.test(text[at - 1]!))) return null;
     const query = text.slice(at + 1, caret);
-    if (!query.includes(" ") || !integrations.some(item => item.name.toLowerCase().startsWith(query.toLowerCase()))) return null;
+    if (query.length > 128 || !query.includes(" ") || /[\r\n\t]/.test(query)) return null;
     return { start: at, query };
   }
   if (text[start] === "$" && !/^[\p{L}_][\p{L}\p{N}_:-]*$|^$/u.test(text.slice(start + 1, caret))) return null;

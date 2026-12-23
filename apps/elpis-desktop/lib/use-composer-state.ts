@@ -1,5 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from "react";
-import { mentionAt, type Mention } from "@/lib/mentions";
+import { mentionCandidate, type Mention } from "@/lib/mentions";
 
 type Draft = { text: string; caret: number };
 
@@ -15,7 +15,7 @@ function createEditor() {
     // Only the editor needs ordinary keystrokes. The workspace needs the send
     // state, and the complete input while a command or mention is being edited.
     const hasText = !!text.trim(), occupied = !!text;
-    const query = text.startsWith("/") || (userToken.test(text) && !!mentionAt(text, caret));
+    const query = text.startsWith("/") || (userToken.test(text) && !!mentionCandidate(text, caret));
     const menuText = query ? text : "";
     const menuCaret = query ? caret : 0;
     if (menu.occupied !== occupied || menu.hasText !== hasText || menu.text !== menuText || menu.caret !== menuCaret)
