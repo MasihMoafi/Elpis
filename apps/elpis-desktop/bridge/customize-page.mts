@@ -78,16 +78,18 @@ export class CustomizePage {
     projectFolder(cwd);
     return cwd ? [cwd] : [];
   }
+  async listSkills(cwd?: string, forceReload = false) {
+    const cwds = this.#projectCwds(cwd);
+    const result = await this.#rpc("skills/list", { cwds, forceReload });
+    return skillsSnapshot(result as Parameters<typeof skillsSnapshot>[0]);
+  }
   async customize(cwd?: string) {
     const cwds = this.#projectCwds(cwd),
       why = (error: unknown): { error: string; data?: never; version?: never; write?: never } => ({
         error: error instanceof Error ? error.message : "Unavailable",
       });
     const [skills, plugins, connectors, github] = await Promise.all([
-      (this.#rpc("skills/list", { cwds, forceReload: true }) as Promise<Parameters<typeof skillsSnapshot>[0]>).then(
-        skillsSnapshot,
-        why,
-      ),
+      this.listSkills(cwd, true).catch(why),
       (this.#rpc("plugin/installed", cwd ? { cwds } : {}) as Promise<Parameters<typeof pluginsSnapshot>[0]>).then(
         pluginsSnapshot,
         why,
@@ -335,23 +337,13 @@ export class CustomizePage {
     if (typeof input.enabled !== "boolean") throw new BridgeError("Choose on or off");
     // A switch needs the list (is it a skill?) and one config read (its entries and the version to write against), not the whole Settings page.
     const [listed, read] = await Promise.all([
-      (
-        this.#rpc("skills/list", { cwds: this.#projectCwds(input.cwd) }) as Promise<
-          Parameters<typeof skillsSnapshot>[0]
-        >
-      ).then(skillsSnapshot),
+      this.listSkills(input.cwd),
       this.#rpc("config/read", { includeLayers: true }) as Promise<EngineRead>,
     ]);
     if (!listed.data?.some(skill => skill.path === input.path)) throw new BridgeError("That skill is not listed", 404);
     await this.#writeSkills(read, [input.path], input.enabled);
     // Only the skills changed: the answer is their list, not the plugins and connectors as well.
-    return {
-      skills: await (
-        this.#rpc("skills/list", { cwds: this.#projectCwds(input.cwd), forceReload: true }) as Promise<
-          Parameters<typeof skillsSnapshot>[0]
-        >
-      ).then(skillsSnapshot),
-    };
+    return { skills: await this.listSkills(input.cwd, true) };
   }
   async #writeSkills(read: EngineRead, paths: string[], enabled: boolean) {
     const selected = new Set<unknown>(paths);

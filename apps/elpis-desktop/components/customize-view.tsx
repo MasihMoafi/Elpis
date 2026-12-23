@@ -1,5 +1,6 @@
 "use client";
 
+import { updateSkillSuggestions } from "@/lib/use-skill-suggestions";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
@@ -81,6 +82,7 @@ function discovery(cwd: string | null) {
   const publish = (data: Customize, error = "") => {
     pending = null;
     snapshot = { data, error };
+    if (!error && data.skills.data) updateSkillSuggestions(cwd, data.skills);
     listeners.forEach(listener => listener());
   };
   const load = () => {

@@ -47,6 +47,34 @@ test('a callable ChatGPT app is selected and sent as a native app mention', asyn
   } finally { await f.close(); }
 });
 
+test('slash and dollar reuse the same skills without waiting for integration discovery', async () => {
+  let reads = 0, full = 0;
+  const f = await fixture({ routes: {
+    '/api/customize/skills/mentions': () => {
+      reads++;
+      return { data: [{ id: 'writer', name: 'Writer', path: '/skills/writer/SKILL.md', enabled: true }] };
+    },
+    '/api/customize': () => { full++; return { __http: 503, error: 'Offline' }; },
+  } });
+  try {
+    await f.open('chat-a');
+    await f.composer.fill('/writer');
+    await f.page.getByRole('option', { name: /writer/ }).waitFor();
+    const before = reads;
+    for (const prefix of ['use ', 'again ']) {
+      await f.composer.fill(prefix);
+      await f.page.keyboard.type('$');
+      assert.ok((await listed(picker(f.page))).includes('writer'));
+      await f.page.keyboard.press('Escape');
+    }
+    assert.equal(reads, before);
+    assert.equal(full, 0);
+    await f.composer.fill('use $wr');
+    await f.page.keyboard.press('Tab');
+    assert.equal(await f.composer.inputValue(), 'use $writer ');
+  } finally { await f.close(); }
+});
+
 test('a selected skill survives switching chats, reload, and a refused send', async () => {
   let attempts = 0;
   const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' };

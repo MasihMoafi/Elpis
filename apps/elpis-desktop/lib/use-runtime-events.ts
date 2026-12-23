@@ -1,3 +1,4 @@
+import { updateSkillSuggestions } from "@/lib/use-skill-suggestions";
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { PermissionMode } from "@/components/composer-controls";
 import {
@@ -327,6 +328,7 @@ export function useRuntimeEvents({
         events.onerror = disconnected;
         events.addEventListener("message", event => {
           const { method, params } = JSON.parse(event.data);
+          if (method === "skills/changed") updateSkillSuggestions();
           if (method === "thread/goal/updated" || method === "thread/goal/cleared") {
             const id = params.threadId;
             if (typeof id === "string" && (method === "thread/goal/cleared" || typeof params.goal?.status === "string")) {

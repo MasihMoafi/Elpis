@@ -187,7 +187,7 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     cwd: chatFolder || undefined,
     threads,
     currentId: selected?.id,
-    integrationsEnabled: !selected?.motherAgent,
+    integrationsEnabled: ready && connected && !selected?.motherAgent,
     appsEnabled: !!selected && !selected.motherAgent && chatProvider(turnModel, selected.modelProvider, providerSettings?.main.provider) === "openai",
     onPick: result => {
       for (const [path, mention] of pickedMentions.current)
