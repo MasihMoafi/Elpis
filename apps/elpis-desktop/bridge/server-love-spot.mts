@@ -25,6 +25,18 @@ export async function handleLoveSpotRoutes(
   if (url.pathname !== "/api/love-spot" && !url.pathname.startsWith("/api/love-spot/")) return false;
   const { loveSpot, companion, loveTalk, voice, loveAgents, loveStreams } = state;
   const session = talkSession(url, loveTalk);
+  const picture = url.pathname.match(/^\/api\/love-spot\/talk\/pictures\/([\w-]+)\/([\w-]+)\/([\w-]+)$/);
+  if (picture && method === "GET") {
+    const [, thread, turn, item] = picture;
+    if (!thread || thread !== await loveSpot.chat()) throw new BridgeError("Unknown picture", 404);
+    const asset = await state.client.media(thread, turn, item, "generated");
+    response.writeHead(200, {
+      "Content-Type": asset.mimeType, "Content-Length": asset.bytes.length,
+      "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    });
+    response.end(asset.bytes);
+    return true;
+  }
   if (url.pathname === "/api/love-spot") {
     const value = method === "GET" ? await loveSpot.read() : await loveSpot.save(await body(request, 64 * 1024 * 1024));
     // A drawing with screenshots can exceed the paginated chat response limit.

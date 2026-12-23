@@ -868,3 +868,36 @@ test('Love Spot opens its linked chat with its sidebar group hidden and keeps th
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('a pinned drawing opens once without a link and survives reload', async (t: import('node:test').TestContext) => {
+  const picture = { turnId: 'turn', item: { type: 'imageGeneration', id: 'sample' } };
+  const answer = { turnId: 'turn', item: { type: 'agentMessage', id: 'answer', text: 'Here is the leaf.' } };
+  let entries = [picture, picture, answer];
+  const f = await fixture({ routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
+    '/api/love-spot/talk': () => ({ entries, thread: { id: 'chat-a' }, busy: false }),
+    '/api/love-spot/talk/pictures/chat-a/turn/sample': () => ({ __asset: { mimeType: 'image/png', bytes: PNG } }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page = f.page;
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  const open = async () => {
+    await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).waitFor();
+    if (!await mini.isVisible()) await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+    await mini.getByText('Here is the leaf.').waitFor();
+  };
+  const drawing = mini.getByRole('button', { name: 'Open image: Generated image' });
+  for (let i = 0; i < 2; i++) {
+    await open();
+    await drawing.click();
+    const full = page.getByRole('dialog', { name: 'Generated image', exact: true }).locator('img');
+    await full.waitFor();
+    assert.equal(await full.evaluate(async (img: HTMLImageElement) => { await img.decode(); return img.naturalWidth; }), 8);
+    await page.reload();
+  }
+  entries = [answer];
+  await page.reload();
+  await open();
+  assert.equal(await drawing.count(), 0);
+});

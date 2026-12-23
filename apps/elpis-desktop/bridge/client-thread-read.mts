@@ -1,3 +1,4 @@
+import { recordedPicture } from "./generated-picture.mts";
 import { BridgeError, object, text, threadId } from "./validate.mts";
 import { interviewTurns } from "./love-interview.mts";
 import { recordedMedia } from "./attachments.mts";
@@ -348,7 +349,8 @@ export async function impl_media(
   threadId(id);
   text(turn, "turn ID", 200);
   text(itemId, "item ID", 200);
-  if (typeof inputIndex !== "number" || !Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex > 100)
+  if (inputIndex !== "generated" &&
+      (typeof inputIndex !== "number" || !Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex > 100))
     throw new BridgeError("Invalid media index");
   const cursors = new Set();
   let cursor: string | undefined;
@@ -360,6 +362,7 @@ export async function impl_media(
       throw new BridgeError("Could not verify recorded media", 502);
     const entry = page.data.find((entry: { item?: { id?: unknown } }) => entry.item?.id === itemId);
     if (entry) {
+      if (inputIndex === "generated") return recordedPicture(id, entry.item);
       // An image the agent viewed is its one picture.
       if (entry.item.type === "imageView" && inputIndex === 0 && typeof entry.item.path === "string")
         return recordedMedia({ type: "localImage", path: entry.item.path });

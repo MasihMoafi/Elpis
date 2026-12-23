@@ -6,6 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { agentColor } from "../lib/love-spot.ts";
 import { loveSpotContextIndices } from "../lib/love-spot-context.mts";
 import { attachmentInput } from "./attachments.mts";
+import { elpisHome } from "./client-paths.mts";
+import { recordedPicture } from "./generated-picture.mts";
 import { messageAttachments, pictureAttachment } from "./love-spot-talk-send.mts";
 import { createLoveSpotTalk } from "./love-spot-talk.mts";
 import { fixture, note, PNG, type MockClient, type Update } from "./love-spot-talk.fixtures.mts";
@@ -417,4 +419,37 @@ test("BB cannot claim an existing Outreach thread, and a damaged Outreach link l
   assert.equal(await f.store.chat(), "chat");
   assert.equal((await f.talk.read()).thread?.id, "chat");
   await assert.rejects(f.talk.outreach.read(), { status: 409 });
+});
+
+test("a completed drawing reaches the pin once and exposes only its identity after reopening", async t => {
+  const f = await fixture(t);
+  await f.talk.send({ text: "Draw a leaf", pinned: true });
+  const turnId = "turn-1";
+  const picture = { type: "imageGeneration", id: "sample" };
+  const savedPath = path.join(elpisHome(), "generated_images", "chat", "sample.png");
+  const item = { ...picture, text: "", savedPath, status: "completed", result: PNG };
+  const live = { ...item, result: "" };
+  const deliver = (threadId: string) => f.client.emit("event", {
+    type: "message", data: { method: "item/completed", params: { threadId, turnId, item: live } },
+  });
+  const pictures = async () => (await f.talk.read()).entries.filter(entry => entry.item.type === picture.type);
+  deliver("elsewhere");
+  assert.equal((await pictures()).length, 0);
+  deliver("chat");
+  deliver("chat");
+  assert.deepEqual(await pictures(), [{ turnId, item: picture }]);
+  f.finish();
+  f.entries.push({ turnId, item });
+  f.talk.close();
+  const next = createLoveSpotTalk({
+    client: f.client as unknown as Parameters<typeof createLoveSpotTalk>[0]["client"], store: f.store,
+  });
+  t.after(() => next.close());
+  assert.deepEqual((await next.read()).entries.filter(entry => entry.item.type === picture.type), [{ turnId, item: picture }]);
+  assert.deepEqual(recordedPicture("chat", item).bytes, Buffer.from(PNG, "base64"));
+  assert.throws(() => recordedPicture("elsewhere", item));
+  for (const change of [
+    { type: "agentMessage" }, { status: "failed" }, { id: "../sample" }, { savedPath: "file:///sample.png" },
+    { result: "https://example.invalid/picture.png" }, { result: "" }, { failure: true },
+  ]) assert.throws(() => recordedPicture("chat", { ...item, ...change }));
 });

@@ -1,3 +1,4 @@
+import { generatedPicture } from "./generated-picture.mts";
 import { createLiveConversation } from "./love-spot-talk-live.mts";
 import {
   findModel,
@@ -154,7 +155,11 @@ function createSession({
         item: { ...entry.item, content: entry.item.content.filter((_, index) => !context.has(index)) },
       };
     }
-    if (entry.item.type !== "agentMessage") return entry;
+    if (entry.item.type === "imageGeneration") {
+      const item = bb && generatedPicture(threadId, entry.item);
+      return item ? { turnId: entry.turnId, item: item as Item } : null;
+    }
+    if (entry.item.type !== "agentMessage") return entry.item.type === "userMessage" ? entry : null;
     if (!bb) return entry.item.id.startsWith("notice-") ? null : entry;
     const writing = writer.now();
     const buffer = writing?.id === entry.turnId && writing.items.get(entry.item.id)?.buffer;
@@ -278,6 +283,8 @@ function createSession({
         else writing.id ??= params.turn.id;
       }
     }
+    if (method === "item/completed" && bb && params.item && generatedPicture(threadId, params.item))
+      upsert(params.turnId, params.item);
     if (method === "item/started" && params.item?.type === "agentMessage") upsert(params.turnId, params.item);
     if (method === "item/completed" && ["userMessage", "agentMessage"].includes(params.item?.type as string)) {
       // An internal input cannot acknowledge a pending message from the pin.
@@ -313,6 +320,8 @@ function createSession({
       activeTurnId = null;
       const completed = turn.status === "completed" && !turn.error;
       const recorded = [...(parts.get(turn.id)?.values() ?? [])];
+      if (bb) for (const item of turn.items ?? [])
+        if (generatedPicture(threadId, item)) upsert(turn.id, item);
       const messages = turnMessages(turn, recorded, entries);
       for (const item of messages) {
         upsert(turn.id, item);

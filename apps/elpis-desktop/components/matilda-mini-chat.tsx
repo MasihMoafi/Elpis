@@ -20,6 +20,7 @@ import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies, type MatildaProfile } from "@/components/matilda-mini-voice";
 import { AttachIcon, LoveSpotIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
+import { GeneratedPicture, pictureUrl } from "@/components/matilda-generated-picture";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
@@ -391,14 +392,14 @@ function messageImages(entry: Entry) {
 }
 
 function latestExchange(earlier: Entry[]) {
-  const reply = earlier.findLast(entry =>
-    entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer"),
-  );
+  const reply = earlier.findLast(entry => entry.item.type === "imageGeneration" ||
+    (entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer")));
   if (!reply) return earlier.filter(notice).slice(-1);
-  const prompt = earlier.slice(0, earlier.indexOf(reply)).findLast(entry =>
-    entry.turnId === reply.turnId && entry.item.type === "userMessage",
-  );
-  return prompt ? [prompt, reply] : [reply];
+  const exchange = earlier.filter(entry => entry.turnId === reply.turnId);
+  const prompt = exchange.findLast(entry => entry.item.type === "userMessage");
+  const answer = exchange.findLast(entry => entry.item.type === "agentMessage" && !notice(entry) &&
+    (!entry.item.phase || entry.item.phase === "final_answer"));
+  return exchange.filter(entry => entry === prompt || entry === answer || entry.item.type === "imageGeneration");
 }
 
 export function MatildaMiniChat({ chat, onNavigate }: {
@@ -504,12 +505,19 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       log.current.scrollTop = log.current.scrollHeight - fromBottom.current;
     fromBottom.current = null;
   }, [chat.shownEarlier]);
-  const said = chat.conversation.entries.filter(entry =>
-    entry.item.type === "agentMessage"
-      ? shownReply(message(entry)).trim()
-      : entry.item.type === "userMessage" && !noticeOf(entry.item) &&
-        (entry.item.content?.some(part => part.type === "text" && part.text?.trim()) || messageImages(entry).length),
-  );
+  const threadId = bb ? chat.conversation.thread?.id : undefined;
+  const seen = new Set<string>();
+  const said = chat.conversation.entries.filter(entry => {
+    const src = pictureUrl(threadId, entry);
+    if (src) {
+      if (seen.has(src)) return false;
+      seen.add(src);
+      return true;
+    }
+    if (entry.item.type === "agentMessage") return shownReply(message(entry)).trim();
+    return entry.item.type === "userMessage" && !noticeOf(entry.item) &&
+      (entry.item.content?.some(part => part.type === "text" && part.text?.trim()) || messageImages(entry).length);
+  });
   const before: Entry[] = [], fresh: Entry[] = [];
   for (const entry of said) (chat.earlier && !chat.earlier.has(entry.turnId) ? fresh : before).push(entry);
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
@@ -522,7 +530,6 @@ export function MatildaMiniChat({ chat, onNavigate }: {
     ? before.filter((entry, index) => index >= before.length - Math.max(chat.shownEarlier, limit) || restored.includes(entry))
     : limit > restored.length ? recent.slice(-limit) : restored;
   const entries = [...visible, ...current];
-  const threadId = bb ? chat.conversation.thread?.id : undefined;
   const visibleTurns = JSON.stringify(entries.filter(entry =>
     entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer"),
   ).map(entry => entry.turnId));
@@ -616,9 +623,14 @@ export function MatildaMiniChat({ chat, onNavigate }: {
                   source={bb && notice(entry) && typeof entry.item.noticeSource === "string" ? entry.item.noticeSource : undefined}
                   close={onNavigate}
                 >
-                  <Bubble variant={entry.item.type === "agentMessage" ? "outline" : "secondary"}>
+                  <Bubble variant={entry.item.type === "userMessage" ? "secondary" : "outline"}>
                     <BubbleContent>
                       <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
+                      {entry.item.type === "imageGeneration" && (
+                        <GeneratedPicture src={pictureUrl(threadId, entry)} onLoad={() => {
+                          if (log.current) stillAtEnd(log.current, true);
+                        }} />
+                      )}
                       {messageImages(entry).map((src, index) => (
                         <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
                       ))}
