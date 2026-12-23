@@ -18,6 +18,7 @@ import { internal_browserOptions, internal_rpc } from "./client-rpc.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ClientState } from "./client-state.mts";
 import type { MessageVersions } from "./message-versions.mts";
+import { relationshipGuide } from "./resources/agent-relationships.mts";
 
 const SUBAGENT_POLICY = {
   enabled:
@@ -377,7 +378,9 @@ export async function delegationContext(
   turn?: { model: unknown; effort: unknown; inbox: boolean },
 ) {
   const { config } = await internal_rpc(client, state, "config/read", { includeLayers: false });
-  if (turn?.inbox && config?.features?.multi_agent === false) throw new BridgeError("Subagents are off.", 409);
+  const disabled = config?.features?.multi_agent === false ||
+    (typeof config?.agents === "object" && config.agents !== null && "enabled" in config.agents && config.agents.enabled === false);
+  if (turn?.inbox && disabled) throw new BridgeError("Subagents are off.", 409);
   // The engine merges equal application entries per thread. Keep sending the full policy
   // on every request, refreshing it after history or native mode changes.
   let context = state.delegationContexts.get(recipient);
@@ -386,7 +389,8 @@ export async function delegationContext(
     state.delegationContexts.set(recipient, context);
   }
   const policy = [
-    config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled : SUBAGENT_POLICY.enabled,
+    disabled ? SUBAGENT_POLICY.disabled : SUBAGENT_POLICY.enabled,
+    relationshipGuide,
     inboxNotice(state.profileHome, recipient),
   ].filter(Boolean).join(" ");
   return {

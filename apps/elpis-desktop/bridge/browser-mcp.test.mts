@@ -9,7 +9,7 @@ import path from "node:path";
 import { browserMcpConfig, handleMcp, callBrowser } from "./browser-mcp.mts";
 type Result = { page: string; session: string };
 type Response = {
-  result: { protocolVersion: string; tools: { name: string }[]; content: { text: string }[]; isError: boolean };
+  result: { protocolVersion: string; tools: { name: string; description?: string }[]; content: { text: string }[]; isError: boolean };
   error: { code: number };
 };
 const browserResult = async (value: Promise<unknown>) => (await value) as Result;
@@ -136,7 +136,9 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
   try {
     const init = await rpc("initialize", { protocolVersion: "2024-11-05" });
     assert.equal(init.result.protocolVersion, "2024-11-05");
-    assert.ok((await rpc("tools/list")).result.tools.some(tool => tool.name === "document_read"));
+    const tools = (await rpc("tools/list")).result.tools;
+    assert.ok(tools.some(tool => tool.name === "document_read"));
+    assert.match(tools.find(tool => tool.name === "session_message")?.description ?? "", /session_status.*sibling.*peer.*child/);
     const call = await rpc("tools/call", {
       name: "browser_open",
       arguments: { url: "https://example.com" },

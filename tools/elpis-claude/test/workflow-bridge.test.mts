@@ -65,7 +65,9 @@ if (process.argv.includes("app-server")) {
       case "thread/resume": return t ? ok({ thread: { ...t, turns: [] }, model: t.model, modelProvider: t.modelProvider, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" }, cwd: t.cwd }) : send({ id: msg.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
       case "thread/read": return t ? ok({ thread: { ...t, turns: p.includeTurns ? t.turns : [] } }) : send({ id: msg.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
       case "thread/turns/list": return ok({ data: t ? [...t.turns].reverse().slice(0, p.limit ?? 50) : [], nextCursor: null });
-      case "thread/list": return ok({ data: [], nextCursor: null });
+      case "thread/list": return ok({ data: fs.readdirSync(path.join(home, "threads")).filter(f => f.endsWith(".json"))
+        .map(f => load(f.slice(0, -5))).filter(t => t?.cwd === "/relationship-fixture")
+        .map(t => ({ ...t, source: "vscode", turns: [] })), nextCursor: null });
       case "turn/start": {
         if (!t) return send({ id: msg.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
         if (t.status.type === "active") return send({ id: msg.id, error: { code: -32600, message: "thread already has an active turn" } });
@@ -187,6 +189,88 @@ return { a, b }`;
       } finally { fs.rmSync(enabled, { force: true }); }
     });
 
+    await t.test("the directory identifies direct family and peers without giving a sibling control", async review => {
+      const enabled = path.join(root, "enabled"), cwd = "/relationship-fixture";
+      fs.writeFileSync(enabled, "");
+      try {
+        const open = async () => (await ok("thread/start", { cwd, sandbox: "workspace-write" })).thread.id;
+        const parent = await open(), peer = await open();
+        const dir = path.join(root, "sessions/2026/12/01");
+        fs.mkdirSync(dir, { recursive: true });
+        for (const id of [parent, peer]) fs.writeFileSync(path.join(dir, `rollout-${id}.jsonl`),
+          JSON.stringify({ type: "session_meta", payload: { id, source: "vscode", cwd } }) + "\n");
+        const shared = await tool({ ELPIS_AGENT_TOOLS: "1" });
+        const names = new Map([[parent, "Parent"], [peer, "Independent"]]);
+        const call = async (id: string, name: string, args: { thread_id?: string; id?: string; [key: string]: unknown }, client = shared) => {
+          const r = await client.callTool({ name, arguments: { ...args }, _meta: { threadId: id } });
+          assert.ok(Array.isArray(r.content));
+          const text = String(r.content[0].text);
+          const target = args.id ?? args.thread_id;
+          if (target) {
+            const owner = client === restricted ? first : id;
+            const channel = client === shared ? "shared" : client === fresh ? "reopened" : "restricted";
+            const result = r.isError ? "denied" : name === "session_status" ? JSON.parse(text).relationship : "allowed";
+            review.diagnostic([channel, names.get(owner), name, names.get(target), result].join(" | "));
+          }
+          return { text, error: Boolean(r.isError) };
+        };
+        const spawn = async () => {
+          const r = await call(parent, "delegate", { task: "private fixture answer", model: "fake-model", cwd });
+          const id = /Elpis thread ([\w-]+)/.exec(r.text)?.[1];
+          assert.ok(id, r.text);
+          return id;
+        };
+        const first = await spawn(), second = await spawn();
+        names.set(first, "Writer");
+        names.set(second, "Reviewer");
+        const restricted = await tool({ ELPIS_PARENT_THREAD: first, ELPIS_AGENT_TOOLS: "0" });
+        const fresh = await tool({ ELPIS_AGENT_TOOLS: "1" });
+        const status = { thread_id: second };
+        const tools = (await shared.listTools()).tools;
+        review.diagnostic(tools.find(t => t.name === "session_status")?.description ?? "missing session_status");
+        assert.match(shared.getInstructions() ?? "", /child.*sibling.*peer/i);
+        for (const name of ["session_status", "sessions_list", "delegate_status", "delegate_steer", "delegate_stop"]) {
+          assert.match(tools.find(t => t.name === name)?.description ?? "", /child/i);
+        }
+        assert.equal((await shared.callTool({ name: "delegate_status", arguments: status })).isError, true);
+        for (const c of [shared, fresh]) {
+          for (const name of ["delegate_status", "delegate_stop", "delegate_steer", "delegate"]) {
+            const args = name === "delegate" ? { task: "wrong owner" } : name === "delegate_steer" ? { message: "no" } : {};
+            const denied = await call(first, name, { ...status, ...args }, c);
+            assert.ok(denied.error, name + " allowed sibling access");
+            assert.doesNotMatch(denied.text, /private fixture/);
+          }
+          assert.equal((await call(peer, "delegate_status", status, c)).error, true);
+          assert.match((await call(parent, "delegate_status", status, c)).text, /private fixture answer/);
+        }
+        assert.ok(!(await restricted.listTools()).tools.some(t => t.name.startsWith("delegate")));
+        const inspect = async (caller: string, target: string, client = shared) => {
+          const r = await call(caller, "session_status", { id: target, runtime: "elpis" }, client);
+          assert.equal(r.error, false, r.text);
+          return JSON.parse(r.text);
+        };
+        const roster = JSON.parse((await call(parent, "sessions_list", { runtime: "elpis" })).text);
+        for (const id of [first, second]) assert.equal(roster.find((r: { id: string }) => r.id === id)?.relationship, "child");
+        assert.equal((await inspect(parent, peer)).relationship, "peer");
+        assert.equal((await inspect(first, parent)).relationship, "parent");
+        assert.equal((await inspect(first, first)).relationship, "self");
+        assert.equal((await inspect(first, second)).relationship, "sibling");
+        assert.equal((await inspect(second, first)).relationship, "sibling");
+        assert.equal((await inspect(first, peer)).relationship, "peer");
+        assert.equal((await call(peer, "session_status", { id: first, runtime: "elpis" })).error, true);
+        // The bound caller is the first child even if a different id arrives in metadata.
+        const sibling = await inspect(parent, second, restricted);
+        assert.equal(sibling.relationship, "sibling");
+        assert.equal(sibling.parentThreadId, parent);
+        assert.equal(sibling.subject, null);
+        const noControl = await tool({ ELPIS_PARENT_THREAD: parent, ELPIS_AGENT_TOOLS: "0" });
+        assert.equal((await inspect(parent, second, noControl)).relationship, "child");
+        assert.equal((await call(parent, "delegate_status", status, noControl)).error, true);
+        assert.equal((await call(first, "delegate_status", status, restricted)).error, true);
+        assert.match((await call(parent, "delegate", { ...status, task: "authorized followup" }, fresh)).text, /authorized followup/);
+      } finally { fs.rmSync(enabled, { force: true }); }
+    });
+
     await t.test("one open chat follows both switch changes, fails closed and can still stop a helper", async () => {
       const enabled = path.join(root, "enabled"), unreadable = path.join(root, "unreadable");
       const parent = (await ok("thread/start", { cwd: root, approvalPolicy: "never", sandbox: "danger-full-access" })).thread.id;
@@ -305,6 +389,7 @@ return { a, b }`;
       assert.ok(server, "a Claude chat gets the elpis-agents server with the Subagents switch off");
       assert.equal(server.env.find((e) => e.name === "ELPIS_WORKFLOW_TOOL")?.value, "1");
       assert.equal(server.env.find((e) => e.name === "ELPIS_AGENT_TOOLS")?.value, "0");
+      assert.match(JSON.stringify(session.params._meta), /session_status.*child.*sibling.*peer/i);
       const disallowed = session.params._meta.claudeCode.options.disallowedTools;
       assert.ok(disallowed.includes("mcp__elpis-agents__delegate") && !disallowed.some((x) => /workflow$|elpis-agents__\*/.test(x)), disallowed.join(", "));
       const chat = await tool({ ELPIS_PARENT_THREAD: parent });

@@ -28,6 +28,7 @@ export const productionFiles = [
   "bridge/schedule-rules.mts",
   "bridge/schedule-mcp.mts",
   "bridge/kokoro-worker.py",
+  "bridge/resources/agent-relationships.mts",
   "bridge/resources/permission-policy.mts",
   "bridge/resources/app-server-connection.mts",
   "bridge/resources/bridge-wire.mts",

@@ -76,7 +76,7 @@ const toolsImpl = [
   ),
   tool(
     "session_message",
-    "Send a direct note to an existing Elpis chat by ID from sessions_list when the user requests coordination. " +
+    "When the user requests coordination, verify the recipient and relationship with session_status or sessions_list before sending. Messaging a sibling or peer never makes it your child. " +
       "Inbox delivery never starts work. Check the returned id with session_inbox receipt. " +
       "Only use request_reply with Subagents on and authorization to start a reply in the existing idle chat.",
     { to: string, text: string, delivery: { type: "string", enum: ["inbox", "request_reply"] } },

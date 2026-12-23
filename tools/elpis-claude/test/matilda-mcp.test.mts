@@ -27,6 +27,8 @@ test('the MCP server discovers sessions and persists goals without exposing know
   assert.match(JSON.stringify(list), /redacted/);
   const status = await call('session_status', { id });
   assert.match(JSON.stringify(status), /11111111/);
+  assert.ok(Array.isArray(status.content));
+  assert.equal(JSON.parse(status.content[0].text).relationship, 'unknown');
   assert.equal((await call('session_status', { id: 'missing' })).isError, true);
   const input = { originalRequest: 'Do work', decisions: [], constraints: ['Local only'], tasks: [], messages: [], evidence: [], nextAction: 'Inspect' };
   const created = await call('goal_create', input);
@@ -47,7 +49,7 @@ test('the MCP server loads manager modules from an isolated engine bundle', asyn
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const bundle = path.join(root, 'tools', 'elpis-claude'), modules = path.join(bundle, 'matilda');
   await fs.mkdir(modules, { recursive: true });
-  for (const name of ['elpis-agents-mcp.mts', 'matilda-mcp.mts', 'log-redaction.mts', 'app-server-connection.mts', 'bridge-wire.mts', 'proxy-env.mts']) await fs.copyFile(new URL(`../${name}`, import.meta.url), path.join(bundle, name));
+  for (const name of ['agent-relationships.mts', 'elpis-agents-mcp.mts', 'matilda-mcp.mts', 'log-redaction.mts', 'app-server-connection.mts', 'bridge-wire.mts', 'proxy-env.mts']) await fs.copyFile(new URL(`../${name}`, import.meta.url), path.join(bundle, name));
   for (const name of ['matilda-goals.mts', 'matilda-sessions.mts']) await fs.copyFile(new URL(`../../../apps/elpis-desktop/bridge/${name === 'matilda-sessions.mts' ? 'router/executor/discovery.mts' : name}`, import.meta.url), path.join(modules, name));
   await fs.symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), path.join(bundle, 'node_modules'));
   const client = new Client({ name: 'matilda-bundle-test', version: '1' });
@@ -111,4 +113,58 @@ test('the session directory distinguishes a saved recipient from a busy chat wit
   const fallback = await call('session_status', { id: ids[1] });
   assert.match(fallback.evidence, /process/i);
   assert.ok(calls.every(method => ['initialize', 'initialized', 'thread/list', 'thread/read'].includes(method)));
+});
+
+test('native spawn records agree across formats and an unavailable directory cannot prove a relationship', async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'lineage-'));
+  const directory = path.join(home, 'sessions/2026/12/01'), socket = path.join(home, 'bridge.sock');
+  const http = createServer(), server = new WebSocketServer({ server: http });
+  const client = new Client({ name: 'native-lineage', version: '1' });
+  t.after(async () => {
+    await client.close();
+    for (const ws of server.clients) ws.terminate();
+    server.close(); http.close();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  const id = (i: number) => '11111111-1111-4111-8111-11111111111' + i;
+  const parent = id(1), caller = id(2), sibling = id(3), other = id(4), conflict = id(5);
+  await fs.mkdir(directory, { recursive: true });
+  for (const key of [parent, other, conflict]) await fs.writeFile(path.join(directory, 'rollout-' + key + '.jsonl'),
+    JSON.stringify({ type: 'session_meta', payload: { id: key, source: 'vscode', cwd: '/same' } }) + '\n');
+  const records = [
+    { id: parent, source: 'vscode' },
+    { id: caller, source: { subagent: { thread_spawn: { parent_thread_id: parent } } } },
+    { id: sibling, source: { subAgent: { threadSpawn: { parentThreadId: parent } } } },
+    { id: other, source: 'cli', name: 'My child' },
+    { id: conflict, parentThreadId: caller, source: { subAgent: { thread_spawn: { parent_thread_id: parent } } } },
+  ];
+  const requests: string[] = [];
+  server.on('connection', ws => ws.on('message', raw => {
+    const { method, id, params } = JSON.parse(raw.toString());
+    requests.push(method);
+    if (method === 'initialize') ws.send(JSON.stringify({ id, result: {} }));
+    if (method === 'thread/list') {
+      const data = records.filter(r => typeof r.source === 'string' || params.sourceKinds.includes('subAgentThreadSpawn'));
+      ws.send(JSON.stringify({ id, result: { data, nextCursor: null } }));
+    }
+  }));
+  http.listen(socket); await once(http, 'listening'); await fs.chmod(socket, 0o600);
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [fileURLToPath(new URL('../elpis-agents-mcp.mts', import.meta.url))],
+    env: { PATH: process.env.PATH ?? '', HOME: home, ELPIS_HOME: home, ELPIS_BRIDGE_URL: 'ws+unix://' + socket + ':/', ELPIS_AGENT_TOOLS: '0' },
+  }));
+  const status = async (target: string) => {
+    const r = await client.callTool({ name: 'session_status', arguments: { id: target }, _meta: { threadId: caller } });
+    assert.ok(Array.isArray(r.content)); assert.ok(!r.isError);
+    return JSON.parse(r.content[0].text);
+  };
+  assert.equal((await status(sibling)).relationship, 'sibling');
+  assert.equal((await status(parent)).relationship, 'parent');
+  assert.equal((await status(other)).relationship, 'peer');
+  assert.equal((await status(conflict)).relationship, 'unknown');
+  assert.ok(requests.every(m => ['initialize', 'initialized', 'thread/list'].includes(m)));
+  const count = requests.length;
+  await fs.chmod(socket, 0o666);
+  assert.equal((await status(parent)).relationship, 'unknown');
+  assert.equal(requests.length, count);
 });

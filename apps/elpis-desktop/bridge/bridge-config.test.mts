@@ -208,6 +208,9 @@ test("inbox replies refresh a previously disabled chat without steering or forki
     configRead.config.features.multi_agent = false;
     await assert.rejects(client.requestInboxReply(ROOT, from, item), /Subagents are off/);
     configRead.config.features.multi_agent = true;
+    Object.assign(configRead.config, { agents: { enabled: false } });
+    await assert.rejects(client.requestInboxReply(ROOT, from, item), /Subagents are off/);
+    Reflect.deleteProperty(configRead.config, "agents");
     assert.equal(await client.requestInboxReply(ROOT, from, item), "new-turn");
     const params = required(required(socket.sent.findLast(row => row.method === "turn/start")).params);
     assert.equal(params.elpisPermissionSource, "automatic");
@@ -241,6 +244,8 @@ test("follow-ups refresh Subagents in both directions without restarting the act
     await client.initialize();
     await client.resume(ROOT, {});
     await client.send(ROOT, { text: "Keep going" });
+    const initial = required(required(socket.sent.findLast(row => row.method === "turn/start")).params);
+    assert.match(required(initial.additionalContext?.["elpis.subagents"]).value, /session_status.*child.*sibling.*peer/i);
     for (const enabled of [false, true, false]) {
       configRead.config.features.multi_agent = enabled;
       await client.steer(ROOT, { expectedTurnId: "new-turn", text: "Follow-up" });
@@ -248,6 +253,8 @@ test("follow-ups refresh Subagents in both directions without restarting the act
       const policy = required(params.additionalContext?.["elpis.subagents"]);
       assert.equal(policy.kind, "application");
       assert.match(policy.value, enabled ? /Subagents are enabled/ : /Subagents are disabled/);
+      assert.match(policy.value, /session_status.*child.*sibling.*peer/i);
+      assert.match(policy.value, /permission/i);
       assert.equal(required(required(params.input)[0]).text, "Follow-up");
     }
     assert.equal(socket.sent.filter(row => row.method === "turn/start").length, 1);
