@@ -59,6 +59,7 @@ async function fixture(t: import('node:test').TestContext, { modelFailure = fals
     if (pathname === '/api/health') return json({ connected: true });
     if (pathname === '/api/voice') return json({ available: false });
     if (pathname === '/api/personal') return json({ path: '/tmp/availability-fixture/skills/personal/SKILL.md', showTip: false });
+    if (pathname === '/api/customize/skills/mentions' && req.method === 'GET') return json({ data: [] });
     if (pathname === '/api/improvements') return json({ data: [] });
     if (pathname === '/api/read-aloud') return json({ available: false });
     // Matilda's character picker reads the custom characters (lib/custom-characters.ts).
