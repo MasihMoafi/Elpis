@@ -8,7 +8,7 @@
 <p align="center"><b>Plan a coding task, see who owns each step and review the result before it lands.</b></p>
 <p align="center"><i>You put an agent into an Elpis, and it becomes Elpis. Be Elpis, my friend.</i></p>
 
-<p align="center">Elpis is a Linux desktop and terminal app built on OpenAI’s Codex. Choose the files and instructions an agent sees. Give each writer a workspace and inspect the combined changes before applying them.</p>
+<p align="center">Elpis is an open-source AI coding agent harness for Linux built on OpenAI Codex. Run a team in the Electron desktop app or the Rust terminal. Choose which files go into a prompt, give each agent a folder to work in and review the changes together.</p>
 
 <p align="center">Alpha · v0.5.5 · Linux x86_64 · in daily use by its author</p>
 
@@ -17,6 +17,8 @@
 ## Demo
 
 [![Elpis Map showing the voice, workflow and context teams in a sample release review](website/assets/technical/team-map-poster.png)](https://elpis.masihmoafi.com/#team-map)
+
+[Try the Context Ledger in your browser](https://elpis.masihmoafi.com/#context). Click **Project AGENTS.md**. The instructions for the next request drop from about 5,400 tokens to 3,500. The current conversation stays the same. Click again to put the file back.
 
 **Desktop recordings with sample data** · [Draw and edit a plan · 19 seconds](https://elpis.masihmoafi.com/#demo) · [Find a worker’s chat · 26 seconds](https://elpis.masihmoafi.com/#team-map)
 
@@ -181,7 +183,7 @@ Upstream Codex gives Elpis its Rust turn loop, tool execution, patch handling, s
 <!-- more-projects:start -->
 ## More projects
 
-- [Rustidian](https://github.com/MasihMoafi/rustidian): a native Markdown notebook for Linux that opens Obsidian-format vaults
+- [Rustidian](https://github.com/MasihMoafi/rustidian): a native Markdown editor for Obsidian vaults on Linux, with a [macOS preview](https://masihmoafi.com/projects/rustidian)
 - [rag-mcp](https://github.com/MasihMoafi/rag-mcp): local hybrid search over your documents, as a CLI and MCP server
 - [Skills](https://github.com/MasihMoafi/skills): SKILL.md workflows for coding agents
 - [WhisperType](https://github.com/MasihMoafi/WhisperType): local voice input for developers
