@@ -5,7 +5,7 @@ export { message } from "./delete-chats-dialog";
 import { DeleteChatsDialog } from "./delete-chats-dialog";
 export { DeleteChatsDialog } from "./delete-chats-dialog";
 import { cloneElement, useEffect, useState, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
-import { ArchiveIcon, PinIcon, TerminalIcon } from "@/components/elpis-icons";
+import { ArchiveIcon, PinIcon, TerminalIcon, ZenLeaf } from "@/components/elpis-icons";
 import { Bookmark, BookmarkMinus, CircleCheck, Columns2, Eye, EyeOff, FolderInput, FolderPlus, Palette, Pencil, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -50,6 +50,7 @@ type Props = {
   onOpenInTui?: (thread: Thread) => void;
   /** Mark as read or unread (U), as in Claude's sidebar; a plan waiting for review is marked completed instead. */
   onOpenSplit?: (thread: Thread) => void;
+  onOpenZen?: (thread: Thread) => void;
   onOpenWindow?: (thread: Thread) => void;
   attention?: { unread: boolean; planReady: boolean; onToggleRead: () => void; onComplete: () => void };
 };
@@ -76,6 +77,7 @@ export function ThreadActions({
   selection,
   onOpenInTui,
   onOpenSplit,
+  onOpenZen,
   onOpenWindow,
   attention,
   projectDestinations,
@@ -199,6 +201,9 @@ export function ThreadActions({
   const openIn: (MenuAction | undefined)[] = [
     onOpenInTui && !thread.motherAgent
       ? { id: "tui", label: "Elpis TUI", icon: <TerminalIcon size={14} />, run: () => onOpenInTui(thread) }
+      : undefined,
+    onOpenZen
+      ? { id: "zen", label: "Zen", icon: <ZenLeaf enabled={false} />, run: () => onOpenZen(thread) }
       : undefined,
     onOpenSplit
       ? {

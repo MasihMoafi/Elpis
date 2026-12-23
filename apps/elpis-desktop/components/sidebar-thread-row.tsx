@@ -51,6 +51,7 @@ type Inputs = {
   toggleBookmark: (thread: Thread) => void;
   openInTui: (thread: Thread) => void;
   openSplit: (thread: Thread) => void;
+  openZen: (thread: Thread) => void;
   openSessionWindow: (thread?: Thread) => void;
   organizationActions: (
     thread: Thread,
@@ -95,6 +96,7 @@ export function createSidebarThreadRow({
   toggleBookmark,
   openInTui,
   openSplit,
+  openZen,
   openSessionWindow,
   organizationActions,
   attentionFor,
@@ -198,7 +200,7 @@ export function createSidebarThreadRow({
         pinned={pinned}
         onPin={togglePin}
         {...(hasTerminal ? { onOpenInTui: openInTui } : {})}
-        {...(!pane ? { onOpenSplit: openSplit } : {})}
+        {...(!pane ? { onOpenSplit: openSplit, onOpenZen: openZen } : {})}
         {...(windowAvailable ? { onOpenWindow: openSessionWindow } : {})}
         bookmarked={bookmarked}
         onBookmark={toggleBookmark}

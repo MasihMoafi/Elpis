@@ -36,6 +36,7 @@ type Inputs = {
   toggleBookmark: (thread: Thread) => void;
   openInTui: (thread: Thread) => void;
   openSplit: (thread: Thread) => void;
+  openZen: (thread: Thread) => void;
   openSessionWindow: (thread: Thread) => void;
   setRenameRequest: (value: boolean) => void;
   showTab: (tab: ChatTab) => void;
@@ -65,6 +66,7 @@ export function useWorkspaceChatTabs({
   toggleBookmark,
   openInTui,
   openSplit,
+  openZen,
   openSessionWindow,
   setRenameRequest,
   showTab,
@@ -94,7 +96,7 @@ export function useWorkspaceChatTabs({
         bookmarked={bookmarks.includes(thread.id)}
         onBookmark={toggleBookmark}
         {...(hasTerminal ? { onOpenInTui: openInTui } : {})}
-        {...(!pane ? { onOpenSplit: openSplit } : {})}
+        {...(!pane ? { onOpenSplit: openSplit, onOpenZen: openZen } : {})}
         {...(windowAvailable ? { onOpenWindow: openSessionWindow } : {})}
         renameRequested={shown && renameRequest}
         onRenameRequestHandled={() => setRenameRequest(false)}

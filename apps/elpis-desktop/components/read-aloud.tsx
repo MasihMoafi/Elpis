@@ -471,6 +471,7 @@ export function ReadAloud({
     };
     let requests = 0, accepted = 0, speaking = 0, prompted = 0;
     let prompt: ReturnType<typeof setTimeout> | undefined;
+    let promptAt = 0;
     const cancelPrompt = () => {
       if (prompt) clearTimeout(prompt);
       prompt = undefined;
@@ -569,12 +570,19 @@ export function ReadAloud({
           })
           .catch(cause => fail(errorText(cause, "The voice playback cue could not load.")));
       const promptIfQuiet = () => {
-        if (current.complete || requests <= speaking || requests <= prompted || accepted < requests || prompt) return;
+        if (current.complete || handoffTimeout || requests <= speaking || requests <= prompted) return;
+        // The bridge confirms delivery on its own stream. A separate data-channel
+        // acknowledgement can shorten the wait, but its absence must not silence playback.
         const sequence = requests;
+        const delay = !current.audible && accepted >= sequence ? 400 : 1100;
+        const deadline = performance.now() + delay;
+        if (prompt && promptAt <= deadline) return;
+        cancelPrompt();
+        promptAt = deadline;
         prompt = setTimeout(() => {
           prompt = undefined;
           cue(sequence);
-        }, current.audible ? 1100 : 400);
+        }, delay);
       };
       const track = sink.stream.getAudioTracks()[0];
       if (!track) throw new Error("Read aloud could not create its audio track.");

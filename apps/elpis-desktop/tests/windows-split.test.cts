@@ -131,7 +131,7 @@ test('Zen is one click and an optional expand shortcut keeps both chat drafts', 
   } finally { await f.close(); }
 });
 
-test('Zen opens Math alone and returns to the previous draft without changing chat names', async () => {
+test('Zen keeps the open chat even when Math exists, and the menu focuses the chosen chat', async () => {
   const threads = [THREADS[0], { ...THREADS[1], name: 'Math' }, { ...THREADS[2], name: 'Mathematics' }];
   const f = await fixture({ width: 1400, height: 850, threads });
   const { page, composer } = f;
@@ -139,8 +139,8 @@ test('Zen opens Math alone and returns to the previous draft without changing ch
     await f.open('chat-a');
     await composer.fill('Keep this draft');
     const leaf = page.getByRole('button', { name: 'Zen', exact: true });
-    const isolated = async () => {
-      await page.locator('.chat-scroll[data-thread="chat-b"]').waitFor();
+    const isolated = async (id: string) => {
+      await page.locator(`.chat-scroll[data-thread="${id}"]`).waitFor();
       assert.equal(await page.locator('.title-bar button:visible').count(), 1);
       const extras = ['aside.sidebar', '.app-menu-trigger', '.workspace-header', '.team-panel', '.prompt-rail',
         '.side-panel', '.matilda-float', '.message-actions', '.composer-meta', '.composer-controls', '.composer-tray',
@@ -154,16 +154,24 @@ test('Zen opens Math alone and returns to the previous draft without changing ch
       assert.ok(await composer.isVisible());
     };
     await leaf.click();
-    await isolated();
+    await isolated('chat-a');
+    assert.equal(await composer.inputValue(), 'Keep this draft');
+    await leaf.click();
+    const openMath = async () => {
+      await page.locator('.thread-row[data-thread-id="chat-b"]').click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Open in', exact: true }).hover();
+      await page.getByRole('menuitem', { name: 'Zen', exact: true }).click();
+      await isolated('chat-b');
+    };
+    await openMath();
     await composer.fill('sqrt2 ** sqrt2');
     await composer.press('Control+t');
-    await isolated();
+    await isolated('chat-b');
     await leaf.click();
     await page.locator('.chat-scroll[data-thread="chat-a"]').waitFor();
     assert.equal(await composer.inputValue(), 'Keep this draft');
     assert.ok(await page.locator('aside.sidebar').isVisible());
-    await leaf.click();
-    await isolated();
+    await openMath();
     assert.equal(await composer.inputValue(), 'sqrt2 ** sqrt2');
     const sent = page.waitForResponse((response: { url(): string }) => response.url().endsWith('/threads/chat-b/turns'));
     await composer.press('Enter');

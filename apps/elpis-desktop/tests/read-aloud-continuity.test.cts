@@ -8,7 +8,8 @@ type Page = import('playwright-core').Page;
 
 // Exercise the real media element and decoded-sound monitor with a quiet, generated test tone.
 // The stand-in owns only signaling and the remote track. It never uses an account or microphone.
-function voicePeer(background: boolean) {
+function voicePeer(mode: boolean | "quiet") {
+  const background = mode === true;
   const sampleOutgoing = window.setInterval.bind(window);
   // A background tab can sample incoming sound less often than the service starts speaking.
   if (background) {
@@ -22,6 +23,7 @@ function voicePeer(background: boolean) {
     channel = { onmessage: (_: MessageEvent) => {} };
     ontrack?: (e: { track: MediaStreamTrack }) => void;
     sound = new AudioContext();
+    gain = this.sound.createGain();
     addTransceiver(track: MediaStreamTrack) {
       // Once the service is speaking, the application must keep its outgoing track silent.
       const meter = this.sound.createAnalyser();
@@ -32,6 +34,10 @@ function voicePeer(background: boolean) {
         meter.getFloatTimeDomainData(samples);
         if (samples.some(value => Math.abs(value) > 0.003)) {
           clearInterval(check);
+          if (mode === 'quiet') {
+            this.gain.gain.value = 0.02;
+            return;
+          }
           throw Error('A cue interrupted active speech.');
         }
       }, 20);
@@ -40,13 +46,14 @@ function voicePeer(background: boolean) {
     async createOffer() { return this.localDescription; }
     async setLocalDescription() {}
     async setRemoteDescription() {
-      const out = this.sound.createMediaStreamDestination(), tone = this.sound.createOscillator(), gain = this.sound.createGain();
-      gain.gain.value = 0.02;
+      const out = this.sound.createMediaStreamDestination(), tone = this.sound.createOscillator(), gain = this.gain;
+      gain.gain.value = mode === 'quiet' ? 0 : 0.02;
       tone.connect(gain).connect(out);
       tone.start();
       await this.sound.resume();
       this.ontrack?.({ track: out.stream.getAudioTracks()[0]! });
       this.channel.onmessage(new MessageEvent('message', { data: JSON.stringify({ type: 'session.started' }) }));
+      if (mode === 'quiet') return;
       this.channel.onmessage(new MessageEvent('message', { data: JSON.stringify({ type: 'session.context.appended' }) }));
       if (!background) this.channel.onmessage(new MessageEvent('message', { data: JSON.stringify({ type: 'delegation.created' }) }));
     }
@@ -60,7 +67,7 @@ async function waitForReads(condition: () => boolean) {
   assert.ok(condition(), 'reading did not arrive');
 }
 
-async function reader(background = false) {
+async function reader(mode: boolean | "quiet" = false) {
   let pinned = false, number = 0, muted = false, busy = false;
   const entries: { turnId: string; item: object }[] = [], sessions: Stream[] = [], words: string[] = [], ends: string[] = [];
   const voice = () => ({ muted, available: false, enabled: false });
@@ -100,7 +107,7 @@ async function reader(background = false) {
     },
   } });
   const page: Page = f.page;
-  await page.addInitScript(voicePeer, background);
+  await page.addInitScript(voicePeer, mode);
   await page.reload();
   await f.open('chat-a');
   return {
@@ -150,6 +157,21 @@ test('the pin reuses its own call for a growing second reply and releases it on 
   assert.deepEqual(f.ends, ['1', '1']);
   assert.equal(prepared().length, 1, 'a retained connection needs no new private thread');
   await mini.getByRole('button', { name: "Speak Matilda's replies" }).click();
+  await waitForReads(() => f.sessions[0]!.destroyed);
+  assert.deepEqual(f.errors, []);
+});
+
+test('a silent ChatGPT stream starts from the bridge cue without a second acknowledgement', async (t: import('node:test').TestContext) => {
+  const f = await reader('quiet');
+  t.after(f.close);
+  const page: Page = f.page;
+  const reply = page.locator('.message.agent').filter({ hasText: 'Manual reply.' }).first();
+  await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
+  await page.waitForFunction(() => performance.getEntriesByName('Read aloud first audio').length === 1,
+    undefined, { timeout: 6000 });
+  assert.equal(f.sessions.length, 1);
+  assert.deepEqual(f.words, ['Manual reply.']);
+  await reply.getByRole('button', { name: 'Stop', exact: true }).click();
   await waitForReads(() => f.sessions[0]!.destroyed);
   assert.deepEqual(f.errors, []);
 });

@@ -167,7 +167,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     recentChats,
     ordered,
   } = sidebarModel;
-  const zen = useZenSession(previous, sidebarThreads, workflowRoots);
+  const zen = useZenSession(previous);
   const chatExpanded = useWorkspaceShortcuts({
     zen: zen.active,
     shortcutAction,
@@ -313,6 +313,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     toggleBookmark,
     openInTui,
     openSplit,
+    openZen: zen.enter,
     openSessionWindow,
     organizationActions,
     attentionFor,
@@ -345,6 +346,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     toggleBookmark,
     openInTui,
     openSplit,
+    openZen: zen.enter,
     openSessionWindow,
     setRenameRequest,
     showTab,
