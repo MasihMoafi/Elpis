@@ -411,11 +411,11 @@ button:disabled { cursor:not-allowed; }
 /* Settings → Appearance sets the transcript text size and the columns' width (lib/reading.ts); these are the defaults. */
 .chat-content { max-width:var(--transcript-width, 740px); min-width:0; margin:auto; line-height:1.625;
   font-size:var(--transcript-size, 14px); overflow-wrap:anywhere; }
-/* The newest sent turn fills the available chat height. Once it outgrows that
-   space, normal bottom following takes over. Older turns keep their natural size. */
+/* Keep a newly sent prompt near the top while the reply grows. Release the
+   reserved space when the final answer appears, just as in a reopened chat. */
 .chat-scroll:has(> .chat-content > .turn[data-submitted]:last-of-type) { container-type:size; }
 /* An error, approval or other notice must sit directly below the reply. */
-.chat-content > .turn[data-submitted]:nth-last-child(1 of :not(.workspace-notices:empty)) {
+.chat-content > .turn[data-submitted]:not(:has(> [data-reply-end])):nth-last-child(1 of :not(.workspace-notices:empty)) {
   min-height:calc(100cqh - var(--chat-step-gap)); margin-bottom:0;
 }
 /* A page of collapsed work can be shorter than the viewport. Fill the space above

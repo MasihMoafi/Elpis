@@ -378,6 +378,9 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
   const selected = local ? reader.voice ?? "installed"
     : reader.source && reader.source !== "chatgpt" ? "provider"
     : reader.source === "chatgpt" ? reader.voice ?? "" : speaking?.voice ?? "";
+  const voiceOptions = voices.map(voice => <option key={voice} value={voice}>{named(voice)}</option>);
+  const changingCall = separate && !!pendingVoice && voices.includes(pendingVoice);
+  const readingLabel = separate ? "Read Aloud" : "Voice for calls and reading";
   const visible = !!(voices.length || installed || reader.hasJessica || separate);
   const other = selected && !voices.includes(selected) && selected !== "installed" && selected !== "af_jessica";
   return (
@@ -385,14 +388,14 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
       {separate && voices.length > 0 && (
         <SettingRow title="Voice calls">
           <OptionSelect aria-label="Voice calls" className="settings-choice" disabled={busy}
-            value={pendingVoice && voices.includes(pendingVoice) ? pendingVoice : speaking?.voice ?? ""}
+            value={changingCall ? pendingVoice ?? "" : speaking?.voice ?? ""}
             onChange={e => void choose(e.target.value)}>
-            {voices.map(voice => <option key={voice} value={voice}>{named(voice)}</option>)}
+            {voiceOptions}
           </OptionSelect>
         </SettingRow>
       )}
       <SettingRow
-        title={separate ? "Read Aloud" : "Voice for calls and reading"}
+        title={readingLabel}
         description={separate
           ? selected === "af_ChatGPT" ? "ChatGPT chooses the reading voice. No voice call is started."
             : "Choose ChatGPT to read text with your subscription without starting a call."
@@ -403,18 +406,16 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
               : "ChatGPT streams this voice for calls and Read Aloud in every chat, Matilda and Love Spot."}
       >
         <OptionSelect
-          aria-label={separate ? "Read Aloud" : "Voice for calls and reading"}
+          aria-label={readingLabel}
           className="settings-choice"
-          value={pendingVoice && (!separate || !voices.includes(pendingVoice)) ? pendingVoice : visible ? selected : ""}
+          value={pendingVoice && !changingCall ? pendingVoice : visible ? selected : ""}
           aria-busy={busy}
           disabled={busy || !visible}
           onChange={e => void choose(e.target.value)}
         >
           {separate && <option value="af_ChatGPT" disabled={!reader.hasChatGPTReader}>ChatGPT</option>}
           {separate && reader.source === "chatgpt" && selected && <option value={selected} disabled>Live Voice</option>}
-          {!separate && voices.map(voice => (
-            <option key={voice} value={voice}>{named(voice)}</option>
-          ))}
+          {!separate && voiceOptions}
           {(reader.hasJessica || selected === "af_jessica") && (
             <option value="af_jessica" data-hint={separate ? undefined : "Read Aloud only"}>Jessica</option>
           )}

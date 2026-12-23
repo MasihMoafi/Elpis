@@ -71,6 +71,32 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
   } finally { await f.close(); }
 });
 
+test('a short finished answer sits as close to the composer as a saved reply', async () => {
+  const f = await fixture({ width: 960, height: 900 });
+  try {
+    await f.open('chat-a');
+    const page = f.page as unknown as Page;
+    const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+    const clearance = () => page.locator('.chat-content [data-reply-end] .message-actions').last().evaluate(row =>
+      document.querySelector('.composer')!.getBoundingClientRect().top - row.getBoundingClientRect().bottom);
+    const saved = await clearance();
+    await composer.fill('Compare the two titles.');
+    await composer.press('Enter');
+    await page.locator('.turn[data-working]').waitFor();
+    const ids = { threadId: 'chat-a', turnId: 't-new' };
+    const item = { id: 'answer', type: 'agentMessage', text: 'They match.' };
+    f.emit('message', { method: 'item/completed', params: { ...ids, item } });
+    f.emit('message', { method: 'turn/completed', params: {
+      threadId: ids.threadId, turn: { id: ids.turnId, status: 'completed' },
+    } });
+    await page.locator('[data-reply-end]').filter({ hasText: item.text }).waitFor();
+    await composer.fill('What about the highlights?');
+    const finished = await clearance();
+    assert.ok(Math.abs(finished - saved) <= 1, `saved and just-finished reply gaps: ${saved}px and ${finished}px`);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 for (const [count, colorScheme] of [[1, 'light'], [12, 'dark']] as const) {
   test(`elapsed time stays clear of ${count} background processes in a narrow chat`, async () => {
     const start = Date.UTC(2026, 0, 1);
