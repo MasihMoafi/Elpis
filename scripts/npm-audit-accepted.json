@@ -1,11 +1,5 @@
 {
   "apps/elpis-desktop": {
-    "katex": {
-      "reason": "Low-severity conditional gadget only: exploitation needs a separate prototype-pollution primitive or control of renderer options. Elpis passes fixed KaTeX options, and no such prototype-pollution primitive is known in the locked tree.",
-      "advisories": [
-        "GHSA-238p-pmpm-9mq7"
-      ]
-    },
     "nanoid": {
       "reason": "Excalidraw calls nanoid either with no argument or with the fixed positive integer 40. The affected loops and integer-overflow paths require caller-controlled negative, zero, fractional, or huge sizes; Elpis exposes no such size input.",
       "advisories": [
