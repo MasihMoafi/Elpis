@@ -318,6 +318,19 @@ function WhisperTypeSettings({
 type Speaking = { available: boolean; voices?: string[]; voice?: string };
 const named = (voice: string) => voice.charAt(0).toUpperCase() + voice.slice(1);
 
+function useActiveSettings(active: boolean, refreshKey: number, load: () => Promise<void>, request: { current: number }) {
+  const showing = useRef(active);
+  useEffect(() => {
+    showing.current = active;
+    if (active) void load();
+    return () => {
+      showing.current = false;
+      request.current++;
+    };
+  }, [active, refreshKey, load, request]);
+  return showing;
+}
+
 function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: number }) {
   const reader = useReadAloudSource(active);
   const [speaking, setSpeaking] = useState<Speaking | null>(null);
@@ -325,8 +338,7 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
-  const request = useRef(0),
-    showing = useRef(active);
+  const request = useRef(0);
   const load = useCallback(async () => {
     const read = ++request.current;
     try {
@@ -340,14 +352,7 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
       if (read === request.current) setError(message(e));
     }
   }, []);
-  useEffect(() => {
-    showing.current = active;
-    if (active) void load();
-    return () => {
-      showing.current = false;
-      request.current++;
-    };
-  }, [active, refreshKey, load]);
+  const showing = useActiveSettings(active, refreshKey, load, request);
   const separate = !!reader.hasChatGPTReader || reader.voice === "af_ChatGPT";
   async function choose(voice: string) {
     const write = ++request.current;
@@ -456,8 +461,7 @@ export function VoiceSettings({
   const [route, setRoute] = useState<Route | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const request = useRef(0),
-    showing = useRef(active);
+  const request = useRef(0);
   const load = useCallback(async () => {
     const read = ++request.current;
     setError("");
@@ -475,14 +479,7 @@ export function VoiceSettings({
       if (read === request.current) setLoading(false);
     }
   }, []);
-  useEffect(() => {
-    showing.current = active;
-    if (active) void load();
-    return () => {
-      showing.current = false;
-      request.current++;
-    };
-  }, [active, refreshKey, load]);
+  const showing = useActiveSettings(active, refreshKey, load, request);
   const server = config?.servers.find(item => item.name === "whispertype");
   async function save(body: Record<string, unknown>) {
     const write = ++request.current;
