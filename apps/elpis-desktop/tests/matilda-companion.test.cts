@@ -441,7 +441,9 @@ test('the bar and open Matilda thread share follow-ups before recording without 
     turnId: 't4', item: { id: text, type: 'userMessage', content: [{ type: 'text', text }] },
   });
   const snapshot = { busy: true, activeTurnId: 't4', thread, entries: [follow('Run them.')] };
-  const f = await fixture({ width: 1340, height: 800, running: true, routes: {
+  const f = await fixture({ width: 1340, height: 800, running: true,
+    threads: [{ id: thread.id, name: 'Love Spot', cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai' }],
+    routes: {
     '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: thread.id, reason: '' }),
     '/api/love-spot/talk': () => snapshot,
     '/api/threads/chat-a/steer': () => ({ turnId: 't4' }),
@@ -451,6 +453,17 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   const page = f.page as unknown as Page;
   await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
   const signal = await page.locator('.matilda-signal').elementHandle();
+  const mark = page.locator('.thread-row.love-chat .thread-dot[data-state="working"]');
+  await mark.waitFor();
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.love-chat .thread-dot')!;
+    const heart = document.querySelector('.matilda-signal')!;
+    return row.getAnimations().length && heart.getAnimations().length;
+  });
+  assert.ok(await mark.evaluate(row => {
+    const heart = document.querySelector('.matilda-signal')!;
+    return Math.abs(Number(getComputedStyle(heart).opacity) - Number(getComputedStyle(row).opacity)) < .05;
+  }), 'opening the bar keeps its pulse aligned with the row');
   const bar = page.locator('.matilda-mini-messages');
   const main = page.locator('.chat-scroll');
   const words = ['Sent in the bar', 'Sent in the thread'];
@@ -470,6 +483,9 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   await page.waitForTimeout(200);
   assert.ok(await bubble?.evaluate(node => node.isConnected), 'recording preserves the visible bubble');
   assert.ok(await signal?.evaluate(node => node.isConnected), 'acknowledging messages never restarts the pulse');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await mark.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+  assert.equal(await signal?.evaluate(node => node.getAnimations().length), 0);
   for (const view of [bar, main]) {
     const rendered = await view.innerText();
     assert.ok(rendered.indexOf(words[0]!) < rendered.indexOf(words[1]!));

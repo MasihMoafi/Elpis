@@ -23,7 +23,7 @@ import { AttachIcon, LoveSpotIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/c
 import { GeneratedPicture, pictureUrl } from "@/components/matilda-generated-picture";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
-import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
+import { acknowledgeNotices, alignMatildaSignal, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
 import { usePinnedFollowUps } from "@/lib/pinned-follow-ups";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
@@ -694,7 +694,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       )}
       {(chat.posting || chat.conversation.busy) && (
         <p className="matilda-mini-status" role="status">
-          {bb && <span className="matilda-signal" aria-hidden="true"><LoveSpotIcon size={20} /></span>}
+          {bb && <span ref={alignMatildaSignal} className="matilda-signal" aria-hidden="true"><LoveSpotIcon size={20} /></span>}
           <span className={bb ? "sr-only" : undefined}>{name} is replying…</span>
         </p>
       )}

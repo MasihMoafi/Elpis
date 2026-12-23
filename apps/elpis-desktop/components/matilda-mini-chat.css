@@ -100,8 +100,15 @@
   0%, 100% { opacity:1; }
   50% { opacity:0; }
 }
+.matilda-mini-status .matilda-signal { display:inline-flex; }
+.thread-row.love-chat .thread-dot[data-state="working"] .elpis-working-dot { animation:none; }
 @media (prefers-reduced-motion: no-preference) {
-  .matilda-mini-status .matilda-signal { display:inline-flex; animation:matilda-pulse 1.2s ease-in-out infinite; }
+  .thread-row.love-chat .thread-dot[data-state="working"], .matilda-mini-status .matilda-signal {
+    animation:matilda-pulse 1.2s ease-in-out infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-row.love-chat .thread-dot[data-state="working"] .elpis-working-mark { animation:none; }
 }
 .matilda-mini-error { display:flex; align-items:center; gap:var(--mini-gap); color:var(--destructive); }
 /* Pinned Matilda floats over the app (matilda-companion.tsx): her face moves her, the corner handle resizes her, and
