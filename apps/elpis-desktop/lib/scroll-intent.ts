@@ -6,14 +6,20 @@ export const SCROLL_INTENT = "elpis-scroll-intent";
 // The gap then changes even though the reader has not moved at all.
 const followed = new WeakMap<HTMLElement, number>();
 
+function rememberEnd(element: HTMLElement) {
+  // While we own the end, native anchoring on reflow can look like a reader scrolling away.
+  element.toggleAttribute("data-follow-end", true);
+  followed.set(element, element.scrollTop);
+}
+
 export function followEnd(element: HTMLElement) {
   element.scrollTop = element.scrollHeight;
-  followed.set(element, element.scrollTop);
+  rememberEnd(element);
 }
 
 export function stillAtEnd(element: HTMLElement, following: boolean) {
   if (element.scrollHeight - element.scrollTop - element.clientHeight <= 2) {
-    followed.set(element, element.scrollTop);
+    rememberEnd(element);
     return true;
   }
   if (following && followed.get(element) === element.scrollTop) {
@@ -21,6 +27,7 @@ export function stillAtEnd(element: HTMLElement, following: boolean) {
     return true;
   }
   followed.delete(element);
+  element.removeAttribute("data-follow-end");
   return false;
 }
 

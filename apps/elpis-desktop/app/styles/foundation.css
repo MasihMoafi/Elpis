@@ -404,6 +404,7 @@ button:disabled { cursor:not-allowed; }
 .chat-view { --reply-tail:16px; --chat-foot:12px; --composer-top:6px; }
 :root[data-corners="rounded"] .chat-view { --frame-inset:6px; }
 @media(max-width:760px) { .chat-view { --chat-foot:20px; } }
+.chat-scroll[data-follow-end] { overflow-anchor:none; }
 .chat-scroll { scrollbar-gutter:stable; --chat-top-inset:var(--thread-inset); flex:1; min-height:0;
   overflow-x:hidden; overflow-y:auto; padding:var(--chat-top-inset) 32px var(--chat-foot); scroll-timeline:--chat-scroll y; }
 /* One chat font role for main/side transcripts, messages in panels and both composers. */

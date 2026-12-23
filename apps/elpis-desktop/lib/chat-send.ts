@@ -203,7 +203,8 @@ export function createChatSend({
         ...(withImages ? { pendingImages: read ? { state: "preparing", files: read.files } : { state: "sending", files: [] } } : {}),
       };
       setSubmissions(previous => retry ? previous.map(sent => sent.key === submissionKey ? submission : sent) : [
-        ...previous.filter(sent => sent.scope === originalId || sent.pendingImages || (sent.replaces && !sent.recorded)),
+        ...previous.filter(sent => sent.scope === originalId || sent.pendingImages ||
+          (!sent.recorded && (sent.replaces || (!sent.newTurn && !sent.failed)))),
         submission,
       ]);
     }
@@ -326,9 +327,7 @@ export function createChatSend({
         } else if (steered.turn?.id) {
           updateSubmission({ turnId: steered.turn.id, newTurn: true });
           markTurnStarted(thread!.id, steered.turn!.id);
-        } else if (steered.turnId && steered.turnId !== activeTurn) {
-          updateSubmission({ turnId: steered.turnId });
-        }
+        } else updateSubmission({ turnId: steered.turnId || activeTurn, accepted: true });
       } else {
         const result = await api<{
           turn?: { id: string };

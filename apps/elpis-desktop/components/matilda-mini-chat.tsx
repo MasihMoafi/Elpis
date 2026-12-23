@@ -25,6 +25,7 @@ import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
+import { usePinnedFollowUps } from "@/lib/pinned-follow-ups";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { BOARD_NOTES_HEADER, loveSpotContextIndices, pinnedPages } from "@/lib/love-spot-context.mts";
 import { fileAttachment } from "@/components/chat-message-parts";
@@ -45,6 +46,7 @@ const EARLIER_STEP = 6;
 const notice = (entry: Entry) => entry.item.type === "agentMessage" && entry.item.id.startsWith("notice-");
 
 type Conversation = {
+  activeTurnId?: string | null;
   entries: Entry[];
   hasEarlier?: boolean;
   busy: boolean;
@@ -103,6 +105,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     } catch { /* The in-memory draft still survives closing the popup. */ }
   }, [draftKey, draft]);
   const [conversation, setConversation] = useState<Conversation>({ entries: [], busy: false });
+  const shared = usePinnedFollowUps(bb ? conversation.thread?.id : undefined, conversation.activeTurnId, conversation.entries);
   const [error, setError] = useState(""),
     [posting, setPosting] = useState(false);
   const mounted = useRef(false),
@@ -273,17 +276,19 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
       key: id, scope: profile, newTurn: true, content: submittedContent(sent, attachments),
       previousKeys: conversation.entries.map(entryKey),
     };
-    setOutgoing(current => [...current, submission]);
+    const linked = shared.submit(submission);
+    if (!linked) setOutgoing(current => [...current, submission]);
     pictures.setImages([]);
     pictures.setNotice("");
     setDraft("");
     // Wait only for the previous submission to acquire its turn, never for the reply.
     const character = bb ? pinnedCharacterId(readPreferences()) : undefined;
     const page = bb ? currentPage() : undefined;
-    submissions.current = submissions.current.then(() => post(id, sent, attachments, character, page));
+    submissions.current = submissions.current.then(() => post(id, sent, attachments, character, page, linked));
   }
 
-  async function post(id: string, sent: string, attachments: typeof pictures.images, character: string | undefined, page: string | undefined) {
+  async function post(id: string, sent: string, attachments: typeof pictures.images,
+    character: string | undefined, page: string | undefined, linked: boolean) {
     sending.current = true;
     streamedWhileSending.current = null;
     setPosting(true);
@@ -300,6 +305,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
         }),
         profile,
       );
+      if (linked) shared.settle(id, true);
       if (!mounted.current) return;
       const responseTurn = response.entries.at(-1)?.turnId;
       const streamed = streamedWhileSending.current as Conversation | null;
@@ -329,6 +335,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
           }
         })();
     } catch (cause) {
+      if (linked) shared.settle(id, false);
       if (mounted.current) {
         setError(errorText(cause, "Message not sent. Try again."));
         setOutgoing(current => current.filter(entry => entry.key !== id));
@@ -348,7 +355,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     voice,
     draft,
     pictures,
-    outgoing,
+    outgoing: [...outgoing, ...shared.pending.map(sent => ({ ...sent, scope: profile }))],
     setDraft,
     conversation,
     error,
@@ -554,6 +561,12 @@ export function MatildaMiniChat({ chat, onNavigate }: {
     ? before.filter((entry, index) => index >= before.length - Math.max(chat.shownEarlier, limit) || restored.includes(entry))
     : limit > restored.length ? recent.slice(-limit) : restored;
   const entries = [...visible, ...current];
+  // Keep the bubble mounted through the temporary, accepted and recorded IDs.
+  const bubbleKeys = useRef(new Map<string, string>());
+  const bubbleKey = (entry: Entry) => entry.clientKey ?? bubbleKeys.current.get(entryKey(entry)) ?? entryKey(entry);
+  useLayoutEffect(() => {
+    bubbleKeys.current = new Map(entries.map(entry => [entryKey(entry), bubbleKey(entry)]));
+  });
   const visibleTurns = JSON.stringify(entries.filter(entry =>
     entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer"),
   ).map(entry => entry.turnId));
@@ -640,7 +653,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
           {entries.map(entry => (
             <Message
               align={entry.item.type === "userMessage" ? "end" : "start"}
-              key={`${entry.turnId}:${entry.item.id}`}
+              key={bubbleKey(entry)}
               className={entry.item.type === "userMessage" ? "matilda-mini-message" : "matilda-mini-message message agent matilda-message"}
               data-speaker={entry.item.type === "userMessage" ? "you" : "matilda"}
             >

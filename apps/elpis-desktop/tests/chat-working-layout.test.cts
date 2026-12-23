@@ -137,7 +137,7 @@ test('the last prompt keeps its actions clear of Working and the interrupted-tur
   const f = await fixture({
     width: 800, height: 700, running: true,
     routes: { '/api/threads/chat-a': () => ({ thread, nextCursor: null, data: [
-      { turnId: 't4', item: { id: 'pending', type: 'userMessage', content: [{ type: 'text', text: 'Please continue.' }] } },
+      { turnId: 't4', item: { id: 'pending', type: 'userMessage', content: [{ type: 'text', text: 'Please continue. '.repeat(11) }] } },
       { turnId: 't3', item: { id: 'previous', type: 'agentMessage', text: 'An earlier reply. '.repeat(400) } },
     ] }) },
   });
@@ -151,9 +151,26 @@ test('the last prompt keeps its actions clear of Working and the interrupted-tur
       const after = document.querySelector(next)!.getBoundingClientRect();
       return after.top - row.getBoundingClientRect().bottom;
     }, selector);
-    await page.locator('.chat-scroll').evaluate(scroll => { scroll.scrollTop = scroll.scrollHeight; });
+    const scroll = page.locator('.chat-scroll');
+    const gap = () => scroll.evaluate(s => s.scrollHeight - s.clientHeight - s.scrollTop);
+    for (const width of [985, 910, 840, 800]) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.waitForFunction(() => {
+        const s = document.querySelector('.chat-scroll')!;
+        return s.scrollHeight - s.clientHeight - s.scrollTop <= 1;
+      });
+    }
     const working = await distance('.composer-working .turn-working');
     assert.ok(working >= 8 && working <= 24, `the actions stay close to and clear of Working (${working}px)`);
+    await scroll.evaluate(s => { s.scrollTop -= 150; });
+    await page.waitForFunction(() => {
+      const s = document.querySelector('.chat-scroll')!;
+      return s.scrollHeight - s.clientHeight - s.scrollTop > 100;
+    });
+    await page.setViewportSize({ width: 790, height: 700 });
+    await page.waitForTimeout(100);
+    assert.ok(await gap() > 50, 'resizing while reading leaves the reader above the bottom');
+    await scroll.evaluate(s => { s.scrollTop = s.scrollHeight; });
     f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'interrupted' } } });
     await page.locator('.turn-stopped').waitFor();
     const within = await actions.evaluate(row =>

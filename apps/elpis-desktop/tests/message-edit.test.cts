@@ -243,6 +243,12 @@ for (const { label, prompt, picture = false } of [
     assert.equal(await edit.inputValue(), prompt);
     const active = await messageLayout(edit);
     assertSameLayout(before, active);
+    if (label === 'short') {
+      for (const text of ['Clarify the introduction', 'Shorten the introduction']) {
+        await edit.fill(text);
+        assert.ok((await messageLayout(edit)).overflow <= 1, 'a replacement stays visible in full');
+      }
+    }
 
     await edit.fill(prompt + '\nA\nB');
     const expanded = await messageLayout(edit);

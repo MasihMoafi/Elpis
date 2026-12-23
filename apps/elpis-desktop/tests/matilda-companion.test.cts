@@ -433,6 +433,51 @@ test('pin history keeps personal files separate from generated board instruction
   assert.deepEqual(f.errors, []);
 });
 
+test('the bar and open Matilda thread share follow-ups before recording without flashing on receipt', async t => {
+  const { fixture }: typeof import('./parity-fixture.cts') = require('./parity-fixture.cts');
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const thread = { id: 'chat-a' };
+  const follow = (text: string): Entry => ({
+    turnId: 't4', item: { id: text, type: 'userMessage', content: [{ type: 'text', text }] },
+  });
+  const snapshot = { busy: true, activeTurnId: 't4', thread, entries: [follow('Run them.')] };
+  const f = await fixture({ width: 1340, height: 800, running: true, routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: thread.id, reason: '' }),
+    '/api/love-spot/talk': () => snapshot,
+    '/api/threads/chat-a/steer': () => ({ turnId: 't4' }),
+  } });
+  t.after(() => f.close());
+  await f.open(thread.id);
+  const page = f.page as unknown as Page;
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const signal = await page.locator('.matilda-signal').elementHandle();
+  const bar = page.locator('.matilda-mini-messages');
+  const main = page.locator('.chat-scroll');
+  const words = ['Sent in the bar', 'Sent in the thread'];
+  for (const [label, text] of [['Matilda', words[0]!], ['Elpis', words[1]!]] as const) {
+    const field = page.getByRole('textbox', { name: 'Message ' + label, exact: true });
+    await field.fill(text);
+    await field.press('Enter');
+    for (const view of [bar, main]) await view.getByText(text, { exact: true }).waitFor();
+  }
+  const bubble = await bar.locator('.matilda-mini-message').filter({ hasText: words[0]! }).elementHandle();
+  for (const text of words) {
+    const entry = follow(text);
+    snapshot.entries.push(entry);
+    f.emitLoveTalk(snapshot);
+    f.emit('message', { method: 'item/completed', params: { threadId: thread.id, ...entry } });
+  }
+  await page.waitForTimeout(200);
+  assert.ok(await bubble?.evaluate(node => node.isConnected), 'recording preserves the visible bubble');
+  assert.ok(await signal?.evaluate(node => node.isConnected), 'acknowledging messages never restarts the pulse');
+  for (const view of [bar, main]) {
+    const rendered = await view.innerText();
+    assert.ok(rendered.indexOf(words[0]!) < rendered.indexOf(words[1]!));
+    for (const text of words) assert.equal(rendered.split(text).length, 2);
+  }
+  assert.deepEqual(f.errors, []);
+});
+
 test('a pinned follow-up remains visible between acceptance and the recorded item', async t => {
   const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');

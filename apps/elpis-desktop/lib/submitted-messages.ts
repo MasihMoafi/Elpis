@@ -1,6 +1,7 @@
 import type { Entry, Item, PendingImages } from "./api";
 import type { Attachment } from "./attachments";
 import { isPortraitInstruction } from "../bridge/matilda-face.cts";
+import { loveSpotContextIndices } from "./love-spot-context.mts";
 
 /** Renderer-only identity, kept across the bridge's acknowledgement and recorded user item. */
 export type SubmittedMessage = {
@@ -10,6 +11,7 @@ export type SubmittedMessage = {
   previousKeys: string[];
   turnId?: string;
   newTurn: boolean;
+  accepted?: boolean;
   // Hide only the old branch while an inline edit is in flight. Its entries remain intact for refusal.
   replaces?: ReadonlySet<string>;
   failed?: boolean;
@@ -44,10 +46,11 @@ export function submittedContent(text: string, files: Attachment[]): NonNullable
   ];
 }
 // The bridge adds this exact internal note after submission. It is guidance, not another user message.
-const textParts = (content: Item["content"]) =>
-  JSON.stringify(
-    content?.filter(part => part.type === "text" && !isPortraitInstruction(part)).map(part => part.text) ?? [],
-  );
+function textParts(content: Item["content"]) {
+  const context = content && loveSpotContextIndices(content);
+  return JSON.stringify(content?.filter((part, index) =>
+    part.type === "text" && !context?.has(index) && !isPortraitInstruction(part)).map(part => part.text) ?? []);
+}
 // The bridge forwards the already resized image unchanged. A saved localImage
 // has no comparable bytes, so it can only be matched by position and count.
 const imageSources = (content: Item["content"]) =>
