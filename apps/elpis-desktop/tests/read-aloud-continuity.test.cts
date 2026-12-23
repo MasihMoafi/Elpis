@@ -29,16 +29,19 @@ function voicePeer(mode: boolean | "quiet") {
       const meter = this.sound.createAnalyser();
       this.sound.createMediaStreamSource(new MediaStream([track])).connect(meter);
       const samples = new Float32Array(meter.fftSize);
+      let firstSound = 0, lastSound = 0;
       const check = sampleOutgoing(() => {
         if (this.sound.state === 'closed') return clearInterval(check);
         meter.getFloatTimeDomainData(samples);
         if (samples.some(value => Math.abs(value) > 0.003)) {
+          if (mode !== 'quiet') throw Error('A cue interrupted active speech.');
+          lastSound = this.sound.currentTime;
+          firstSound ||= lastSound;
+        } else if (firstSound && this.sound.currentTime - lastSound > 0.15) {
+          // A turn-taking voice waits for the prompt to end before it speaks.
           clearInterval(check);
-          if (mode === 'quiet') {
-            this.gain.gain.value = 0.02;
-            return;
-          }
-          throw Error('A cue interrupted active speech.');
+          if (lastSound - firstSound > 0.85) throw Error('Read aloud sent a long spoken prompt.');
+          this.gain.gain.value = 0.02;
         }
       }, 20);
     }

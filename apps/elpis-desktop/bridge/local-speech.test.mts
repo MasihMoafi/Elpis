@@ -120,6 +120,30 @@ test("a missing Qwen installation rejects before starting a subprocess", async (
   reader.close();
 });
 
+test("a linked reader resolves and validates the voice once per start, then notices a switch", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-linked-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  let voice = "juniper", lookups = 0;
+  const reader = createReadAloudProvider({
+    home,
+    kokoro: { available: () => false, speak: async () => { throw Error("Unexpected local speech"); } },
+    provider: async () => { throw Error("Unexpected provider"); },
+    selectVoice: async selected => ({ available: true, voice: selected }),
+    subscription: async () => {
+      lookups++;
+      return { available: true, voice, voices: ["juniper", "sol"] };
+    },
+  });
+  await reader.save({ source: "chatgpt", model: null, voice });
+  const { revision } = await reader.status();
+  assert.equal(lookups, 1);
+  assert.equal(await reader.readingVoice(revision), voice);
+  assert.equal(lookups, 2);
+  voice = "sol";
+  await assert.rejects(reader.readingVoice(revision), /voice changed/);
+  assert.equal(await reader.readingVoice(), voice);
+});
+
 test("the selected reader owns every reply, including Matilda, and a switch invalidates old tickets", async t => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-shared-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));

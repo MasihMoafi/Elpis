@@ -109,7 +109,7 @@ export function createReadAloudProvider({
       voice: string | null;
     };
   }
-  async function read() {
+  async function savedChoice() {
     let stat;
     try {
       stat = await fs.lstat(file);
@@ -125,26 +125,35 @@ export function createReadAloudProvider({
     } catch {
       throw new BridgeError("Read aloud settings could not be read. Choose a source again.", 500);
     }
-    if (choice.source !== "chatgpt" || choice.voice !== null) return choice;
-    const current = await subscription?.();
-    return { ...choice, voice: current?.voice ?? null };
+    return choice;
   }
-  async function checkSubscription(voice: string | null) {
-    const status = await subscription?.();
+  // Resolve the linked voice and validate it against one fresh account snapshot.
+  // Never reuse a previous request's voice list after a settings change.
+  async function selection() {
+    const saved = await savedChoice();
+    const account = saved.source === "chatgpt" ? await subscription?.() : undefined;
+    const choice = saved.source === "chatgpt" && saved.voice === null
+      ? { ...saved, voice: account?.voice ?? null } : saved;
+    return { choice, account };
+  }
+  async function read() {
+    return (await selection()).choice;
+  }
+  function checkSubscription(voice: string | null, status: Awaited<ReturnType<typeof selection>>["account"]) {
     if (!status?.available) throw new BridgeError("Sign in to ChatGPT to use this reading voice.", 403);
     if (!voice || !status.voices?.includes(voice)) throw new BridgeError("Choose an available ChatGPT reading voice.");
     return voice;
   }
   async function readingVoice(expected?: unknown) {
-    const choice = await read();
+    const { choice, account } = await selection();
     if (expected !== undefined && (choice.source !== "chatgpt" || expected !== revision(choice)))
       throw new BridgeError("The reading voice changed. Read the reply again.", 409);
-    return choice.source === "chatgpt" ? checkSubscription(choice.voice) : undefined;
+    return choice.source === "chatgpt" ? checkSubscription(choice.voice, account) : undefined;
   }
   async function save(input: unknown) {
     const choice = validate(input);
     if (choice.source === "chatgpt") {
-      if (!selectVoice) await checkSubscription(choice.voice);
+      if (!selectVoice) checkSubscription(choice.voice, await subscription?.());
     } else if (choice.source !== "local") await provider(choice.source);
     else if (choice.voice && !(await kokoro.voices?.())?.includes(choice.voice))
       throw new BridgeError("Choose an installed local voice.");
@@ -175,7 +184,7 @@ export function createReadAloudProvider({
     return task;
   }
   async function status() {
-    const choice = await read();
+    const { choice, account } = await selection();
     const base = {
       ...choice, revision: revision(choice), localAvailable: kokoro.available(),
       ...(kokoro.hasJessica ? { hasJessica: true } : {}),
@@ -189,7 +198,7 @@ export function createReadAloudProvider({
       };
     }
     try {
-      if (choice.source === "chatgpt") await checkSubscription(choice.voice);
+      if (choice.source === "chatgpt") checkSubscription(choice.voice, account);
       else await provider(choice.source);
       return { ...base, available: true };
     } catch (error) {

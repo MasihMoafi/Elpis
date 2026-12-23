@@ -566,7 +566,9 @@ export function ReadAloud({
             const trigger = silence.createBufferSource();
             trigger.buffer = buffer;
             trigger.connect(sink);
-            trigger.start();
+            // The recording pauses after “Please read”. The service waits for
+            // the end of our input, so omit the rest of the 2.4-second request.
+            trigger.start(0, 0, 0.56);
           })
           .catch(cause => fail(errorText(cause, "The voice playback cue could not load.")));
       const promptIfQuiet = () => {
