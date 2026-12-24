@@ -153,10 +153,13 @@ test('Zen keeps the open chat even when Math exists, and the menu focuses the ch
       assert.equal(await leaf.getAttribute('aria-pressed'), 'true');
       assert.ok(await composer.isVisible());
     };
+    await page.getByRole('button', { name: 'Hide chat box' }).click();
     await leaf.click();
     await isolated('chat-a');
     assert.equal(await composer.inputValue(), 'Keep this draft');
     await leaf.click();
+    await page.getByRole('button', { name: 'Show chat box' }).click();
+    assert.equal(await composer.inputValue(), 'Keep this draft');
     const openMath = async () => {
       await page.locator('.thread-row[data-thread-id="chat-b"]').click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Open in', exact: true }).hover();

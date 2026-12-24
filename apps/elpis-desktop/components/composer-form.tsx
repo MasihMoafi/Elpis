@@ -1,5 +1,6 @@
 import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ZenSession } from "@/components/use-zen-session";
 import { useComposerHeight } from "@/lib/use-composer-height";
 import { X } from "lucide-react";
 import { AttachmentChips } from "@/components/attachment-chips";
@@ -103,7 +104,8 @@ export function ComposerForm({
   const { saveAttachments } = drafts;
   const draftOwner = selectedRef.current?.id || newDraftKey.current;
   const [hiddenFor, setHiddenFor] = useState<string | null>(null);
-  const collapsed = hiddenFor === draftOwner && !composer.dictating && !composer.voiceBusy;
+  const zen = useContext(ZenSession);
+  const collapsed = !zen && hiddenFor === draftOwner && !composer.dictating && !composer.voiceBusy;
   const toggleLabel = collapsed ? "Show chat box" : "Hide chat box";
   const { editor } = composer;
   const draft = useSyncExternalStore(editor.subscribe, editor.read, editor.read);
@@ -154,22 +156,24 @@ export function ComposerForm({
         }
       }}
     >
-      <Button
-        className="composer-toggle"
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={toggleLabel}
-        disabled={composer.dictating || composer.voiceBusy}
-        title={toggleLabel}
-        aria-expanded={!collapsed}
-        onClick={() => {
-          setHiddenFor(collapsed ? null : draftOwner);
-          if (collapsed) requestAnimationFrame(() => focusComposer());
-        }}
-      >
-        <DisclosureChevron className={collapsed ? "-rotate-90" : "rotate-90"} />
-      </Button>
+      {!zen && (
+        <Button
+          className="composer-toggle"
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={toggleLabel}
+          disabled={composer.dictating || composer.voiceBusy}
+          title={toggleLabel}
+          aria-expanded={!collapsed}
+          onClick={() => {
+            setHiddenFor(collapsed ? null : draftOwner);
+            if (collapsed) requestAnimationFrame(() => focusComposer());
+          }}
+        >
+          <DisclosureChevron className={collapsed ? "-rotate-90" : "rotate-90"} />
+        </Button>
+      )}
       {!collapsed && !shellMode && (
         <>
           <SlashMenu menu={slash} />

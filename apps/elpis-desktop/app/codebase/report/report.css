@@ -28,6 +28,8 @@
 }
 .codebase nav .settings-choice { display:none; }
 .codebase nav .settings-choice [data-slot="select-value"] { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+/* Align the first button with the report, allowing for the segmented control inset. */
+.codebase nav .report-sections { margin-inline-start:-2px; }
 .codebase nav .report-tab { height:var(--control-h); }
 .codebase nav .report-tab:not([aria-current]) { color:var(--muted-foreground); }
 .report-body > * { width:100%; max-width:var(--page-content-width); }
