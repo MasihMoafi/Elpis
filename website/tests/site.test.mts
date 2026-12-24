@@ -65,8 +65,11 @@ test("current public media and evidence links resolve locally", async () => {
 
 test("the README demos exist and download instructions match the packaged release", async () => {
   const readme = await read("../readme.md");
-  for (const clip of ["plan-tour.webm", "map-guide.webm"]) {
-    const file = "website/assets/technical/" + clip;
+  for (const asset of [
+    "plan-tour.webm", "map-guide.webm", "map-overview.png", "ledger-path.png",
+    "ledger-checklist.png", "codebase-changes.png", "trajectory-usage.png",
+  ]) {
+    const file = "website/assets/technical/" + asset;
     assert.ok(readme.includes("](" + file + ")"), file);
     assert.ok(existsSync(new URL("../" + file, root)), file);
   }

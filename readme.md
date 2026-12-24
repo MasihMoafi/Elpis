@@ -11,6 +11,8 @@
 
 <p align="center"><a href="#quick-start">Install</a> · <a href="https://elpis.masihmoafi.com/#context">Try the Context Ledger</a> · <a href="docs/GUIDE.md">Technical guide</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="LICENSE">License</a></p>
 
+<p align="center"><a href="#map-at-scale">Map</a> · <a href="#project-ledger">Ledger</a> · <a href="#codebase">Codebase</a> · <a href="#trajectory">Trajectory</a></p>
+
 ## From a task list to a reviewed change
 
 On the desktop, ask the coordinator, **Mother**, to draw your open **Ledger** tasks. On the **Board**, edit the plan before anyone starts. In this example two checks can run side by side, and the final review waits for both.
@@ -48,15 +50,48 @@ Choose a package from the [v0.5.4 release](https://github.com/MasihMoafi/Elpis/r
 
 </details>
 
+## Map at scale
+
+A single conversation can branch into hundreds of agents. This overview comes from one saved Elpis Map. Read down each strip, then continue at the top of the next. The lines show how the work branched across the history of the project. The cards were not all running at once.
+
+![Eight consecutive sections of a tall Elpis Map, showing the main conversation branching into agents and smaller teams](website/assets/technical/map-overview.png)
+
+**Find one worker.** In **Workflows → Map**, choose a team or search for a task. Open a card to read that conversation. Turn on **Show all chats** to include independent conversations. The [26-second walkthrough](website/assets/technical/map-guide.webm) uses sample names so you can follow a single branch.
+
+[![A sample release team, from the coordinator to the worker responsible for each check](website/assets/technical/team-map-poster.png)](website/assets/technical/map-guide.webm)
+
+## Project Ledger
+
+**What’s blocking the release guide?** Open **Ledger**, select **Check links** and choose **Trace this path**. The highlighted line leads to the review. The examples still need checking, so that second prerequisite stays visible too.
+
+![Ledger highlights the link check and the tasks it unlocks while keeping the other prerequisite visible](website/assets/technical/ledger-path.png)
+
+[See the checklist and task evidence](website/assets/technical/ledger-checklist.png) · [See the same checks on the Board](#from-a-task-list-to-a-reviewed-change)
+
+## Observability
+
+### Codebase
+
+**Which files deserve a closer look?** Add a local Git repository and select a week. The top chart counts lines added and removed. The table below counts the lines in each folder today. Here, the Map test file accounts for the most edits, while the library folder holds the most code.
+
+![Codebase showing changes by week, the most edited files and the current size of each folder](website/assets/technical/codebase-changes.png)
+
+Open **Worktrees** to inspect other checkouts or **Duplicates** to find repeated files. [How Codebase calculates the indicators](docs/specs/codebase-dashboard.md#reading-the-indicators)
+
+### Trajectory
+
+**What went into the answer?** Pick the chat, select the third request on its timeline and open **Usage**. Compare the input and output for that question with the total for the conversation. **Timing** shows where the request spent its time.
+
+![The selected request in a three-turn conversation with request and session token counts side by side with the timeline](website/assets/technical/trajectory-usage.png)
+
+The Ledger, Codebase and Trajectory screenshots use a sample project in the desktop app. The code is a subset of Elpis, and a stand-in provider supplied the replies. The token counts illustrate the display and do not estimate the cost of a live run.
+
 ## What’s new on main
 
 - **Correct one follow-up.** Edit or rewind at the message that changed the request, even when several follow-ups arrived during the same turn. Collapse the chat box to read more of the answer. Stop stays within reach while the agent works.
 - **See who is working together.** The Map can include standalone chats. Agents can distinguish their parent, children, siblings and independent peers when routing a message. Open the conversation to inspect the handoff.
 - **Talk and type in the same chat.** Both sides of a voice call appear beside typed messages. Live speech stays visible until you reload or close the window. Read Aloud is separate and keeps playing when you switch chats.
 - **Bring your tools and history.** Find project skills with `/` or `$`, search enabled plugin skills and import saved conversations from Codex, Claude Code or fx. The fx import brings in saved text only.
-- **Inspect a repository.** Open **Observability → Codebase** and add a local Git project to see churn, repeated code and worktrees. **Trajectory** shows requests, tool calls, token use and cache hits for a chat.
-
-[![The Map groups workers and their chats in a sample release review](website/assets/technical/team-map-poster.png)](website/assets/technical/map-guide.webm)
 
 ## How a team shares a repository
 
