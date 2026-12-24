@@ -1,4 +1,3 @@
-import { relationshipGuide } from "./agent-relationships.mts";
 import { ensureProviderHistory } from "./bridge-history.mts";
 import type { Dependencies } from './bridge-turn-types.mts';
 import type { Acp } from "./bridge-acp.mts";
@@ -54,7 +53,7 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
     // Capture admitted context at the turn boundary. Changed instructions (including an empty
     // selection), approval mode, Subagents or Smart Prune reload the native conversation.
     // Nothing reloads an in-flight turn; a changed agent starts afresh.
-    const instructions = [await elpisInstructions(threadId, req.params.collaborationMode?.settings?.developer_instructions), relationshipGuide, ...(!subagents ? [SUBAGENTS_DISABLED] : [])].filter(Boolean).join("\n\n");
+    const instructions = [await elpisInstructions(threadId, req.params.collaborationMode?.settings?.developer_instructions), ...(!subagents ? [SUBAGENTS_DISABLED] : [])].filter(Boolean).join("\n\n");
     // MCP servers are fixed when a session is created, so changed app servers reload it.
     const mcp = JSON.stringify(appServers);
     const environmentKey = JSON.stringify(environment);
