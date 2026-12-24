@@ -19,7 +19,8 @@ import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies, type MatildaProfile } from "@/components/matilda-mini-voice";
-import { AttachIcon, LoveSpotIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
+import { AttachIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
+import { WorkingMark } from "@/components/working-mark";
 import { GeneratedPicture, pictureUrl } from "@/components/matilda-generated-picture";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
@@ -401,10 +402,10 @@ function messageImages(entry: Entry) {
 }
 
 function latestExchange(earlier: Entry[]) {
-  const reply = earlier.findLast(entry => entry.item.type === "imageGeneration" ||
+  const latest = earlier.findLast(entry => entry.item.type === "userMessage" || entry.item.type === "imageGeneration" ||
     (entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer")));
-  if (!reply) return earlier.filter(notice).slice(-1);
-  const exchange = earlier.filter(entry => entry.turnId === reply.turnId);
+  if (!latest) return [];
+  const exchange = earlier.filter(entry => entry.turnId === latest.turnId);
   const prompt = exchange.findLast(entry => entry.item.type === "userMessage");
   const answer = exchange.findLast(entry => entry.item.type === "agentMessage" && !notice(entry) &&
     (!entry.item.phase || entry.item.phase === "final_answer"));
@@ -695,7 +696,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       )}
       {(chat.posting || chat.conversation.busy) && (
         <p className="matilda-mini-status" role="status">
-          {bb && <span ref={alignMatildaSignal} className="matilda-signal" aria-hidden="true"><LoveSpotIcon size={20} /></span>}
+          {bb && <span ref={alignMatildaSignal} className="matilda-signal" aria-hidden="true"><WorkingMark threadId={threadId} animatedEdges={false} /></span>}
           <span className={bb ? "sr-only" : undefined}>{name} is replying…</span>
         </p>
       )}
