@@ -14,4 +14,4 @@ permissions:
   contents: write
 jobs:
   sync:
-    uses: MasihMoafi/pin/.github/workflows/arch-sync.yml@ef4181d6f35b478a4cea2491fdbbd7c9389ca3a8
+    uses: MasihMoafi/pin/.github/workflows/arch-sync.yml@08cf2d459dfae5f56a618f247e015a52e565f436
