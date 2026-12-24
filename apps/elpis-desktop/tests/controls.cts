@@ -214,7 +214,7 @@ async function dismissThreadMenu(page: Page) {
 /** Opens the shared chat menu's named submenu before finding its action. */
 async function threadMenuItem(page: Page, name: string | RegExp) {
   const opening: Record<string, string> = { 'Open in Elpis TUI': 'Elpis TUI', 'Open session in split view': 'Split view', 'Open session in new window': 'New window' };
-  const organize = typeof name === 'string' && /^(Put under|Take out|Move .*project|New project from)/.test(name);
+  const organize = typeof name === 'string' && /^(Put under|Unnest chat|Move .*project|New project from)/.test(name);
   const parent = opening[String(name)] ? 'Open in' : organize ? 'Organize' : null;
   if (parent) {
     const trigger = page.getByRole('menuitem', { name: parent, exact: true });

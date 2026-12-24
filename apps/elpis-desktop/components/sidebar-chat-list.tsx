@@ -1,5 +1,5 @@
 import type React from "react";
-import { useEffect } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { CheckCheck, EyeOff } from "lucide-react";
 import { MoreMenu, RightClickMenu } from "@/components/action-menu";
 import type { useBrowser } from "@/components/browser-panel";
@@ -7,14 +7,15 @@ import { GroupAndSortMenu } from "@/components/chat-groups";
 import { BrowserIcon, PinIcon } from "@/components/elpis-icons";
 import { LoadOnScroll } from "@/components/load-on-scroll";
 import { PendingImprovements } from "@/components/improvement-activity";
-import type { useReorder } from "@/components/reorder";
-import { SectionToggle, type Foldable } from "@/components/sidebar-group";
+import { useReorder } from "@/components/reorder";
+import { SectionOrder, SectionToggle, type Foldable } from "@/components/sidebar-group";
 import { SidebarProjects } from "@/components/sidebar-projects";
 import { Button } from "@/components/ui/button";
 import type { Thread } from "@/lib/api";
 import type { useBrowserPins } from "@/lib/browser-pins";
 import type { useAppPreferences } from "@/lib/preferences";
-import { setSidebarSection } from "@/lib/sidebar-sections";
+import { arrange, move } from "@/lib/nav-order";
+import { saveSidebarSectionOrder, setSidebarSection } from "@/lib/sidebar-sections";
 import type { createProjectActions } from "@/lib/project-actions";
 import { CHAT_DRAG_TYPE } from "@/lib/use-chat-reorder";
 import type { useConversationList } from "@/lib/use-conversation-list";
@@ -62,6 +63,8 @@ type Props = {
   setAgentRunsOpen: React.Dispatch<React.SetStateAction<boolean>>;
 };
 
+const sectionDrag = "text/x-elpis-sidebar-section";
+
 function useChatDragScroll(threadList: Props["threadList"]) {
   useEffect(() => {
     const list = threadList.current;
@@ -86,7 +89,7 @@ function useChatDragScroll(threadList: Props["threadList"]) {
       frame = requestAnimationFrame(scroll);
     };
     const over = (event: DragEvent) => {
-      if (!event.dataTransfer?.types.includes(CHAT_DRAG_TYPE)) return;
+      if (!event.dataTransfer?.types.some(type => type === CHAT_DRAG_TYPE || type === sectionDrag)) return;
       const { top, bottom, height } = list.getBoundingClientRect();
       const edge = Math.min(56, height / 3);
       const distance = Math.min(event.clientY - top, bottom - event.clientY);
@@ -183,22 +186,15 @@ export function SidebarChatList({
       <CheckCheck size={16} />
     </Button>
   );
-  return (
-    <div className="thread-list" ref={threadList} tabIndex={-1} onKeyDown={listKeys} {...chatListOrder.pointer}>
-      {!searchTerm && <PendingImprovements />}
-      {!recentChats.length && markRead && <div className="section-label-row justify-end">{markRead}</div>}
-      {workflowCatalog.error && (
-        <p role="alert" className="px-2 text-xs text-destructive">
-          {workflowCatalog.error}
-        </p>
-      )}
-      {pinnedChats.length > 0 && (
+  const [orderError, setOrderError] = useState(false);
+  const sections = arrange([
+    { id: "pinned", node: pinnedChats.length > 0 && (
         <section aria-label="Pinned">
           <div className="section-label-row">{foldable("pinned", pinnedChats.length)}</div>
           {(searchTerm || !collapsedSections.pinned) && pinnedChats.map(chatRows)}
         </section>
-      )}
-      {!searchTerm && preferences.sidebarProjects && (
+      ) },
+    { id: "projects", node: !searchTerm && preferences.sidebarProjects && (
         <SidebarProjects
           projectState={projectState}
           collapsedSections={collapsedSections}
@@ -218,8 +214,8 @@ export function SidebarChatList({
           busy={busy}
           chatRows={chatRows}
         />
-      )}
-      {!searchTerm && preferences.sidebarBrowser && browserPins.pins.length > 0 && (
+      ) },
+    { id: "browser", node: !searchTerm && preferences.sidebarBrowser && browserPins.pins.length > 0 && (
         <section aria-label="Pinned browser pages">
           <div className="section-label-row">{foldable("browser", browserPins.pins.length)}</div>
           {!collapsedSections.browser &&
@@ -249,8 +245,8 @@ export function SidebarChatList({
               </div>
             ))}
         </section>
-      )}
-      {loveChats.length > 0 && (
+      ) },
+    { id: "love", node: loveChats.length > 0 && (
         <section role="group" aria-label="Love Spot">
           <div className="section-label-row">{foldable("love", loveChats.length)}</div>
           {!collapsedSections.love &&
@@ -261,8 +257,8 @@ export function SidebarChatList({
               </div>
             ))}
         </section>
-      )}
-      {workflowChats.length > 0 && (
+      ) },
+    { id: "workflows", node: workflowChats.length > 0 && (
         <section role="group" aria-label="Workflows">
           <div className="section-label-row">
             {foldable("workflows", workflowChats.length)}
@@ -286,8 +282,8 @@ export function SidebarChatList({
           </div>
           {!collapsedSections.workflows && workflowChats.map(thread => threadBranch(thread, 0, new Set(), true))}
         </section>
-      )}
-      {recentChats.length > 0 && (
+      ) },
+    { id: "recents", node: recentChats.length > 0 && (
         <section
           aria-label={searchTerm ? "Results" : "Recents"}
           {...(!searchTerm ? chatReorder.targetProps("recents", true) : {})}
@@ -304,7 +300,58 @@ export function SidebarChatList({
           </div>
           {(searchTerm || !collapsedSections.recents) && recentChats.map(chatRows)}
         </section>
+      ) },
+    { id: "agentRuns", node: !searchTerm && preferences.showAgentRuns && runCount > 0 && (
+        <section aria-label="Background runs">
+          <RightClickMenu actions={runActions} area={<div className="section-label-row" />}>
+            <SectionToggle
+              section="agentRuns"
+              icons={preferences.sidebarSectionIcons}
+              count={runCount}
+              open={agentRunsOpen}
+              onToggle={() => setAgentRunsOpen(open => !open)}
+            />
+            <MoreMenu actions={runActions} label="Agent runs actions" title="Hide Agent runs or delete their history" />
+          </RightClickMenu>
+          {agentRunsOpen && (
+            <div id="agent-runs" role="region" aria-label="Agent runs">
+              {topLevelAgentRuns.map(thread => (
+                <div key={thread.id}>
+                  {threadRow(thread, 1)}
+                  {expanded[thread.id] && runDescendants(thread.id, 2)}
+                </div>
+              ))}
+              {unlinked.map(thread => threadBranch(thread, 1))}
+            </div>
+          )}
+        </section>
+      ) },
+  ], preferences.sidebarSectionOrder.split(","));
+  const sectionReorder = useReorder({
+    dragType: sectionDrag,
+    order: () => sections.filter(({ id, node }) => node && (id !== "projects" || projectState.projects.length)).map(({ id }) => id),
+    onMove: (id, place) => {
+      try {
+        saveSidebarSectionOrder(move(sections.map(section => section.id), id, place));
+        setOrderError(false);
+      } catch {
+        setOrderError(true);
+      }
+    },
+  });
+  return (
+    <div className="thread-list" ref={threadList} tabIndex={-1} onKeyDown={listKeys} {...chatListOrder.pointer}>
+      {!searchTerm && <PendingImprovements />}
+      {!recentChats.length && markRead && <div className="section-label-row justify-end">{markRead}</div>}
+      {workflowCatalog.error && (
+        <p role="alert" className="px-2 text-xs text-destructive">
+          {workflowCatalog.error}
+        </p>
       )}
+      {orderError && <p role="alert" className="px-2 text-sm text-destructive">Could not save section order. Try again.</p>}
+      <SectionOrder.Provider value={searchTerm ? null : sectionReorder}>
+        {sections.map(({ id, node }) => <Fragment key={id}>{node}</Fragment>)}
+      </SectionOrder.Provider>
       {ready && !threads.length && (
         <p className="px-2 text-xs text-muted-foreground">Your conversations will appear here.</p>
       )}
@@ -338,31 +385,7 @@ export function SidebarChatList({
               onLoad={() => void loadMoreConversations()}
             />
           )}
-      {!searchTerm && preferences.showAgentRuns && runCount > 0 && (
-        <section aria-label="Background runs">
-          <RightClickMenu actions={runActions} area={<div className="section-label-row" />}>
-            <SectionToggle
-              section="agentRuns"
-              icons={preferences.sidebarSectionIcons}
-              count={runCount}
-              open={agentRunsOpen}
-              onToggle={() => setAgentRunsOpen(open => !open)}
-            />
-            <MoreMenu actions={runActions} label="Agent runs actions" title="Hide Agent runs or delete their history" />
-          </RightClickMenu>
-          {agentRunsOpen && (
-            <div id="agent-runs" role="region" aria-label="Agent runs">
-              {topLevelAgentRuns.map(thread => (
-                <div key={thread.id}>
-                  {threadRow(thread, 1)}
-                  {expanded[thread.id] && runDescendants(thread.id, 2)}
-                </div>
-              ))}
-              {unlinked.map(thread => threadBranch(thread, 1))}
-            </div>
-          )}
-        </section>
-      )}
+
     </div>
   );
 }

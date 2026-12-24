@@ -174,7 +174,7 @@ export function ThreadActions({
           items: () => parentDestinations(many ?? [thread]),
         }
       : undefined,
-    onTakeOut ? { id: "take-out", label: "Take out", run: () => onTakeOut(many ?? [thread]) } : undefined,
+    onTakeOut ? { id: "take-out", label: "Unnest chat", run: () => onTakeOut(many ?? [thread]) } : undefined,
     projectDestinations
       ? {
           id: "project",

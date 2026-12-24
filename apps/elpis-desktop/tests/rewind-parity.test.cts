@@ -86,7 +86,7 @@ test('a stopped turn edits and rewinds each visible message when recorded items 
     const item = (id: string, text: string) => f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 't-new', item: { id, type: 'userMessage', content: [{ type: 'text', text, text_elements: [] }] } } });
     item('follow-1', 'first follow-up'); item('follow-2', 'second follow-up');
     f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't-new', status: 'interrupted' } } });
-    await f.page.getByText('Stopped. The reply above is where it was when the turn was stopped.').waitFor();
+    await f.page.getByText('Stopped.', { exact: true }).waitFor();
     const first = f.page.locator('.user-turn', { hasText: 'original message' });
     const edit = f.page.getByRole('textbox', { name: 'Edited message', exact: true });
     const recorded = f.page.locator('.user-turn', { hasText: 'first follow-up' });

@@ -24,13 +24,13 @@ test('the draft has space above and beside its first line, including inline math
         const target = document.elementFromPoint(rect.left + 20, rect.bottom - 4) === input;
         const lines = Math.floor((ink.height - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight) + 0.01);
         // Compare both rectangles to the preceding installed field, including its bottom padding.
-        form.style.setProperty('--draft-min', 'calc(2lh + 16px)');
+        form.style.setProperty('--draft-min', 'calc(2lh + 20px)');
         const added = [box.height - form.getBoundingClientRect().height, rect.height - input.getBoundingClientRect().height];
         form.style.removeProperty('--draft-min');
         return { gaps, lines, toolbarGap, added, target };
       });
       assert.deepEqual(gaps, [22, 22, 20]);
-      if (lines === 2) assert.deepEqual(added, [4, 4], 'the box and editable area each gain four pixels over the last release');
+      if (lines === 2) assert.deepEqual(added, [-8, -8], 'short drafts keep two lines in eight fewer pixels');
       assert.ok(target, 'the extra space belongs to the text input');
       assert.equal(Math.round(toolbarGap), 12, 'the toolbar keeps its original gap');
       if (text.endsWith('Third line')) assert.equal(lines, 3);

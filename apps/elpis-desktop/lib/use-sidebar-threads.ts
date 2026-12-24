@@ -12,6 +12,7 @@ import { errorText } from "@/lib/error-text.mts";
 import { chatOrigin, publicChatPreview } from "@/lib/love-activity";
 import type { useLoveChatCharacters } from "@/lib/use-love-chat-characters";
 import { savePreferences, type useAppPreferences } from "@/lib/preferences";
+import { arrange } from "@/lib/nav-order";
 import { rankBySearch } from "@/lib/search-rank";
 import { listedInSidebar } from "@/lib/use-child-conversations";
 import type { useConversationList } from "@/lib/use-conversation-list";
@@ -370,16 +371,15 @@ export function useSidebarThreads({
       ? []
       : ungroupedChats.filter(thread => originOf(thread) === "Workflows");
   const recentChats = searchTerm ? ungroupedChats : preferences.sidebarRecents ? ungroupedChats.filter(thread => !originOf(thread)) : [];
-  const ordered = [
-    ...(collapsedSections.pinned && !searchTerm ? [] : pinnedChats),
-    ...(collapsedSections.groups
-      ? []
-      : (grouped?.groups.flatMap(section => (chatGroups.collapsed.includes(section.group.id) ? [] : section.chats)) ??
-        [])),
-    ...(collapsedSections.love ? [] : loveChats),
-    ...(collapsedSections.workflows ? [] : workflowChats),
-    ...(collapsedSections.recents ? [] : recentChats),
-  ];
+  // Chat shortcuts must follow the same visible order as the headings.
+  const ordered = arrange([
+    { id: "pinned", chats: collapsedSections.pinned ? [] : pinnedChats },
+    { id: "groups", chats: collapsedSections.groups ? [] :
+      grouped?.groups.flatMap(section => chatGroups.collapsed.includes(section.group.id) ? [] : section.chats) ?? [] },
+    { id: "love", chats: collapsedSections.love ? [] : loveChats },
+    { id: "workflows", chats: collapsedSections.workflows ? [] : workflowChats },
+    { id: "recents", chats: !searchTerm && collapsedSections.recents ? [] : recentChats },
+  ], preferences.sidebarSectionOrder.split(",")).flatMap(section => section.chats);
   /** Mark all as read counts only rows on screen: a chat folded away in a collapsed section or project, a hidden subagent or a
    * background thread never lights it (29 Oct, Masih: "This mark all as read also doesn't make sense when I've already read all of them!"). */
   const shownChats = [

@@ -427,6 +427,10 @@ button.context-file-name { text-decoration:underline; text-underline-offset:2px;
 .observability > iframe { flex:1; width:100%; min-height:0; border:0; }
 /* Its empty-state line starts on the title's edge, as the bar's controls do (11 Nov: it sat 14 px left of them). */
 .observability > .settings-notice { margin-inline:16px; }
+.observability[data-observation="codebase"] > .observability-bar { align-items:center; }
+.observability[data-observation="codebase"] .observability-repositories > button {
+  height:var(--project-control-h); font-size:var(--text-sm);
+}
 .observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; align-items:center; font-size:var(--text-sm); }
 .observability[data-view="ledger"] .observability-chat { font-size:inherit; }
 /* Keep the active chat or project beside the switch wherever the remaining width permits. */

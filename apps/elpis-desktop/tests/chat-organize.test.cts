@@ -100,7 +100,7 @@ test('the Agents panel follows an agent taken out and put under another chat', a
     await f.open('chat-a');
     await panelWorker().waitFor();
     await row(page, 'chat-a').getByRole('button', { name: /^Expand agents/ }).click();
-    await action(page, 'native-agent', 'Take out');
+    await action(page, 'native-agent', 'Unnest chat');
     await eventually(async () => assert.equal(await row(page, 'native-agent').getAttribute('data-depth'), '0'));
     await eventually(async () => assert.equal(await panelWorker().count(), 0, 'the old parent stops showing the moved agent'));
     await page.reload();
@@ -163,7 +163,7 @@ test('workflow descendants and manual branches use the same recursive placement 
     assert.equal(await runRow('latest-run').getByRole('button', { name: /^Expand / }).count(), 1, 'restoring an older step does not open the newer source run');
     assert.equal(await aside(page).locator('.thread-row[data-thread-id="flow-grandchild"]').count(), 1);
     await expandPath(page, ['manual-root', 'manual-branch']);
-    await action(page, 'flow-grandchild', 'Take out');
+    await action(page, 'flow-grandchild', 'Unnest chat');
     await eventually(async () => assert.equal(await row(page, 'flow-grandchild').getAttribute('data-depth'), '0'));
     await runRow('flow-run').getByRole('button', { name: /^Collapse / }).click();
     assert.equal(await row(page, 'flow-step').count(), 0);
@@ -171,7 +171,7 @@ test('workflow descendants and manual branches use the same recursive placement 
     const destinations = page.getByRole('menu', { name: 'Put under…', exact: true });
     await destinations.getByRole('menuitem', { name: 'flow-root', exact: true }).waitFor();
     assert.equal(await destinations.getByRole('menuitem', { name: /^(flow-step|flow-grandchild|other-step|latest-step)$/ }).count(), 0,
-      'workflow helpers stay out of the menu even after Take out or collapsing their run');
+      'workflow helpers stay out of the menu even after Unnest chat or collapsing their run');
     await destinations.getByRole('menuitem', { name: 'manual-branch', exact: true }).click();
     await eventually(async () => assert.equal(await row(page, 'cycle-a').getAttribute('data-depth'), '2', 'manually nested chats remain valid destinations'));
     await drag(page, 'manual-root', runRow('latest-run'));
@@ -226,11 +226,11 @@ test('successful placement reveals folded workflow, project and group destinatio
     await section('Workflows').click();
     assert.equal(await section('Workflows').getAttribute('aria-expanded'), 'false');
     const memberships = await page.evaluate(() => (window as PlacementWindow).elpisDesktop.storage.getItem('elpis-project-chats-v1'));
-    await action(page, 'workflow-step', 'Take out');
-    await eventually(async () => assert.equal(await row(page, 'workflow-step').getAttribute('data-depth'), '0', 'Take out reveals the step in its folded origin section'));
+    await action(page, 'workflow-step', 'Unnest chat');
+    await eventually(async () => assert.equal(await row(page, 'workflow-step').getAttribute('data-depth'), '0', 'Unnest chat reveals the step in its folded origin section'));
     assert.equal(await section('Workflows').getAttribute('aria-expanded'), 'true');
     assert.equal(await aside(page).locator('.thread-row[data-thread-id="workflow-step"]').count(), 1);
-    assert.equal(await page.evaluate(() => (window as PlacementWindow).elpisDesktop.storage.getItem('elpis-project-chats-v1')), memberships, 'Take out preserves project membership');
+    assert.equal(await page.evaluate(() => (window as PlacementWindow).elpisDesktop.storage.getItem('elpis-project-chats-v1')), memberships, 'Unnest chat preserves project membership');
     await page.reload(); await row(page, 'project-parent').waitFor();
     assert.equal(await row(page, 'workflow-step').getAttribute('data-depth'), '0', 'the explicit root placement survives reload');
     assert.equal(await row(page, 'chat-a').count(), 0, 'revealing section and group folds does not persist an expanded chat branch');
@@ -356,7 +356,7 @@ for (const colorScheme of ['light']) test(`six chats nest, fold, persist, take o
     await page.getByLabel('Search conversations', { exact: true }).fill('');
     await row(page, children[0]).waitFor();
     await mark(page);
-    await action(page, children[0], 'Take out');
+    await action(page, children[0], 'Unnest chat');
     await eventually(async () => assert.equal(await aside(page).locator('.thread-row.child').count(), 1));
     await mark(page);
     await action(page, children[0], 'New project from these…');
@@ -404,8 +404,8 @@ test('middle drag nests every marked chat; edge and keyboard moves reorder; cycl
     await row(page, 'chat-g').locator('.thread-link').press('Alt+ArrowDown');
     await eventually(async () => { const list = await ids(recents(page)); assert.equal(list.indexOf('chat-c') + 1, list.indexOf('chat-g')); });
     await mark(page);
-    await action(page, children[0], 'Take out');
-    await eventually(async () => assert.equal(await aside(page).locator('.thread-row.child').count(), 1, 'Take out restores ordinary rows; native agents keep their parent'));
+    await action(page, children[0], 'Unnest chat');
+    await eventually(async () => assert.equal(await aside(page).locator('.thread-row.child').count(), 1, 'Unnest chat restores ordinary rows; native agents keep their parent'));
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
@@ -494,7 +494,7 @@ for (const desktop of [true, false]) test(`single-chat organizing actions are sh
     // An agent is named task first, then its role (efcdecd60, 31 Oct, "agent order"): "Native worker · [explorer]".
     await row(page, 'native-agent').getByRole('button', { name: 'Actions for Native worker · [explorer]', exact: true }).click();
     await page.getByRole('menu').waitFor();
-    for (const name of ['Put under…', 'Move to project…', 'New project from this chat…', 'Take out']) assert.equal(await (await threadMenuItem(page, name)).count(), 1, 'native agents share the same display organization actions');
+    for (const name of ['Put under…', 'Move to project…', 'New project from this chat…', 'Unnest chat']) assert.equal(await (await threadMenuItem(page, name)).count(), 1, 'native agents share the same display organization actions');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

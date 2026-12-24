@@ -349,7 +349,7 @@ export function WorkspaceTranscript({
           )}
           {selected && stoppedTurns[selected.id] && !activeTurn && (
             <p className="turn-stopped" role="status">
-              Stopped. The reply above is where it was when the turn was stopped.
+              Stopped.
             </p>
           )}
           {selected && failedTurn && !activeTurn && (

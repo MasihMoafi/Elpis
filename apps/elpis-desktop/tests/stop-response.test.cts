@@ -133,3 +133,23 @@ test('a late Stop refusal cannot interrupt a newer turn or remove its pending st
   await f.stopped.waitFor();
   assert.deepEqual(f.errors, []);
 });
+
+test('a folded draft keeps Stop available and restores typing after confirmation', async t => {
+  const f = await setup(async () => ({}));
+  t.after(() => f.close());
+  await f.open('chat-a');
+  await f.composer.fill('Keep this draft');
+  const box = f.page.locator('form.composer');
+  const height = (await box.boundingBox())!.height;
+  await f.page.getByRole('button', { name: 'Hide chat box' }).click();
+  assert.equal(await f.composer.isVisible(), false);
+  assert.ok((await box.boundingBox())!.height < height / 2);
+  await f.button.click();
+  await f.stopping.waitFor();
+  f.finish('t4');
+  await f.stopped.waitFor();
+  await f.page.getByRole('button', { name: 'Show chat box' }).press('Enter');
+  await f.composer.and(f.page.locator(':focus')).waitFor();
+  assert.equal(await f.composer.inputValue(), 'Keep this draft');
+  assert.deepEqual(f.errors, []);
+});

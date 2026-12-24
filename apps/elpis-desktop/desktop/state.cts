@@ -60,6 +60,7 @@ const preferenceTypes: Record<string, PreferenceRule> = {
   customThemes: "string",
   selectedPalette: "string",
   navOrder: "string",
+  sidebarSectionOrder: "string",
   hiddenPages: "string",
   sidebarIconPages: "string",
   profileName: "string",

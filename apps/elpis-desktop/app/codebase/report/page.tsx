@@ -47,19 +47,22 @@ function Project({ report, hidden, notice }: {
         <Choice label="Report section" value={active.id}
           options={pages.map(page => ({ value: page.id, label: page.title }))}
           onChange={id => open(pages.find(page => page.id === id) ?? pages[0])} />
-        {pages.map(page => (
-          <Button
-            key={page.id}
-            ref={page === active ? selected : undefined}
-            className="report-tab"
-            variant="ghost"
-            size="sm"
-            aria-current={page === active ? "page" : undefined}
-            onClick={() => open(page)}
-          >
-            {page.title}
-          </Button>
-        ))}
+        <div className="segmented report-sections">
+          {pages.map(page => (
+            <Button
+              key={page.id}
+              ref={page === active ? selected : undefined}
+              className="report-tab"
+              variant="ghost"
+              size="sm"
+              aria-current={page === active ? "page" : undefined}
+              aria-pressed={page === active}
+              onClick={() => open(page)}
+            >
+              {page.title}
+            </Button>
+          ))}
+        </div>
       </div></nav>
       <main ref={content} aria-label={active.title} tabIndex={0}>
         <div className="report-body">

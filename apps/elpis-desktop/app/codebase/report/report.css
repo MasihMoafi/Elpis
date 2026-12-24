@@ -2,7 +2,7 @@
 @import "../../../components/schedule-editor.css";
 
 .codebase {
-  --report-gutter:16px;
+  --report-gutter:var(--workspace-inset);
   height:100dvh;
   display:flex;
   flex-direction:column;
@@ -15,7 +15,7 @@
 .codebase main { min-height:0; min-width:0; flex:1; }
 .codebase nav { flex:none; max-height:40dvh; border-bottom:1px solid var(--hairline); }
 .codebase nav > div, .report-body {
-  width:min(100%, calc(var(--page-content-width) + 2 * var(--report-gutter)));
+  width:100%;
   margin-inline:auto;
   padding-inline:var(--report-gutter);
 }
@@ -28,15 +28,16 @@
 }
 .codebase nav .settings-choice { display:none; }
 .codebase nav .settings-choice [data-slot="select-value"] { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.codebase nav .report-tab { color:var(--muted-foreground); }
-.codebase nav .report-tab[aria-current] { color:var(--foreground); background:var(--selected); box-shadow:inset 0 -2px var(--primary); }
+.codebase nav .report-tab { height:var(--control-h); }
+.codebase nav .report-tab:not([aria-current]) { color:var(--muted-foreground); }
+.report-body > * { width:100%; max-width:var(--page-content-width); }
 .report-body {
   font-size:var(--text-base);
   line-height:1.45;
   display:grid;
   grid-template-columns:minmax(0, 1fr);
   gap:var(--page-head-gap);
-  padding-block:var(--page-section-gap) 16px;
+  padding-block:var(--space-4);
   overflow-wrap:anywhere;
   container:report / inline-size;
 }
@@ -116,7 +117,7 @@
   .codebase nav button { padding-inline:8px; }
 }
 @container (max-width: 47rem) {
-  .codebase nav .report-tab { display:none; }
+  .codebase nav .report-sections { display:none; }
   .codebase nav .settings-choice { display:inline-flex; min-width:0; flex:1; max-width:18rem; margin-inline-end:auto; }
   .codebase nav > div { gap:8px; padding-block:6px; flex-wrap:nowrap; }
 }

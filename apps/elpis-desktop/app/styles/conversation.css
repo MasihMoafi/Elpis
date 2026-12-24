@@ -448,8 +448,26 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .empty-state h2 { font-family:var(--ui-font); font-weight:300; letter-spacing:.01em; }
 .dark .empty-state .empty-mark { filter:drop-shadow(0 0 18px color-mix(in srgb, var(--primary) 35%, transparent)); }
 .composer-controls { margin-top:12px; }
-/* Grow the writable area itself. The toolbar gap and the first line stay put. */
-.composer-frame > .composer { --draft-min:calc(2lh + var(--space-5)); }
+/* Keep two lines and the same toolbar gap. The editor stays mounted for native undo. */
+.composer-frame > .composer { --draft-min:calc(2lh + var(--space-3)); }
+.composer > .composer-toggle {
+  position:absolute; z-index:2; top:0; left:50%; transform:translate(-50%, -50%);
+  width:36px; height:24px; background:var(--composer); color:var(--muted-foreground);
+  border:1px solid var(--hairline); border-radius:var(--radius-lg);
+}
+.composer > .composer-toggle:hover { background:var(--hover); color:var(--foreground); }
+.composer-wrap:has(.composer[data-collapsed]) {
+  & > .composer-tray, & .composer-meta { display:none; }
+  & .composer-frame, & .composer { padding:0; background:transparent; box-shadow:none; border:0; }
+  & .composer { min-height:32px; }
+  & .composer::before { content:none; }
+  & .composer-toggle { top:50%; background:var(--card); }
+  & .composer > :not(.composer-toggle, .composer-controls),
+  & .composer-controls:not(:has(.stop-button)),
+  & .composer-controls :is(.model-controls, .composer-right > :not(.composer-actions), .composer-actions > :not(.stop-button)) { display:none; }
+  & .composer-controls { margin:0; justify-content:flex-end; }
+}
+.stop-button[data-stopping] { color:var(--foreground); background:var(--muted); opacity:1; cursor:progress; }
 .composer-frame > .composer > .draft-editor > :is(textarea, .draft-ink) {
   padding-bottom:var(--space-2);
   max-height:calc(240px + var(--space-3));

@@ -8,6 +8,7 @@ import { AccountRow } from "@/components/account-row";
 import { UsagePanel } from "@/components/provider-usage";
 import { ResizeEdge } from "@/components/resize-edge";
 import type { SettingsDestination } from "@/components/settings-view";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -91,47 +92,55 @@ function SidebarSections({ preferences }: Pick<Props, "preferences">) {
     );
   }
   return (
-    <DropdownMenu onOpenChange={() => setError("")}>
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>Sidebar sections</DropdownMenuLabel>
+        {SIDEBAR_SECTIONS.map(([key, title]) => (
+          <DropdownMenuCheckboxItem
+            key={key}
+            checked={preferences[key]}
+            closeOnClick={false}
+            onCheckedChange={visible => update(`save ${title}`, () => setSidebarSection(key, visible))}
+          >
+            {title}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>Pages</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent aria-label="Pages" className="max-h-(--available-height) w-48 overflow-y-auto">
+          {orderedSidebarPages(preferences).map(({ id, name }) =>
+            id === "canvas" ? [pageItem(id, name), pageItem("schedule", SCHEDULE_LABEL)] : pageItem(id, name),
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem closeOnClick={false} onClick={() => update("reset pages", resetSidebarPages)}>
+            Reset pages
+          </DropdownMenuItem>
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuCheckboxItem
+        checked={preferences.sidebarSectionIcons}
+        closeOnClick={false}
+        onCheckedChange={sidebarSectionIcons => update("save section icons", () => savePreferences({ sidebarSectionIcons }))}
+      >
+        Use section icons
+      </DropdownMenuCheckboxItem>
+      {error && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
+    </>
+  );
+}
+
+function SidebarMenu({ preferences }: Pick<Props, "preferences">) {
+  return (
+    <DropdownMenu>
       <DropdownMenuTrigger
         render={<Button variant="ghost" size="icon-sm" aria-label="Sidebar sections" title="Sidebar sections" />}
       >
         <SlidersHorizontal aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-(--available-height) w-48 overflow-y-auto">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Sidebar sections</DropdownMenuLabel>
-          {SIDEBAR_SECTIONS.map(([key, title]) => (
-            <DropdownMenuCheckboxItem
-              key={key}
-              checked={preferences[key]}
-              closeOnClick={false}
-              onCheckedChange={visible => update(`save ${title}`, () => setSidebarSection(key, visible))}
-            >
-              {title}
-            </DropdownMenuCheckboxItem>
-          ))}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>Pages</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent aria-label="Pages" className="max-h-(--available-height) w-48 overflow-y-auto">
-            {orderedSidebarPages(preferences).map(({ id, name }) =>
-              id === "canvas" ? [pageItem(id, name), pageItem("schedule", SCHEDULE_LABEL)] : pageItem(id, name),
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem closeOnClick={false} onClick={() => update("reset pages", resetSidebarPages)}>
-              Reset pages
-            </DropdownMenuItem>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuCheckboxItem
-          checked={preferences.sidebarSectionIcons}
-          closeOnClick={false}
-          onCheckedChange={sidebarSectionIcons => update("save section icons", () => savePreferences({ sidebarSectionIcons }))}
-        >
-          Use section icons
-        </DropdownMenuCheckboxItem>
-        {error && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
+        <SidebarSections preferences={preferences} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -162,7 +171,8 @@ export function WorkspaceSidebar({
   const showSchedule = sidebarPageVisible(preferences, "schedule");
   const { accountRefresh, connected } = runtime;
   return (
-    <aside className={`sidebar${sidebar ? " open" : ""}`} aria-label="Workspace navigation" onKeyDown={sidebarKeys}>
+    <ContextMenu>
+    <ContextMenuTrigger render={<aside className={`sidebar${sidebar ? " open" : ""}`} aria-label="Workspace navigation" onKeyDown={sidebarKeys} />}>
       <div className="brand">
         <Button
           type="button"
@@ -175,7 +185,7 @@ export function WorkspaceSidebar({
           <BrandWordmark dark={dark} width={73} height={36} />
         </Button>
         <div className="ms-auto flex items-center gap-1">
-          <SidebarSections preferences={preferences} />
+          <SidebarMenu preferences={preferences} />
           <Button
             className="sidebar-toggle"
             variant="ghost"
@@ -308,6 +318,11 @@ export function WorkspaceSidebar({
         onResize={resizeSidebar}
         onClose={() => showSidebar(false)}
       />
-    </aside>
+    </ContextMenuTrigger>
+    <ContextMenuContent aria-label="Sidebar sections" className="max-h-(--available-height) w-48 overflow-y-auto">
+      <SidebarSections preferences={preferences} />
+      <DropdownMenuSeparator />
+    </ContextMenuContent>
+    </ContextMenu>
   );
 }

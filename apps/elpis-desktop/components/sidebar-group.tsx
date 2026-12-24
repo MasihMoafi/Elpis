@@ -1,5 +1,7 @@
 "use client";
 
+import { createContext, useContext } from "react";
+import type { useReorder } from "@/components/reorder";
 import type { HTMLAttributes, ReactElement, ReactNode } from "react";
 import { ChevronRight, Folders, History } from "lucide-react";
 import { AgentsIcon, BrowserIcon, LoveSpotIcon, PinIcon, WorkflowsIcon } from "@/components/elpis-icons";
@@ -107,6 +109,8 @@ const sectionHeadings = {
 // Background runs keep their own open state, separate from the saved section folds.
 export type Foldable = (section: Exclude<keyof typeof sectionHeadings, "agentRuns">, count: number) => ReactNode;
 
+export const SectionOrder = createContext<ReturnType<typeof useReorder> | null>(null);
+
 export function SectionToggle({ section, icons, count, open, onToggle }: {
   section: keyof typeof sectionHeadings;
   icons: boolean;
@@ -114,6 +118,7 @@ export function SectionToggle({ section, icons, count, open, onToggle }: {
   open: boolean;
   onToggle: () => void;
 }) {
+  const reorder = useContext(SectionOrder);
   const [name, Icon] = sectionHeadings[section];
   const runs = section === "agentRuns";
   return (
@@ -123,6 +128,8 @@ export function SectionToggle({ section, icons, count, open, onToggle }: {
         variant="ghost"
         size="logo"
         className="section-toggle"
+        data-section={section}
+        {...reorder?.itemProps(section)}
         data-sidebar-stop={runs || undefined}
         aria-controls={runs ? "agent-runs" : undefined}
         aria-label={runs ? `${name} (${count})` : name}

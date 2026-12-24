@@ -70,6 +70,20 @@ export function setVisiblePageIcons(iconsOnly: boolean) {
   );
 }
 
+export function saveSidebarSectionOrder(ids: string[]) {
+  const { sidebarSectionOrder } = readPreferences();
+  const next = ids.join(",");
+  if (next === sidebarSectionOrder) return;
+  const save = (order: string) => savePreferences({ sidebarSectionOrder: order });
+  save(next);
+  recordChatStep({
+    kind: "move",
+    label: "reordered sidebar sections",
+    undo: () => Promise.resolve(save(sidebarSectionOrder)),
+    redo: () => Promise.resolve(save(next)),
+  });
+}
+
 function changePages(
   kind: "visibility" | "move",
   label: string,

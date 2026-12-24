@@ -71,6 +71,7 @@ export type Preferences = {
   themeFollowsLoveChat: boolean;
   /** The sidebar's page order (lib/nav-order.ts): page ids joined by commas; pages not listed keep their place at the end. */
   navOrder: string;
+  sidebarSectionOrder: string;
   /** Pages left out of the sidebar and the command menu: ids joined by commas. */
   hiddenPages: string;
   /** Sidebar pages shown as icons only, stored as comma-separated page ids. */
@@ -134,6 +135,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   customThemes: "[]",
   selectedPalette: "elpis",
   navOrder: "",
+  sidebarSectionOrder: "",
   hiddenPages: "",
   sidebarIconPages: "",
   profileName: "",

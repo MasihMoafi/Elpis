@@ -204,6 +204,7 @@ test('Observability shows code, churn for chosen dates and repository setup evid
     await openCodebase(page);
     const frame = page.frameLocator('iframe[title="Codebase"]');
     await heading(page, 'demo holds 5,100 lines of code and data · 82% is in src').waitFor();
+    if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/codebase-aligned.png' });
     await frame.getByRole('button', { name: 'Code', exact: true }).press('Tab');
     const churn = frame.getByRole('button', { name: 'Churn', exact: true });
     assert.ok(await churn.evaluate((el: HTMLElement) => el === document.activeElement));
