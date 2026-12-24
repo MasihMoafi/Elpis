@@ -103,7 +103,7 @@ export function ComposerForm({
     attachmentsState;
   const { saveAttachments } = drafts;
   const draftOwner = selectedRef.current?.id || newDraftKey.current;
-  const [hiddenFor, setHiddenFor] = useState<string | null>(null);
+  const { hiddenFor, setHiddenFor } = composer;
   const zen = useContext(ZenSession);
   const collapsed = !zen && hiddenFor === draftOwner && !composer.dictating && !composer.voiceBusy;
   const toggleLabel = collapsed ? "Show chat box" : "Hide chat box";

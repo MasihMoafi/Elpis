@@ -42,6 +42,7 @@ export function useComposerState() {
   const { text, caret, hasText, occupied } = useSyncExternalStore(editor.subscribe, editor.controls, editor.controls);
   const { textRef, setText, setCaret } = editor;
   const [shellMode, setShellMode] = useState(false);
+  const [hiddenFor, setHiddenFor] = useState<string | null>(null);
   const shellCreated = useRef<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // A slash command may need a picker whose toolbar button is hidden.
@@ -57,6 +58,8 @@ export function useComposerState() {
     occupied,
     menuText: text,
     setText,
+    hiddenFor,
+    setHiddenFor,
     shellMode,
     setShellMode,
     shellCreated,
