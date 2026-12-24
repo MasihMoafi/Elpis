@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { AudioLines, MicOff, PhoneOff } from "lucide-react";
 import { AudioStatus } from "@/components/dictation";
@@ -80,7 +81,7 @@ export function Voice({
                 ? "Hearing you"
                 : "Listening";
   return (
-    <div className="dictation-control">
+    <div className="dictation-control" data-voice-active={mine ? "" : undefined}>
       <div className="dictation-buttons">
         {!mine ? (
           <Button
@@ -102,18 +103,17 @@ export function Voice({
           </Button>
         ) : (
           <>
-            {mine.phase !== "connecting" && (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label={mine.micMuted ? "Unmute microphone" : "Mute microphone"}
-                title={mine.micMuted ? "Unmute microphone" : "Mute microphone"}
-                onClick={() => live.setMicMuted(!mine.micMuted)}
-              >
-                {mine.micMuted ? <MicOff size={16} /> : <MicIcon size={16} />}
-              </Button>
-            )}
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              disabled={mine.phase === "connecting"}
+              aria-label={mine.micMuted ? "Unmute microphone" : "Mute microphone"}
+              title={mine.micMuted ? "Unmute microphone" : "Mute microphone"}
+              onClick={() => live.setMicMuted(!mine.micMuted)}
+            >
+              {mine.micMuted ? <MicOff size={16} /> : <MicIcon size={16} />}
+            </Button>
             <Button
               type="button"
               size="icon"
@@ -129,7 +129,12 @@ export function Voice({
           </>
         )}
       </div>
-      {(statusHost || mine) && <AudioStatus host={statusHost} message={status} />}
+      {mine && statusHost && createPortal(
+        <span className="live-call-status" role="status" data-activity={mine.micMuted || mine.paused ? "" : mine.activity}>
+          {status}
+        </span>,
+        statusHost,
+      )}
       {error && <AudioStatus host={statusHost} message={error} role="alert" error />}
     </div>
   );

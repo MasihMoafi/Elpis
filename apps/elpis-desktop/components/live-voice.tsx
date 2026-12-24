@@ -1,5 +1,6 @@
 "use client";
 
+import { voiceCaptions, type VoiceLine, type VoicePacket } from "@/lib/voice-lines";
 import { readPreferences } from "@/lib/preferences";
 import { pinnedCharacterId, speaksAsMatilda } from "@/lib/use-love-chat-characters";
 import { MATILDA_CHANGED, savedPersona } from "@/lib/matilda";
@@ -53,9 +54,15 @@ type LiveVoice = {
 const LiveVoiceContext = createContext<LiveVoice | null>(null);
 export const useLiveVoice = () => useContext(LiveVoiceContext);
 
+// Captions stay in the originating window. Never send them as prompts or include text in call reports.
+const VoiceLines = createContext<ReadonlyMap<string, VoiceLine[]>>(new Map());
+export const useVoiceLines = (threadId?: string) => useContext(VoiceLines).get(threadId ?? "");
+
 /** The one live voice call, owned above every page (5 Nov: a call started in Love Spot's chat stopped when he opened the
  * board, because the call lived in the chat's composer). The streaming request owns the native call: aborting it ends voice. */
 export function LiveVoiceProvider({ children }: { children: ReactNode }) {
+  const [lines, setLines] = useState(new Map<string, VoiceLine[]>());
+  const callNumber = useRef(0);
   const [state, setState] = useState<LiveCallState | null>(null);
   const [error, setError] = useState<LiveVoice["error"]>(null);
   const call = useRef<Call | null>(null),
@@ -179,19 +186,27 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
       current.peer = peer;
       stream.getTracks().forEach(track => peer.addTrack(track, stream));
       // Codex's realtime peer expects an events data channel alongside the audio tracks.
+      const captions = voiceCaptions(++callNumber.current, (line, replace) => {
+        const owner = current.threadId;
+        setLines(previous => {
+          const chat = previous.get(owner) ?? [];
+          const index = replace ? chat.findLastIndex(row =>
+            row.call === line.call && row.role === line.role && !row.final) : -1;
+          return new Map(previous).set(owner, index < 0 ? [...chat, line] : chat.with(index, line));
+        });
+      });
       const events = peer.createDataChannel("oai-events");
       if (events)
         events.onmessage = message => {
           try {
-            const body = JSON.parse(String(message.data)) as {
-              type?: string;
+            const body = JSON.parse(String(message.data)) as VoicePacket & {
               message?: string;
               error?: { message?: string };
-              item?: { text?: unknown };
             };
             const type = body.type;
             if (call.current !== current || !type) return;
             current.heard.events[type] = (current.heard.events[type] ?? 0) + 1;
+            if (target === "chat") captions(body);
             if (/error/i.test(type))
               setError({
                 threadId,
@@ -401,5 +416,9 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
       apply();
     },
   };
-  return <LiveVoiceContext.Provider value={value}>{children}</LiveVoiceContext.Provider>;
+  return (
+    <LiveVoiceContext.Provider value={value}>
+      <VoiceLines.Provider value={lines}>{children}</VoiceLines.Provider>
+    </LiveVoiceContext.Provider>
+  );
 }

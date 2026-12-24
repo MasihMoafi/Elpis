@@ -1,5 +1,6 @@
 "use client";
 
+import { useVoiceLines } from "@/components/live-voice";
 import { isReply, isCompaction } from "./transcript-activity";
 export { isReply, isCompaction } from "./transcript-activity";
 import { Flow, LiveStep } from "./transcript-activity";
@@ -132,6 +133,30 @@ export function Transcript({
       draw.wrapItem ? draw.wrapItem(entry, draw.renderItem(entry)) : draw.renderItem(entry),
   };
   const turns = turnsOf(entries);
+  const voice = useVoiceLines(threadId);
+  // Keep the spoken exchange in place when a later typed turn arrives.
+  let nextLine = 0;
+  function spokenBefore(until: number) {
+    if (!voice) return null;
+    const start = nextLine;
+    while (nextLine < voice.length && voice[nextLine]!.started < until) nextLine++;
+    if (start === nextLine) return null;
+    return (
+      <div role="group" aria-label="Voice transcript">
+        {voice.slice(start, nextLine).map((line, index) => (
+          <div
+            key={start + index}
+            className={line.role === "user" ? "message user" : "message agent"}
+            aria-label={line.role === "user" ? "You" : "Elpis"}
+            role="article"
+            dir="auto"
+          >
+            {line.text}
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <>
       {turns.map((turn, index) => {
@@ -141,6 +166,7 @@ export function Transcript({
         const showTime = showTurnTime(turn.id, start, end);
         return (
           <Fragment key={turn.clientKey ?? turn.id}>
+            {start !== undefined && spokenBefore(start)}
             {showTime && (
               <div className="turn-time">
                 <time dateTime={new Date(start).toISOString()}>{turnTime(start)}</time>
@@ -159,6 +185,7 @@ export function Transcript({
           </Fragment>
         );
       })}
+      {spokenBefore(Infinity)}
       {activeTurnId && !turns.some(turn => turn.id === activeTurnId) && (
         <WorkingStatus key={activeTurnId} threadId={threadId} />
       )}

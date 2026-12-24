@@ -499,11 +499,24 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     });
     await page.reload(); await f.open('chat-a');
     const start = page.getByRole('button', { name: 'Start voice chat', exact: true });
+    const box = page.locator('form.composer');
+    const dictation = page.getByRole('button', { name: 'Dictate message', exact: true });
+    await dictation.waitFor();
+    await f.composer.fill('Unsent draft — سلام');
+    const height = await box.evaluate(el => el.offsetHeight);
+    const stable = async () => {
+      assert.equal(await box.evaluate(el => el.offsetHeight), height, 'voice keeps the writing area steady');
+      assert.equal(await dictation.count(), 0, 'only the call owns the microphone');
+      assert.equal(await page.getByRole('button', { name: 'Hide chat box' }).count(), 0);
+    };
     await start.click(); await page.getByRole('alert').filter({ hasText: 'Microphone access was denied' }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'End voice chat' }).count(), 0);
     assert.equal(f.posts.filter(row => row.path === '/api/voice').length, 0, 'permission denial must not create a call');
     await page.evaluate(() => { window.voiceTest.mode = 'pending'; });
-    await start.click(); await page.getByRole('button', { name: 'End voice chat' }).click();
+    await start.click();
+    await page.getByRole('status').filter({ hasText: 'Connecting' }).waitFor();
+    await stable();
+    await page.getByRole('button', { name: 'End voice chat' }).click();
     await page.evaluate(() => { const resolve = window.voiceTest.resolve; if (!resolve) throw Error('Microphone release is unavailable'); resolve(); });
     await page.waitForFunction(() => window.voiceTest.tracks.length === 1 && window.voiceTest.tracks[0]?.readyState === 'ended');
     assert.equal(f.posts.filter(row => row.path === '/api/voice').length, 0, 'late microphone access must not create a call');
@@ -513,9 +526,25 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     await status.filter({ hasText: 'Listening' }).waitFor();
     await assertCollectionIcon(page.getByRole('button', { name: 'Mute microphone', exact: true }).locator('svg'), 'mic', 'Voice call unmuted control');
     const said = (type: string) => page.evaluate(type => { const channel = window.voiceTest.channel; if (!channel) throw Error('Voice channel is unavailable'); channel.onmessage({ data: JSON.stringify({ type }) }); }, type);
-    await said('input_transcript.added'); await status.filter({ hasText: 'Hearing you' }).waitFor();
+    await stable();
+    const speak = (body: object) => page.evaluate(event => {
+      window.voiceTest.channel?.onmessage({ data: JSON.stringify(event) });
+    }, body);
+    const chat = page.locator('.chat-content');
+    await speak({ type: 'input_transcript.added', item: { text: 'Can you hear me' } });
+    await status.filter({ hasText: 'Hearing you' }).waitFor();
+    await chat.getByText('Can you hear me', { exact: true }).waitFor();
     await said('delegation.created'); await status.filter({ hasText: 'Working on it' }).waitFor();
-    await said('output_transcript.added'); await status.filter({ hasText: 'Speaking' }).waitFor();
+    await speak({ type: 'output_transcript.added', item: { text: 'بله' } });
+    await status.filter({ hasText: 'Speaking' }).waitFor();
+    await chat.getByText('بله', { exact: true }).waitFor();
+    const final = { type: 'turn.done', turn: { id: 'one', role: 'user', transcript: 'Can you hear me?' } };
+    await speak(final);
+    await speak(final);
+    await speak({ type: 'turn.done', turn: { id: 'two', role: 'assistant', transcript: 'بله، می‌شنوم.' } });
+    await chat.getByText('Can you hear me?', { exact: true }).waitFor();
+    assert.equal(await chat.getByText('Can you hear me', { exact: true }).count(), 0);
+    await stable();
     await status.filter({ hasText: 'Listening' }).waitFor({ timeout: 4000 });
     // An error the call itself reports is read out to the person, not swallowed behind "Listening".
     await page.evaluate(() => { const channel = window.voiceTest.channel; if (!channel) throw Error('Voice channel is unavailable'); channel.onmessage({ data: JSON.stringify({ type: 'error', error: { message: 'Voice limit reached for now.' } }) }); });
@@ -529,6 +558,10 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     assert.equal(await page.evaluate(() => { const track = window.voiceTest.tracks.at(-1); if (!track) throw Error('Audio track is missing'); return track.enabled; }), true);
     await page.getByRole('button', { name: 'End voice chat' }).click();
     await page.waitForFunction(() => window.voiceTest.tracks.every(track => track.readyState === 'ended') && window.voiceTest.peers.every(peer => peer.connectionState === 'closed'));
+    await dictation.waitFor();
+    await chat.getByText('بله، می‌شنوم.', { exact: true }).waitFor();
+    assert.equal(await f.composer.inputValue(), 'Unsent draft — سلام');
+    assert.equal(await box.evaluate(el => el.offsetHeight), height);
     // Ending leaves one report of what the call heard and sent, with kinds and counts only.
     await eventually(() => { const sent = f.posts.filter(row => row.path === '/api/voice/report'); assert.ok(sent.length >= 1, 'the call reported itself'); const last = sent.at(-1); assert.ok(last); assert.equal(last.body.listened, true); assert.equal(last.body.events['input_transcript.added'], 1); assert.equal(last.body.events['output_transcript.added'], 1); assert.deepEqual(Object.keys(last.body).sort(), ['error', 'events', 'inboundBytes', 'inboundEnergy', 'inboundPackets', 'listened', 'micEnergy', 'seconds']); });
     const connection = (state: RTCPeerConnectionState) => page.evaluate(state => {

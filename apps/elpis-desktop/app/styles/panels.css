@@ -199,7 +199,27 @@
 .composer-pill, .composer .model-select { flex:none; max-width:100%; }
 .composer .model-select [data-slot="select-value"] { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .composer-right :is(.dictation-control, .send-button, .context-ring) { flex-shrink:0; }
-/* Audio feedback has its own line. Empty live regions stay mounted without adding height. */
+/* Live status takes the place of the unavailable fold handle, outside the writing area. */
+.live-call-status {
+  position:absolute; top:0; left:50%; transform:translate(-50%, -50%);
+  display:flex; align-items:center; gap:var(--space-2); height:24px;
+  padding-inline:var(--space-3); white-space:nowrap; font-size:var(--text-small);
+  background:var(--composer); color:var(--foreground); border:1px solid var(--hairline);
+  border-radius:var(--radius-lg);
+}
+.live-call-status::before {
+  content:""; width:6px; height:6px; border-radius:50%; background:var(--accent-text);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .live-call-status:is([data-activity="hearing"], [data-activity="speaking"])::before {
+    animation:voice-activity 800ms ease-in-out alternate infinite;
+  }
+  @keyframes voice-activity { to { transform:scale(1.45); } }
+}
+/* The call takes both audio slots. Keep dictation mounted so the route and focus order survive hanging up. */
+.composer-actions > [data-voice-active] .dictation-buttons { gap:var(--composer-control-gap); }
+.composer-actions > [data-voice-active] + .dictation-control { position:absolute; visibility:hidden; }
+/* Dictation progress and recoverable errors can wrap below the controls. */
 .composer-audio-status > .dictation-status { display:block; white-space:normal; }
 .composer-audio-status > .dictation-status:not(:empty) { padding-top:var(--chat-control-gap); }
 .pill-short { display:none; }
@@ -244,7 +264,6 @@
 }
 @container composer (max-width:380px) {
   .composer-right > .fast-toggle { display:none; }
-  .composer-actions:has([aria-label="End voice chat"]) > .dictation-control:has([aria-label="Dictate message"]):not(:has([aria-label="Cancel dictation"])),
   .composer-actions:has([aria-label="Cancel dictation"]) > .dictation-control:has([aria-label="Start voice chat"]) { display:none; }
 }
 /* Fit the actual controls in order of importance. Keep the route visible even at icon size. */

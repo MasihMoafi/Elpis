@@ -156,14 +156,14 @@ export function ComposerForm({
         }
       }}
     >
-      {!zen && (
+      {!zen && !composer.voiceBusy && (
         <Button
           className="composer-toggle"
           type="button"
           variant="ghost"
           size="icon-xs"
           aria-label={toggleLabel}
-          disabled={composer.dictating || composer.voiceBusy}
+          disabled={composer.dictating}
           title={toggleLabel}
           aria-expanded={!collapsed}
           onClick={() => {
