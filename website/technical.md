@@ -120,7 +120,7 @@ Elpis keeps OpenAI Codex's Rust turn loop, tool execution, patch handling, sessi
 
 The Electron desktop app and the terminal share a Rust engine and a state folder, `~/.elpis-next`.
 
-Chat with GPT, Claude and Gemini models; use your ChatGPT or Claude subscription or an API key, and switch models without losing the thread. Use Context to inspect the files and instructions included with a message. The project Ledger lives in the sidebar. Import chats from Claude Code and Codex.
+Chat with GPT, Claude and Gemini models; use your ChatGPT or Claude subscription or an API key, and switch models without losing the thread. Use Context to inspect the files and instructions included with a message. The project Ledger lives in the sidebar. Import chats from Claude Code, Codex and fx (saved text only).
 
 Choose a light or dark palette in Settings → Appearance.
 
