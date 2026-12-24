@@ -37,20 +37,8 @@ audacious = 'org.mpris.MediaPlayer2.audacious'
 def properties(obj, interface='org.mpris.MediaPlayer2.Player'):
     return dbus.Interface(obj, 'org.freedesktop.DBus.Properties').GetAll(interface, timeout=2)
 
-# An active video player may accept files but should not replace the default music app.
-if action == 'open-file':
-    handler = None
-    try:
-        from gi.repository import Gio, GLib
-        try: handler = Gio.File.new_for_uri(uri).query_default_handler()
-        except GLib.Error: pass
-    except ImportError: pass
-    if handler and handler.get_id() == 'audacious.desktop':
-        wanted = audacious
-
 players = []
 for name in sorted(str(n) for n in bus.list_names() if n.startswith('org.mpris.MediaPlayer2.')):
-    if wanted and name != wanted: continue
     try:
         obj = bus.get_object(name, '/org/mpris/MediaPlayer2')
         props = properties(obj)
@@ -62,23 +50,32 @@ for name in sorted(str(n) for n in bus.list_names() if n.startswith('org.mpris.M
     except dbus.DBusException: pass
 # Ignore browser players so video playback does not count as music.
 players = [p for p in players if not re.search(r'brave|chrom|firefox|edge|opera|vivaldi|epiphany|plasma-browser|kdeconnect', p[0], re.I)]
-if not wanted:
+if wanted:
+    players = [p for p in players if p[0] == wanted]
+else:
     playing = [p for p in players if str(p[2].get('PlaybackStatus')) == 'Playing']
     players = playing or players
 started = False
-if wanted == audacious and not players and action == 'open-file':
-    subprocess.Popen(['audacious', '--show-main-window', '--play', uri], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
-    started = True
-    deadline = time.monotonic() + 3
-    while True:
-        try:
-            obj = bus.get_object(audacious, '/org/mpris/MediaPlayer2')
-            players.append((audacious, obj, properties(obj)))
-            break
-        except dbus.DBusException:
-            if time.monotonic() >= deadline: raise Exception('The player has not confirmed this request. Check playback before trying again.')
-            time.sleep(0.05)
+if not players and action == 'open-file':
+    handler = None
+    try:
+        from gi.repository import Gio, GLib
+        try: handler = Gio.File.new_for_uri(uri).query_default_handler()
+        except GLib.Error: pass
+    except ImportError: pass
+    if handler and handler.get_id() == 'audacious.desktop':
+        subprocess.Popen(['audacious', '--play', uri], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        started = True
+        deadline = time.monotonic() + 3
+        while True:
+            try:
+                obj = bus.get_object(audacious, '/org/mpris/MediaPlayer2')
+                players.append((audacious, obj, properties(obj)))
+                break
+            except dbus.DBusException:
+                if time.monotonic() >= deadline: raise Exception('The player has not confirmed this request. Check playback before trying again.')
+                time.sleep(0.05)
 if not players: raise Exception('Open your music player first; no compatible player is available.')
 if len(players) != 1: raise Exception('Several music players are available. Leave one playing so Matilda can use the right one.')
 name, obj, props = players[0]
@@ -106,20 +103,12 @@ elif action != 'read':
             try: player.OpenUri(uri, timeout=2)
             except dbus.DBusException as error:
                 if name != audacious or error.get_dbus_name() != 'org.freedesktop.DBus.Error.UnknownMethod': raise
-                mode = '--show-main-window' if action == 'open-file' else '--headless'
-                subprocess.run(['audacious', mode, '--play', uri], check=True, timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if action == 'open-file' and not started:
-            # Put transport controls within reach even if metadata arrives late.
-            try:
-                if properties(obj, 'org.mpris.MediaPlayer2').get('CanRaise'):
-                    dbus.Interface(obj, 'org.mpris.MediaPlayer2').Raise(timeout=1)
-            except dbus.DBusException: pass  # Raising a window is optional, not a playback failure.
-        deadline = time.monotonic() + (5 if action == 'open-file' else 2)
+                subprocess.run(['audacious', '--headless', '--play', uri], check=True, timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 2
         while True:
             props = properties(obj)
             if str(props.get('Metadata', {}).get('xesam:url', '')) == uri and str(props.get('PlaybackStatus')) == 'Playing': break
-            if time.monotonic() >= deadline:
-                raise Exception('The player has not confirmed the track. Check its window to pause or stop playback before retrying.')
+            if time.monotonic() >= deadline: raise Exception('The player has not confirmed this request. Check playback before trying again.')
             time.sleep(0.05)
     elif action == 'play': player.Play(timeout=2)
     elif action == 'pause': player.Pause(timeout=2)
@@ -143,7 +132,7 @@ export function createMatildaCompanion({
       const { stdout } = await exec(
         PYTHON,
         ["-c", MPRIS, action, favorite?.player ?? "", favorite?.uri ?? "", volume === undefined ? "" : String(volume)],
-        { env, timeout: action === "open-file" ? 12000 : 6000, maxBuffer: 128 * 1024 },
+        { env, timeout: 6000, maxBuffer: 128 * 1024 },
       );
       return JSON.parse(stdout);
     } catch (cause) {

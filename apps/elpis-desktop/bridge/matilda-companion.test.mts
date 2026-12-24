@@ -46,15 +46,7 @@ async function startPlayer(
     volume = 0.37,
     writableVolume = true,
     playing = false,
-    loadDelay = 0,
-  }: {
-    name?: string;
-    openUri?: boolean;
-    volume?: number | null;
-    writableVolume?: boolean;
-    playing?: boolean;
-    loadDelay?: number;
-  } = {},
+  }: { name?: string; openUri?: boolean; volume?: number | null; writableVolume?: boolean; playing?: boolean } = {},
 ) {
   const calls = path.join(f.directory, `${name}-calls`);
   const player = spawn(
@@ -77,7 +69,7 @@ class Player(dbus.service.Object):
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
     def GetAll(self, interface):
         if interface == 'org.mpris.MediaPlayer2':
-            return {} if sys.argv[1] == 'Blanket' else {'SupportedUriSchemes': dbus.Array(['file'], signature='s'), 'CanRaise': sys.argv[1] == 'vlc'}
+            return {} if sys.argv[1] == 'Blanket' else {'SupportedUriSchemes': dbus.Array(['file'], signature='s')}
         return {'PlaybackStatus': self.status, 'CanControl': True, 'CanPlay': True, 'CanPause': True, 'CanGoNext': False, **({'Volume': dbus.Double(self.volume)} if self.volume is not None else {}), 'Metadata': dbus.Dictionary({'xesam:title': 'linkin park masterpiece', 'xesam:artist': dbus.Array(['Linkin Park'], signature='s'), 'xesam:url': self.url}, signature='sv')}
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ssv', out_signature='')
     def Set(self, interface, prop, value):
@@ -87,10 +79,7 @@ class Player(dbus.service.Object):
     def OpenUri(self, uri):
         log('OpenUri')
         if sys.argv[3] == 'false': raise dbus.DBusException('Unsupported', name='org.freedesktop.DBus.Error.UnknownMethod')
-        if ${loadDelay}: self.Load(uri)
-        else: self.url = uri; self.status = 'Playing'
-    @dbus.service.method('org.mpris.MediaPlayer2', in_signature='', out_signature='')
-    def Raise(self): log('Raise')
+        self.url = uri; self.status = 'Playing'
     @dbus.service.method('org.mpris.MediaPlayer2.Player', in_signature='', out_signature='')
     def Play(self): log('Play'); self.status = 'Playing'
     @dbus.service.method('org.mpris.MediaPlayer2.Player', in_signature='', out_signature='')
@@ -98,7 +87,7 @@ class Player(dbus.service.Object):
     @dbus.service.method('org.matilda.Test', in_signature='s', out_signature='')
     def Load(self, uri):
         def loaded(): self.url = uri; self.status = 'Playing'; return False
-        GLib.timeout_add(${loadDelay || 150}, loaded)
+        GLib.timeout_add(150, loaded)
 p = Player(bus, '/org/mpris/MediaPlayer2')
 print('ready', flush=True)
 GLib.MainLoop().run()
@@ -192,10 +181,9 @@ test("playing ambience cannot intercept a file click intended for a paused music
   await assert.rejects(fs.access(blanket.calls), { code: "ENOENT" });
 });
 
-async function checkDefaultPlayer(t: TestContext, withVideo: boolean) {
+test("a click with only Blanket starts default Audacious once and confirms the requested track", async t => {
   const f = await fixture(t),
     blanket = await startPlayer(t, f, { name: "Blanket", playing: true, openUri: false }),
-    video = withVideo ? await startPlayer(t, f, { name: "vlc", playing: true }) : null,
     audio = path.join(f.directory, "recording #1.wav"),
     apps = path.join(f.directory, "applications"),
     log = path.join(f.directory, "started");
@@ -234,22 +222,8 @@ loop.run()
   const result = await companion.act({ action: "play-file", page: "chat", path: audio });
   assert.equal(required(result.music).uri, pathToFileURL(audio).href);
   assert.equal(required(result.music).status, "Playing");
-  assert.deepEqual(JSON.parse(await fs.readFile(log, "utf8")), ["--show-main-window", "--play", pathToFileURL(audio).href]);
+  assert.deepEqual(JSON.parse(await fs.readFile(log, "utf8")), ["--play", pathToFileURL(audio).href]);
   await assert.rejects(fs.access(blanket.calls), { code: "ENOENT" });
-  if (video) await assert.rejects(fs.access(video.calls), { code: "ENOENT" });
-}
-
-test("a click with only Blanket starts default Audacious once with visible controls", t => checkDefaultPlayer(t, false));
-test("a file click uses default Audacious without replacing playback in VLC", t => checkDefaultPlayer(t, true));
-
-test("a slow existing player gets one open request and shows its controls", async t => {
-  const f = await fixture(t),
-    player = await startPlayer(t, f, { name: "vlc", playing: true, loadDelay: 2300 }),
-    audio = path.join(f.directory, "new song.flac");
-  await fs.writeFile(audio, "audio");
-  const result = await f.companion.act({ action: "play-file", page: "chat", path: audio });
-  assert.equal(required(result.music).uri, pathToFileURL(audio).href);
-  assert.equal(await fs.readFile(player.calls, "utf8"), "OpenUri\nRaise\n");
 });
 
 test("opening audio without a music player reports what is needed", async t => {
@@ -383,7 +357,7 @@ if ${confirms ? "True" : "False"}:
       const result = await companion.act({ action: "play-file", page: "page", path: audio });
       assert.equal(required(result.music).uri, pathToFileURL(audio).href);
       assert.deepEqual(JSON.parse(await fs.readFile(argsFile, "utf8")), [
-        "--show-main-window",
+        "--headless",
         "--play",
         pathToFileURL(audio).href,
       ]);
