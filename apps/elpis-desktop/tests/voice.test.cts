@@ -562,6 +562,11 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     await chat.getByText('بله، می‌شنوم.', { exact: true }).waitFor();
     assert.equal(await f.composer.inputValue(), 'Unsent draft — سلام');
     assert.equal(await box.evaluate(el => el.offsetHeight), height);
+    await f.composer.press('Enter');
+    await chat.getByText('Unsent draft — سلام', { exact: true }).waitFor();
+    const sequence = await chat.innerText();
+    assert.ok(sequence.includes('بله، می‌شنوم.') && sequence.indexOf('بله، می‌شنوم.') < sequence.indexOf('Unsent draft'),
+      'a newly typed message follows the voice exchange even before it has a timestamp');
     // Ending leaves one report of what the call heard and sent, with kinds and counts only.
     await eventually(() => { const sent = f.posts.filter(row => row.path === '/api/voice/report'); assert.ok(sent.length >= 1, 'the call reported itself'); const last = sent.at(-1); assert.ok(last); assert.equal(last.body.listened, true); assert.equal(last.body.events['input_transcript.added'], 1); assert.equal(last.body.events['output_transcript.added'], 1); assert.deepEqual(Object.keys(last.body).sort(), ['error', 'events', 'inboundBytes', 'inboundEnergy', 'inboundPackets', 'listened', 'micEnergy', 'seconds']); });
     const connection = (state: RTCPeerConnectionState) => page.evaluate(state => {
@@ -607,6 +612,7 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     const deadline = Date.now() + 1500;
     while (streams.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(streams.size, 0, 'the native owner stream must close on End and navigation');
+    assert.equal(await chat.getByText('Can you hear me?', { exact: true }).count(), 0, 'speech stays with its chat');
     assert.deepEqual(f.errors, []);
   } finally { for (const stream of streams) stream.end(); await f.close(); }
 });

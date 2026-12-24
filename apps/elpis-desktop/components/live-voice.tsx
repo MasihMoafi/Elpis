@@ -5,7 +5,7 @@ import { readPreferences } from "@/lib/preferences";
 import { pinnedCharacterId, speaksAsMatilda } from "@/lib/use-love-chat-characters";
 import { MATILDA_CHANGED, savedPersona } from "@/lib/matilda";
 import { playRemoteAudio } from "@/lib/remote-audio";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, sessionReady } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -55,14 +55,30 @@ const LiveVoiceContext = createContext<LiveVoice | null>(null);
 export const useLiveVoice = () => useContext(LiveVoiceContext);
 
 // Captions stay in the originating window. Never send them as prompts or include text in call reports.
-const VoiceLines = createContext<ReadonlyMap<string, VoiceLine[]>>(new Map());
-export const useVoiceLines = (threadId?: string) => useContext(VoiceLines).get(threadId ?? "");
+const VoiceLines = createContext<{
+  byThread: ReadonlyMap<string, VoiceLine[]>;
+  anchors: Map<string, string>;
+} | null>(null);
+
+export function useVoiceLines(threadId: string | undefined, lastTurn: string | undefined) {
+  const voice = useContext(VoiceLines);
+  const anchors = voice?.anchors;
+  // A new typed message has no timestamp until the chat is read back. Anchor speech to the turn already on screen.
+  useLayoutEffect(() => {
+    if (!threadId || !anchors || !lastTurn) return;
+    anchors.set(threadId, lastTurn);
+    return () => { anchors.delete(threadId); };
+  }, [anchors, threadId, lastTurn]);
+  return threadId ? voice?.byThread.get(threadId) : undefined;
+}
 
 /** The one live voice call, owned above every page (5 Nov: a call started in Love Spot's chat stopped when he opened the
  * board, because the call lived in the chat's composer). The streaming request owns the native call: aborting it ends voice. */
 export function LiveVoiceProvider({ children }: { children: ReactNode }) {
   const [lines, setLines] = useState(new Map<string, VoiceLine[]>());
   const callNumber = useRef(0);
+  const [anchors] = useState(() => new Map<string, string>());
+  const transcript = useMemo(() => ({ byThread: lines, anchors }), [lines, anchors]);
   const [state, setState] = useState<LiveCallState | null>(null);
   const [error, setError] = useState<LiveVoice["error"]>(null);
   const call = useRef<Call | null>(null),
@@ -186,7 +202,7 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
       current.peer = peer;
       stream.getTracks().forEach(track => peer.addTrack(track, stream));
       // Codex's realtime peer expects an events data channel alongside the audio tracks.
-      const captions = voiceCaptions(++callNumber.current, (line, replace) => {
+      const captions = voiceCaptions(++callNumber.current, () => anchors.get(current.threadId) ?? null, (line, replace) => {
         const owner = current.threadId;
         setLines(previous => {
           const chat = previous.get(owner) ?? [];
@@ -418,7 +434,7 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
   };
   return (
     <LiveVoiceContext.Provider value={value}>
-      <VoiceLines.Provider value={lines}>{children}</VoiceLines.Provider>
+      <VoiceLines.Provider value={transcript}>{children}</VoiceLines.Provider>
     </LiveVoiceContext.Provider>
   );
 }

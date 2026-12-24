@@ -1,7 +1,7 @@
 export type VoiceLine = {
   role: "user" | "assistant";
   text: string;
-  started: number;
+  after: string | null;
   call: number;
   final: boolean;
 };
@@ -13,7 +13,7 @@ export type VoicePacket = {
 };
 
 /** One speech stream per call. A final can correct the user's words after the reply has begun. */
-export function voiceCaptions(call: number, publish: (line: VoiceLine, replace: boolean) => void) {
+export function voiceCaptions(call: number, anchor: () => string | null, publish: (line: VoiceLine, replace: boolean) => void) {
   const pending = new Map<VoiceLine["role"], VoiceLine>();
   const completed = new Set<string>();
   return (packet: VoicePacket) => {
@@ -32,7 +32,7 @@ export function voiceCaptions(call: number, publish: (line: VoiceLine, replace: 
     const previous = pending.get(role);
     const text = final ? (value.trim() ? value : previous?.text) : (previous?.text ?? "") + value;
     if (!text) return;
-    const line: VoiceLine = { call, role, started: previous?.started ?? Date.now(), text, final };
+    const line: VoiceLine = { call, role, after: previous ? previous.after : anchor(), text, final };
     if (final) pending.delete(role);
     else pending.set(role, line);
     publish(line, !!previous);

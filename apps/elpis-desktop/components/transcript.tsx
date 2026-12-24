@@ -133,19 +133,16 @@ export function Transcript({
       draw.wrapItem ? draw.wrapItem(entry, draw.renderItem(entry)) : draw.renderItem(entry),
   };
   const turns = turnsOf(entries);
-  const voice = useVoiceLines(threadId);
-  // Keep the spoken exchange in place when a later typed turn arrives.
-  let nextLine = 0;
-  function spokenBefore(until: number) {
-    if (!voice) return null;
-    const start = nextLine;
-    while (nextLine < voice.length && voice[nextLine]!.started < until) nextLine++;
-    if (start === nextLine) return null;
+  const voice = useVoiceLines(threadId, turns.at(-1)?.id);
+  const lines = voice ? Map.groupBy(voice, line => line.after) : null;
+  function spokenAfter(turnId: string | null) {
+    const group = lines?.get(turnId);
+    if (!group) return null;
     return (
       <div role="group" aria-label="Voice transcript">
-        {voice.slice(start, nextLine).map((line, index) => (
+        {group.map((line, index) => (
           <div
-            key={start + index}
+            key={index}
             className={line.role === "user" ? "message user" : "message agent"}
             aria-label={line.role === "user" ? "You" : "Elpis"}
             role="article"
@@ -159,6 +156,7 @@ export function Transcript({
   }
   return (
     <>
+      {spokenAfter(null)}
       {turns.map((turn, index) => {
         const start = turn.entries[0]?.startedAtMs,
           before = turns[index - 1]?.entries.at(-1),
@@ -166,7 +164,6 @@ export function Transcript({
         const showTime = showTurnTime(turn.id, start, end);
         return (
           <Fragment key={turn.clientKey ?? turn.id}>
-            {start !== undefined && spokenBefore(start)}
             {showTime && (
               <div className="turn-time">
                 <time dateTime={new Date(start).toISOString()}>{turnTime(start)}</time>
@@ -182,10 +179,11 @@ export function Transcript({
               {...(onViewChanges ? { onViewChanges } : {})}
               {...wrapped}
             />
+            {spokenAfter(turn.id)}
+            {turn.clientKey && turn.clientKey !== turn.id && spokenAfter(turn.clientKey)}
           </Fragment>
         );
       })}
-      {spokenBefore(Infinity)}
       {activeTurnId && !turns.some(turn => turn.id === activeTurnId) && (
         <WorkingStatus key={activeTurnId} threadId={threadId} />
       )}
