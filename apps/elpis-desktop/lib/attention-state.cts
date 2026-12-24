@@ -1,8 +1,9 @@
 "use strict";
 
-type Chat = { blocked?: true; manual: boolean; replies: Record<string, boolean>; dismissed?: string[]; plan?: string };
+type Chat = { blocked?: true; goalSeen?: true; manual: boolean; replies: Record<string, boolean>; dismissed?: string[]; plan?: string };
 type State = { version: 2; chats: Record<string, Chat> };
 type Op =
+  | { kind: "seeGoal"; id: string }
   | { kind: "goal"; id: string; blocked: boolean }
   | { kind: "complete"; id: string; turn: string; read: boolean; plan: boolean }
   | { kind: "read"; id: string; manual: boolean; turn?: string }
@@ -19,7 +20,7 @@ function operationImpl(value: unknown): value is Op {
   if (v.kind === "complete") return id(v.turn) && typeof v.read === "boolean" && typeof v.plan === "boolean";
   if (v.kind === "read") return typeof v.manual === "boolean" && (v.turn === undefined || id(v.turn));
   if (v.kind === "clearPlan") return v.turn === undefined || id(v.turn);
-  return v.kind === "unread";
+  return v.kind === "unread" || v.kind === "seeGoal";
 }
 function parse(raw: string | null): State {
   let value: Record<string, unknown> = {};
@@ -35,6 +36,7 @@ function parse(raw: string | null): State {
       const dismissed = Array.isArray(c.dismissed) ? c.dismissed.filter(id) : [];
       chats[key] = {
         ...(c.blocked === true ? { blocked: true } : {}),
+        ...(c.blocked === true && c.goalSeen === true ? { goalSeen: true } : {}),
         manual: c.manual === true,
         replies,
         ...(dismissed.length ? { dismissed } : {}),
@@ -58,7 +60,12 @@ function applyImpl(raw: string | null, op: Op): string {
   const chat = state.chats[op.id] ??= { manual: false, replies: Object.create(null) };
   if (op.kind === "goal") {
     if (op.blocked) chat.blocked = true;
-    else delete chat.blocked;
+    else {
+      delete chat.blocked;
+      delete chat.goalSeen;
+    }
+  } else if (op.kind === "seeGoal") {
+    if (chat.blocked) chat.goalSeen = true;
   } else if (op.kind === "complete") {
     chat.replies[op.turn] = chat.replies[op.turn] === true || op.read;
     if (op.plan && !chat.dismissed?.includes(op.turn)) chat.plan = op.turn;
@@ -66,7 +73,10 @@ function applyImpl(raw: string | null, op: Op): string {
     if (op.turn) {
       if (Object.hasOwn(chat.replies, op.turn)) chat.replies[op.turn] = true;
     } else for (const turn of Object.keys(chat.replies)) chat.replies[turn] = true;
-    if (op.manual) chat.manual = false;
+    if (op.manual) {
+      chat.manual = false;
+      if (chat.blocked) chat.goalSeen = true;
+    }
   } else if (op.kind === "unread") chat.manual = true;
   else {
     const dismissed = op.turn ?? chat.plan;
@@ -77,20 +87,21 @@ function applyImpl(raw: string | null, op: Op): string {
   return JSON.stringify({ ...state, unread, plans });
 }
 function project(state: State) {
-  const blocked: string[] = [];
+  const blocked: string[] = [], seenGoals: string[] = [];
   const unread: string[] = [], plans: Record<string, string> = {}, pending: Record<string, string[]> = {};
   for (const [key, chat] of Object.entries(state.chats)) {
     if (chat.blocked) blocked.push(key);
+    if (chat.goalSeen) seenGoals.push(key);
     const turns = Object.entries(chat.replies).filter(([, read]) => !read).map(([turn]) => turn);
     if (turns.length) pending[key] = turns;
     if (chat.manual || turns.length) unread.push(key);
     if (chat.plan) plans[key] = chat.plan;
   }
-  return { unread, plans, pending, blocked };
+  return { unread, plans, pending, blocked, seenGoals };
 }
 function viewImpl(raw: string | null) { return project(parse(raw)); }
 module.exports = { operation: operationImpl, apply: applyImpl, view: viewImpl };
 export type { Op };
 export declare const operation: (value: unknown) => value is Op;
 export declare const apply: (raw: string | null, op: Op) => string;
-export declare const view: (raw: string | null) => { blocked: string[]; unread: string[]; plans: Record<string, string>; pending: Record<string, string[]> };
+export declare const view: (raw: string | null) => { blocked: string[]; seenGoals: string[]; unread: string[]; plans: Record<string, string>; pending: Record<string, string[]> };

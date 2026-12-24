@@ -494,6 +494,7 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   assert.ok(cues[0]?.shape && cues[0].width > 0);
   assert.deepEqual(cues[0].pulse, [[0, 'running']]);
   assert.deepEqual(cues[1], cues[0], 'same working mark and pulse, without rotation');
+  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals.png' });
   for (const view of [bar, main]) {
     const rendered = await view.innerText();
     assert.ok(rendered.indexOf(words[0]!) < rendered.indexOf(words[1]!));

@@ -30,7 +30,7 @@ export function useZen() {
 
 // The chat list owns read state and pending requests. Opening Matilda never marks a source chat read.
 export function MatildaZen({ workspace, children }: { workspace: WorkspaceController; children: ReactNode }) {
-  const { preferences, sidebarModel, attention, waitingIds, openThread } = workspace;
+  const { preferences, sidebarModel, attention, attentionOp, waitingIds, openThread } = workspace;
   const { workflowRuns, sidebarThreads, setOpenedRunId } = sidebarModel;
   const quiet = workspace.zen.active || preferences.zenMode;
   const chatId = workspace.view === "chat" ? workspace.selected?.id ?? null : null;
@@ -52,17 +52,20 @@ export function MatildaZen({ workspace, children }: { workspace: WorkspaceContro
       const blocker = work.get(thread.id);
       if (state === "waiting") decisions.push({ thread, reason: "Needs input", blocker });
       else if (attention.plans[thread.id]) decisions.push({ thread, reason: "Review plan", blocker });
-      else if (goals.has(thread.id)) decisions.push({ thread, reason: "Goal blocked", blocker });
-      else if (blocker) blocked.push({ thread, reason: blocker.reason, blocker });
+      else if (goals.has(thread.id)) {
+        const group = attention.seenGoals?.includes(thread.id) ? blocked : decisions;
+        group.push({ thread, reason: "Goal blocked", blocker });
+      } else if (blocker) blocked.push({ thread, reason: blocker.reason, blocker });
       else if (state === "error") blocked.push({ thread, reason: "Error" });
       else if (!quiet && state === "unread") replies.push({ thread, reason: "New reply" });
     }
     const open: Digest["open"] = ({ thread, blocker }) => {
+      if (goals.has(thread.id)) attentionOp({ kind: "seeGoal", id: thread.id });
       if (blocker && thread.id === blocker.root) setOpenedRunId(blocker.runId);
       void openThread(thread);
     };
     return { listed, enabled: quiet, decisions, blocked, replies, open };
-  }, [quiet, sidebarThreads, attention, waitingIds, openThread, blockers, setOpenedRunId]);
+  }, [quiet, sidebarThreads, attention, attentionOp, waitingIds, openThread, blockers, setOpenedRunId]);
   return <Zen.Provider value={digest}>{children}</Zen.Provider>;
 }
 
