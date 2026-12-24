@@ -63,6 +63,26 @@ test("current public media and evidence links resolve locally", async () => {
   assert.equal([...html.matchAll(/data-dashboard-panel="/g)].length, 0);
 });
 
+test("the README demos exist and download instructions match the packaged release", async () => {
+  const readme = await read("../readme.md");
+  for (const clip of ["plan-tour.webm", "map-guide.webm"]) {
+    const file = "website/assets/technical/" + clip;
+    assert.ok(readme.includes("](" + file + ")"), file);
+    assert.ok(existsSync(new URL("../" + file, root)), file);
+  }
+  // The installer can target a published version while the app version moves ahead.
+  const version = (await read("../scripts/install-elpis.sh")).match(/ELPIS_RELEASE_VERSION:-v([0-9.]+)\}/)?.[1];
+  assert.ok(version);
+  for (const file of ["../readme.md", "index.html", "technical.md", "technical.html"]) {
+    const page = await read(file);
+    for (const link of [
+      "releases/tag/v" + version, "v" + version + "/scripts/install-elpis.sh",
+      `elpis_${version}_amd64.deb`, `elpis-desktop_${version}_amd64.deb`,
+      `Elpis-${version}-x86_64.AppImage`,
+    ]) assert.ok(page.includes(link), `${file}: missing ${link}`);
+  }
+});
+
 test("public chart provenance matches the frozen source", async () => {
   const manifest = JSON.parse(await read("assets/technical/current-evidence-20260909.json"));
   const data = await read("evidence/COST_EFFICIENCY_METRICS.json");

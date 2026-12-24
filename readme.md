@@ -5,107 +5,67 @@
   </picture>
 </h1>
 
-<p align="center"><b>Plan a coding task, see who owns each step and review the result before it lands.</b></p>
-<p align="center"><i>You put an agent into an Elpis, and it becomes Elpis. Be Elpis, my friend.</i></p>
+<p align="center"><b>Choose what each coding agent sees, where it can write and who checks its work.</b></p>
 
-<p align="center">Elpis is an open-source AI coding agent harness for Linux built on OpenAI Codex. Run a team in the Electron desktop app or the Rust terminal. Choose which files go into a prompt, give each agent a folder to work in and review the changes together.</p>
+<p align="center">Elpis is an open-source fork of OpenAI Codex for Linux. Its desktop and terminal apps share one Rust engine and a local conversation history. Switch models, trace a change back to the chat that produced it and retry just the work that failed review.</p>
 
-<p align="center">Alpha · v0.5.5 · Linux x86_64 · in daily use by its author</p>
+<p align="center"><a href="#quick-start">Install</a> · <a href="https://elpis.masihmoafi.com/#context">Try the Context Ledger</a> · <a href="docs/GUIDE.md">Technical guide</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="LICENSE">License</a></p>
 
-<p align="center"><a href="https://github.com/MasihMoafi/Elpis/releases">Releases</a> · <a href="https://elpis.masihmoafi.com">Website</a> · <a href="docs/GUIDE.md">Technical guide</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="LICENSE">License</a></p>
+## From a task list to a reviewed change
 
-## Demo
+On the desktop, ask the coordinator, **Mother**, to draw your open **Ledger** tasks. On the **Board**, edit the plan before anyone starts. In this example two checks can run side by side, and the final review waits for both.
 
-[![Elpis Map showing the voice, workflow and context teams in a sample release review](website/assets/technical/team-map-poster.png)](https://elpis.masihmoafi.com/#team-map)
+[![Four tasks on the Board with parallel checks before the final review](website/assets/technical/plan-shown.png)](website/assets/technical/plan-tour.webm)
 
-[Try the Context Ledger in your browser](https://elpis.masihmoafi.com/#context). Click **Project AGENTS.md**. The instructions for the next request drop from about 5,400 tokens to 3,500. The current conversation stays the same. Click again to put the file back.
+[Watch the plan take shape · 19 seconds](website/assets/technical/plan-tour.webm) · [Find a worker among 18 chats · 26 seconds](website/assets/technical/map-guide.webm)
 
-**Desktop recordings with sample data** · [Draw and edit a plan · 19 seconds](https://elpis.masihmoafi.com/#demo) · [Find a worker’s chat · 26 seconds](https://elpis.masihmoafi.com/#team-map)
+Open the **Map** to jump from a worker to its conversation. If a check fails, send that step back to its writer and checker. The other completed steps keep their results.
 
-### New in 0.5.5
-
-- Draw the open Ledger tasks on the Board. Edit a step, inspect its dependencies and choose when to start. Follow the review back to the original conversation.
-- Pick up a chat after a disconnect with the unsent draft intact. Context edits survive a lost save confirmation.
-- Keep listening when you switch chats. Matilda can reuse the ChatGPT voice connection between replies in the same conversation.
-
-[Full release notes](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5)
-
-<details>
-<summary>Terminal demo</summary>
-
-<p align="center"><img src="website/assets/technical/elpis-demo.gif" alt="The terminal shortens a long search result before sending it to the model."></p>
-
-</details>
+> **Download or preview?** [v0.5.4](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4) is the published Linux build. The recordings use sample data from the development version on `main`. See [what changed since the release](https://github.com/MasihMoafi/Elpis/compare/v0.5.4...main).
 
 ## Quick start
 
-This command installs both apps, the desktop app and the terminal app, on Linux x86_64:
+On Linux x86_64, [review the installer](scripts/install.sh) or run this command to install both apps from the latest published release. The installer also sets up local document search.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/main/scripts/install.sh | bash
 ```
 
-Then run `elpis-app` for the desktop app or `elpis` for the terminal app. Sign in with ChatGPT or Claude, or set up a provider. Claude models run through your own [Claude Code](https://code.claude.com) install. Open Context to see which instructions and files will go into the first message.
+Open `elpis-app` on the desktop or `elpis` in a terminal. Sign in with ChatGPT, use your [Claude Code](https://code.claude.com) installation or configure a provider. Both apps use `~/.elpis-next` by default. Set `ELPIS_HOME` to choose another folder.
+
+**Try it before signing in.** In the [interactive Context Ledger](https://elpis.masihmoafi.com/#context), deselect **Project AGENTS.md**. The sample estimate for the next request drops from about 5,400 tokens to 3,500. Select it again to restore the file. Earlier messages stay intact.
 
 <details>
 <summary>Other ways to install</summary>
 
-Choose a package from the [v0.5.5 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5). Each package has a matching SHA-256 checksum.
+Choose a package from the [v0.5.4 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4). Each package has a matching SHA-256 checksum.
 
-- **Ubuntu 24.04 or Debian 13 and later** — `sudo apt install ./elpis_0.5.5_amd64.deb ./elpis-desktop_0.5.5_amd64.deb`
-- **Fedora, Arch and Omarchy** — Run `chmod +x Elpis-0.5.5-x86_64.AppImage`, then `./Elpis-0.5.5-x86_64.AppImage`. Add `elpis` to open the terminal app.
-- **Arch, Omarchy (native package):** `git clone https://github.com/MasihMoafi/Elpis && cd Elpis/packaging/aur/elpis-bin && makepkg -si`
-- **Terminal app only:** `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.5/scripts/install-elpis.sh | bash`
-- **Terminal app with npm:** `npm install -g elpis-cli`, then `elpis`. The first run downloads the v0.5.5 release and checks its SHA-256.
+- **Ubuntu 24.04 or Debian 13 and later** — `sudo apt install ./elpis_0.5.4_amd64.deb ./elpis-desktop_0.5.4_amd64.deb`
+- **Fedora, Arch and Omarchy** — Run `chmod +x Elpis-0.5.4-x86_64.AppImage`, then `./Elpis-0.5.4-x86_64.AppImage`. Add `elpis` to open the terminal app.
+- **Arch or Omarchy with a native package** — `git clone https://github.com/MasihMoafi/Elpis && cd Elpis/packaging/aur/elpis-bin && makepkg -si`
+- **Terminal only** — `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.4/scripts/install-elpis.sh | bash`
+- **Terminal with npm** — `npm install -g elpis-cli`, then `elpis`. The first run downloads and verifies the binary.
 
-Both apps share one engine and one state folder, `~/.elpis-next`.
 </details>
 
-## The problem
+## What’s new on main
 
-Without Elpis, a coding agent loads every instruction file it finds and keeps the whole conversation until the window fills. You cannot see what it was told, and you cannot take it back. Several agents on one task make it worse: they write over each other's files, nobody checks the work, and you merge the result by hand.
+- **Correct one follow-up.** Edit or rewind at the message that changed the request, even when several follow-ups arrived during the same turn. Collapse the chat box to read more of the answer. Stop stays within reach while the agent works.
+- **See who is working together.** The Map can include standalone chats. Agents can distinguish their parent, children, siblings and independent peers when routing a message. Open the conversation to inspect the handoff.
+- **Talk and type in the same chat.** Both sides of a voice call appear beside typed messages. Live speech stays visible until you reload or close the window. Read Aloud is separate and keeps playing when you switch chats.
+- **Bring your tools and history.** Find project skills with `/` or `$`, search enabled plugin skills and import saved conversations from Codex, Claude Code or fx. The fx import brings in saved text only.
+- **Inspect a repository.** Open **Observability → Codebase** and add a local Git project to see churn, repeated code and worktrees. **Trajectory** shows requests, tool calls, token use and cache hits for a chat.
 
-Elpis treats both as one problem: the context an agent works in. With Elpis, two rules apply:
+[![The Map groups workers and their chats in a sample release review](website/assets/technical/team-map-poster.png)](website/assets/technical/map-guide.webm)
 
-- **You choose what each agent sees.** The Context Ledger lists every instruction file, chosen file and memory with its token cost, and you include or exclude each one.
-- **Each agent owns what it writes.** In a workflow every agent has its own folder, a second agent checks its work, and the Mother agent reviews the combined result before anything reaches your project.
+## How a team shares a repository
 
-### Where the context went
+In a Git project, Elpis gives each writer a separate worktree. Two writers scheduled in parallel must have disjoint folders. Elpis checks changed paths and fails a step that writes outside its assigned scope. Outside Git, folder assignments are instructions only.
 
-In one recorded coding task, tool results accounted for about 658,000 raw candidate tokens (96.3%). Most of the material the pruner could discard came from those results: a single search returned 18,930 characters, even though only a few matches mattered for the next step. The percentage describes **incoming material in that run**, not the share of every conversation that is safe to remove.
+Each writer has a checker. A checker reads the work and writes its findings in its own check folder. Mother reviews the combined change and evidence before the project can advance. [Work graph rules](docs/WORK_GRAPHS.md)
 
-![Historical run: tool output dominates incoming context; the chart follows it through 42 pruning passes and shows what was retained](website/assets/technical/sankey_context_flow.svg)
-
-![Original screenshot: repeated tool calls gathering redundant context during a coding task](website/assets/technical/showcase-of-how-much-tool-calls.png)
-
-The chart records an older automatic pruning configuration. Current Smart Prune acts on fresh tool results before they enter history. [See the original search result beside its shortened version.](website/technical.md#historical-pruning-example)
-
-## How it works
-
-Elpis keeps Codex's Rust engine, its tools and its sandbox, and adds its controls around the chosen model:
-
-- **Context Ledger.** It shows every instruction file, file and memory an agent receives, with its token cost. You include or exclude each one.
-  <img src="website/assets/technical/context-ledger.webp" alt="The Context Ledger in the Elpis terminal app: each instruction file with its token cost and an INCLUDED mark" width="420">
-- **Workflows.** Describe the job to Mother or ask her to draw the open tasks from your project Ledger. Edit the Board, check which steps can run together and open a worker’s conversation from the Map. A failed review can go back to that writer and checker without repeating the finished work.
-
-  [![Four Ledger tasks on the Board. The two middle checks can run in parallel before the final review.](website/assets/technical/plan-shown.png)](https://elpis.masihmoafi.com/#demo)
-
-- **Observability & Codebase Health.** Every request, tool call, token and cache hit sits on one Trajectory timeline (desktop Observability page and terminal `/dashboard`), alongside a **Codebase** dashboard for any Git project: size, churn, duplicates, worktrees, Clean Code metrics (DRY blocks, function length/args, commented-out code, naming), bounded linter checks (`ruff`, `biome`, `oxlint`, `eslint`), and agent-readiness history.
-- **Read Aloud, Automations & Skills.** Hear replies with local Kokoro or supported API voices, schedule recurring prompts/workflows, and manage reusable `SKILL.md` skills and MCP servers directly in the desktop app.
-- **One app for every model.** GPT, Claude, Gemini and OpenRouter, through your ChatGPT or Claude subscription or an API key. You can switch models without losing the thread, and import chats from Claude Code, Codex and fx (saved text only).
-- **Two apps, one engine.** A desktop app with light and dark themes and a terminal app share sessions and state. In the terminal, the Agent command center shows each helper under its parent chat.
-
-  ![The Agent command center in the Elpis terminal app, with example tasks: GPT and Claude helpers under their parent chat, each model in its own colour](website/assets/technical/tui-agent-command-center.webp)
-
-- **Love Spot.** Draw beside a chat, paste a screenshot and mark the part you want Matilda to inspect.
-
-  ![Love Spot: Matilda answers on the drawing board](website/assets/technical/lovespot.gif)
-
-![One Elpis desktop chat in six themes: Elpis dark and light, Midnight dark, Paper light, Plum dark and Midnight light](website/assets/technical/themes.gif)
-
-The desktop app is Electron with a Node bridge, which drives each agent over the Agent Client Protocol. No model weights are bundled. State lives in `~/.elpis-next`, or in the folder that `ELPIS_HOME` names.
-
-**How a workflow orders its steps.** Elpis sorts the board with Kahn's algorithm. An agent starts when everything it waits for has passed, and the check of that work has passed too. Agents in one wave run side by side. Elpis refuses a loop before any agent starts, unless you choose the Recursive pattern and a round limit. The Voting team runs in four waves:
+<details>
+<summary>Example · three independent answers and a checked tally</summary>
 
 ```mermaid
 %% id: voting-waves
@@ -122,63 +82,65 @@ flowchart LR
 
 <img src="website/assets/technical/workflows-voting-dark.png" alt="A finished Voting workflow in the Elpis desktop app: the Mother agent starts three answering agents, each checked, and a tally agent joins their answers">
 
-Details: [technical guide](docs/GUIDE.md#runtime-architecture), [context](docs/context.md), [sessions](docs/sessions.md).
+</details>
 
-## Current state
+## What travels with a chat
 
-The state of each item, with its check and evidence: [production.md](docs/specs/production.md).
+Use GPT, Claude, Gemini or OpenRouter with a supported account or key. Elpis keeps the [conversation](docs/sessions.md), [context choices](docs/context.md) and tool permissions in the workspace. The Context Ledger shows the estimated cost of instructions, selected files and memories for the next request. Excluding a file from that request leaves filesystem permissions unchanged.
 
-- **Verified:** the Voting workflow on two models, and the release checks of each terminal release (both under [Evidence](#evidence)).
-- **Under acceptance:** Smart Prune and reasoning expiry are experimental. The codebase dashboard (size, churn, duplicates and agent readiness for any Git project open in Elpis) is built and installed but not yet in a release; its items are in [codebase-dashboard.md](docs/specs/codebase-dashboard.md).
-- **Planned:** see [Next](#next).
-- **Unsupported:** macOS and Windows builds. Not claimed: the whole inherited Codex test suite.
+<img src="website/assets/technical/context-ledger.webp" alt="Terminal Context Ledger showing individual instruction files and token estimates" width="460">
 
-## What sets it apart
+**Matilda** can stay pinned beside your work. In **Love Spot**, paste a screenshot, draw around the part you mean and read her reply on the same board. Use **Workflows → Scheduled** to run a recurring prompt or workflow while Elpis is open or in the tray.
 
-**Who may write what: ownership, as in Rust.** Rust lets many readers or one writer hold a value, never both, and checks this before the program runs. Elpis applies the same rule to agents:
+<details>
+<summary>See Love Spot, the terminal agent tree and desktop themes</summary>
 
-| Rust | Elpis workflow |
-| --- | --- |
-| A value has one owner | Each agent owns `agents/<its name>` and the folders you give it. In a Git project it works in its own worktree, and a step that changed files outside its folders fails. |
-| Shared borrows read, never write | A check follows every writer. It reads the writer's work and writes only `agents/<name>/check`. |
-| No two mutable borrows at once | Two agents linked to work alongside may not share a folder. |
-| The owner decides what lives | The Mother agent reviews the combined commit. It must pass it with evidence before Elpis fast-forwards your project. |
+![Matilda replies on the drawing board](website/assets/technical/lovespot.gif)
 
-The tradeoff: outside a Git project the folders are instructions, not enforced.
+![The terminal groups helpers under the chat that started them](website/assets/technical/tui-agent-command-center.webp)
 
-**What Elpis builds on, and what it adds.** Elpis is a fork of [OpenAI's Codex](https://github.com/openai/codex) (Apache-2.0). Its engine, about 2.3 million lines in `codex-rs/`, carries Elpis's changes but stays close to upstream. Outside the engine the repository holds about 360,000 lines, 13% of its code: the desktop app with its bridge, the workflows, the tools, the website and the scripts. The Context Ledger and the other terminal additions live inside `codex-rs/`. Elpis keeps the attribution and notices of upstream Codex ([LICENSE](LICENSE)). The Observability page is a port of the Trajectory view from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT); thank you to its authors.
+![One conversation in six desktop themes](website/assets/technical/themes.gif)
 
-### Elpis vs. Codex
+</details>
 
-Upstream Codex gives Elpis its Rust turn loop, tool execution, patch handling, sessions, and OS sandbox. Elpis keeps that execution foundation and adds the controls below.
+## Evidence and limits
 
-| Capability | Upstream Codex | Elpis |
-| --- | --- | --- |
-| Context admission | Loads instruction context automatically, without a per-item admission view in the terminal. | **Context Ledger** (`admission.toml`) shows instruction files, memories, and chosen files with token estimates, so you can include or exclude each item. |
-| Large tool outputs | Keeps raw outputs in history until truncation or compaction rewrites the conversation. | **Smart Prune** (experimental) shortens eligible fresh tool outputs before first admission, leaves earlier turns unchanged so prompt caches stay valid, writes an fsynced audit first, and returns the exact original output on any error. |
-| Multi-agent work | Has helper agents, but no deterministic folder-scoped dependency graph. | **Work graphs** validate the dependency graph, run dependency-ready agents in waves, isolate writers in worktrees and folder scopes, and keep checker evidence explicit. |
-| Models and providers | Centers on OpenAI-compatible local use. | GPT, Claude, Gemini, and OpenRouter share one thread state through Elpis's provider adapters. |
-| Interface and evidence | A terminal-first local interface. | One Rust engine backs the terminal app and the Linux desktop app, with a per-request Observability timeline of tokens, tool calls, and cache hits. |
+Elpis is in alpha on Linux x86_64. Smart Prune and reasoning expiry are experimental. See [production checks](docs/specs/production.md), [Codebase checks](docs/specs/codebase-dashboard.md) and the [desktop build results](https://github.com/MasihMoafi/Elpis/actions/workflows/elpis-desktop.yml?query=branch%3Amain).
 
-**How Smart Prune works inside the loop.** `codex-rs/core/src/session/turn.rs` gathers finished tool outputs in `drain_in_flight`; admitted items are then written into history. Elpis inserts `optimize_pending_outputs` from `codex-rs/core/src/session/smart_prune.rs` between those steps:
+- In the workflow trial, a Voting team (three answering agents and one tally agent, each with its own check) finished on GPT-6 Luna and on Claude Haiku 5.5 in 74 to 100 seconds. The test is [`tests/canvas-live.runtime.mts`](apps/elpis-desktop/tests/canvas-live.runtime.mts).
+- [Release checks](https://github.com/MasihMoafi/Elpis/actions/workflows/embedded-elpis-linux.yml) cover the Rust engine, runtime behavior and clean offline installs. They do not measure code quality.
+
+<details>
+<summary>Smart Prune · what was measured and how the original result is preserved</summary>
+
+### Where the context went
+
+In one recorded coding task, tool results accounted for about 658,000 raw candidate tokens (96.3%). Most of the material the pruner could discard came from those results. A single search returned 18,930 characters, even though only a few matches mattered for the next step. The percentage describes **incoming material in that run**. It does not measure how much can be removed safely.
+
+![Historical run: tool output dominates incoming context; the chart follows it through 42 pruning passes and shows what was retained](website/assets/technical/sankey_context_flow.svg)
+
+![Original screenshot: repeated tool calls gathering redundant context during a coding task](website/assets/technical/showcase-of-how-much-tool-calls.png)
+
+The chart records an older automatic pruning configuration. Current Smart Prune acts on fresh tool results before they enter history. [See the original search result beside its shortened version.](website/technical.md#historical-pruning-example)
+
+![Terminal demo of shortening a long search result before it enters the conversation](website/assets/technical/elpis-demo.gif)
+
+The [turn loop](codex-rs/core/src/session/turn.rs) calls [Smart Prune](codex-rs/core/src/session/smart_prune.rs) after tools finish and before writing results into history.
 
 1. A finished tool output waits in a pending list. Nothing enters history yet.
 2. Deterministic filters skip outputs under 1,024 estimated tokens, non-text items, runtime failures, and hook feedback. Error and policy text stays exact.
 3. Eligible outputs go to a separate optimizer call (`gpt-5.6-luna` by default), which must return a strict JSON decision (`compact` or `unchanged`) for every call ID.
 4. A missing, duplicate, or malformed call ID rejects the batch, returns the raw outputs, and turns Smart Prune off for the rest of that turn. A valid summary is accepted only if it saves at least 256 tokens and at least 20 percent.
 5. Before admission, `codex-rs/core/src/session/smart_prune_audit.rs` writes the exact original and compact text to a private pending directory, fsyncs the record, and publishes it with an atomic rename under `logs/smart-prune/admissions`.
-6. Only then is the shorter output appended after the existing history. Earlier turns never change, so the provider prompt cache remains valid.
+6. Only then is the shorter output appended after the existing history. Earlier turns keep their original text, which allows providers to reuse a cached prefix.
 
-## Evidence
+</details>
 
-- **Workflows:** a Voting team (three answering agents and one tally agent, each with its own check) finished on GPT-6 Luna and on Claude Haiku 5.5 in 74 to 100 seconds. The test is [`tests/canvas-live.runtime.mts`](apps/elpis-desktop/tests/canvas-live.runtime.mts).
-- **Releases:** [Release CI](https://github.com/MasihMoafi/Elpis/actions/workflows/embedded-elpis-linux.yml) gates each terminal release on Elpis's Rust checks, runtime evals with failing controls and clean offline installs. These checks do not prove that Elpis writes better code.
+## Credits
 
-## Next
+Elpis builds on [OpenAI Codex](https://github.com/openai/codex) under [Apache 2.0](LICENSE). Its Rust engine provides the turn loop, tools, patch handling and sandbox. The Electron desktop connects through a Node bridge. The Observability timeline adapts the Trajectory view from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) under the MIT license. See [NOTICE](NOTICE).
 
-- **Matilda as the one agent you talk to.** She routes work to the right agents, sets up workflows, keeps schedules and reminds you, on the model of DeepSeek Harness's super agent.
-
-[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and report a bug.
+*You put an agent into an Elpis, and it becomes Elpis. Be Elpis, my friend.*
 
 <!-- more-projects:start -->
 ## More projects
