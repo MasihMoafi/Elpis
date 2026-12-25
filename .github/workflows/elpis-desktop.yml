@@ -51,10 +51,10 @@ jobs:
       - name: Prepare the retained UI checkpoint
         run: |
           bash scripts/fetch-retained.sh
-      - name: Bind the renderer and complete regression plan to eight shards (six took 9.5 min on the slowest, 7 Nov)
+      - name: Bind the renderer and complete regression plan to parallel shards
         id: plan
         run: |
-          node scripts/renderer-artifact-gate.mts --prepare "$RUNNER_TEMP/elpis-ui-plan" 8
+          node scripts/renderer-artifact-gate.mts --prepare "$RUNNER_TEMP/elpis-ui-plan" 16
           node --input-type=module -e '
             import fs from "node:fs";
             const { shardCount } = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -192,7 +192,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tiers: ['fast bridge desktop']
+        # Bridge alone takes longer than fast and desktop combined. Keep separate runners and evidence.
+        tiers: ['fast desktop', 'bridge']
     defaults:
       run:
         working-directory: apps/elpis-desktop
@@ -210,6 +211,7 @@ jobs:
       - name: Install the ACP test agent dependencies
         run: npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - name: Check native Codex proxy isolation and edit handover
+        if: strategy.job-index == 0
         run: node --test ../../tools/elpis-claude/test/{native-proxy,handover-subscribe}.test.mts
       - name: Install the Electron test binary
         run: node node_modules/electron/install.js
@@ -220,6 +222,7 @@ jobs:
       - name: Run the gate (${{ matrix.tiers }})
         run: node scripts/test-gate.mts ${{ matrix.tiers }}
       - name: Check Ledger file scopes through the worker adapter
+        if: strategy.job-index == 0
         run: node --test --test-name-pattern="Ledger exact file scopes" ../../tools/elpis-claude/test/elpis-acp-agent.test.mts
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
