@@ -122,3 +122,9 @@ The table below tracks outstanding measurements in `ui-check.known.json`. Static
 | R7 | `/` sidebar `.nav-list` | The check reads 1 px on filled Elpis glyphs; drawn, the outlined ones match lucide (1.2–1.3 px), but the Elpis mark is a solid 2 px mark; evening it means redrawing his logo mark |
 | R7 | `/` composer `.composer-tray` | Drawn the same (folder 1.04 px, laptop 1.08 px at 13 px), but the folder is filled, so the check reads 1 px; declaring a stroke on Elpis glyphs would also hide the real cases above |
 | R7 | `/` composer `.composer-right` | Measure the context gauge on its shared 24-unit grid alongside the other controls. |
+
+### Tool outcomes
+
+- Keep the action on the leading edge and the outcome and duration on the trailing edge. Opening the disclosure must not move a failure into the body or repeat it. At narrow widths both columns can wrap.
+- Put the finding first. Use ordinary text for an empty search or a session outside the current profile. Reserve the destructive token for an actual failure, never for the complete log.
+- A tool has arguments and a result; a shell command has a script and may have an exit code. Do not use the shell layout for protocol envelopes. Keep full output and input available by disclosure.

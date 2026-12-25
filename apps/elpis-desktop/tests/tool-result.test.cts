@@ -29,7 +29,11 @@ test('expanded tools put findings and failures first and keep the original resul
     assert.match(await cards.first().innerText(), /Two matches[^]*Bridge[^]*Spans[^]*Full result[^]*Input/);
     assert.doesNotMatch(await cards.first().innerText(), /Stored separately/);
     assert.match(await cards.nth(1).innerText(), /^Collection unavailable[^]*Input/);
-    assert.match(await cards.last().innerText(), /^Exit code 1[^]*Checking[^]*Last line/);
+    assert.match(await steps.last().innerText(), /failed · exit 1/i);
+    assert.match(await cards.last().innerText(), /^Checking[^]*Last line/);
+    await steps.last().click();
+    assert.match(await steps.last().innerText(), /failed · exit 1/i);
+    await steps.last().click();
     assert.doesNotMatch(await cards.last().innerText(), /File 10/);
     for (const [card, expected] of [[cards.first(), raw], [cards.last(), log]] as const) {
       await card.getByText('Full result', { exact: true }).click();

@@ -43,3 +43,14 @@ test("search treats an empty result as data, not an execution failure", async ()
   assert.equal(empty.text, "No matches");
   await assert.rejects(run("["));
 });
+
+test("an MCP error keeps its real result, never a shell command or an exit code", () => {
+  const result = { content: [{ type: "text", text: "Session not found." }], isError: true };
+  const card = toolItem("call", { name: "MCP", title: "elpis-agents / session_status", raw: {}, response: null,
+    text: JSON.stringify(result), diffs: [], status: "failed", declined: false, shown: true, start: 0, end: 1 }, "/project");
+  assert.equal(card.type, "mcpToolCall");
+  assert.equal(card.tool, "session_status");
+  assert.deepEqual(card.result, result);
+  assert.equal(card.status, "failed");
+  assert.ok(!("exitCode" in card) && !("command" in card));
+});

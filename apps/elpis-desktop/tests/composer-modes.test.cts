@@ -97,7 +97,7 @@ test('shell output streams into the transcript, including a failed exit, and a r
   await eventually(() => assert.equal(sent(f, '/shell').length, 1));
   f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 'shell-turn', item: { id: 'shell-output', type: 'commandExecution', source: 'userShell', command: 'printf output; exit 7', aggregatedOutput: 'NATIVE_SHELL_OUTPUT_731', exitCode: 7, status: 'completed' } } });
   await f.page.locator('.chat-scroll').getByText('NATIVE_SHELL_OUTPUT_731', { exact: true }).waitFor();
-  await f.page.getByText('Exit code 7', { exact: true }).waitFor();
+  await f.page.getByText('failed · exit 7', { exact: true }).waitFor();
   assert.equal(sent(f, '/turns').length + sent(f, '/steer').length + sent(f, '/interrupt').length, 0);
 }));
 

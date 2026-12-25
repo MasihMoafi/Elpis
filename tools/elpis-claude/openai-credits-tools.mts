@@ -57,7 +57,7 @@ export class CreditTools {
           this.handlers.set(name, args => ({
             title,
             kind: "other",
-            toolName: title,
+            toolName: "MCP",
             rawInput: args as ToolState["raw"],
             requiresApproval: true,
             async run(runSignal) {

@@ -111,7 +111,7 @@ export function createLaneBuilder({ notify, addChars, lastContext, sendUsage, no
           notify("item/completed", { item, threadId, turnId, completedAtMs: now() });
           lane.items.push(item);
           chars("toolCalls", JSON.stringify(t.raw).length);
-          chars("toolResults", (item.aggregatedOutput ?? item.changes?.map((c) => c.diff).join("") ?? "").length);
+          chars("toolResults", (item.type === "mcpToolCall" ? t.text ?? "" : item.aggregatedOutput ?? item.changes?.map((c) => c.diff).join("") ?? "").length);
         }
       }
     };

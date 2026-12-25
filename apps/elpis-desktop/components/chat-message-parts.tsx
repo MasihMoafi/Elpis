@@ -190,9 +190,6 @@ export function WorkflowNoticeStep({ notice }: { notice: WorkflowNotice }) {
   );
 }
 
-/** A command as Claude's desktop app shows it in an opened group: a short title, the script in a bordered block
- * coloured as shell, then its output; a failed command's exit code and output in red. */
-
 /** The evidence a workflow prompt carries as JSON (Mother's checkpoint and recovery prompts, an agent's connected answers):
  * the chat folds it under its label, pretty-printed, after the prompt's own words. */
 export const EVIDENCE =
@@ -229,18 +226,13 @@ export function CommandStep({ item, open = true }: { item: Item; open?: boolean 
       failed={failed}
       title={<FilePathText text={stepLabel(item)} />}
       meta={
-        open ? (
-          duration || undefined
-        ) : (
-          <>
-            <span>{outcome}</span>
-            {duration && <span>{duration}</span>}
-          </>
-        )
+        <>
+          {(!open || failed) && <span className={failed ? "step-status failed" : "step-status"}>{outcome}</span>}
+          {duration && <span>{duration}</span>}
+        </>
       }
       body={
         <>
-          {failed && typeof item.exitCode === "number" && <p className="step-exit">Exit code {item.exitCode}</p>}
           {output && <ToolResult value={output} />}
           <pre className="step-script" title={text(item.cwd) || undefined}>
             <code>

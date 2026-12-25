@@ -55,6 +55,16 @@ export const plainCommand = (c: string) => (c.startsWith("bash -lc '") && c.ends
 export function toolItem(id: string, t: ToolState, cwd: string): TranscriptItem {
   const r = t.raw, resp = t.response ?? {};
   const status = t.declined ? "declined" : t.status;
+  if (t.name === "MCP" && t.title?.includes(" / ")) {
+    const split = t.title.indexOf(" / ");
+    let result: unknown = null;
+    if (t.text) {
+      try { result = JSON.parse(t.text); }
+      catch { result = { content: [{ type: "text", text: t.text }] }; }
+    }
+    return { type: "mcpToolCall", id, status, server: t.title.slice(0, split), tool: t.title.slice(split + 3),
+      arguments: r, result, error: null, durationMs: t.end ? t.end - t.start : null };
+  }
   const path = EDIT_TOOLS.has(t.name as string) && (resp.filePath ?? r.file_path ?? r.notebook_path ?? t.diffs.at(-1)?.path);
   if (path) {
     const d = t.diffs.at(-1);
