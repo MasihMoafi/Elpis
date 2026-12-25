@@ -162,10 +162,10 @@ test("a replaced openai-credits.env key is used without restarting the credits a
   assert.equal(mock.modelRequests.at(-1), "Bearer test-first-key");
 
   fs.writeFileSync(keyFile, "OPENAI_API_KEY=test-second-key\n", { mode: 0o600 });
+  await acp.call("session/prompt", { sessionId: first.sessionId, prompt: [{ type: "text", text: "ping" }] });
+  assert.equal(mock.requests.at(-1)?.authorization, "Bearer test-second-key");
   const second = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { ephemeral: true } });
   assert.equal(mock.modelRequests.at(-1), "Bearer test-second-key");
-  await acp.call("session/prompt", { sessionId: second.sessionId, prompt: [{ type: "text", text: "ping" }] });
-  assert.equal(mock.requests.at(-1)?.authorization, "Bearer test-second-key");
   assert.notEqual(first.sessionId, second.sessionId);
 });
 
