@@ -143,7 +143,7 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
   } finally { await f.close(); }
 });
 
-test('New chat joins the project bar to the frame without cutting the editor corners', async () => {
+test('New chat joins the project bar to the frame and keeps its hide control aligned', async () => {
   const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle: 'rounded' }) } });
   try {
     await f.open('chat-a');
@@ -169,7 +169,32 @@ test('New chat joins the project bar to the frame without cutting the editor cor
         };
       });
       assert.deepEqual(shape, { aligned: true, joined: true, rounded: true });
+      const alignment = await tray.evaluate((bar: HTMLElement) => {
+        const centre = (element: Element) => {
+          const rect = element.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        };
+        const toggle = document.querySelector('.composer-toggle'), composer = document.querySelector('.composer'),
+          environment = bar.querySelector('[data-composer-control="environment"]'), project = bar.querySelector('[data-composer-control="project"]');
+        if (!toggle || !composer || !environment || !project) throw Error('Missing composer control');
+        return { toggle: centre(toggle), environment: centre(environment), project: centre(project), composer: centre(composer) };
+      });
+      assert.ok(Math.abs(alignment.toggle.y - alignment.environment.y) < 0.6,
+        `Hide chat box shares Local's centre line: ${JSON.stringify(alignment)}`);
+      assert.ok(Math.abs(alignment.toggle.y - alignment.project.y) < 0.6,
+        `Hide chat box shares the project chip's centre line: ${JSON.stringify(alignment)}`);
+      assert.ok(Math.abs(alignment.toggle.x - alignment.composer.x) < 0.6,
+        `Hide chat box stays horizontally centred: ${JSON.stringify(alignment)}`);
     }
+    await f.page.getByRole('button', { name: 'Hide chat box', exact: true }).click();
+    assert.equal(await f.composer.isVisible(), false);
+    const folded = await f.page.locator('.composer').evaluate((form: HTMLElement) => {
+      const strip = form.getBoundingClientRect(), toggle = form.querySelector('.composer-toggle')!.getBoundingClientRect();
+      return { strip: (strip.top + strip.bottom) / 2, toggle: (toggle.top + toggle.bottom) / 2 };
+    });
+    assert.ok(Math.abs(folded.toggle - folded.strip) < 0.6, `folded Hide chat box stays centred: ${JSON.stringify(folded)}`);
+    await f.page.getByRole('button', { name: 'Show chat box', exact: true }).press('Enter');
+    await f.composer.and(f.page.locator(':focus')).waitFor();
     assert.equal(await f.composer.inputValue(), 'Draft · پیش نویس');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

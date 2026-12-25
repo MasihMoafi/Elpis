@@ -456,12 +456,21 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   border:1px solid var(--hairline); border-radius:var(--radius-lg);
 }
 .composer > .composer-toggle:hover { background:var(--hover); color:var(--foreground); }
+.composer-wrap:has(> .composer-tray) {
+  --composer-toggle-lift:calc(4px + (var(--control-h) / 2));
+}
+:root[data-corners="rounded"] .composer-wrap:has(> .composer-tray) {
+  --composer-toggle-lift:calc(var(--frame-inset) + (var(--control-h) / 2) + 1px);
+}
+.composer-wrap:has(> .composer-tray) .composer > .composer-toggle {
+  top:calc(0px - var(--composer-toggle-lift));
+}
 .composer-wrap:has(.composer[data-collapsed]) {
   & > .composer-tray, & .composer-meta { display:none; }
   & .composer-frame, & .composer { padding:0; background:transparent; box-shadow:none; border:0; }
   & .composer { min-height:32px; }
   & .composer::before { content:none; }
-  & .composer-toggle { top:50%; background:var(--card); }
+  & .composer > .composer-toggle[aria-expanded] { top:50%; background:var(--card); }
   & .composer > :not(.composer-toggle, .composer-controls),
   & .composer-controls:not(:has(.stop-button)),
   & .composer-controls :is(.model-controls, .composer-right > :not(.composer-actions), .composer-actions > :not(.stop-button)) { display:none; }
