@@ -11,7 +11,7 @@ import type { Exchange } from "./roadmap-messages.mts";
 type Start = { model: string; cwd: string; text: string };
 type Directory = {
   createThread?(body: object): Promise<{ thread: { id: string; model?: string | null | undefined } }>;
-  send?(id: string, body: object): Promise<{ turn?: { id?: string } }>;
+  send?(id: string, body: object): Promise<unknown>;
   notifyActiveInbox(to: string): Promise<void>;
   requestInboxReply(to: string, from: string, item: string): Promise<string | null>;
   contextSwitches(): Promise<{ subagents: boolean }>;
@@ -82,7 +82,9 @@ export function sessionMail(client: Directory, home: string, confirm?: (request:
       if (thread.model !== model) return { ...receipt, startedTurn: false, message: "Model not confirmed. Nothing sent." };
       try {
         const response = await client.send(thread.id, { text: prompt, model, permissions: "ask" });
-        if (response.turn?.id) return { ...receipt, startedTurn: true, turnId: response.turn.id };
+        if (response && typeof response === "object" && "turn" in response && response.turn &&
+            typeof response.turn === "object" && "id" in response.turn && typeof response.turn.id === "string" && response.turn.id)
+          return { ...receipt, startedTurn: true, turnId: response.turn.id };
       } catch { /* A lost acknowledgement must not create another paid turn. */ }
       return { ...receipt, startedTurn: null, message: "Start unconfirmed. Check this chat before retrying." };
     }
