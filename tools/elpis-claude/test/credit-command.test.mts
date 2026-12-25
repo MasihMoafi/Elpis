@@ -33,3 +33,13 @@ test("a signal is reported as a signal rather than exit 1", async () => {
   assert.equal(card.exitCode, null);
   assert.match(card.aggregatedOutput!, /SIGTERM/);
 });
+
+test("search treats an empty result as data, not an execution failure", async () => {
+  const search = tools.find(tool => tool.definition.name === "grep_search")!;
+  const run = (pattern: string) => search.prepare({ pattern, path: "tools/elpis-claude/package.json" }).run(new AbortController().signal);
+  assert.match((await run("elpis-claude")).output, /elpis-claude/);
+  const empty = await run("--missing-pattern");
+  assert.equal(empty.failed, false);
+  assert.equal(empty.text, "No matches");
+  await assert.rejects(run("["));
+});

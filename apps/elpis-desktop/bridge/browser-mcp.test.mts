@@ -138,6 +138,7 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
     assert.equal(init.result.protocolVersion, "2024-11-05");
     const tools = (await rpc("tools/list")).result.tools;
     assert.ok(tools.some(tool => tool.name === "document_read"));
+    assert.match(tools.find(tool => tool.name === "session_start")?.description ?? "", /desktop.*sibling/i);
     assert.match(tools.find(tool => tool.name === "session_message")?.description ?? "", /session_status.*sibling.*peer.*child/);
     const call = await rpc("tools/call", {
       name: "browser_open",

@@ -29,7 +29,13 @@ test('the MCP server discovers sessions and persists goals without exposing know
   assert.match(JSON.stringify(status), /11111111/);
   assert.ok(Array.isArray(status.content));
   assert.equal(JSON.parse(status.content[0].text).relationship, 'unknown');
-  assert.equal((await call('session_status', { id: 'missing' })).isError, true);
+  const missing = await call('session_status', { id: 'missing' });
+  assert.ok(!missing.isError && Array.isArray(missing.content));
+  const miss = JSON.parse(missing.content[0].text);
+  assert.equal(miss.status, 'not_visible');
+  assert.equal(miss.relationship, 'unknown');
+  assert.equal(miss.id, undefined);
+  assert.equal((await call('session_status', { id: '' })).isError, true);
   const input = { originalRequest: 'Do work', decisions: [], constraints: ['Local only'], tasks: [], messages: [], evidence: [], nextAction: 'Inspect' };
   const created = await call('goal_create', input);
   assert.equal(created.isError, undefined);

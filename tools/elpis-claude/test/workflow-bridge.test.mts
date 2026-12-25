@@ -257,7 +257,7 @@ return { a, b }`;
         assert.equal((await inspect(first, second)).relationship, "sibling");
         assert.equal((await inspect(second, first)).relationship, "sibling");
         assert.equal((await inspect(first, peer)).relationship, "peer");
-        assert.equal((await call(peer, "session_status", { id: first, runtime: "elpis" })).error, true);
+        assert.equal((await inspect(peer, first)).status, "not_visible");
         // The bound caller is the first child even if a different id arrives in metadata.
         const sibling = await inspect(parent, second, restricted);
         assert.equal(sibling.relationship, "sibling");
