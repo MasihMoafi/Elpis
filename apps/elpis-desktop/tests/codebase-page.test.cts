@@ -49,6 +49,19 @@ test('Churn keeps pagination on the table edges and leaves room after the ratio'
       assert.equal(await table.locator('tbody tr').count(), expected);
       assert.ok(await table.evaluate((el: HTMLTableElement) =>
         el.getBoundingClientRect().right - el.querySelector('td:last-child .report-value')!.getBoundingClientRect().right >= 16));
+      const aligned = await more.evaluate((el: HTMLElement) => {
+        const row = el.previousElementSibling!.querySelector('tbody tr')!;
+        const text = (node: Node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        };
+        const file = text(row.querySelector('td:first-child .report-value')!);
+        const ratio = text(row.querySelector('td:last-child .report-value')!);
+        return Math.abs(text(el.firstChild!).left - file.left) <= 1 &&
+          Math.abs(text(el.lastChild!).right - ratio.right) <= 1;
+      });
+      assert.ok(aligned, 'Show more starts under File and the remaining count ends under the ratio');
       await more.click();
     }
     assert.equal(await table.locator('tbody tr').count(), 51);

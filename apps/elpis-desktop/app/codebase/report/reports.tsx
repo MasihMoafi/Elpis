@@ -180,8 +180,11 @@ export function Churn({ report }: ProjectReport) {
         headers={[pathColumn("File"), numberColumn("Size"), numberColumn("Churn"), numberColumn("Commits"), numberColumn("Churn ÷ size")]}
         rows={rows.slice(0, shown).map(([file, row]) => [file, <Bar key="size" value={row.size} max={maximum} />,
           <Bar key="churn" value={row.lines} max={maximum} />, fmt(row.changes), (row.lines / row.size).toFixed(1) + "×"])} />}
-    {shown < rows.length && <Button variant="outline" type="button"
-      onClick={() => setShown(n => n + 25)}>Show {Math.min(25, rows.length - shown)} more · {fmt(rows.length - shown)} left</Button>}
+    {shown < rows.length && <Button variant="outline" type="button" className="report-more"
+      onClick={() => setShown(n => n + 25)}>
+      <span>Show {Math.min(25, rows.length - shown)} more</span>
+      <span>{fmt(rows.length - shown)} left</span>
+    </Button>}
   </>;
 }
 

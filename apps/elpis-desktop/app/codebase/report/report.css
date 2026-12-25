@@ -34,6 +34,7 @@
 .codebase nav .report-tab:not([aria-current]) { color:var(--muted-foreground); }
 .report-body > * { width:100%; }
 .report-body {
+  --table-inset:var(--space-4);
   font-size:var(--text-base);
   line-height:1.45;
   display:grid;
@@ -70,8 +71,14 @@
 .report-table td:first-child { font-weight:500; }
 .report-table tr:hover td { background:var(--hover); }
 .report-table:has(th:nth-child(5)) :is(td,th) { padding-block:var(--space-2); }
-.report-table tr > :first-child { padding-inline-start:var(--space-4); }
-.report-table tr > :last-child { padding-inline-end:var(--space-4); }
+.report-table tr > :first-child { padding-inline-start:var(--table-inset); }
+.report-table tr > :last-child { padding-inline-end:var(--table-inset); }
+.report-body .report-more {
+  justify-content:space-between;
+  padding-inline:calc(var(--table-inset) - 1px); /* account for the outline border */
+  font-variant-numeric:tabular-nums;
+}
+.report-more > :last-child { color:var(--muted-foreground); font-weight:400; }
 .report-table td:has(.report-bar) { width:40%; }
 .report-table:has(th:nth-child(5)) td:has(.report-bar) { width:21%; }
 .report-table:has(th:nth-child(7)) td:has(.report-bar) { width:15%; }
@@ -91,6 +98,7 @@
   .report-body { gap:16px; padding-block:16px; }
 }
 @container report (max-width: 42rem) {
+  .report-table, .report-more { --table-inset:var(--space-3); }
   .report-table:has(th:nth-child(4)) {
     display:block;
     thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
@@ -100,7 +108,7 @@
       tr th { display:block; padding:0 4px; border:none; }
     }
     tbody { display:block; }
-    tr { display:block; padding:8px 12px; border-bottom:1px solid var(--border); }
+    tr { display:block; padding:8px var(--table-inset); border-bottom:1px solid var(--border); }
     tr td, tr td:has(.report-bar) { display:grid; grid-template-columns:minmax(min-content,1fr) minmax(0,2fr); gap:12px; width:100%; padding:4px 0; border:none; }
     td::before { content:attr(data-field); font-size:var(--text-xs); color:var(--muted-foreground); }
   }
