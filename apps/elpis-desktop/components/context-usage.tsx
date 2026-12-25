@@ -209,18 +209,23 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     ledger = current?.ledger ?? null;
   const contentReady = !threadId || (filesReady && current !== null);
   useEffect(() => {
-    setRevealed(false);
     if (!opened) {
+      setRevealed(false);
       setFilesReady(false);
       return;
     }
-    if (!contentReady) return;
-    // Let the hidden card's final content resize and its positioner settle before its first painted frame.
+    if (revealed) return;
+    // Batch fast replies for a stable first paint, but never hide usable sections
+    // behind the other request's ten-second timeout. Keep the card open as data arrives.
+    if (!contentReady) {
+      const deadline = setTimeout(() => setRevealed(true), 450);
+      return () => clearTimeout(deadline);
+    }
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => setRevealed(true));
     });
     return () => cancelAnimationFrame(frame);
-  }, [opened, contentReady]);
+  }, [opened, contentReady, revealed]);
   // In view on a new chat too: its ring is empty until the first message.
   if (!showContextUsage && !opened) return null;
   const { used, capacity, pct, tooltip } = describe(ledger);
