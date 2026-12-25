@@ -448,7 +448,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
           if (request.name === "matilda_chat_summaries") {
             if (!summaries || id !== owner) throw Error("Chat summaries are unavailable for this session.");
             result = await summaries(owner, request.name, request.arguments);
-          } else if (request.name === "session_message" || request.name === "session_inbox") {
+          } else if (request.name === "session_start" || request.name === "session_message" || request.name === "session_inbox") {
             if (!mail || id !== owner) throw Error("A chat can only use its own mailbox.");
             result = await mail(owner, request.name, request.arguments);
           } else if (typeof request.name === "string" && request.name.startsWith("automation_")) {

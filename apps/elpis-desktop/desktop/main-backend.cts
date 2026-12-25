@@ -170,7 +170,14 @@ function createMainBackendImpl({
           },
         });
         const { sessionMail } = await import(pathToFileURL(path.join(appDir, "../bridge/session-mail.mts")).href);
-        browserAgentSocket.setMail(sessionMail(client, elpisHome()));
+        browserAgentSocket.setMail(sessionMail(client, elpisHome(), async ({ model, cwd, text }) => {
+          const choice = await dialog.showMessageBox({
+            type: "question", message: "Start an independent chat?",
+            detail: `${model} · Ask permissions\n${cwd}\n\n${text}`,
+            buttons: ["Cancel", "Start chat"], defaultId: 0, cancelId: 0, noLink: true,
+          });
+          return choice.response === 1;
+        }));
         state.setSleepBlocker(createSleepBlocker({ powerSaveBlocker, client, store }));
         // A connected terminal may keep the previous bridge and engine alive after an install.
         const noteEngine = () => {

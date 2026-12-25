@@ -382,3 +382,43 @@ test("only Matilda can write short sidebar summaries for ordinary chats across d
   assert.deepEqual(changes, [summaryKey, summaryKey]);
   assert.deepEqual(JSON.parse(createStateStore(file).snapshot().values![summaryKey]!), { [id]: "اصلاح پیمایش" });
 });
+
+test("desktop peer starts only after consent, keeps credits and never resends on a lost reply", async t => {
+  const { sessionMail } = await import("./session-mail.mts");
+  const endpoint = await startBrowserAgentSocket();
+  t.after(() => endpoint.close());
+  const from = "12345678-0000-7000-8000-0123456789ab", peer = "12345678-0000-7000-8000-0123456789ac";
+  const model = "openai-credits/gpt-6.3-astra", cwd = "/project", text = "Measure build time";
+  let consent = false, routed = model, count = 0, sends = 0, child = false;
+  endpoint.setMail(sessionMail({
+    contextSwitches: async () => ({ subagents: true }),
+    readThreadMetadata: async id => ({ id, cwd, parentThreadId: child ? peer : null, desktopAccess: { writable: true } }),
+    notifyActiveInbox: async () => assert.fail(), requestInboxReply: async () => assert.fail(),
+    createThread: async body => {
+      assert.deepEqual(body, { model, cwd, permissions: "ask" });
+      count++;
+      return { thread: { id: peer, model: routed } };
+    },
+    send: async (id, body) => {
+      assert.equal(id, peer);
+      assert.deepEqual(body, { model, text, permissions: "ask" });
+      if (++sends === 2) throw Error("lost reply");
+      return { turn: { id: "turn" } };
+    },
+  }, os.tmpdir(), async request => { assert.deepEqual(request, { model, text, cwd }); return consent; }));
+  const cap = endpoint.scope(from);
+  const start = (id = from) => callBrowser(endpoint.path, "session_start", { model, text }, cap, id);
+  await assert.rejects(start(peer), /own mailbox/);
+  assert.deepEqual(await start(), { status: "cancelled", startedTurn: false });
+  consent = true;
+  child = true;
+  await assert.rejects(start(), /writable desktop/);
+  child = false;
+  assert.equal(count, 0);
+  const receipt = { id: peer, relationship: "peer", model };
+  assert.deepEqual(await start(), { ...receipt, startedTurn: true, turnId: "turn" });
+  assert.equal((await start() as { startedTurn: unknown }).startedTurn, null);
+  routed = "gpt-6.3-astra";
+  assert.equal((await start() as { startedTurn: unknown }).startedTurn, false);
+  assert.equal(sends, 2);
+});

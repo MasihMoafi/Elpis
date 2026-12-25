@@ -338,7 +338,7 @@ export function workspaceTools(config: WorkspaceToolConfig): RegisteredCreditToo
     definition: {
       type: "function",
       name: "grep_search",
-      description: "Search file contents with ripgrep for a regex pattern.",
+      description: "Search file contents with ripgrep. Prefer this to shell searches: no matches is a normal result.",
       strict: false,
       parameters: {
         type: "object",
@@ -363,15 +363,15 @@ export function workspaceTools(config: WorkspaceToolConfig): RegisteredCreditToo
         requiresApproval: false,
         run(signal) {
           return new Promise((resolvePromise, reject) => {
-            const rgArgs = ["--line-number", "--no-heading", "--color", "never", "--max-count", "200", ...(glob ? ["--glob", glob] : []), pattern, target];
+            const rgArgs = ["--line-number", "--no-heading", "--color", "never", "--max-count", "200", ...(glob ? ["--glob", glob] : []), "--", pattern, target];
             execFile(rgPath(), rgArgs, { cwd: config.cwd, timeout: 30_000, maxBuffer: 1024 * 1024, signal }, (err, stdout, stderr) => {
               const code = (err as { code?: number | string } | null)?.code;
-              if (err && code !== 1) {
+              if (err && (code !== 1 || stderr.trim() || stdout.trim())) {
                 reject(new Error(stderr?.trim() || err.message));
                 return;
               }
               const text = clip(stdout.trim());
-              resolvePromise({ output: JSON.stringify({ matches: text }), failed: false, text });
+              resolvePromise({ output: JSON.stringify({ matches: text }), failed: false, text: text || "No matches" });
             });
           });
         },

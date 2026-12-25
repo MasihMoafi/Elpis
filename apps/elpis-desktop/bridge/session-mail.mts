@@ -3,17 +3,24 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync } from "node:fs";
 import path from "node:path";
 import { object, text, threadId } from "./validate.mts";
+import { agentParentId, isAgentRun } from "../lib/agent-runs.mts";
 import type { Exchange } from "./roadmap-messages.mts";
 
 // Delivery and asking an idle recipient to read a note have distinct receipts.
 // Never interpolate mail text into a turn or an application instruction.
+type Start = { model: string; cwd: string; text: string };
 type Directory = {
+  createThread?(body: object): Promise<{ thread: { id: string; model?: string | null | undefined } }>;
+  send?(id: string, body: object): Promise<{ turn?: { id?: string } }>;
   notifyActiveInbox(to: string): Promise<void>;
   requestInboxReply(to: string, from: string, item: string): Promise<string | null>;
   contextSwitches(): Promise<{ subagents: boolean }>;
   readThreadMetadata(id: string): Promise<{
     id: string;
     archived?: boolean | undefined;
+    cwd?: string | undefined;
+    source?: unknown;
+    parentThreadId?: string | null | undefined;
     model?: string | null | undefined;
     status?: { type?: string } | undefined;
     desktopAccess?: { writable: boolean };
@@ -52,9 +59,33 @@ export function inboxNotice(home: string, recipient: string) {
   } catch { return "Agent inbox unavailable."; }
 }
 
-export function sessionMail(client: Directory, home: string) {
+export function sessionMail(client: Directory, home: string, confirm?: (request: Start) => Promise<boolean>) {
   return async (owner: string, name: string, raw: unknown) => {
     const from = threadId(owner);
+    if (name === "session_start") {
+      const args = object(raw, ["text", "model", "cwd"]) as Record<string, unknown>;
+      const prompt = text(args.text, "first message", 4000);
+      const model = text(args.model, "model", 200);
+      const caller = await client.readThreadMetadata(from);
+      if (!confirm || !client.createThread || !client.send || caller.id !== from || caller.archived ||
+          !caller.desktopAccess?.writable || isAgentRun(caller) || agentParentId(caller) ||
+          !(await client.contextSwitches()).subagents) throw Error("Start a peer from a writable desktop chat with Subagents on.");
+      const cwd = text(args.cwd ?? caller.cwd, "working directory", 4096);
+      if (!path.isAbsolute(cwd) || !/^[\w./:@+-]+$/.test(model) || !prompt.trim() || /[\0\r\n]/.test(cwd) || prompt.includes("\0"))
+        throw Error("Choose a model, an absolute folder and a first message.");
+      const deadline = Date.now() + 24000;
+      if (!await confirm({ model, cwd, text: prompt }) || Date.now() >= deadline)
+        return { status: "cancelled", startedTurn: false };
+      if (!(await client.contextSwitches()).subagents) throw Error("Subagents are off.");
+      const { thread } = await client.createThread({ model, cwd, permissions: "ask" });
+      const receipt = { id: thread.id, relationship: "peer", model };
+      if (thread.model !== model) return { ...receipt, startedTurn: false, message: "Model not confirmed. Nothing sent." };
+      try {
+        const response = await client.send(thread.id, { text: prompt, model, permissions: "ask" });
+        if (response.turn?.id) return { ...receipt, startedTurn: true, turnId: response.turn.id };
+      } catch { /* A lost acknowledgement must not create another paid turn. */ }
+      return { ...receipt, startedTurn: null, message: "Start unconfirmed. Check this chat before retrying." };
+    }
     if (name === "session_inbox") {
       const { receipt } = object(raw, ["receipt"]) as { receipt?: unknown };
       if (receipt !== undefined) {
