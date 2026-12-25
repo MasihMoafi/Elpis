@@ -30,7 +30,7 @@ jobs:
           SHOTS: ${{ runner.temp }}/shots
         run: |
           mkdir -p "$SHOTS"
-          node --test --test-concurrency=2 --test-name-pattern='Settings navigation never|Settings title and section|usage stays available|Settings keeps labels|Settings section alignment' tests/{settings-nav-whole-rows,provider-usage,settings-coherence}.test.cts
+          node --test --test-concurrency=2  tests/{settings-nav-whole-rows,provider-usage,settings-coherence}.test.cts
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

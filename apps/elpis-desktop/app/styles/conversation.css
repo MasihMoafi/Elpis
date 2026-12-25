@@ -23,14 +23,14 @@
 .settings-nav > .search-field { margin-bottom:4px; }
 .settings-mode .settings-nav > .search-field { min-width:0; background:var(--card); box-shadow:inset 0 0 0 1px var(--border); }
 /* Keep both sides of the label clear even when the next tab paints its selection. */
-.settings-nav .settings-section-link { width:100%; height:var(--row-h); margin:0; padding:0 var(--space-2) var(--space-2); align-items:flex-end; justify-content:flex-start; text-align:left; font:500 var(--text-base)/1 var(--ui-font);
+.settings-nav .settings-section-link { width:100%; height:var(--row-h); margin:0; padding:0 var(--space-2) calc(var(--space-2) - 1px); align-items:flex-end; justify-content:flex-start; text-align:left; font:500 var(--text-base)/1 var(--ui-font);
   letter-spacing:normal; text-transform:none; color:var(--muted-foreground); }
 /* Wide windows: Back, the title and Search stay put and only the list scrolls (narrow windows lay the list out sideways,
    components/settings/settings.css). */
 @container workspace (width > 760px) {
  .settings-mode .settings-nav { overflow:hidden; display:flex; flex-direction:column; }
  .settings-mode .settings-nav > :not([role="tablist"]) { flex:none; }
- .settings-mode .settings-nav > [role="tablist"] { --row-h:round(up, calc(var(--text-base) + var(--space-3) + var(--space-2) + 1px), 1px); display:block; flex:1 1 auto; min-height:0; overflow:hidden auto; scroll-snap-type:y mandatory; }
+ .settings-mode .settings-nav > [role="tablist"] { --row-h:round(up, calc(var(--text-base) + var(--space-3) + var(--space-2)), 1px); display:block; flex:1 1 auto; min-height:0; overflow:hidden auto; scroll-snap-type:y mandatory; }
  .settings-mode .settings-nav > [role="tablist"] .settings-nav-group { display:block; }
  .settings-mode .settings-nav > [role="tablist"] :is([role="tab"], .settings-section-link) { display:flex; width:100%; height:var(--row-h); scroll-snap-align:start; scroll-snap-stop:always; }
 }
@@ -41,7 +41,7 @@
 @media (max-height:1200px) {
  .settings-mode .settings-nav { padding:8px; gap:4px; }
 }
-@media (max-height:800px) {
+@media (max-height:880px) {
  .settings-mode .settings-nav, .settings-mode .settings-nav :is([role="tablist"], .settings-nav-group) { gap:0; }
  .settings-mode .settings-nav { padding:4px 8px; }
 }

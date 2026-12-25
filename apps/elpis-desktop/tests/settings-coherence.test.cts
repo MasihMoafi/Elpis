@@ -117,8 +117,11 @@ test('Settings section alignment includes the heading, introduction and first ro
       await page.setViewportSize({ width, height: 758 });
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/configuration-${width}.png` });
       const edges = await group.evaluate((section: HTMLElement) =>
-        ['.settings-group-heading h3', '.settings-group-description', '.settings-row-title'].map(selector =>
-          section.querySelector(selector)!.getBoundingClientRect().left));
+        ['.settings-group-heading h3', '.settings-group-description', '.settings-row-title'].map(selector => {
+            const text = document.createRange();
+            text.selectNodeContents(section.querySelector(selector)!);
+            return text.getClientRects()[0]!.left;
+          }));
       assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, `${width}px: text starts ${edges}`);
     }
   } finally { await app.close(); }
