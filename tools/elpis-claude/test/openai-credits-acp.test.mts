@@ -9,6 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
+import { readCreditParts } from "../credit-context.mts";
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 
 const source = fileURLToPath(new URL("..", import.meta.url));
@@ -229,9 +230,17 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
 
   await acp.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "run shell and edit" }] });
   assert.equal(fs.readFileSync(path.join(ws, "hello.txt"), "utf8"), "hi two\n");
-  const windows = () => acp.updates.map(({ update }) => update as { sessionUpdate: string; used?: number; size?: number })
+  const windows = () => acp.updates.map(({ update }) => update as { sessionUpdate: string; used?: number; size?: number; _meta?: Record<string, unknown> })
     .filter(update => update.sessionUpdate === "usage_update");
   assert.deepEqual(windows().map(u => [u.used, u.size]), Array(4).fill([15, 800000]));
+  const parts = (round: number) => {
+    const counts = readCreditParts(windows()[round]?._meta?.["elpis/creditParts"]);
+    assert.ok(counts);
+    return counts;
+  };
+  assert.ok(parts(0).toolDefinitions > 0);
+  assert.equal(parts(0).toolResults, 0);
+  assert.ok(parts(3).toolResults > 0 && parts(3).toolCalls > parts(0).toolCalls);
   assert.equal(acp.permissions.length, 3);
   assert.equal(mock.requests[0]!.model, "gpt-6.2-astra");
   assert.deepEqual(mock.requests[0]!.reasoning, { effort: "high" });
@@ -249,6 +258,7 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
   await acp.call("session/set_config_option", { sessionId: resumedId, configId: "effort", value: "default" });
   const resumedPrompt = await acp.call("session/prompt", { sessionId: resumedId, prompt: [{ type: "text", text: "check file" }] });
   assert.equal(resumedPrompt.stopReason, "end_turn");
+  assert.equal(parts(4).userMessages, 5, "earlier and check file are both in the restored input");
   assert.equal(mock.requests[4]!.reasoning, undefined);
   assert.ok(mock.requests[4]!.tools?.some(tool => tool.name === "bash"));
 

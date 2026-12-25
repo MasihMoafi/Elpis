@@ -4,7 +4,12 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BridgeEnvironment } from "./bridge-server.mts";
 
-type Dependencies = Pick<BridgeEnvironment, "claudeAccounts"> & {
+import type { CreditParts } from "./credit-context.mts";
+
+export type LastContext = { used?: number; size?: number | null; parts?: CreditParts | undefined };
+
+type Dependencies = {
+  claudeAccounts: Pick<BridgeEnvironment["claudeAccounts"], "configDir">;
   sessions: Map<string, LiveSession>;
   threadCwd: Map<string, string>;
   notify: (method: string, params: NoticeParams) => void;
@@ -30,11 +35,12 @@ export function createUsageTracker({ sessions, threadCwd, claudeAccounts, notify
     const file = transcriptOf(threadId);
     if (file && existsSync(file)) {
       const t = readTranscript(file);
-      return splitTokens({ developerMessages: Math.round((devChars.get(threadId) ?? 0) / 4), userMessages: t.user, agentMessages: t.agent, reasoning: t.reasoning, toolCalls: t.toolCalls, toolResults: t.toolResults }, used);
+      const developerMessages = Math.round((devChars.get(threadId) ?? 0) / 4);
+      return splitTokens({ systemInstructions: Math.max(0, t.system - developerMessages), developerMessages, userMessages: t.user, agentMessages: t.agent, reasoning: t.reasoning, toolCalls: t.toolCalls, toolResults: t.toolResults }, used);
     }
     return splitContext(ctxChars.get(threadId), devChars.get(threadId), used);
   };
-  const lastContext = new Map<string, { used?: number; size?: number | null }>();
+  const lastContext = new Map<string, LastContext>();
   const lastTurnUsage = new Map<string, UsageTotals>(); // thread id -> its latest finished turn's usage
   // Anthropic reports cache reads and writes apart from input; Elpis (like OpenAI) counts them as input.
   const usageBreakdown = (u: Partial<UsageTotals>) => {
@@ -54,7 +60,8 @@ export function createUsageTracker({ sessions, threadCwd, claudeAccounts, notify
       Object.assign(lastB, { totalTokens: ctx.used, inputTokens: input, outputTokens: output, cachedInputTokens: cached, cacheWriteInputTokens: Math.min(lastB.cacheWriteInputTokens, input - cached) });
     }
     if (last) lastTurnUsage.set(threadId, last);
-    const contextAttribution = typeof ctx.used === "number" ? attribution(threadId, ctx.used) : undefined;
+    const contextAttribution = typeof ctx.used !== "number" ? undefined
+      : ctx.parts ? splitTokens(ctx.parts, ctx.used) : attribution(threadId, ctx.used);
     notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: usageBreakdown(sum), last: lastB, modelContextWindow: ctx.size ?? null, ...(contextAttribution && { contextAttribution }) } });
   };
   return { tokenSums, ctxChars, devChars, addChars, transcriptOf, lastContext, lastTurnUsage, sendUsage };

@@ -15,10 +15,11 @@ test("estimates larger than the reported context shrink to fit it", () => {
   assert.ok(split.userMessages > split.agentMessages, "proportions are kept");
 });
 
-test("the rest of a larger reported context is the system instructions", () => {
+test("missing history is not evidence of system instructions", () => {
   const split = splitContext({ user: 400, agent: 800, reasoning: 0, toolCalls: 0, toolResults: 0 }, 2000, 5000);
   assert.deepEqual([split.userMessages, split.agentMessages, split.developerMessages], [100, 200, 500]);
-  assert.equal(split.systemInstructions, 4200);
+  assert.equal(split.systemInstructions, 0);
+  assert.equal(split.unrecognizedItems, 4200);
   assert.equal(total(split), 5000);
 });
 
@@ -57,8 +58,8 @@ test("a transcript's parts follow Claude's token counts since its last compactio
   assert.equal(t.user + t.toolResults + t.toolCalls + t.reasoning + t.agent + t.system, 13400 + 50);
 });
 
-test("the token parts fit the reported context, the rest being system instructions", () => {
-  const split = splitTokens({ developerMessages: 500, userMessages: 100, agentMessages: 50, reasoning: 400, toolCalls: 500, toolResults: 2500 }, 13450);
+test("explicit transcript system tokens survive reconciliation", () => {
+  const split = splitTokens({ systemInstructions: 9400, developerMessages: 500, userMessages: 100, agentMessages: 50, reasoning: 400, toolCalls: 500, toolResults: 2500 }, 13450);
   assert.equal(split.systemInstructions, 9400);
   assert.equal(total(split), 13450);
 });

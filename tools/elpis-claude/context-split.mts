@@ -27,7 +27,7 @@ export function splitContext(chars: ContextChars | null | undefined, developerCh
   return splitTokens({ developerMessages: tok(developerChars), userMessages: tok(c.user), agentMessages: tok(c.agent), reasoning: tok(c.reasoning), toolCalls: tok(c.toolCalls), toolResults: tok(c.toolResults) }, used);
 }
 
-// Parts in tokens, fitted to the reported total; what they leave is the system instructions.
+// Parts in tokens, fitted to the reported total; unexplained usage is not evidence of instructions.
 export function splitTokens(parts: Record<string, number>, used: number) {
   parts = { ...parts };
   const known = Object.values(parts).reduce((a, b) => a + b, 0);
@@ -45,7 +45,7 @@ export function splitTokens(parts: Record<string, number>, used: number) {
     }
   }
   const fitted = Object.values(parts).reduce((a, b) => a + b, 0);
-  return { systemInstructions: used - fitted, ...parts, toolDefinitions: 0, outputSchema: 0, unrecognizedItems: 0, estimatedTotal: used };
+  return { systemInstructions: 0, toolDefinitions: 0, ...parts, outputSchema: 0, unrecognizedItems: used - fitted, estimatedTotal: used };
 }
 
 

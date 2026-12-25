@@ -10,6 +10,7 @@ import type { Ceiling } from "./bridge-types.mts";
 import { withFileLock } from "./file-lock.mts";
 import { redactSecrets } from "./log-redaction.mts";
 import { buildCreditRequestParams, createCreditClient, creditEffortsForModel, creditModels, parseCreditEffort, parseCreditServiceTier, promptContent, readCreditKey, streamCreditResponse, type CreditReasoningEffort } from "./openai-credits.mts";
+import { creditContext } from "./credit-context.mts";
 import { CreditTools } from "./openai-credits-tools.mts";
 
 const home = process.env.ELPIS_HOME || join(homedir(), ".elpis-next");
@@ -217,24 +218,25 @@ const app = agent({ name: "elpis-openai-credits" })
       if (!readOnly || (s.noBuiltinTools && s.mode !== "plan")) await tools.connect(s.servers, s.cwd, signal);
       const items: ResponseInputItem[] = [...s.history.items, { role: "user", content }];
       const size = await creditWindow(s.model);
+      const context = creditContext(s.instructions, tools.definitions);
       let inputTokens = 0, outputTokens = 0;
       for (;;) {
         const requestParams = buildCreditRequestParams({ model: s.model, effort: s.effort, serviceTier: s.serviceTier, instructions: s.instructions, input: items, tools: tools.definitions });
         const response = await streamCreditResponse(api, requestParams, signal,
           text => notify(id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
-        // Each tool round re-sends history. Only the latest request occupies the window.
-        if (response.usage) {
-          const used = response.usage.total_tokens ?? response.usage.input_tokens + response.usage.output_tokens;
-          if (Number.isSafeInteger(used) && used >= 0) {
-            await notify(id, { sessionUpdate: "usage_update", used, size, _meta: { "elpis/contextWindow": { actual: true } } });
-          }
-        }
-        inputTokens += response.usage?.input_tokens ?? 0;
-        outputTokens += response.usage?.output_tokens ?? 0;
         for (const item of response.output) {
           if (item.type === "message" || item.type === "reasoning" || item.type === "function_call") items.push(item);
           else throw new Error(`Unexpected output from the OpenAI API: ${item.type}`);
         }
+        // Each tool round re-sends history. Only the latest request occupies the window.
+        if (response.usage) {
+          const used = response.usage.total_tokens ?? response.usage.input_tokens + response.usage.output_tokens;
+          if (Number.isSafeInteger(used) && used >= 0) {
+            await notify(id, { sessionUpdate: "usage_update", used, size, _meta: { "elpis/contextWindow": { actual: true }, "elpis/creditParts": context(items) } });
+          }
+        }
+        inputTokens += response.usage?.input_tokens ?? 0;
+        outputTokens += response.usage?.output_tokens ?? 0;
         const calls = response.output.filter(item => item.type === "function_call");
         if (!calls.length) {
           if (!s.ephemeral) await saveHistory(id, s, items);
