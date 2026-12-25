@@ -150,7 +150,7 @@ function globToRegex(pattern: string): RegExp {
   return new RegExp(`^${regex}$`);
 }
 
-async function runShellCommand(command: string, cwd: string, sandbox: Ceiling, timeoutMs: number, signal: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+async function runShellCommand(command: string, cwd: string, sandbox: Ceiling, timeoutMs: number, signal: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null }> {
   let executable = "bash";
   let argv = ["-lc", command];
   if (sandbox === "workspace-write") {
@@ -201,12 +201,12 @@ async function runShellCommand(command: string, cwd: string, sandbox: Ceiling, t
       signal.removeEventListener("abort", onAbort);
       reject(error);
     });
-    child.on("close", code => {
+    child.on("close", (code, terminationSignal) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
-      resolvePromise({ stdout: clip(stdout), stderr: clip(stderr), exitCode: code ?? 1 });
+      resolvePromise({ stdout: clip(stdout), stderr: clip(stderr), exitCode: code, signal: terminationSignal });
     });
   });
 }
@@ -414,7 +414,12 @@ export function workspaceTools(config: WorkspaceToolConfig): RegisteredCreditToo
           return {
             output: JSON.stringify(result),
             failed,
-            toolResponse: { stdout: result.stdout.replace(/\r\n/g, "\n").replace(/\n$/, ""), stderr: result.stderr.replace(/\r\n/g, "\n").replace(/\n$/, "") },
+            toolResponse: {
+              exitCode: result.exitCode,
+              stdout: result.stdout.replace(/\r\n/g, "\n").replace(/\n$/, ""),
+              stderr: [result.stderr, result.signal ? `Terminated by ${result.signal}` : ""]
+                .filter(Boolean).join("\n").replace(/\r\n/g, "\n").replace(/\n$/, ""),
+            },
           };
         },
       };
