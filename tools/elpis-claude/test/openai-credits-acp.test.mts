@@ -177,6 +177,9 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
   fs.mkdirSync(path.join(elpisHome, "openai-credits"), { recursive: true });
   fs.mkdirSync(ws, { recursive: true });
 
+  fs.writeFileSync(path.join(elpisHome, "models_cache.json"), JSON.stringify({
+    models: [{ slug: "gpt-6.2-astra", context_window: 200000, max_context_window: 800000 }],
+  }));
   const mock = await startMockOpenAI(t, (body, idx) => {
     const last = body.input?.at(-1) as { type?: string; output?: string } | undefined;
     if (idx === 0) {
@@ -226,6 +229,9 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
 
   await acp.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "run shell and edit" }] });
   assert.equal(fs.readFileSync(path.join(ws, "hello.txt"), "utf8"), "hi two\n");
+  const windows = () => acp.updates.map(({ update }) => update as { sessionUpdate: string; used?: number; size?: number })
+    .filter(update => update.sessionUpdate === "usage_update");
+  assert.deepEqual(windows().map(u => [u.used, u.size]), Array(4).fill([15, 800000]));
   assert.equal(acp.permissions.length, 3);
   assert.equal(mock.requests[0]!.model, "gpt-6.2-astra");
   assert.deepEqual(mock.requests[0]!.reasoning, { effort: "high" });
@@ -265,6 +271,8 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
   await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "model", value: "gpt-6.2-sol" });
   await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "priority" });
   await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "fast ping" }] });
+  assert.equal(windows().at(-1)?.used, 15);
+  assert.ok(!windows().at(-1)?.size, "unknown model must not borrow a window");
   assert.equal(mock.requests[9]!.service_tier, "priority");
   await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "ultrafast" });
   await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "ultrafast ping" }] });

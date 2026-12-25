@@ -12,7 +12,23 @@ import { redactSecrets } from "./log-redaction.mts";
 import { buildCreditRequestParams, createCreditClient, creditEffortsForModel, creditModels, parseCreditEffort, parseCreditServiceTier, promptContent, readCreditKey, streamCreditResponse, type CreditReasoningEffort } from "./openai-credits.mts";
 import { CreditTools } from "./openai-credits-tools.mts";
 
-const directory = join(process.env.ELPIS_HOME || join(homedir(), ".elpis-next"), "openai-credits");
+const home = process.env.ELPIS_HOME || join(homedir(), ".elpis-next");
+const directory = join(home, "openai-credits");
+
+// The Responses endpoint reports usage, not capacity. Zero means unknown in the ledger.
+async function creditWindow(model: string): Promise<number> {
+  try {
+    const catalog = JSON.parse(await readFile(join(home, "models_cache.json"), "utf8"));
+    const entry = catalog.models.find((m: { slug?: string; model?: string }) => (m.slug ?? m.model) === model);
+    for (const n of [entry?.max_context_window, entry?.context_window]) {
+      if (Number.isSafeInteger(n) && n > 0) return n;
+    }
+  } catch {
+    // Credit-only installations may have no local model catalog.
+  }
+  return 0;
+}
+
 type History = { version: number; cwd: string; items: ResponseInputItem[] };
 type Session = {
   cwd: string;
@@ -200,11 +216,19 @@ const app = agent({ name: "elpis-openai-credits" })
       tools.registerWorkspace({ cwd: s.cwd, sandbox: s.sandbox, readOnly, disabled: s.noBuiltinTools });
       if (!readOnly || (s.noBuiltinTools && s.mode !== "plan")) await tools.connect(s.servers, s.cwd, signal);
       const items: ResponseInputItem[] = [...s.history.items, { role: "user", content }];
+      const size = await creditWindow(s.model);
       let inputTokens = 0, outputTokens = 0;
       for (;;) {
         const requestParams = buildCreditRequestParams({ model: s.model, effort: s.effort, serviceTier: s.serviceTier, instructions: s.instructions, input: items, tools: tools.definitions });
         const response = await streamCreditResponse(api, requestParams, signal,
           text => notify(id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+        // Each tool round re-sends history. Only the latest request occupies the window.
+        if (response.usage) {
+          const used = response.usage.total_tokens ?? response.usage.input_tokens + response.usage.output_tokens;
+          if (Number.isSafeInteger(used) && used >= 0) {
+            await notify(id, { sessionUpdate: "usage_update", used, size, _meta: { "elpis/contextWindow": { actual: true } } });
+          }
+        }
         inputTokens += response.usage?.input_tokens ?? 0;
         outputTokens += response.usage?.output_tokens ?? 0;
         for (const item of response.output) {
