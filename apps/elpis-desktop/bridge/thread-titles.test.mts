@@ -195,3 +195,17 @@ test("nothing else starts a title: replies, other events, agent runs, chats made
     assert.equal(f.starts.length, 0, JSON.stringify([thread, event?.method]));
   }
 });
+
+test("credit chats keep their preview without a subscription title request", async () => {
+  for (const thread of [
+    { model: "openai-credits/gpt-5.5", modelProvider: "openai" },
+    { model: "gpt-5.5", modelProvider: "openai-credits" },
+    { model: null, modelProvider: "elpis-credits-metadata" },
+  ]) {
+    const f = fixture({ thread });
+    f.release();
+    await createThreadTitles(f.client).event(userMessage("Fix the login bug"));
+    assert.deepEqual(f.starts, []);
+    assert.deepEqual(f.renames, []);
+  }
+});
