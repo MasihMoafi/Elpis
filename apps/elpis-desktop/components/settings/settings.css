@@ -13,8 +13,12 @@
 .settings-mode .settings-page-heading { flex:1 1 16rem; overflow-wrap:anywhere; }
 .settings-mode .settings-page .settings-page-header h2, .automations .settings-page-header h2 { font-size:var(--page-title-size); font-weight:600; overflow-wrap:anywhere; }
 .settings-mode .settings-page .settings-page-header > :not(.settings-page-heading) { margin-top:0; max-width:100%; }
-.settings-mode .settings-page .settings-group-heading { margin-bottom:4px; gap:8px; }
-.settings-mode .settings-page .settings-group-description { margin:0 0 4px; overflow-wrap:anywhere; }
+/* The accent occupies the gutter, not a separate text column. Match the rows' border and inset. */
+.settings-mode .settings-page .settings-group { --group-inset:calc(1px + var(--page-row-inset)); }
+.settings-mode .settings-page .settings-group-heading { margin-bottom:var(--space-2); gap:var(--space-2); }
+.settings-mode .settings-page .settings-group-heading:has(> h3) { position:relative; padding-inline-start:var(--group-inset); }
+.settings-mode .settings-page .settings-group-heading:has(> h3)::before { position:absolute; inset-inline-start:0; }
+.settings-mode .settings-page .settings-group-description { margin:0 0 var(--space-2); padding-inline:var(--group-inset); overflow-wrap:anywhere; }
 /* Every row draws a top hairline; the first is clipped, so rows wrapped in forms still get dividers. */
 .settings-rows { border:1px solid var(--border); background:var(--card); min-width:0; overflow:hidden; }
 /* Anything in a card that is not a row (action buttons, an alert) keeps the rows' inset, never touching the card's edge
