@@ -305,3 +305,39 @@ test('Ledger applies every row returned by a switch and ignores a stale read rac
     assert.equal(await popup.getByRole('switch', { name: 'Include AGENTS.md', exact: true }).getAttribute('aria-checked'), 'false');
   } finally { gate.release?.(); await f.close(); }
 });
+
+for (const slow of ['files', 'usage'] as const) test(`Context opens before slow ${slow} arrive`, async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const routes = contextRoutes();
+  const f = await fixture({ width: 900, height: 520, colorScheme: slow === 'files' ? 'light' : 'dark', routes: {
+    ...routes,
+    '/api/threads/chat-a/context': async () => {
+      if (slow === 'usage') await held;
+      return routes['/api/threads/chat-a/context']();
+    },
+    '/api/threads/chat-a/session-context': async () => {
+      if (slow === 'files') await held;
+      return { files: files() };
+    },
+  } });
+  try {
+    await f.open('chat-a');
+    const ring = f.page.locator('.composer .context-ring');
+    if (slow === 'files') await ring.click();
+    else await ring.press('Enter');
+    const popup = popupOf(f.page);
+    await popup.waitFor({ timeout: 1500 });
+    const ready = popup.getByRole('switch', { name: 'Include GOAL.md', exact: true });
+    if (slow === 'files') await popup.getByText(/50k \/ 200k/).waitFor({ timeout: 1500 });
+    else await ready.waitFor({ timeout: 1500 });
+    assert.match(await popup.innerText(), slow === 'files' ? /Loading context files/ : /Loading context usage/);
+    if (process.env.ELPIS_A20_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_A20_SHOTS}/slow-${slow}.png` });
+    release();
+    await ready.waitFor();
+    await popup.getByText(/50k \/ 200k/).waitFor();
+    await f.page.keyboard.press('Escape');
+    await popup.waitFor({ state: 'hidden' });
+    assert.deepEqual(f.errors, []);
+  } finally { release(); await f.close(); }
+});
