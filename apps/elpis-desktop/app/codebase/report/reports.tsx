@@ -21,8 +21,7 @@ function Heading({ title, children }: { title: string; children?: ReactNode; }) 
   </header>;
 }
 
-type Column = { name: string; kind?: "number" | "path" | "meter" };
-const meterColumn = (name: string): Column => ({ name, kind: "meter" });
+type Column = { name: string; kind?: "number" | "path" };
 const numberColumn = (name: string): Column => ({ name, kind: "number" });
 const pathColumn = (name: string): Column => ({ name, kind: "path" });
 
@@ -178,10 +177,10 @@ export function Churn({ report }: ProjectReport) {
       invalid ? <p role="alert">Choose both dates with the start on or before the end.</p> :
       !rows.length ? <p role="status">{report.shallow ? "No changes in the available history for these dates." : "No changes in these dates."}</p> :
       <ReportTable label="Size today against churn" sort={sort} onSort={changeSort}
-        headers={[pathColumn("File"), meterColumn("Size"), meterColumn("Churn"), numberColumn("Commits"), numberColumn("Churn ÷ size")]}
+        headers={[pathColumn("File"), numberColumn("Size"), numberColumn("Churn"), numberColumn("Commits"), numberColumn("Churn ÷ size")]}
         rows={rows.slice(0, shown).map(([file, row]) => [file, <Bar key="size" value={row.size} max={maximum} />,
           <Bar key="churn" value={row.lines} max={maximum} />, fmt(row.changes), (row.lines / row.size).toFixed(1) + "×"])} />}
-    {shown < rows.length && <Button variant="outline" type="button" className="justify-self-center"
+    {shown < rows.length && <Button variant="outline" type="button"
       onClick={() => setShown(n => n + 25)}>Show {Math.min(25, rows.length - shown)} more · {fmt(rows.length - shown)} left</Button>}
   </>;
 }
