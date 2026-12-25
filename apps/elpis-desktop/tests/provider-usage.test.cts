@@ -45,6 +45,19 @@ test('usage stays available in the sidebar without a duplicate in the chat box',
     assert.equal(await usage.getByText('ChatGPT', { exact: true }).count(), 0);
     await usage.click();
     await f.page.getByRole('tabpanel', { name: 'Usage & limits', exact: true }).waitFor();
+    const meters = f.page.locator('.usage-window [role="meter"]');
+    await meters.first().waitFor();
+    for (const width of [1475, 600]) {
+      await f.page.setViewportSize({ width, height: 758 });
+      if (process.env.SHOTS) await f.page.screenshot({ path: path.join(process.env.SHOTS, `usage-${width}.png`) });
+      const gaps = await meters.evaluateAll((items: Element[]) => items.map(item => {
+        const box = item.getBoundingClientRect();
+        return [box.top - item.previousElementSibling!.getBoundingClientRect().bottom,
+          item.nextElementSibling!.getBoundingClientRect().top - box.bottom];
+      }));
+      assert.deepEqual(gaps, [[8, 8], [8, 8]]);
+    }
+    await f.page.setViewportSize({ width: 1130, height: 660 });
     await leaveSettings(f.page);
     if (process.env.ELPIS_REVIEW_SHOTS)
       await f.page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'usage-sidebar-only.png') });

@@ -129,12 +129,16 @@ test('Settings title and section headings keep room around them at every window 
           const above = h.parentElement!.previousElementSibling?.lastElementChild;
           const range = document.createRange();
           range.selectNodeContents(h);
-          return above ? range.getBoundingClientRect().top - box(above).bottom : 99;
+          const label = range.getBoundingClientRect();
+          return { above: above ? label.top - box(above).bottom : null, below: box(h.nextElementSibling).top - label.bottom };
         });
         return { above: title.top - box(nav.querySelector('.back-link')).bottom, below: box(nav.querySelector('.search-field')).top - title.bottom, headings };
       });
       assert.ok(gaps.above >= 8 && gaps.below >= 8, `${height}px: title gaps ${JSON.stringify(gaps)}`);
-      assert.ok(gaps.headings.every((gap: number) => gap >= 12), `${height}px: heading gaps ${gaps.headings.join(', ')}`);
+      for (const heading of gaps.headings) {
+        assert.ok((heading.above === null || heading.above >= 12) && heading.below >= 6,
+          `${height}px: heading clearance ${JSON.stringify(heading)}`);
+      }
     }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

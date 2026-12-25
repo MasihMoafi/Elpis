@@ -105,3 +105,21 @@ test('Settings searches whole groups and respects a manually reopened section wi
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });
+
+test('Settings section alignment includes the heading, introduction and first row', async () => {
+  const app = await settingsFixture('light');
+  try {
+    const { page } = app;
+    await page.getByRole('tab', { name: 'Configuration', exact: true }).click();
+    const group = page.locator('.settings-group[aria-label="Conversation defaults"]');
+    await group.locator('.settings-row-title').first().waitFor();
+    for (const width of [1475, 600]) {
+      await page.setViewportSize({ width, height: 758 });
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/configuration-${width}.png` });
+      const edges = await group.evaluate((section: HTMLElement) =>
+        ['.settings-group-heading h3', '.settings-group-description', '.settings-row-title'].map(selector =>
+          section.querySelector(selector)!.getBoundingClientRect().left));
+      assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, `${width}px: text starts ${edges}`);
+    }
+  } finally { await app.close(); }
+});
