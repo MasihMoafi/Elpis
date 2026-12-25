@@ -42,6 +42,26 @@ test('Churn keeps pagination on the table edges and leaves room after the ratio'
     await frame.getByRole('button', { name: 'Churn', exact: true }).click();
     const table = frame.getByRole('table', { name: 'Size today against churn' });
     const more = frame.getByRole('button', { name: /^Show .* more/ });
+    const checkAlignment = async () => table.evaluate((el: HTMLTableElement) => {
+      const left = (node: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().left;
+      };
+      return Array.from(el.rows[0]!.cells).every((header, index) => {
+        const start = left(header.querySelector('button')!);
+        return Array.from(el.tBodies[0]!.rows).every(row => {
+          const value = row.cells[index]!.querySelector('.report-value')!;
+          const label = value.querySelector('.report-bar > span:last-child') ?? value;
+          const bar = value.querySelector('[aria-hidden]');
+          return Math.abs(left(label) - start) <= 1 &&
+            (!bar || bar.getBoundingClientRect().left >= label.getBoundingClientRect().right);
+        });
+      });
+    });
+    assert.ok(await checkAlignment(), 'headings start above values and bars follow numbers');
+    await table.getByRole('button', { name: 'Sort by Size', exact: true }).click();
+    assert.ok(await checkAlignment(), 'sorting by Size keeps the same alignment');
     for (const expected of [25, 50]) {
       const bounds = await table.boundingBox();
       const button = await more.boundingBox();
@@ -57,11 +77,11 @@ test('Churn keeps pagination on the table edges and leaves room after the ratio'
           return range.getBoundingClientRect();
         };
         const file = text(row.querySelector('td:first-child .report-value')!);
-        const ratio = text(row.querySelector('td:last-child .report-value')!);
+        const end = row.querySelector('td:last-child .report-value')!.getBoundingClientRect().right;
         return Math.abs(text(el.firstChild!).left - file.left) <= 1 &&
-          Math.abs(text(el.lastChild!).right - ratio.right) <= 1;
+          Math.abs(text(el.lastChild!).right - end) <= 1;
       });
-      assert.ok(aligned, 'Show more starts under File and the remaining count ends under the ratio');
+      assert.ok(aligned, 'Show more starts under File and the remaining count respects the table inset');
       await more.click();
     }
     assert.equal(await table.locator('tbody tr').count(), 51);
@@ -489,10 +509,10 @@ test('each report opens in sight with reachable navigation', async () => {
               const cell = row.cells[header.cellIndex]!;
               range.selectNodeContents(cell.querySelector('.report-bar > span:last-child, .report-sort') ?? cell.querySelector('.report-value') ?? cell);
               const rects = range.getClientRects();
-              return rects.length === 1 ? rects[0]!.right : NaN;
+              return rects.length === 1 ? rects[0]!.left : NaN;
             });
             return Math.max(...edges) - Math.min(...edges) <= 1;
-          }), label + ' heading and numbers each occupy one line and share a right edge');
+          }), label + ' heading and numbers each occupy one line and share a left edge');
         }
       }
       for (const item of [title, table]) {
