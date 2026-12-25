@@ -77,8 +77,13 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
     const acpErrorMessage = (e: {
         signedOut?: boolean;
         message?: string;
+        data?: { details?: unknown } | null;
     } | null | undefined, agent = AGENTS[0]) => {
-        const raw = typeof e?.message === "string" ? e.message.trim() : "";
+        const message = typeof e?.message === "string" ? e.message.trim() : "";
+        const data = e?.data;
+        const detail = wireObject(data) && typeof data.details === "string" ? data.details.trim() : "";
+        const generic = !message || /^(?:[^:\n]+ \(ACP\) error:\s*)?internal error\.?$/i.test(message);
+        const raw = generic && detail ? detail : message;
         if (agent.key === "claude" && /account (?:can't|cannot) receive replies|portal\.anthropic\.com\/verify|(?:account|organization).{0,60}(?:disabled|suspended|banned)/i.test(raw))
             rejectClaudeAccount();
         if (e?.signedOut) return e.message;

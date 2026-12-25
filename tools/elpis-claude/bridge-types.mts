@@ -3,7 +3,7 @@ import type WebSocket from "ws";
 import type { Acp } from "./bridge-acp.mts";
 import type { ThreadElpisInstructionsReadResponse } from "../../codex-rs/app-server-protocol/schema/typescript/v2/ThreadElpisInstructionsReadResponse.ts";
 
-export type BridgeError = { message?: string; code?: string | number; signedOut?: boolean; data?: { errorKind?: unknown } | null; errorKind?: unknown };
+export type BridgeError = { message?: string; code?: string | number; signedOut?: boolean; data?: { errorKind?: unknown; details?: unknown } | null; errorKind?: unknown };
 export type RequestId = string | number;
 export type BridgeClient = WebSocket & { pending: Set<RequestId>; sendWire: (line: Parameters<WebSocket["send"]>[0]) => void; drainShadow?: boolean };
 export type BridgeMessage = { id?: RequestId; method?: string; params?: { threadId?: string; turnId?: string; [key: string]: unknown }; result?: unknown; error?: unknown; [key: string]: unknown };

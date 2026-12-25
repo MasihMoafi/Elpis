@@ -58,8 +58,19 @@ function loopbackBaseUrl(raw: string | undefined): string {
   return url.toString().replace(/\/+$/, "");
 }
 
+export function readCreditKey() {
+  const direct = process.env.OPENAI_CREDITS_API_KEY?.trim();
+  if (direct) return direct;
+  try {
+    return parseEnv(readFileSync(keyFile(), "utf8")).OPENAI_API_KEY?.trim() || undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 export function createCreditClient() {
-  const key = process.env.OPENAI_CREDITS_API_KEY?.trim() || parseEnv(readFileSync(keyFile(), "utf8")).OPENAI_API_KEY?.trim();
+  const key = readCreditKey();
   if (!key) throw new Error("Set OPENAI_CREDITS_API_KEY or configure the credit organization’s key in openai-credits.env.");
   return new OpenAI({
     apiKey: key,

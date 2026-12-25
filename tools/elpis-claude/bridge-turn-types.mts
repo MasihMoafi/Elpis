@@ -35,6 +35,7 @@ export type Dependencies = {
     acpErrorMessage: (error: {
         signedOut?: boolean;
         message?: string;
+        data?: { details?: unknown } | null;
     } | null | undefined, agent?: ProviderAgent) => string | undefined;
     RECONNECT_MS: number;
     RECONNECT_NOTE: string;

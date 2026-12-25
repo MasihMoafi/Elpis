@@ -50,8 +50,11 @@ The launcher keeps these chats in a separate Elpis profile. The Elpis agent list
 models from the credit organization, streams replies through the Responses API,
 and asks permission before calling an MCP tool. Its credential comes from
 `OPENAI_CREDITS_API_KEY` or an `OPENAI_API_KEY` entry in the owner-only
-`~/.config/elpis/openai-credits.env` file. Billing and balance information is
-available in the organization's OpenAI Platform dashboard.
+`~/.config/elpis/openai-credits.env` file. If OpenAI reports that the key has
+expired, create a replacement in the same organization or project and update
+that entry; the credit adapter reads the replacement for new sessions and turns.
+Billing and balance information is available in the organization's OpenAI
+Platform dashboard.
 While a credit turn runs, **Up** recalls waiting follow-ups for editing before the next turn starts.
 
 ## 3. Wire translation

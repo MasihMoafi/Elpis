@@ -28,6 +28,7 @@ type JsonRpc = {
 };
 
 type RecordedRequest = {
+  authorization?: string;
   model?: string;
   reasoning?: { effort?: string };
   service_tier?: string;
@@ -37,8 +38,10 @@ type RecordedRequest = {
 
 async function startMockOpenAI(t: TestContext, responder: (body: RecordedRequest, index: number) => Record<string, unknown>[]) {
   const requests: RecordedRequest[] = [];
+  const modelRequests: (string | null)[] = [];
   const server = createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/v1/models") {
+      modelRequests.push(req.headers.authorization ?? null);
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
         object: "list",
         data: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol"].map(id => ({ id, object: "model", created: 1, owned_by: "openai" })),
@@ -49,6 +52,7 @@ async function startMockOpenAI(t: TestContext, responder: (body: RecordedRequest
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw) as RecordedRequest;
+      body.authorization = req.headers.authorization ?? undefined;
       const idx = requests.length;
       requests.push(body);
       const output = responder(body, idx);
@@ -69,7 +73,7 @@ async function startMockOpenAI(t: TestContext, responder: (body: RecordedRequest
     server.closeAllConnections();
     return new Promise<void>(resolve => server.close(() => resolve()));
   });
-  return { baseUrl: `http://127.0.0.1:${addr.port}/v1`, requests };
+  return { baseUrl: `http://127.0.0.1:${addr.port}/v1`, requests, modelRequests };
 }
 
 class AcpClient {
@@ -130,6 +134,40 @@ class AcpClient {
 function answerMessage(text: string) {
   return { type: "message", role: "assistant", id: "msg_1", status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
 }
+
+test("a replaced openai-credits.env key is used without restarting the credits adapter", { timeout: 10_000 }, async t => {
+  const root = createTestTempDir(path.join(os.tmpdir(), "elpis-credit-key-reload-"));
+  t.after(() => removeTestTempDir(root));
+  const elpisHome = path.join(root, "elpis-home");
+  const ws = path.join(root, "workspace");
+  const configHome = path.join(root, "xdg-config");
+  fs.mkdirSync(path.join(elpisHome, "openai-credits"), { recursive: true });
+  fs.mkdirSync(path.join(configHome, "elpis"), { recursive: true });
+  fs.mkdirSync(ws, { recursive: true });
+  const keyFile = path.join(configHome, "elpis", "openai-credits.env");
+  fs.writeFileSync(keyFile, "OPENAI_API_KEY=test-first-key\n", { mode: 0o600 });
+
+  const mock = await startMockOpenAI(t, () => [answerMessage("ok")]);
+  const acp = new AcpClient({
+    PATH: process.env.PATH,
+    HOME: root,
+    ELPIS_HOME: elpisHome,
+    XDG_CONFIG_HOME: configHome,
+    OPENAI_CREDITS_BASE_URL: mock.baseUrl,
+  }, ws);
+  t.after(() => acp.close());
+
+  await acp.call("initialize", { protocolVersion: 1 });
+  const first = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { ephemeral: true } });
+  assert.equal(mock.modelRequests.at(-1), "Bearer test-first-key");
+
+  fs.writeFileSync(keyFile, "OPENAI_API_KEY=test-second-key\n", { mode: 0o600 });
+  const second = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { ephemeral: true } });
+  assert.equal(mock.modelRequests.at(-1), "Bearer test-second-key");
+  await acp.call("session/prompt", { sessionId: second.sessionId, prompt: [{ type: "text", text: "ping" }] });
+  assert.equal(mock.requests.at(-1)?.authorization, "Bearer test-second-key");
+  assert.notEqual(first.sessionId, second.sessionId);
+});
 
 test("openai-credits ACP restores shell/file tools on new and resumed sessions, respects restrictions, and sends only supported effort", { timeout: 20_000 }, async t => {
   const root = createTestTempDir(path.join(os.tmpdir(), "elpis-credit-acp-"));

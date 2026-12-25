@@ -744,6 +744,32 @@ for (const [message, expected] of [
   assert.equal(required(required(required(f.ended(turn.id)).params.turn).error).codexErrorInfo, expected);
 });
 
+test("an OpenAI credits API failure shows the provider's answer instead of a generic internal error", { timeout: 20000, skip: !standInEngine }, async t => {
+  const detail = "Your API key has expired. Create a new API key to continue.";
+  const api = createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        object: "list", data: [{ id: "gpt-6.2-astra", object: "model" }],
+      }));
+      return;
+    }
+    res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({
+      error: { message: detail, type: "invalid_request_error", param: null, code: "expired_secret_key" },
+    }));
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== "string");
+  const f = await fixture(t, {
+    OPENAI_CREDITS_API_KEY: "test-only", OPENAI_CREDITS_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
+  }, { model: "luna-test" });
+  const { turn } = await sendTurn(f.client, f.id, { text: "hello", model: "openai-credits/gpt-6.2-astra" });
+  await until(() => f.ended(turn.id), "the failed turn ends");
+  assert.equal(required(required(required(f.ended(turn.id)).params.turn).error).message, `401 ${detail}`);
+});
+
 test("a dropped connection retries on its own until Claude answers, without an ACP error", { timeout: 20000 }, async t => {
   const f = await fixture(t, { ELPIS_RECONNECT_MS: "300" }, { prepare: (root, env) => { env.FAKE_ACP_OFFLINE = path.join(root, "offline"); fs.writeFileSync(env.FAKE_ACP_OFFLINE, ""); } });
   await f.client.resume(f.id, {});

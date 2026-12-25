@@ -9,10 +9,9 @@ import type { ResponseInputItem } from "openai/resources/responses/responses";
 import type { Ceiling } from "./bridge-types.mts";
 import { withFileLock } from "./file-lock.mts";
 import { redactSecrets } from "./log-redaction.mts";
-import { buildCreditRequestParams, createCreditClient, creditEffortsForModel, creditModels, parseCreditEffort, parseCreditServiceTier, promptContent, streamCreditResponse, type CreditReasoningEffort } from "./openai-credits.mts";
+import { buildCreditRequestParams, createCreditClient, creditEffortsForModel, creditModels, parseCreditEffort, parseCreditServiceTier, promptContent, readCreditKey, streamCreditResponse, type CreditReasoningEffort } from "./openai-credits.mts";
 import { CreditTools } from "./openai-credits-tools.mts";
 
-const api = createCreditClient();
 const directory = join(process.env.ELPIS_HOME || join(homedir(), ".elpis-next"), "openai-credits");
 type History = { version: number; cwd: string; items: ResponseInputItem[] };
 type Session = {
@@ -110,10 +109,21 @@ function readInitialServiceTier(meta: Record<string, unknown> | null | undefined
   return parsed.ok ? parsed.serviceTier : undefined;
 }
 
-let inventory: Promise<string[]> | undefined;
+let inventory: { key: string; models: Promise<string[]> } | undefined;
+function creditInventory() {
+  const key = readCreditKey();
+  if (!key) throw new Error("Set OPENAI_CREDITS_API_KEY or configure the credit organization’s key in openai-credits.env.");
+  if (inventory?.key !== key) {
+    const models = creditModels(createCreditClient()).catch(error => {
+      if (inventory?.key === key) inventory = undefined;
+      throw new Error(redactSecrets(error instanceof Error ? error.message : "Credit model list failed.").slice(0, 500));
+    });
+    inventory = { key, models };
+  }
+  return inventory.models;
+}
 async function start(params: Pick<NewSessionRequest, "cwd" | "mcpServers" | "_meta">, id: string, history?: History) {
-  inventory ??= creditModels(api).catch(e => { inventory = undefined; throw e; });
-  const models = await inventory;
+  const models = await creditInventory();
   if (!models.length) throw new Error("The credit organization has no supported GPT models.");
   const extra = params._meta?.systemPrompt;
   const instructions = typeof extra === "string" ? extra : extra && typeof extra === "object" && "append" in extra && typeof extra.append === "string" ? extra.append : "";
@@ -180,6 +190,7 @@ const app = agent({ name: "elpis-openai-credits" })
     const id = params.sessionId, s = session(id);
     if (s.pending) throw RequestError.invalidRequest(undefined, "A turn is already running in this credit chat.");
     const content = promptContent(params.prompt);
+    const api = createCreditClient();
     const pending = new AbortController();
     const signal = pending.signal;
     s.pending = pending;
@@ -233,7 +244,7 @@ const app = agent({ name: "elpis-openai-credits" })
       }
     } catch (error) {
       if (signal.aborted) return { stopReason: "cancelled" };
-      throw RequestError.internalError(undefined, redactSecrets(error instanceof Error ? error.message : "Credit request failed.").slice(0, 500));
+      throw new Error(redactSecrets(error instanceof Error ? error.message : "Credit request failed.").slice(0, 500));
     } finally {
       await tools.close();
       delete s.pending;
