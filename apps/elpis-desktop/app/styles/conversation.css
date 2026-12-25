@@ -332,7 +332,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 @media(prefers-reduced-motion:reduce) { .elpis-working-edge { animation:none; opacity:1; } }
 .turn-stopped, .context-event { margin:6px 0 18px; font-size:var(--text-sm); color:var(--muted-foreground); }
 .turn-working { display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%; margin-top:7px; padding:3px 0; font-size:var(--text-base); color:var(--muted-foreground); }
-.composer-wrap { --composer-column:min(100%, var(--transcript-width, 740px)); }
+.composer-wrap { --composer-column:min(100%, var(--transcript-width, 740px)); --working-gap:8px; --working-height:36px; }
 .composer-background-dock, .composer-working { width:var(--composer-column); margin-inline:auto; }
 /* Cards above the draft align with the editor inside its rim, even when the window limits the column. */
 .composer-wrap > .composer-card {
@@ -343,7 +343,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .composer-working, .composer-working:empty, .composer-background-dock { display:block; position:relative; height:0; overflow:visible; }
 .composer-wrap > :not(.composer-working):not(.composer-tray):not(.composer-background-dock) ~ .composer-working:not(:empty) { height:44px; }
 .composer-tray + .composer-working:empty { display:none; }
-.composer-working > .turn-working { position:absolute; left:0; right:0; bottom:8px; z-index:1; box-sizing:border-box; width:100%; height:36px; margin:0; padding:6px 0 8px; background:var(--background); pointer-events:none; }
+.composer-working > .turn-working { position:absolute; left:0; right:0; bottom:var(--working-gap); z-index:1; box-sizing:border-box; width:100%; height:var(--working-height); margin:0; padding:6px 0 8px; background:var(--background); pointer-events:none; }
 .composer-working > .turn-working::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:14px; background:linear-gradient(to top, var(--background), transparent); pointer-events:none; }
 .composer-background-dock > .background-processes { position:absolute; left:0; right:0; bottom:8px; z-index:2; width:100%; margin:0; pointer-events:none; }
 .composer-background-dock > .background-processes:not([open]) { display:flex; align-items:center; height:36px; }
@@ -451,19 +451,28 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* Keep two lines and the same toolbar gap. The editor stays mounted for native undo. */
 .composer-frame > .composer { --draft-min:calc(2lh + var(--space-3)); }
 .composer > .composer-toggle {
-  position:absolute; z-index:2; top:0; left:50%; transform:translate(-50%, -50%);
+  position:absolute; z-index:2; top:calc(0px - var(--composer-toggle-lift)); left:50%; transform:translate(-50%, -50%);
   width:36px; height:24px; background:var(--composer); color:var(--muted-foreground);
   border:1px solid var(--hairline); border-radius:var(--radius-lg);
 }
 .composer > .composer-toggle:hover { background:var(--hover); color:var(--foreground); }
+/* Existing chats have no project tray. Use the gap above the outer rim,
+   or the status row when it is directly above the editor. */
+.composer-wrap {
+  --toggle-row:var(--space-4);
+  --composer-toggle-lift:calc(1px + var(--frame-inset, 0px) + var(--toggle-row));
+}
+.composer-wrap:has(> .composer-working > .turn-working):not(:has(> .composer-working ~ .composer-card)) {
+  --toggle-row:calc(var(--working-gap) + var(--working-height) / 2);
+}
+.composer-wrap:has(.composer-toggle[aria-expanded="true"]) > .composer-card:has(+ .composer-frame) {
+  margin-bottom:calc(2 * var(--toggle-row));
+}
 .composer-wrap:has(> .composer-tray) {
   --composer-toggle-lift:calc(4px + (var(--control-h) / 2));
 }
 :root[data-corners="rounded"] .composer-wrap:has(> .composer-tray) {
   --composer-toggle-lift:calc(var(--frame-inset) + (var(--control-h) / 2) + 1px);
-}
-.composer-wrap:has(> .composer-tray) .composer > .composer-toggle {
-  top:calc(0px - var(--composer-toggle-lift));
 }
 .composer-wrap:has(.composer[data-collapsed]) {
   & > .composer-tray, & .composer-meta { display:none; }

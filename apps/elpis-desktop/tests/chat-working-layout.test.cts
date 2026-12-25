@@ -48,11 +48,29 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
       assert.ok(Math.abs(offset) <= pixel, `the latest reply is ${offset}px from the end of the scroll area`);
       assert.equal(Math.round(distance - offset), 34, 'the last reply keeps its original clearance above the composer');
     };
+    const checkToggle = async (working: boolean) => {
+      const bounds = await page.locator('.composer-toggle').evaluate(toggle => {
+        const button = toggle.getBoundingClientRect();
+        const frame = toggle.closest('.composer-frame')!;
+        const box = frame.getClientRects()[0] ?? toggle.closest('form')!.getBoundingClientRect();
+        const status = document.querySelector('.composer-working .turn-working')?.getBoundingClientRect();
+        return {
+          gap: box.top - button.bottom,
+          horizontal: (button.left + button.right - box.left - box.right) / 2,
+          vertical: status && (button.top + button.bottom - status.top - status.bottom) / 2,
+        };
+      });
+      assert.ok(bounds.gap >= 4, 'Hide chat box clears the outer frame');
+      assert.ok(Math.abs(bounds.horizontal) < 1, 'Hide chat box stays centred over the draft');
+      if (working) assert.ok(bounds.vertical !== undefined && Math.abs(bounds.vertical) < 1, 'aligned with Working');
+    };
+    await checkToggle(false);
     const before = await geometry();
     if (atBottom) await checkClearance();
     f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 't19' } } });
     await page.locator('.composer-working .turn-working').waitFor();
     await page.waitForTimeout(300);
+    await checkToggle(true);
     const started = await geometry();
     assert.equal(started.height, before.height, 'starting work does not resize the transcript');
     assert.equal(started.composer, before.composer, 'starting work does not move the composer');
@@ -61,6 +79,7 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
     f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't19', status: 'completed' } } });
     await page.locator('.composer-working .turn-working').waitFor({ state: 'detached' });
     await page.waitForTimeout(300);
+    await checkToggle(false);
     const ended = await geometry();
     if (atBottom) await checkClearance();
     assert.equal(ended.height, before.height, 'ending work does not resize the transcript');
