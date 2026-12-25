@@ -29,6 +29,33 @@ const boxes = (row: Locator, selector: string): Promise<Box[]> =>
 const heading = (page: Page, text: string | RegExp) =>
   page.frameLocator('iframe[title="Codebase"]').getByRole('heading', { level: 1 }).filter({ hasText: text });
 
+test('Churn keeps pagination on the table edges and leaves room after the ratio', async () => {
+  const files = Array.from({ length: 51 }, (_, i) => [`src/file-${i}.ts`, 10 ** (i % 5)]);
+  const f = await fixture({ width: 1680, height: 760, routes: {
+    ...routes(PROJECTS, '/work/demo'),
+    '/api/codebase/report': () => ({ ...report('demo'), churnFiles: files,
+      churnLog: [[new Date().toISOString().slice(0, 10), files.map((_, i) => [i, i + 1])]] }),
+  } });
+  try {
+    await openCodebase(f.page);
+    const frame = f.page.frameLocator('iframe[title="Codebase"]');
+    await frame.getByRole('button', { name: 'Churn', exact: true }).click();
+    const table = frame.getByRole('table', { name: 'Size today against churn' });
+    const more = frame.getByRole('button', { name: /^Show .* more/ });
+    for (const expected of [25, 50]) {
+      const bounds = await table.boundingBox();
+      const button = await more.boundingBox();
+      assert.ok(Math.abs(bounds.x - button.x) <= 1 && Math.abs(bounds.width - button.width) <= 1);
+      assert.equal(await table.locator('tbody tr').count(), expected);
+      assert.ok(await table.evaluate((el: HTMLTableElement) =>
+        el.getBoundingClientRect().right - el.querySelector('td:last-child .report-value')!.getBoundingClientRect().right >= 16));
+      await more.click();
+    }
+    assert.equal(await table.locator('tbody tr').count(), 51);
+    assert.equal(await more.count(), 0);
+  } finally { await f.close(); }
+});
+
 test('a week reveals its files and read-only Ledger keeps the project and prerequisite path', async () => {
   const f = await fixture({ width: 1320, height: 840, routes: {
     ...routes(PROJECTS, '/work/demo'),
@@ -438,18 +465,7 @@ test('each report opens in sight with reachable navigation', async () => {
       const edge = (await section('Code').boundingBox()).x;
       const table = frame.getByRole('table').first();
       if (name === 'Churn' || name === 'Code review') {
-        if (name === 'Churn') {
-          const columns = await table.evaluate((el: HTMLTableElement) =>
-            Array.from(el.querySelectorAll<HTMLTableCellElement>('th[data-kind="meter"]'), header => {
-              const x = header.querySelector('button')!.getBoundingClientRect().left;
-              return Array.from(el.tBodies[0]!.rows).every(row => {
-                const value = row.cells[header.cellIndex]!.querySelector('.report-bar > span:last-child')!;
-                return Math.abs(value.getBoundingClientRect().left - x) <= 1;
-              }) && header.textContent?.trim();
-            }));
-          assert.deepEqual(columns, ['Size', 'Churn']);
-        }
-        const labels = name === 'Churn' ? ['Commits', 'Churn ÷ size'] : ['Count', 'Commits in 30 days'];
+        const labels = name === 'Churn' ? ['Size', 'Churn', 'Commits', 'Churn ÷ size'] : ['Count', 'Commits in 30 days'];
         if (name === 'Code review') await table.getByText('4181', { exact: true }).waitFor();
         for (const label of labels) {
           const column = table.getByRole('columnheader', { name: label, exact: true });
@@ -458,7 +474,7 @@ test('each report opens in sight with reachable navigation', async () => {
             const range = document.createRange();
             const edges = Array.from(rows, row => {
               const cell = row.cells[header.cellIndex]!;
-              range.selectNodeContents(cell.querySelector('.report-sort, .report-value') ?? cell);
+              range.selectNodeContents(cell.querySelector('.report-bar > span:last-child, .report-sort') ?? cell.querySelector('.report-value') ?? cell);
               const rects = range.getClientRects();
               return rects.length === 1 ? rects[0]!.right : NaN;
             });
