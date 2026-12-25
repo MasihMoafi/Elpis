@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: '26.1.0'
       - run: |
+          npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          sudo apt-get update -qq && sudo apt-get install -y ripgrep
           npm ci --ignore-scripts --no-audit --no-fund
           npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts playwright-core@1.62.1
           node bridge/build-resources.mts

@@ -121,10 +121,11 @@ test('Settings title and section headings keep room around them at every window 
     for (const height of [600, 750, 1000, 1300]) {
       await page.setViewportSize({ width: 1100, height });
       await page.waitForTimeout(350);
+      if (process.env.SHOTS && height === 750) await page.screenshot({ path: `${process.env.SHOTS}/settings-nav-750.png` });
       const gaps = await page.locator('.settings-nav').evaluate((nav: HTMLElement) => {
         const box = (el: Element | null) => el!.getBoundingClientRect();
         const title = box(nav.querySelector('.settings-title'));
-        // The room above a heading's text: from the row above to the text (a heading is one row, its text at the foot).
+        // The next tab can paint its whole box, not just its label.
         const headings = [...nav.querySelectorAll('.settings-section-link')].map(h => {
           const above = h.parentElement!.previousElementSibling?.lastElementChild;
           const range = document.createRange();
