@@ -26,7 +26,7 @@ export type McpConfig = Record<string, { command?: string; args?: unknown[]; env
 export type PatchHunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 export type ToolState = {
   name: string | null | undefined; title: string | null; raw: { file_path?: string; notebook_path?: string; content?: string; command?: string; pattern?: string; path?: string; description?: string };
-  response: { filePath?: string; type?: string; structuredPatch?: PatchHunk[]; content?: string; stdout?: string; stderr?: string } | null;
+  response: { filePath?: string; type?: string; structuredPatch?: PatchHunk[]; content?: string; stdout?: string; stderr?: string; exitCode?: number | null } | null;
   text: string | null; diffs: { path: string; oldText?: string | null; newText?: string | null }[];
   status: string; declined: boolean; shown: boolean; start: number; end: number | null;
 };

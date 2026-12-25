@@ -25,3 +25,11 @@ test("a failed tool without a process result has no invented exit code", () => {
   assert.equal(item(null, "failed").exitCode, null);
   assert.equal(item(null, "declined").exitCode, null);
 });
+
+test("a signal is reported as a signal rather than exit 1", async () => {
+  const result = await bash.prepare({ command: "kill -TERM $$" }).run(new AbortController().signal);
+  assert.equal(result.failed, true);
+  const card = item(result.toolResponse!, "failed");
+  assert.equal(card.exitCode, null);
+  assert.match(card.aggregatedOutput!, /SIGTERM/);
+});
