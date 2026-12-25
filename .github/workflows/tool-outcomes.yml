@@ -15,5 +15,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
+      - run: sudo apt-get update -qq && sudo apt-get install -y ripgrep
       - run: npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - run: node --test tools/elpis-claude/test/{credit-command,matilda-mcp}.test.mts apps/elpis-desktop/bridge/browser-mcp.test.mts
