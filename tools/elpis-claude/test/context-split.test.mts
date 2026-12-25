@@ -3,6 +3,7 @@
 // text-length estimates exceeded what Antigravity reported (4379 vs 3210).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 import { splitContext, splitTokens, transcriptTokens } from "../context-split.mts";
 
 const total = (split: Record<string, number>) => Object.entries(split).filter(([k]) => k !== "estimatedTotal").reduce((sum, [, v]) => sum + v, 0);
@@ -77,10 +78,11 @@ test("a request after a changed system prompt carries it as system", () => {
 });
 
 // 24 Oct: the bridge re-read a 52 MB transcript on every change (about 165 MB/s, 118% CPU) and made the app slow.
-test("a growing transcript is read from its last compaction, at most once per interval, with the same counts", async () => {
+test("a growing transcript is read from its last compaction, at most once per interval, with the same counts", async t => {
   const { transcriptReader } = await import("../context-split.mts");
   const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
-  const dir = fs.mkdtempSync(path.join(os.homedir(), ".cache", "elpis-ctx-")), file = path.join(dir, "t.jsonl");
+  const dir = createTestTempDir(path.join(os.tmpdir(), "elpis-ctx-")), file = path.join(dir, "t.jsonl");
+  t.after(() => removeTestTempDir(dir));
   const reply = (id: string, n: number, text: string) => JSON.stringify({ type: "assistant", message: { id, usage: { input_tokens: n, output_tokens: 10 }, content: [{ type: "text", text }] } });
   const user = (text: string) => JSON.stringify({ type: "user", message: { content: text } });
   const old = Array.from({ length: 400 }, (_, i) => user("old ".repeat(200) + i)).join("\n");
@@ -98,5 +100,4 @@ test("a growing transcript is read from its last compaction, at most once per in
   assert.ok(bytes < first / 10, `only what follows the compaction is read again (${bytes} of ${first} bytes)`);
   fs.writeFileSync(file, `${user("fresh")}\n${reply("c", 100, "x")}\n`); now = 40000;
   assert.deepEqual(read(file), transcriptTokens(fs.readFileSync(file, "utf8")), "a replaced, shorter file is read from the start");
-  (await import("node:child_process")).execFileSync("gio", ["trash", dir]);
 });
