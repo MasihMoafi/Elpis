@@ -31,30 +31,36 @@ function measure(root: number) {
 
 const binary = path.resolve(process.argv[2]!);
 const bridge = path.resolve('../../tools/elpis-claude/acp-bridge.mts');
-// Simulate a provider waiting for a reply without making a paid request. Aliases
-// keep the same desktop scripts on the ordinary, persistent MCP client path.
+// Simulate a provider waiting for a reply without making a paid request.
 const provider = `
   import { CreditTools } from '../../tools/elpis-claude/openai-credits-tools.mts';
   const tools = new CreditTools();
   const servers = [['elpis_browser', 'browser'], ['elpis_automations', 'schedule']].map(([name, file]) => ({
-    name: process.argv[1] === 'persistent' ? 'control_' + name : name,
+    name,
     command: process.execPath, args: [process.cwd() + '/bridge/' + file + '-mcp.mts'], env: [],
   }));
   await tools.connect(servers, process.cwd(), AbortSignal.timeout(15000));
   process.on('message', async () => { await tools.close(); process.disconnect(); });
   process.send(tools.definitions.length);
 `;
-for (const mode of ['persistent', 'transient', 'transient', 'persistent', 'persistent', 'transient']) {
+const modes = ['default', 'compact', 'compact', 'default', 'default', 'compact'];
+const results = new Map<string, number[]>();
+for (const mode of modes) {
   const home = fs.mkdtempSync('/tmp/elpis-mem-');
   const socket = path.join(home, 'bridge.sock');
   const env = { PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY: process.env.XAUTHORITY!, HOME: home, LANG: 'C.UTF-8',
     ELPIS_HOME: home, CODEX_HOME: home, ELPIS_ENGINE_BIN: binary, ELPIS_NODE_BIN: process.execPath,
     XDG_RUNTIME_DIR: home, XDG_CONFIG_HOME: path.join(home, 'cfg'), TMPDIR: home };
   fs.writeFileSync(path.join(home, 'config.toml'), 'thread_unload_delay_secs = 15\n');
-  const service = spawn(process.execPath, [bridge], { cwd: home, stdio: 'inherit', env: {
-    ...env, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
+  // Exercise a populated store without copying any user's history.
+  const store = path.join(home, 'sessions.json');
+  fs.writeFileSync(store, JSON.stringify(Object.fromEntries(Array.from({ length: 120 }, (_, i) => [
+    `saved-${i}`, { turns: [{ items: [{ type: 'agentMessage', text: `${i}:` + 'history '.repeat(12500) }] }] },
+  ]))));
+  const service = spawn(process.execPath, mode === 'compact' ? ['--optimize-for-size', bridge] : [bridge], { cwd: home, stdio: 'inherit', env: {
+    ...env, ACP_BRIDGE_STORE: store, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
   } });
-  const credit = spawn(process.execPath, ['--input-type=module', '-e', provider, mode], {
+  const credit = spawn(process.execPath, ['--input-type=module', '-e', provider], {
     env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
@@ -72,9 +78,12 @@ for (const mode of ['persistent', 'transient', 'transient', 'persistent', 'persi
     const sample = (phase: string) => {
       const desktop = measure(app!.process().pid!), backend = measure(service.pid!);
       assert.ok(backend.count >= 2 && desktop.count >= 3);
-      const tools = measure(credit.pid!);
-      assert.equal(tools.count, mode === 'persistent' ? 3 : 1);
-      console.log('memory', mode, phase, JSON.stringify({ total: desktop.mib + backend.mib + tools.mib, desktop, backend, tools }));
+      const tools = phase === 'idle' ? { mib: 0, count: 0 } : measure(credit.pid!);
+      assert.equal(tools.count, phase === 'idle' ? 0 : 1);
+      const total = desktop.mib + backend.mib + tools.mib;
+      const key = `${mode} ${phase}`;
+      results.set(key, [...(results.get(key) ?? []), total]);
+      console.log('memory', mode, phase, JSON.stringify({ total, desktop, backend, tools }));
     };
     await pause(2000);
     sample('startup');
@@ -99,6 +108,11 @@ for (const mode of ['persistent', 'transient', 'transient', 'persistent', 'persi
     sample('five-chats');
     await pause(18000);
     sample('settled');
+    const closed = once(credit, 'exit', { signal: AbortSignal.timeout(10000) });
+    credit.send('close');
+    await closed;
+    await pause(3000);
+    sample('idle');
   } finally {
     if (credit.connected) credit.send('close');
     await app?.close();
@@ -110,4 +124,8 @@ for (const mode of ['persistent', 'transient', 'transient', 'persistent', 'persi
     }
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+for (const [key, samples] of results) {
+  assert.equal(samples.length, 3);
+  console.log('median MiB', key, samples.sort((a, b) => a - b)[1]);
 }
