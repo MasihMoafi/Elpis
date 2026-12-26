@@ -52,6 +52,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
+          node --test ../../tools/elpis-claude/test/openai-credits{,-acp}.test.mts
           xvfb-run -a node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64
   stream:
     if: inputs.stream_base != ''

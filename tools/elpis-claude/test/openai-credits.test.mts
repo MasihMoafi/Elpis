@@ -191,3 +191,45 @@ test("workspace tools run bash and file edits inside cwd and enforce sandbox and
   emptyTools.registerWorkspace({ cwd, sandbox: "danger-full-access", readOnly: false, disabled: true });
   assert.equal(emptyTools.definitions.length, 0);
 });
+
+test("desktop tools sleep after discovery and only forward approved calls to the owning chat", { skip: process.platform !== "linux" }, async t => {
+  const { createServer } = await import("node:net");
+  const root = createTestTempDir(path.join(os.tmpdir(), "credit-desktop-"));
+  const socket = path.join(root, "desktop.sock");
+  const calls: unknown[] = [];
+  const desktop = createServer(peer => {
+    let data = "";
+    peer.setEncoding("utf8").on("data", chunk => {
+      data += chunk;
+      if (!data.includes("\n")) return;
+      calls.push(JSON.parse(data));
+      peer.end('{"result":{"ok":true}}\n');
+    });
+  });
+  const tools = new CreditTools();
+  t.after(async () => {
+    await tools.close();
+    desktop.close();
+    removeTestTempDir(root);
+  });
+  await new Promise<void>(resolve => desktop.listen(socket, resolve));
+  const signal = AbortSignal.timeout(15000);
+  const children = () => readFileSync(`/proc/self/task/${process.pid}/children`, "utf8").trim();
+  const before = children();
+  await tools.connect([["elpis_browser", "browser"], ["elpis_automations", "schedule"]].map(([name, file]) => ({
+    name: name!, command: process.execPath,
+    args: [new URL(`../../../apps/elpis-desktop/bridge/${file}-mcp.mts`, import.meta.url).pathname],
+    env: [{ name: "ELPIS_BROWSER_SOCKET", value: socket }, { name: "ELPIS_BROWSER_CAPABILITY", value: "private" }, { name: "ELPIS_THREAD_ID", value: "owner" }],
+  })), root, signal);
+  assert.equal(children(), before);
+  for (const name of ["browser_tabs", "automation_list"]) {
+    const tool = tools.definitions.find(d => d.name.endsWith(`_${name}`))!;
+    const count = calls.length;
+    assert.equal((await tools.run(tool.name, "{}", async () => false, signal)).failed, true);
+    assert.equal(calls.length, count);
+    assert.equal((await tools.run(tool.name, "{}", async () => true, signal)).failed, false);
+    assert.equal(calls.length, count + 1);
+    assert.deepEqual(calls.at(-1), { name, arguments: {}, capability: "private", sessionId: "owner" });
+    assert.equal(children(), before);
+  }
+});

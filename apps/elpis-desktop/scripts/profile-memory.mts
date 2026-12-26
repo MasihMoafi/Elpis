@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import { _electron } from 'playwright-core';
@@ -30,7 +31,20 @@ function measure(root: number) {
 
 const binary = path.resolve(process.argv[2]!);
 const bridge = path.resolve('../../tools/elpis-claude/acp-bridge.mts');
-for (const mode of ['default', 'bounded', 'bounded', 'default', 'default', 'bounded']) {
+// Simulate a provider waiting for a reply without making a paid request. Aliases
+// keep the same desktop scripts on the ordinary, persistent MCP client path.
+const provider = `
+  import { CreditTools } from '../../tools/elpis-claude/openai-credits-tools.mts';
+  const tools = new CreditTools();
+  const servers = [['elpis_browser', 'browser'], ['elpis_automations', 'schedule']].map(([name, file]) => ({
+    name: process.argv[1] === 'persistent' ? 'control_' + name : name,
+    command: process.execPath, args: [process.cwd() + '/bridge/' + file + '-mcp.mts'], env: [],
+  }));
+  await tools.connect(servers, process.cwd(), AbortSignal.timeout(15000));
+  process.on('message', async () => { await tools.close(); process.disconnect(); });
+  process.send(tools.definitions.length);
+`;
+for (const mode of ['persistent', 'transient', 'transient', 'persistent', 'persistent', 'transient']) {
   const home = fs.mkdtempSync('/tmp/elpis-mem-');
   const socket = path.join(home, 'bridge.sock');
   const env = { PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY: process.env.XAUTHORITY!, HOME: home, LANG: 'C.UTF-8',
@@ -39,10 +53,14 @@ for (const mode of ['default', 'bounded', 'bounded', 'default', 'default', 'boun
   fs.writeFileSync(path.join(home, 'config.toml'), 'thread_unload_delay_secs = 15\n');
   const service = spawn(process.execPath, [bridge], { cwd: home, stdio: 'inherit', env: {
     ...env, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
-    ...(mode === 'default' ? { MALLOC_ARENA_MAX: '0' } : {}),
   } });
+  const credit = spawn(process.execPath, ['--input-type=module', '-e', provider, mode], {
+    env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
   try {
+    const [definitions] = await once(credit, 'message', { signal: AbortSignal.timeout(20000) });
+    assert.ok(definitions > 0);
     for (let n = 0; n < 200 && !fs.existsSync(socket); n++) await pause(50);
     assert.ok(fs.existsSync(socket));
     app = await _electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'),
@@ -54,7 +72,9 @@ for (const mode of ['default', 'bounded', 'bounded', 'default', 'default', 'boun
     const sample = (phase: string) => {
       const desktop = measure(app!.process().pid!), backend = measure(service.pid!);
       assert.ok(backend.count >= 2 && desktop.count >= 3);
-      console.log('memory', mode, phase, { total: desktop.mib + backend.mib, desktop, backend });
+      const tools = measure(credit.pid!);
+      assert.equal(tools.count, mode === 'persistent' ? 3 : 1);
+      console.log('memory', mode, phase, JSON.stringify({ total: desktop.mib + backend.mib + tools.mib, desktop, backend, tools }));
     };
     await pause(2000);
     sample('startup');
@@ -80,7 +100,9 @@ for (const mode of ['default', 'bounded', 'bounded', 'default', 'default', 'boun
     await pause(18000);
     sample('settled');
   } finally {
+    if (credit.connected) credit.send('close');
     await app?.close();
+    if (credit.exitCode === null) credit.kill();
     service.kill();
     fs.rmSync(home, { recursive: true, force: true });
   }

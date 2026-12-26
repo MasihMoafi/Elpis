@@ -15,6 +15,30 @@ export type CreditToolDecision = (info: {
   requiresApproval: boolean;
 }) => Promise<boolean>;
 
+async function openClient(server: McpServer, cwd: string, signal: AbortSignal) {
+  const client = new Client({ name: "elpis-openai-credits", version: "1" });
+  let transport;
+  if ("command" in server) {
+    transport = new StdioClientTransport({
+      command: server.command,
+      args: server.args,
+      cwd,
+      env: Object.fromEntries(server.env.map(entry => [entry.name, entry.value])),
+      stderr: "ignore",
+    });
+  } else {
+    const options = { requestInit: { headers: Object.fromEntries(server.headers.map(entry => [entry.name, entry.value])) } };
+    transport = server.type === "sse" ? new SSEClientTransport(new URL(server.url), options) : new StreamableHTTPClientTransport(new URL(server.url), options);
+  }
+  try {
+    await client.connect(transport, { timeout: 10000, signal });
+    return client;
+  } catch (error) {
+    await client.close().catch(() => {});
+    throw error;
+  }
+}
+
 export class CreditTools {
   readonly definitions: FunctionTool[] = [];
   private readonly handlers = new Map<string, (args: Record<string, unknown>) => CreditToolPrepared>();
@@ -31,22 +55,14 @@ export class CreditTools {
   async connect(servers: McpServer[], cwd: string, signal: AbortSignal) {
     for (const server of servers) {
       signal.throwIfAborted();
-      const client = new Client({ name: "elpis-openai-credits", version: "1" });
+      const client = await openClient(server, cwd, signal);
       this.clients.push(client);
-      let transport;
-      if ("command" in server) {
-        transport = new StdioClientTransport({
-          command: server.command,
-          args: server.args,
-          cwd,
-          env: Object.fromEntries(server.env.map(entry => [entry.name, entry.value])),
-          stderr: "ignore",
-        });
-      } else {
-        const options = { requestInit: { headers: Object.fromEntries(server.headers.map(entry => [entry.name, entry.value])) } };
-        transport = server.type === "sse" ? new SSEClientTransport(new URL(server.url), options) : new StreamableHTTPClientTransport(new URL(server.url), options);
-      }
-      await client.connect(transport, { timeout: 10000, signal });
+      // These two desktop proxies keep state in the window, not the stdio process.
+      // Keep arbitrary servers (including delegation) connected for the whole turn.
+      const transient = "command" in server && server.args.length === 1 && (
+        (server.name === "elpis_browser" && server.args[0]?.endsWith("/bridge/browser-mcp.mts")) ||
+        (server.name === "elpis_automations" && server.args[0]?.endsWith("/bridge/schedule-mcp.mts"))
+      );
       let cursor: string | undefined;
       do {
         const page = await client.listTools({ cursor }, { timeout: 10000, signal });
@@ -61,14 +77,20 @@ export class CreditTools {
             rawInput: args as ToolState["raw"],
             requiresApproval: true,
             async run(runSignal) {
-              const result = await client.callTool({ name: tool.name, arguments: args }, undefined, { signal: runSignal, timeout: 60_000 });
-              const output = JSON.stringify(result);
-              return { output, failed: Boolean((result as { isError?: boolean }).isError), text: output };
+              const active = transient ? await openClient(server, cwd, runSignal) : client;
+              try {
+                const result = await active.callTool({ name: tool.name, arguments: args }, undefined, { signal: runSignal, timeout: 60_000 });
+                const output = JSON.stringify(result);
+                return { output, failed: Boolean((result as { isError?: boolean }).isError), text: output };
+              } finally {
+                if (transient) await active.close().catch(() => {});
+              }
             },
           }));
         }
         cursor = page.nextCursor;
       } while (cursor);
+      if (transient) await client.close();
     }
   }
 
