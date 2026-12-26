@@ -103,7 +103,11 @@ for (const mode of ['persistent', 'transient', 'transient', 'persistent', 'persi
     if (credit.connected) credit.send('close');
     await app?.close();
     if (credit.exitCode === null) credit.kill();
-    service.kill();
-    fs.rmSync(home, { recursive: true, force: true });
+    if (service.exitCode === null && service.signalCode === null) {
+      const exited = once(service, 'exit', { signal: AbortSignal.timeout(10000) });
+      service.kill();
+      await exited;
+    }
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
 }
