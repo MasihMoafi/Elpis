@@ -33,7 +33,7 @@ const bridge = path.resolve('../../tools/elpis-claude/acp-bridge.mts');
 for (const mode of ['default', 'bounded', 'bounded', 'default', 'default', 'bounded']) {
   const home = fs.mkdtempSync('/tmp/elpis-mem-');
   const socket = path.join(home, 'bridge.sock');
-  const env = { PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, HOME: home, LANG: 'C.UTF-8',
+  const env = { PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY: process.env.XAUTHORITY!, HOME: home, LANG: 'C.UTF-8',
     ELPIS_HOME: home, CODEX_HOME: home, ELPIS_ENGINE_BIN: binary, ELPIS_NODE_BIN: process.execPath,
     XDG_RUNTIME_DIR: home, XDG_CONFIG_HOME: path.join(home, 'cfg'), TMPDIR: home };
   fs.writeFileSync(path.join(home, 'config.toml'), 'thread_unload_delay_secs = 15\n');
