@@ -22,6 +22,21 @@ import type { Entry } from '../lib/api.ts';
 
 function at<T>(items: T[], index: number): T { const item = items[index]; assert.ok(item); return item; }
 
+test('late command output updates its own turn while a newer reply is streaming', () => {
+  const original: Entry[] = [
+    { turnId: 'old', item: { id: 'cmd', type: 'commandExecution', aggregatedOutput: 'before' } },
+    { turnId: 'new', item: { id: 'cmd', type: 'commandExecution', aggregatedOutput: 'new' } },
+    { turnId: 'new', item: { id: 'answer', type: 'agentMessage', text: 'hello' } },
+  ];
+  const next = mergeLiveItem(original, 'item/commandExecution/outputDelta', {
+    threadId: 'chat', turnId: 'old', itemId: 'cmd', delta: ' after',
+  }, 'chat');
+  assert.equal(at(next, 0).item.aggregatedOutput, 'before after');
+  assert.equal(at(original, 0).item.aggregatedOutput, 'before');
+  assert.equal(next[1], original[1]);
+  assert.equal(next[2], original[2]);
+});
+
 test('compaction start and completion carry distinct lifecycle evidence', () => {
   const params = { threadId: 'chat', turnId: 'turn', item: { id: 'compact', type: 'contextCompaction' } };
   const started = mergeLiveItem([], 'item/started', params, 'chat');

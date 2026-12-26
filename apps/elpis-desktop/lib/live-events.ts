@@ -119,12 +119,15 @@ export function mergeLiveItem(
   if (params.threadId !== selectedId) return entries;
   const event = liveItemEvent(method, params);
   if (!event) return entries;
+  // A reply normally grows at the tail. Parallel tools may still update earlier rows.
+  const id = "item" in event ? event.item.id : event.itemId;
+  const index = entries.findLastIndex(entry => entry.turnId === event.turnId && entry.item.id === id);
   let item: Item;
   if ("item" in event) {
     item = event.item;
     unbasedItems.delete(item);
   } else {
-    const previous = entries.find(entry => entry.turnId === event.turnId && entry.item.id === event.itemId)?.item;
+    const previous = entries[index]?.item;
     item = { ...previous, id: event.itemId, type: event.type };
     if (event.type === "agentMessage") replyDeltas.add(item);
     if (!previous || unbasedItems.has(previous)) unbasedItems.add(item);
@@ -140,14 +143,14 @@ export function mergeLiveItem(
       item[field] = (typeof previous?.[field] === "string" ? previous[field] : "") + event.delta;
     }
   }
-  const index = entries.findIndex(entry => entry.turnId === event.turnId && entry.item.id === item.id);
   const timing = item.type === "contextCompaction"
     ? method === "item/started" ? { startedAtMs: Date.now() } : { completedAtMs: Date.now() }
     : {};
-  if (index < 0) return [...entries, { turnId: event.turnId, item, ...timing, ...(event.model ? { model: event.model } : {}) }];
-  return entries.map((entry, i) =>
-    i === index ? { ...entry, item, ...timing, ...(event.model ? { model: event.model } : {}) } : entry,
-  );
+  const update = { item, ...timing, ...(event.model ? { model: event.model } : {}) };
+  if (index < 0) return [...entries, { turnId: event.turnId, ...update }];
+  const next = entries.slice();
+  next[index] = { ...entries[index]!, ...update };
+  return next;
 }
 
 export const RETRYING = " — retrying…";

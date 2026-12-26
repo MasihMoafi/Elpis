@@ -1,6 +1,11 @@
 name: Desktop animation profile
 on:
   workflow_dispatch:
+    inputs:
+      stream_base:
+        description: 'For a streaming comparison instead of animation, supply the baseline commit SHA'
+        type: string
+        default: ''
   push:
     branches: ['profile/elpis-animation']
 permissions:
@@ -10,7 +15,44 @@ concurrency:
   group: desktop-animation-profile-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  stream:
+    if: inputs.stream_base != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check comparison revision
+        env:
+          BASE: ${{ inputs.stream_base }}
+        run: '[[ "$BASE" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.stream_base }}
+          path: comparison
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+          cache: npm
+          cache-dependency-path: apps/elpis-desktop/package-lock.json
+      - name: Compare streaming updates and render both desktop revisions
+        env:
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+        run: |
+          for source in ../../comparison/apps/elpis-desktop .; do
+            (cd "$source" && npm ci --ignore-scripts --no-audit --no-fund && node bridge/build-resources.mts && npm run -s build)
+          done
+          node --test tests/live-events.test.mts
+          node scripts/profile-stream.mts ../../comparison/apps/elpis-desktop
+          node --test --test-name-pattern='streamed' tests/chat-horizontal-overflow.test.cts
   profile:
+    if: inputs.stream_base == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

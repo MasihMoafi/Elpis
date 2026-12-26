@@ -501,7 +501,8 @@ export function useRuntimeEvents({
           if (line && threadId) setActivity(prev => (prev[threadId] === line ? prev : { ...prev, [threadId]: line }));
           if (!threadId || threadId !== selectedRef.current?.id) return;
           const itemKey = liveEventItemKey(method, params);
-          if (itemKey) liveVersions.current.set(itemKey, ++liveRevision.current);
+          if (!itemKey) return;
+          liveVersions.current.set(itemKey, ++liveRevision.current);
           if (displayedThreadIdRef.current !== threadId) return;
           setEntries(prev => {
             const merged = mergeLiveItem(prev, method, params, threadId);
