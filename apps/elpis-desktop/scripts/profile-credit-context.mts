@@ -28,7 +28,7 @@ const env = {PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY:
   ELPIS_HOME:home, CODEX_HOME:home, ELPIS_ENGINE_BIN:path.resolve(process.argv[2]!), ELPIS_NODE_BIN:process.execPath,
   XDG_RUNTIME_DIR:home, XDG_CONFIG_HOME:path.join(home,'cfg'), TMPDIR:home, OPENAI_CREDITS_API_KEY:'test-only',
   OPENAI_CREDITS_BASE_URL:`http://127.0.0.1:${address.port}/v1`};
-fs.writeFileSync(path.join(home,'models_cache.json'),JSON.stringify({models:[{slug:model,context_window:272000}]}));
+fs.writeFileSync(path.join(home,'config.toml'), `openai_base_url="http://127.0.0.1:${address.port}/native"\n`);
 let id = '';
 try {
   for (const phase of ['live','restart']) {
@@ -56,9 +56,12 @@ try {
           await post(`/${thread.id}/turns`,{text:'hello',model:`openai-credits/${model}`});
           return thread.id;
         }, {home,model});
-        await page.getByRole('button',{name:'Credit ledger check',exact:true}).first().click();
+        await app.evaluate(({app}, thread) => app.emit('second-instance', {}, ['elpis','--open-thread',thread], '', {openThread:thread}), id);
       }
-      await page.getByText(/answer answer answer/).first().waitFor();
+      await page.getByText(/answer answer answer/).first().waitFor().catch(async error => {
+        console.log('isolated desktop', (await page.locator('body').innerText()).slice(-900));
+        throw error;
+      });
       await page.locator('[data-context-toggle]').click();
       const panel = page.getByRole('dialog',{name:'Context window usage'});
       const head = panel.locator('.context-ledger-head:enabled');
