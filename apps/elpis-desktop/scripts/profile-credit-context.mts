@@ -62,7 +62,7 @@ try {
         console.log('isolated desktop', (await page.locator('body').innerText()).slice(-900));
         throw error;
       });
-      await page.locator('[data-context-toggle]').click();
+      await page.locator('.composer .context-ring').click();
       const panel = page.getByRole('dialog',{name:'Context window usage'});
       const head = panel.locator('.context-ledger-head:enabled');
       await head.waitFor();
