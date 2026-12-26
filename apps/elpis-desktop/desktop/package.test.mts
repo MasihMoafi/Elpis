@@ -145,6 +145,7 @@ if [[ "\${ELECTRON_RUN_AS_NODE:-}" == 1 ]]; then
 fi
 test -f "$1/out/index.html"
 test -f "$1/desktop/main.cts"
+for arg in "$@"; do case "$arg" in --js-flags=*) printf 'flags=%s\\n' "$arg" ;; esac; done
 printf 'https-proxy=%s\\nhttp-proxy-lower=%s\\nall-proxy=%s\\n' "\${HTTPS_PROXY:-}" "\${http_proxy:-}" "\${ALL_PROXY:-}"
 printf 'app=%s\\nargument=%s\\nnode-bin=%s\\nnode-mode=%s\\npath-first=%s\\nno-proxy=%s\\nno-proxy-lower=%s\\nproxy-mode=%s\\n' "$1" "\${2:-}" "$ELPIS_NODE_BIN" "\${ELECTRON_RUN_AS_NODE:-}" "\${PATH%%:*}" "\${NO_PROXY:-}" "\${no_proxy:-}" "\${NODE_USE_ENV_PROXY:-}"
 `,
@@ -303,6 +304,11 @@ test("production package runs after its source and dependency installations move
   );
   assert.equal(fields.app, path.join(options.destination, "app"));
   assert.equal(fields.argument, "argument with spaces");
+  assert.equal(fields.flags, "--js-flags=--optimize-for-size");
+  const custom = await run(entry, ["--js-flags=--trace-gc"], {
+    env: { PATH: "/usr/bin:/bin", ELPIS_NODE_BIN: options.node, HTTPS_PROXY: "http://proxy.invalid:1234" },
+  });
+  assert.deepEqual(custom.stdout.match(/^flags=.*$/gm), ["flags=--js-flags=--trace-gc"]);
   assert.equal(fields["node-bin"], options.node);
   assert.equal(fields["node-mode"], "");
   assert.equal(fields["path-first"], path.dirname(options.node));

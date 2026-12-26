@@ -112,6 +112,8 @@ jobs:
         run: node --test --test-name-pattern='A47' bridge/bridge-fork.test.mts
       - name: Verify that existing chats reconnect across desktop restarts
         run: node --test bridge/browser-mcp.test.mts
+      - name: Check packaged desktop launch defaults and overrides
+        run: node --test desktop/package.test.mts
       - name: Renderer typecheck (clean)
         run: npm run -s typecheck -- --incremental false
       - name: Strict type checks, lint and duplication against the baseline

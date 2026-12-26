@@ -25,7 +25,8 @@ function measure(root: number) {
     try {
       const rollup = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
       const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
-      const label = args.find(arg => arg.startsWith('--type=')) ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!);
+      const kind = /(?:^| )--type=([a-z-]+)/.exec(args.join(' '))?.[1];
+      const label = kind ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!).split(' ')[0]!;
       const size = Number(/^Pss:\s+(\d+)/m.exec(rollup)![1]);
       kib += size;
       byProcess[label] = (byProcess[label] ?? 0) + Math.round(size / 1024);
