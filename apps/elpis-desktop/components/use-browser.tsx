@@ -8,11 +8,14 @@ import type { MenuAction } from "@/components/action-menu";
 import type { BrowserCommand, BrowserState, BrowserTab, DesktopBrowser } from "@/lib/desktop";
 import { errorText } from "@/lib/error-text.mts";
 
+type Rename = { sessionId: string; id: string; name: string; status: "saving" | "failed" };
+
 /** The desktop's built-in browser: tabs and pages live in the Electron main process. */
 export function useBrowser(sessionId: string) {
   const [desktopApi, setApi] = useState<DesktopBrowser | null>(null);
   const [state, setState] = useState<BrowserState | null>(null);
   const [error, setError] = useState("");
+  const [renames, setRenames] = useState<Rename[]>([]);
   const current = useRef(sessionId);
   current.current = sessionId;
   useLayoutEffect(() => {
@@ -65,8 +68,30 @@ export function useBrowser(sessionId: string) {
     },
     [api, sessionId],
   );
+  // A rename can finish while another chat owns the browser. Keep its draft
+  // with the originating session, even when both chats have a tab with this id.
+  function dismissRename(edit: Rename) {
+    setRenames(previous => previous.filter(item => item !== edit));
+  }
+  async function renameTab(id: string, name: string) {
+    if (!desktopApi) return;
+    const edit: Rename = { sessionId, id, name, status: "saving" };
+    setRenames(previous => [...previous.filter(item => item.sessionId !== sessionId || item.id !== id), edit]);
+    try {
+      const result = await desktopApi.command("rename", {
+        id,
+        text: name,
+        ...(desktopApi.sessionScoped ? { sessionId } : {}),
+      });
+      if (result.error) throw Error(result.error);
+      dismissRename(edit);
+    } catch {
+      setRenames(previous => previous.map(item => (item === edit ? { ...edit, status: "failed" } : item)));
+    }
+  }
   const closeSession = useCallback(
     (id: string) => {
+      setRenames(previous => previous.filter(item => item.sessionId !== id));
       if (desktopApi?.sessionScoped)
         void desktopApi.command("sessionClose", { sessionId: id }).catch(e => setError(e.message));
     },
@@ -83,6 +108,9 @@ export function useBrowser(sessionId: string) {
     state: desktopApi?.sessionScoped && state?.sessionId !== sessionId ? null : state,
     error,
     command,
+    renames: renames.filter(item => item.sessionId === sessionId),
+    renameTab,
+    dismissRename,
     closeSession,
     adoptSession,
     sessionId,
@@ -112,6 +140,7 @@ export function browserTabActions(
     closeOthers?: () => void;
     closeRight?: () => void;
     rename: () => void;
+    renaming: boolean;
     pin?: () => void;
     pinned?: boolean;
   },
@@ -163,7 +192,14 @@ export function browserTabActions(
           },
         ]
       : []),
-    { id: "rename", label: "Rename", icon: <Pencil size={16} />, separated: true, run: rename },
+    {
+      id: "rename",
+      label: options.renaming ? "Renaming…" : "Rename",
+      icon: <Pencil size={16} />,
+      separated: true,
+      disabled: options.renaming,
+      run: rename,
+    },
     {
       id: "mute",
       label: many ? `${muted ? "Unmute" : "Mute"} ${selected.length} tabs` : muted ? "Unmute tab" : "Mute tab",

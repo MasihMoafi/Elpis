@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyAttention, readAttention, subscribeAttention, type Attention } from "@/lib/attention";
 import type { Op } from "./attention-state.cts";
-import { readPins, savePins } from "@/lib/pins";
-import { readBookmarks, saveBookmarks } from "@/lib/bookmarks";
+import { readPins, PINS_KEY } from "@/lib/pins";
+import { readBookmarks, BOOKMARKS_KEY } from "@/lib/bookmarks";
+import { pendingEdits } from "./pending-edits";
 import { appStorage } from "@/lib/projects";
 import { defaultFolds, readFolds, writeFolds, type SidebarFolds } from "@/lib/sidebar-folds";
 import { GROUPS_KEY, emptyGroups, readGroups, writeGroups, type ChatGroups } from "@/lib/chat-groups";
@@ -34,28 +35,34 @@ export function useChatAttention(planAnswered: Record<string, string>, onError: 
   return { attention, attentionRef, attentionOp, planTurns, markRead, autoRead };
 }
 
-function useChatMarks(read: () => string[], save: (ids: string[]) => void) {
+const pinEdits = pendingEdits(PINS_KEY, () => readPins());
+const bookmarkEdits = pendingEdits(BOOKMARKS_KEY, readBookmarks);
+type Report = (message: string) => void;
+
+function useChatMarks(edits: typeof pinEdits, onError?: Report) {
   const [ids, setIds] = useState<string[]>([]);
-  useEffect(() => {
-    setIds(read());
-  }, [read]);
+  useEffect(() => edits.subscribe(() => setIds(edits.visible())), [edits]);
   const toggle = (id: string) => {
-    const next = ids.includes(id) ? ids.filter(value => value !== id) : [id, ...ids];
-    setIds(next);
-    save(next);
+    const marked = !edits.visible().includes(id);
+    edits.submit({
+      id,
+      apply: current => {
+        if (current.includes(id) === marked) return current;
+        return marked ? [id, ...current] : current.filter(value => value !== id);
+      },
+      fail: () => onError?.(edits === pinEdits ? "Could not save pinned chats." : "Could not save bookmarks."),
+    });
   };
   return [ids, toggle] as const;
 }
 
-/** The chats pinned to the top of the sidebar, newest pin first, kept on this computer. */
-export function usePins() {
-  const [pins, togglePinned] = useChatMarks(readPins, savePins);
+export function usePins(onError?: Report) {
+  const [pins, togglePinned] = useChatMarks(pinEdits, onError);
   return { pins, togglePinned };
 }
 
-/** Bookmarks mark chats without changing their sidebar section or order. */
-export function useBookmarks() {
-  const [bookmarks, toggleBookmarked] = useChatMarks(readBookmarks, saveBookmarks);
+export function useBookmarks(onError?: Report) {
+  const [bookmarks, toggleBookmarked] = useChatMarks(bookmarkEdits, onError);
   return { bookmarks, toggleBookmarked };
 }
 

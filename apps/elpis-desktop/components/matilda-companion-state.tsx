@@ -10,7 +10,11 @@ import { errorText } from "@/lib/error-text.mts";
 import type { Companion } from "./matilda-companion-shared";
 
 export function useCompanionState() {
-  const [state, setState] = useState<Companion | null>(null);
+  const [confirmed, setConfirmed] = useState<Companion | null>(null);
+  const [pendingPin, setPendingPin] = useState<boolean>();
+  const state = pendingPin === undefined ? confirmed : {
+    favorite: null, music: null, reason: "", ...confirmed, pinned: pendingPin,
+  };
   const [chatOpen, setChatOpen] = useState(false);
   const mini = useMatildaMiniChat(chatOpen, "bb", state?.threadId);
   const voice = useHerVoice();
@@ -59,14 +63,14 @@ export function useCompanionState() {
     [error, setError] = useState("");
   // Pinning leaves her board on/off alone; the pinned chat works either way (1 Nov).
   const generation = useRef(0),
-    working = useRef(false);
+    working = useRef<Promise<void> | null>(null);
   const refresh = useCallback(async () => {
     if (working.current) return;
     const request = ++generation.current;
     try {
       const value = await api<Companion>("/love-spot/companion?page=global");
       if (request === generation.current) {
-        setState(value);
+        setConfirmed(value);
         setError("");
       }
     } catch (cause) {
@@ -95,29 +99,36 @@ export function useCompanionState() {
       window.removeEventListener(MATILDA_CHANGED, visible);
     };
   }, [refresh]);
-  async function act(action: string, openNotice = false) {
-    if (working.current && action !== "unpin") return;
+  function act(action: "pin" | "unpin" | "toggle-mute", openNotice = false) {
+    if (action === "toggle-mute" && working.current) return;
     const request = ++generation.current;
-    working.current = true;
+    if (action !== "toggle-mute") {
+      setPendingPin(action === "pin");
+      if (openNotice) setChatOpen(true);
+    }
     setBusy(true);
     setError("");
-    try {
-      const value = await api<Companion>("/love-spot/companion", { action, page: "global" });
-      if (request === generation.current) {
-        setState(value);
-        if (value.pinned && openNotice) setChatOpen(true);
+    // Persist in click order. An earlier success is the rollback point, never a new placement.
+    const save = async () => {
+      try {
+        const value = await api<Companion>("/love-spot/companion", { action, page: "global" });
+        setConfirmed(value);
+      } catch (cause) {
+        if (request === generation.current) setError(errorText(cause, "The action could not finish."));
+      } finally {
+        if (request === generation.current) {
+          working.current = null;
+          setPendingPin(undefined);
+          setBusy(false);
+        }
       }
-    } catch (cause) {
-      if (request === generation.current) setError(errorText(cause, "The action could not finish."));
-    } finally {
-      if (request === generation.current) {
-        working.current = false;
-        setBusy(false);
-      }
-    }
+    };
+    working.current = working.current ? working.current.then(save) : save();
+    return working.current;
   }
   return {
     state,
+    captureThread: confirmed?.pinned && state?.pinned ? confirmed.threadId : null,
     chatOpen,
     setChatOpen,
     mini,

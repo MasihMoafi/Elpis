@@ -97,7 +97,12 @@ test('Bypass permissions is red, asks once, and only then applies', async () => 
 
 test('changing an open chat\'s permissions applies at once, shows what Elpis applied, and reports a refusal', async () => {
   const posts: Post[] = [], clients = new Set<ServerResponse>();
+  let accept!: () => void, refuse!: () => void;
+  let confirmed = 'ask';
+  const accepted = new Promise<void>(resolve => { accept = resolve; });
+  const refused = new Promise<void>(resolve => { refuse = resolve; });
   const chat = { id: 'existing', name: 'Existing chat', cwd: '/tmp/elpis-fixture', model: 'gpt-6-luna', modelProvider: 'openai', status: { type: 'active' }, desktopAccess: { writable: true, mode: 'direct', reason: null } };
+  const other = { ...chat, id: 'other', name: 'Other chat', status: { type: 'idle' } };
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const route = new URL(req.url || '/', 'http://localhost'); let body = ''; for await (const chunk of req) body += chunk;
     const json = (value: unknown, status = 200) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(value)); };
@@ -108,10 +113,20 @@ test('changing an open chat\'s permissions applies at once, shows what Elpis app
     if (route.pathname === '/api/health') return json({ connected: true });
     if (route.pathname === '/api/models') return json({ data: [{ id: 'luna', model: 'gpt-6-luna', displayName: 'Luna 6' }], nextCursor: null });
     if (route.pathname === '/api/settings') return json({ main: { model: 'gpt-6-luna', provider: 'openai' }, providers: [{ id: 'openai', displayName: 'OpenAI' }] });
-    if (route.pathname === '/api/threads') return json({ data: [chat], nextCursor: null });
+    if (route.pathname === '/api/threads') return json({ data: [chat, other], nextCursor: null });
     // As the bridge: the engine applies Full access; it refuses "Approve for me" here.
-    if (route.pathname === '/api/threads/existing/permissions') return data.permissions === 'auto' ? json({ error: 'Elpis did not apply auto permissions to this chat; it is in full mode.' }, 409) : json({ permissions: data.permissions });
-    if (route.pathname === '/api/threads/existing/resume') return json({ thread: chat, activeTurnId: 'running', permissions: 'ask' });
+    if (route.pathname === '/api/threads/existing/permissions') {
+      if (data.permissions === 'auto') {
+        await refused;
+        return json({ error: 'Elpis did not apply auto permissions to this chat; it is in full mode.' }, 409);
+      }
+      await accepted;
+      confirmed = data.permissions;
+      return json({ permissions: confirmed });
+    }
+    if (route.pathname === '/api/threads/other/resume') return json({ thread: other, activeTurnId: null, permissions: 'ask' });
+    if (route.pathname === '/api/threads/other') return json({ thread: other, data: [], nextCursor: null });
+    if (route.pathname === '/api/threads/existing/resume') return json({ thread: chat, activeTurnId: 'running', permissions: confirmed });
     if (route.pathname === '/api/threads/existing') return json({ thread: chat, data: [], nextCursor: null });
     if (route.pathname.startsWith('/api/')) return json({});
     try {
@@ -136,7 +151,17 @@ test('changing an open chat\'s permissions applies at once, shows what Elpis app
     // While its turn runs, Full access is applied at once, with no message sent and no "Next turn" note.
     await pill.click();
     await page.getByRole('menuitem').filter({ hasText: 'Full access' }).click();
-    await pill.filter({ hasText: 'Full access' }).waitFor();
+    await pill.getByText('Full access pending', { exact: true }).waitFor();
+    assert.equal(await pill.isDisabled(), true);
+    assert.equal(await pill.getAttribute('aria-description'), 'Full access pending. Last confirmed mode was Ask for approval.');
+    await page.locator('.thread-row[data-thread-id="other"] .thread-link').click();
+    await pill.getByText('Ask for approval', { exact: true }).waitFor();
+    assert.equal(await pill.isEnabled(), true, 'only the chat with an outstanding request is locked');
+    await page.locator('.thread-row[data-thread-id="existing"] .thread-link').click();
+    await pill.getByText('Full access pending', { exact: true }).waitFor();
+    accept();
+    await pill.getByText('Full access', { exact: true }).waitFor();
+    assert.equal(await pill.isEnabled(), true);
     assert.deepEqual(posts.filter(post => post.path === '/api/threads/existing/permissions').map(post => post.body), [{ permissions: 'full' }]);
     assert.equal(posts.some(post => post.path === '/api/threads/existing/turns'), false, 'nothing waits for a next turn');
     assert.equal(await page.getByText('Next turn', { exact: false }).count(), 0);
@@ -144,10 +169,16 @@ test('changing an open chat\'s permissions applies at once, shows what Elpis app
     // A refusal is shown, and the composer keeps the mode Elpis applied.
     await pill.click();
     await page.getByRole('menuitem').filter({ hasText: 'Approve for me' }).click();
+    await pill.getByText('Approve for me pending', { exact: true }).waitFor();
+    assert.equal(await pill.getAttribute('aria-description'), 'Approve for me pending. Last confirmed mode was Full access.');
+    refuse();
     await page.getByText('Elpis did not apply auto permissions to this chat', { exact: false }).waitFor();
+    assert.equal(await pill.getAttribute('aria-description'), 'Full access');
+    assert.equal(await pill.isEnabled(), true);
     assert.match(await pill.innerText(), /Full access/);
     assert.deepEqual(errors, []);
   } finally {
+    accept(); refuse();
     await browser.close(); for (const client of clients) client.end(); await new Promise(resolve => server.close(resolve));
   }
 });

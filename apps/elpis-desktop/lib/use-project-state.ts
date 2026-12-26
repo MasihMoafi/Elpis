@@ -21,6 +21,7 @@ export function useProjectState(selected: Thread | null) {
   // Planning from Codebase does not change the stored project, including when reordering the sidebar.
   const [planningFolder, setPlanningFolder] = useState<Project | null>(null);
   const workflowProject = planningFolder ?? projects.find(item => item.id === workflowProjectId) ?? null;
+  const [pendingName, previewName] = useState<string | null>(null);
   const [projectEdit, setProjectEdit] = useState<Project | null | undefined>(undefined);
   return {
     cwd,
@@ -46,6 +47,8 @@ export function useProjectState(selected: Thread | null) {
     setWorkflowChanging,
     project,
     workflowProject,
+    pendingName,
+    previewName,
     projectEdit,
     setProjectEdit,
   };

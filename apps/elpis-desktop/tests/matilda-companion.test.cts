@@ -10,6 +10,49 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const { checkZenLeaf } = require('./controls.cts');
 const { loveSpotFixture }: { loveSpotFixture(options: LoveSpotOptions): Promise<LoveSpotFixture> } = require('./love-spot-fixture.cts');
 
+test('Matilda moves before saving and a refused reversal restores the confirmed position', async t => {
+  const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
+  const pinSave = Promise.withResolvers<void>(), unpinSave = Promise.withResolvers<void>();
+  let pinned = false, refuse = true;
+  const f = await fixture({ width: 1000, height: 800, routes: {
+    '/api/love-spot/companion': async body => {
+      if (body?.action === 'pin') { await pinSave.promise; pinned = true; }
+      if (body?.action === 'unpin') {
+        await unpinSave.promise;
+        if (refuse) return { __http: 400, error: 'Could not change placement.' };
+        pinned = false;
+      }
+      return { pinned, favorite: null, music: null, reason: '' };
+    },
+  } });
+  t.after(() => { pinSave.resolve(); unpinSave.resolve(); return f.close(); });
+  await f.open('chat-a');
+  const pin = f.page.getByRole('button', { name: 'Pin Matilda', exact: true });
+  const pet = f.page.getByRole('region', { name: 'Pinned Matilda' });
+  const unpin = pet.getByRole('button', { name: 'Unpin Matilda' });
+  await pin.click();
+  await pet.waitFor({ timeout: 1500 });
+  assert.equal(pinned, false);
+  await pet.hover();
+  await unpin.click();
+  await pin.waitFor({ timeout: 1500 });
+  assert.ok(await pin.isEnabled(), 'another click is available during the save');
+  const unpinStarted = f.page.waitForRequest(request =>
+    request.url().endsWith('/love-spot/companion') && request.postDataJSON()?.action === 'unpin');
+  pinSave.resolve();
+  await unpinStarted;
+  assert.ok(await pin.isVisible(), 'confirming the first click does not undo the second');
+  unpinSave.resolve();
+  await pet.getByRole('alert').filter({ hasText: 'Could not change placement.' }).waitFor();
+  assert.ok(pinned);
+  refuse = false;
+  await pet.hover();
+  await unpin.click();
+  await pin.waitFor();
+  await f.page.waitForFunction(() => !document.querySelector('.matilda-alert'));
+  assert.deepEqual(f.errors, []);
+});
+
 test('the pin handles /clear locally and protects an active reply and the main draft', async t => {
   const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');

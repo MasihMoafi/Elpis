@@ -1,5 +1,6 @@
 "use client";
 import { useState, useSyncExternalStore } from "react";
+import { pendingEdits } from "@/lib/pending-edits";
 import { appStorage } from "@/lib/projects";
 import { WORKFLOW_COLOURS } from "@/lib/workflow-identity";
 
@@ -9,7 +10,6 @@ const KEY = "elpis-conversation-colours-v1";
 type Colours = Record<string, ConversationColour>;
 const empty = { colours: {} as Colours, error: "" };
 let snapshot = empty,
-  pending = Promise.resolve(),
   disconnect: (() => void) | undefined;
 const listeners = new Set<() => void>();
 function readColours(): Colours {
@@ -21,9 +21,10 @@ function readColours(): Colours {
     ),
   );
 }
+const edits = pendingEdits(KEY, readColours);
 function refresh() {
   try {
-    snapshot = { colours: readColours(), error: "" };
+    snapshot = { colours: edits.visible(), error: "" };
   } catch {
     snapshot = { ...snapshot, error: "Could not read saved conversation colours." };
   }
@@ -31,42 +32,14 @@ function refresh() {
 }
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (!disconnect) {
-    const changed = (event: StorageEvent) => {
-      if (event.key === KEY || event.key === null) refresh();
-    };
-    window.addEventListener("storage", changed);
-    const stop = window.elpisDesktop?.storage?.onChange?.(key => {
-      if (key === KEY) refresh();
-    });
-    disconnect = () => {
-      window.removeEventListener("storage", changed);
-      stop?.();
-      disconnect = undefined;
-    };
-    refresh();
-  }
+  disconnect ??= edits.subscribe(refresh);
   return () => {
     listeners.delete(listener);
-    if (!listeners.size) disconnect?.();
+    if (!listeners.size) {
+      disconnect?.();
+      disconnect = undefined;
+    }
   };
-}
-function saveColour(id: string, colour: ConversationColour | null) {
-  // Re-read inside the queue so assigning colours to separate rows preserves both changes.
-  const task = pending
-    .catch(() => {})
-    .then(async () => {
-      const colours = readColours();
-      if (colour) colours[id] = colour;
-      else delete colours[id];
-      const value = JSON.stringify(colours),
-        desktop = window.elpisDesktop?.storage;
-      if (desktop?.saveItem) await desktop.saveItem(KEY, value);
-      else appStorage().setItem(KEY, value);
-      refresh();
-    });
-  pending = task;
-  return task;
 }
 
 /** A manual conversation colour, independent of agent identity and live status. */
@@ -78,13 +51,19 @@ export function useConversationColour(id: string) {
   );
   const colour = colours[id];
   const [error, setError] = useState("");
-  async function choose(value: ConversationColour | null) {
+  function choose(value: ConversationColour | null) {
     setError("");
-    try {
-      await saveColour(id, value);
-    } catch {
-      setError("Could not save conversation colour. Try again.");
-    }
+    edits.submit({
+      id,
+      apply: current => {
+        if ((current[id] ?? null) === value) return current;
+        const next = { ...current };
+        if (value) next[id] = value;
+        else delete next[id];
+        return next;
+      },
+      fail: () => setError("Could not save conversation colour. Try again."),
+    });
   }
   return { colour, choose, error: error || readError };
 }

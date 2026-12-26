@@ -200,6 +200,7 @@ function ControlsRow({
         {(visible("permissions") || requestedPicker === "permissions") && !selected?.motherAgent && (
           <PermissionsMenu
             mode={permissionMode}
+            pending={settings.pendingPermission}
             disabled={permissionsLocked}
             {...(requestedPicker === "permissions"
               ? { temporary: { returnFocus: composerRef, close: () => setRequestedPicker(null) } }

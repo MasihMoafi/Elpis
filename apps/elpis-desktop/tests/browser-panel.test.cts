@@ -7,7 +7,7 @@ import type { TestContext } from 'node:test';
 import type { BrowserCommand, BrowserResult, BrowserState, BrowserTab } from '../lib/desktop.ts';
 type Tab = Pick<BrowserTab, 'id' | 'url' | 'title' | 'zoom'> & Partial<BrowserTab>;
 type State = Omit<BrowserState, 'tabs' | 'sessionId' | 'find'> & { tabs: Tab[]; sessionId?: string | null | undefined; find: Omit<BrowserState['find'], 'text'> & { text: string | undefined } };
-type PanelWindow = typeof window & { __state: State; __commands: (BrowserCommand & { action: string })[]; __layouts: { obscured: boolean }[]; __themes: object[]; __jpeg: string; __rejectComment: boolean; __push(patch: Partial<State>): void };
+type PanelWindow = typeof window & { __state: State; __commands: (BrowserCommand & { action: string })[]; __layouts: { obscured: boolean }[]; __themes: object[]; __jpeg: string; __rejectComment: boolean; __acceptRename?(): Promise<boolean>; __push(patch: Partial<State>): void };
 type Attachment = { type: string; name: string; text: string; dataUrl: string };
 type Post = { path: string; body: { text: string; attachments: Attachment[] } };
 const { test }: typeof import('node:test') = require('node:test');
@@ -40,6 +40,9 @@ function fakeDesktop(scoped = false) {
   (window as PanelWindow).__push = (patch: Partial<State>) => { (window as PanelWindow).__state = { ...(window as PanelWindow).__state, ...patch }; for (const listener of listeners) listener((window as PanelWindow).__state); };
   const commands: Record<string, (data: BrowserCommand) => Partial<State> & { result?: BrowserResult }> = {
     session: data => { sessions.set((window as PanelWindow).__state.sessionId, (window as PanelWindow).__state); (window as PanelWindow).__state = sessions.get(data.sessionId) ?? fresh(data.sessionId); return {}; },
+    rename: data => ({ tabs: (window as PanelWindow).__state.tabs.map(item => item.id === data.id
+      ? { ...item, title: data.text?.trim() || tab.title, customTitle: data.text?.trim() || null }
+      : item) }),
     annotate: data => ({ annotating: data.value === undefined ? !(window as PanelWindow).__state.annotating : data.value === true }),
     comment: data => { const draft = (window as PanelWindow).__state.draft, tab = (window as PanelWindow).__state.tabs[0]; if (!draft || !tab || data.body === undefined) throw Error('Comment missing'); const annotations = [...(window as PanelWindow).__state.annotations, { id: draft.id, number: (window as PanelWindow).__state.annotations.length + 1, kind: 'element' as const, label: draft.label, body: data.body.trim() }]; return { draft: null, annotations, tabs: [{ ...tab, comments: annotations.length }] }; },
     commentCancel: () => ({ draft: null }),
@@ -58,6 +61,7 @@ function fakeDesktop(scoped = false) {
       command: async (action: string, data: BrowserCommand = {}) => {
         (window as PanelWindow).__commands.push({ action, ...data });
         if (action === 'comment' && (window as PanelWindow).__rejectComment) throw Error('The browser could not save this comment.');
+        if (action === 'rename' && await (window as PanelWindow).__acceptRename?.() === false) throw Error('Rename refused.');
         if (scoped && action !== 'session' && data.sessionId !== (window as PanelWindow).__state.sessionId) return { error: 'This browser session is no longer shown.' };
         const { result, ...patch } = commands[action]?.(data) ?? {};
         if (Object.keys(patch).length) (window as PanelWindow).__push(patch);
@@ -406,6 +410,82 @@ test('closing the last tab in full view reopens a compact empty chooser', async 
 });
 
 
+test('browser pins follow the latest click while saving, restore a refused unpin and allow retry', async t => {
+  const { page, errors } = await fixture(t, { scoped: true });
+  const saves: ((accept: boolean) => void)[] = [];
+  await page.exposeFunction('acceptPinSave', () => new Promise<boolean>(resolve => saves.push(resolve)));
+  await page.evaluate(() => {
+    const storage = window.elpisDesktop?.storage;
+    if (!storage) throw Error('Desktop storage missing');
+    storage.saveItem = async (key, value) => {
+      if (key === 'elpis-browser-pins-v1' && !await (window as typeof window & { acceptPinSave(): Promise<boolean> }).acceptPinSave())
+        throw Error('Could not save browser pins.');
+      storage.setItem(key, value);
+    };
+  });
+  const tab = page.getByRole('tab', { name: 'Example login', exact: true });
+  const pins = page.getByRole('region', { name: 'Pinned browser pages', exact: true });
+  const unpin = pins.getByRole('button', { name: 'Unpin Example login from sidebar', exact: true });
+  await tab.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Pin to sidebar', exact: true }).click();
+  await unpin.waitFor();
+  await tab.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Unpin from sidebar', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await unpin.click();
+  await pins.waitFor({ state: 'detached' });
+  await eventually(() => assert.equal(saves.length, 1));
+  required(saves.shift())(true);
+  await eventually(() => assert.equal(saves.length, 1));
+  assert.equal(await pins.count(), 0, 'the first save cannot put the page back');
+  required(saves.shift())(false);
+  await unpin.waitFor();
+  await page.getByText('Could not save browser pins.').first().waitFor();
+  await unpin.click();
+  await pins.waitFor({ state: 'detached' });
+  await eventually(() => assert.equal(saves.length, 1));
+  required(saves.shift())(true);
+  await eventually(async () => assert.equal(await page.evaluate(() => localStorage.getItem('elpis-browser-pins-v1')), '[]'));
+  assert.deepEqual(errors, []);
+});
+
+test('browser tab rename appears before saving and keeps a refused draft in its own chat', async t => {
+  const { page, errors } = await fixture(t, { scoped: true });
+  await page.locator('.thread-row[data-thread-id="a"] .thread-link').click();
+  await page.locator('.thread-row.active[data-thread-id="a"]').waitFor();
+  const saves: ((accept: boolean) => void)[] = [];
+  await page.exposeFunction('__acceptRename', () => new Promise<boolean>(resolve => saves.push(resolve)));
+  const tab = page.getByRole('tab', { name: 'Example login', exact: true });
+  const renamed = page.getByRole('tab', { name: 'My browser reference', exact: true });
+  const dialog = page.getByRole('alertdialog', { name: 'Rename tab', exact: true });
+  const input = dialog.getByRole('textbox', { name: 'Tab name', exact: true });
+  const retry = page.getByRole('alert').filter({ hasText: 'Could not rename Example login.' });
+  await tab.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  await input.fill('My browser reference');
+  await input.press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await renamed.waitFor();
+  await eventually(() => assert.equal(saves.length, 1));
+  await page.evaluate(() => (window as PanelWindow).__push({ visible: true }));
+  await page.getByRole('button', { name: 'New chat tab', exact: true }).click();
+  await tab.waitFor();
+  required(saves.shift())(false);
+  assert.equal(await retry.count(), 0);
+  assert.equal(await dialog.count(), 0);
+  await page.getByRole('tab', { name: /Chat A/ }).click();
+  await retry.getByRole('button', { name: 'Retry' }).click();
+  assert.equal(await input.inputValue(), 'My browser reference');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await renamed.waitFor();
+  await eventually(() => assert.equal(saves.length, 1));
+  required(saves.shift())(true);
+  await eventually(async () => assert.equal(await page.evaluate(() => (window as PanelWindow).__state.tabs[0]?.title), 'My browser reference'));
+  await renamed.waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('browser page pin, rename and mute use real controls; sidebar bookmarks survive reload and open in the current chat', async t => {
   const { page, errors } = await fixture(t, { scoped: true });
   const tab = page.getByRole('tab', { name: 'Example login', exact: true });
@@ -422,7 +502,7 @@ test('browser page pin, rename and mute use real controls; sidebar bookmarks sur
   await dialog.getByRole('textbox', { name: 'Tab name', exact: true }).fill('My browser reference');
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await eventually(async () => assert.ok((await page.evaluate(() => (window as PanelWindow).__commands)).some(item => item.action === 'rename' && item.id === 't1' && item.text === 'My browser reference')));
-  await tab.click({ button: 'right' });
+  await page.getByRole('tab', { name: 'My browser reference', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Mute tab', exact: true }).click();
   await eventually(async () => assert.ok((await page.evaluate(() => (window as PanelWindow).__commands)).some(item => item.action === 'mute' && item.id === 't1' && item.value === true)));
   const before = await page.evaluate(() => (window as PanelWindow).__commands.length);

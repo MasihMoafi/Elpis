@@ -15,8 +15,9 @@ export function useWorkspaceSidebarState(
   openSplit: (thread: Thread) => void,
   openThread: (thread: Thread, focusDraft: boolean) => Promise<void>,
 ) {
-  const { pins, togglePinned } = usePins();
-  const { bookmarks, toggleBookmarked } = useBookmarks();
+  const notices = useWorkspaceNotices(), { setError } = notices;
+  const { pins, togglePinned } = usePins(setError);
+  const { bookmarks, toggleBookmarked } = useBookmarks(setError);
   // The sidebar's order is declared further down; groups release it through this ref.
   const releaseChatOrder = useRef(() => {});
   const groups = useChatGroups(
@@ -24,8 +25,6 @@ export function useWorkspaceSidebarState(
     () => releaseChatOrder.current(),
   );
   const dialogs = useWorkspaceDialogState();
-  const notices = useWorkspaceNotices(),
-    { setError } = notices;
   const attentionState = useChatAttention(options.planAnswered, setError);
   const selection = useSidebarSelection({ selected: session.selected, openSplit, openThread });
   const foldsState = useSidebarFolds();

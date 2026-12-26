@@ -19,6 +19,39 @@ const settings = () => ({ main: { model: 'sol', provider: 'openai' }, providers:
 const user = (page: Page) => page.locator('.message.user').filter({ hasText: 'Show this immediately.' });
 const tick = (page: Page) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
+test('a chat moves to Pinned before saving and returns on refusal without losing its bookmark', async t => {
+  const f = await fixture(), { page } = f;
+  const gate = Promise.withResolvers<void>();
+  t.after(() => { gate.resolve(); return f.close(); });
+  await f.open('chat-a');
+  await page.exposeFunction('holdChatPin', () => gate.promise);
+  await page.evaluate(() => {
+    const storage = window.elpisDesktop?.storage;
+    if (!storage) throw Error('Desktop storage missing');
+    storage.saveItem = async (key, value) => {
+      if (key === 'elpis-pinned-chats-v1') {
+        await (window as typeof window & { holdChatPin(): Promise<void> }).holdChatPin();
+        throw Error('Pin refused');
+      }
+      storage.setItem(key, value);
+    };
+  });
+  const row = page.locator('aside.sidebar .thread-row[data-thread-id="chat-a"] .thread-link');
+  const menu = async (name: string) => {
+    await row.click({ button: 'right' });
+    await page.getByRole('menuitem', { name, exact: true }).click();
+  };
+  await menu('Pin');
+  await page.locator('section[aria-label="Pinned"] [data-thread-id="chat-a"]').waitFor({ timeout: 1500 });
+  await menu('Bookmark');
+  gate.resolve();
+  await page.getByText('Could not save pinned chats.', { exact: false }).first().waitFor();
+  await page.locator('section[aria-label="Recents"] [data-thread-id="chat-a"]').waitFor();
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Remove bookmark', exact: true }).waitFor();
+  assert.deepEqual(f.errors, []);
+});
+
 for (const colorScheme of ['light']) test(`Enter paints before thread creation and keeps the same message node on engine echo (${colorScheme})`, async t => {
   let releaseCreate: () => void = () => { throw Error('Create resolver missing'); }, releaseTurn: () => void = () => { throw Error('Turn resolver missing'); };
   const created = new Promise<void>(resolve => { releaseCreate = resolve; }), turned = new Promise<void>(resolve => { releaseTurn = resolve; });

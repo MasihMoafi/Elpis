@@ -80,12 +80,14 @@ const dangerous = (id: PermissionMode) => (id === "bypass" ? "text-destructive!"
 
 export function PermissionsMenu({
   mode,
+  pending,
   disabled,
   managed,
   temporary,
   onChange,
 }: {
   mode: PermissionMode;
+  pending?: PermissionMode | undefined;
   temporary?: { returnFocus: RefObject<HTMLElement | null>; close: () => void };
   disabled?: boolean;
   managed?: PermissionRequirements;
@@ -94,6 +96,9 @@ export function PermissionsMenu({
   const [confirming, setConfirming] = useState(false);
   const triggerId = useId();
   const current = PERMISSION_MODES.find(item => item.id === mode) ?? PERMISSION_MODES[0];
+  const requested = PERMISSION_MODES.find(item => item.id === pending);
+  const label = requested ? `${requested.label} pending` : current.label;
+  const description = requested ? `${label}. Last confirmed mode was ${current.label}.` : current.label;
   return (
     <>
       <DropdownMenu
@@ -110,12 +115,13 @@ export function PermissionsMenu({
           className={`composer-pill permissions-${mode} ${dangerous(mode)}`}
           disabled={disabled}
           aria-label="Change permissions"
-          aria-description={current.label}
-          title={`${current.label}. Change permissions (Shift+Tab in the message box cycles Ask, Approve for me and Plan)`}
+          aria-busy={!!requested}
+          aria-description={description}
+          title={requested ? description : `${current.label}. Change permissions (Shift+Tab in the message box cycles Ask, Approve for me and Plan)`}
         >
           <current.Icon size={16} aria-hidden="true" />
-          <span data-control-label="" className="pill-long">{current.label}</span>
-          <span data-control-label="" className="pill-short">{current.short}</span>
+          <span data-control-label="" className="pill-long">{label}</span>
+          <span data-control-label="" className="pill-short">{requested ? `${requested.short}…` : current.short}</span>
           <ChevronDown data-control-chevron="" size={16} aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent

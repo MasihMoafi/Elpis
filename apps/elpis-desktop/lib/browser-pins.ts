@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { pendingEdits } from "./pending-edits";
 import { appStorage } from "@/lib/projects";
 import { errorText } from "./error-text.mts";
 
 export type BrowserPin = { url: string; title: string };
-const KEY = "elpis-browser-pins-v1",
-  CHANGE = "elpis:browser-pins";
+const KEY = "elpis-browser-pins-v1";
 function readPins(): BrowserPin[] {
   const value: unknown = JSON.parse(appStorage().getItem(KEY) || "[]");
   if (
@@ -24,6 +24,8 @@ function readPins(): BrowserPin[] {
   return value;
 }
 
+const edits = pendingEdits(KEY, readPins);
+
 /** Sidebar pins are addresses, not live pages: reopening one uses the currently shown chat's browser. */
 export function useBrowserPins(onError: (message: string) => void) {
   const [pins, setPins] = useState<BrowserPin[]>([]),
@@ -32,34 +34,26 @@ export function useBrowserPins(onError: (message: string) => void) {
   useEffect(() => {
     const refresh = () => {
       try {
-        setPins(readPins());
+        setPins(edits.visible());
       } catch (error) {
         report.current(errorText(error));
       }
     };
-    refresh();
-    window.addEventListener(CHANGE, refresh);
-    const unsubscribe = window.elpisDesktop?.storage?.onChange?.(key => {
-      if (key === KEY) refresh();
-    });
-    return () => {
-      window.removeEventListener(CHANGE, refresh);
-      unsubscribe?.();
-    };
+    return edits.subscribe(refresh);
   }, []);
-  async function toggle(pin: BrowserPin) {
+  function toggle(pin: BrowserPin) {
     try {
       if (!/^https?:\/\//.test(pin.url)) throw Error("Only web pages can be pinned.");
-      const previous = readPins(),
-        next = previous.some(item => item.url === pin.url)
-          ? previous.filter(item => item.url !== pin.url)
-          : [...previous, { url: pin.url, title: pin.title.slice(0, 200) }];
-      const value = JSON.stringify(next),
-        desktop = window.elpisDesktop?.storage;
-      if (desktop?.saveItem) await desktop.saveItem(KEY, value);
-      else appStorage().setItem(KEY, value);
-      setPins(next);
-      window.dispatchEvent(new Event(CHANGE));
+      const { url } = pin;
+      const pinned = !edits.visible().some(item => item.url === url);
+      edits.submit({
+        id: url,
+        apply: current => {
+          if (current.some(item => item.url === url) === pinned) return current;
+          return pinned ? [...current, { url, title: pin.title.slice(0, 200) }] : current.filter(item => item.url !== url);
+        },
+        fail: error => report.current(errorText(error)),
+      });
     } catch (error) {
       report.current(errorText(error));
     }
