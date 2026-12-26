@@ -2,6 +2,10 @@ name: Desktop animation profile
 on:
   workflow_dispatch:
     inputs:
+      memory:
+        description: 'Measure total desktop and engine memory on Linux'
+        type: boolean
+        default: false
       stream_base:
         description: 'For a streaming comparison instead of animation, supply the baseline commit SHA'
         type: string
@@ -15,6 +19,40 @@ concurrency:
   group: desktop-animation-profile-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  memory:
+    if: inputs.memory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: elpis-linux-x86_64
+          run-id: 51924351753
+          github-token: ${{ github.token }}
+          path: engine
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer
+          run-id: 51928451632
+          github-token: ${{ github.token }}
+          path: apps/elpis-desktop
+      - name: Compare whole application memory on isolated profiles
+        run: |
+          test "$(cat out/.commit)" = b994e29f6866900f22beeb4379f4b6e1a51d1fcf
+          (cd ../../engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          xvfb-run -a node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64
   stream:
     if: inputs.stream_base != ''
     runs-on: ubuntu-24.04
@@ -54,7 +92,7 @@ jobs:
             --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
             tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
-    if: inputs.stream_base == ''
+    if: inputs.stream_base == '' && !inputs.memory
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

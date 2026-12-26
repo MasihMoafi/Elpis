@@ -217,6 +217,11 @@ export const spawnEngine = (args: string[], options: SpawnOptions) => {
     // credits engines continue to connect directly.
     const sharedChat = args.includes("--listen") && parentEnv.ELPIS_OPENAI_CREDITS_ONLY !== "1";
     const direct = { ...options, env: sharedChat ? { ...parentEnv } : directEnv(parentEnv) };
+    // glibc otherwise keeps up to eight independent heaps per logical CPU in
+    // every engine, even after the thread that allocated them has gone away.
+    if (process.platform === "linux" && !direct.env.GLIBC_TUNABLES?.includes("glibc.malloc.arena_max=")) {
+        direct.env.MALLOC_ARENA_MAX ??= "4";
+    }
     if (direct.env.ELPIS_OPENAI_CREDITS_ONLY === "1") {
         // The native engine stores thread metadata. The credit client owns inference.
         delete direct.env.OPENAI_CREDITS_API_KEY;
