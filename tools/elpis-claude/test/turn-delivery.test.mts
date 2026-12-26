@@ -800,6 +800,43 @@ test("sending a message while offline retries at once, in place of the timed ret
   assert.equal(f.agent().filter(e => e.method === "session/prompt").length, 2, "no timed retry on top");
 });
 
+test("credit context retains assistant messages after reopening and restarting", { timeout: 25000, skip: !standInEngine }, async t => {
+  const model = "gpt-6.2-astra";
+  const api = createServer((req, res) => {
+    if (req.url === "/v1/models") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+      object: "list", data: [{ id: model, object: "model" }],
+    }));
+    if (req.url !== "/v1/responses") return res.writeHead(404).end();
+    const text = "answer ".repeat(200);
+    const output = [{ type: "message", role: "assistant", id: "msg_test", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }];
+    const response = { id: "resp_test", status: "completed", output, usage: { input_tokens: 20000, output_tokens: 350, total_tokens: 20350 } };
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(
+      `data: ${JSON.stringify({ type: "response.output_text.delta", delta: text })}\n\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\ndata: [DONE]\n\n`);
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== "string");
+  const f = await fixture(t, { OPENAI_CREDITS_API_KEY: "test-only", OPENAI_CREDITS_BASE_URL: `http://127.0.0.1:${address.port}/v1` }, {
+    model: "luna-test", prepare: (_, env) => fs.writeFileSync(path.join(env.ELPIS_HOME, "models_cache.json"),
+      JSON.stringify({ models: [{ slug: model, context_window: 272000 }] })),
+  });
+  const { turn } = await sendTurn(f.client, f.id, { text: "hello", model: `openai-credits/${model}` });
+  await until(() => f.ended(turn.id), "credit turn ends");
+  assert.equal(f.ended(turn.id)?.params.turn?.status, "completed", f.ended(turn.id)?.params.turn?.error?.message);
+  const live = (await f.client.context(f.id)).ledger;
+  assert.equal(live.used, 20350);
+  assert.equal(live.window, 272000);
+  assert.ok(live.categories.some(row => row.id === "agentMessages" && row.tokens > 0));
+  for (const open of [f.connect, f.restart]) {
+    const { client } = await open();
+    await client.resume(f.id, {});
+    await until(async () => (await client.context(f.id)).ledger.used === live.used, "credit context restored", 2000);
+    assert.deepEqual((await client.context(f.id)).ledger, live);
+  }
+});
+
 test("a completed chat survives a graceful bridge restart with several turns in order", { timeout: 20000 }, async t => {
   const f = await fixture(t);
   for (const text of ["first", "middle", "last — پایان"]) {

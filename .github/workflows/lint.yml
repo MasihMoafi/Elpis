@@ -98,7 +98,7 @@ jobs:
         run: node --test --test-concurrency=1 ../../tools/elpis-claude/test/context-agent-worker.test.mts
       - name: Check provider history and retries with the scripted engine
         run: >-
-          node --test --test-name-pattern='provider history|failed carrier persistence|completed chat survives'
+          node --test --test-name-pattern='provider history|failed carrier persistence|completed chat survives|credit context retains'
           ../../tools/elpis-claude/test/turn-delivery.test.mts
       - name: Verify the agent session directory and bundled tools
         run: node --test ../../tools/elpis-claude/test/matilda-mcp.test.mts
