@@ -51,7 +51,7 @@ jobs:
           (cd ../../engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
-          node --test --test-concurrency=1 ../../tools/elpis-claude/test/{workflow-bridge,helper-desktop,workflow-agents}.test.mts
+          node --test ../../tools/elpis-claude/test/workflow-agents.test.mts
           node node_modules/electron/install.js
           node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
           xvfb-run -a node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64

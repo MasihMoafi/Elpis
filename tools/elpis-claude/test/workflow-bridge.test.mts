@@ -394,9 +394,11 @@ return { a, b }`;
     });
 
     await t.test("a Claude chat: the same tool through its own MCP server, Claude agents, and the notice as a Claude turn", async () => {
+      // The earlier model lookup opens a discovery session without chat tools.
+      const beforeChat = fixtureLog<AcpEntry>(acpLog).length;
       const parent = (await ok("thread/start", { model: "claude/haiku", cwd: root, approvalPolicy: "never", sandbox: "danger-full-access" })).thread.id;
       await ok("turn/start", { threadId: parent, input: [{ type: "text", text: "[hang] Use a workflow to check the notes", text_elements: [] }] });
-      const session = await until("Claude's session", () => fixtureLog<AcpEntry>(acpLog).find(e => e.method === "session/new"));
+      const session = await until("Claude's session", () => fixtureLog<AcpEntry>(acpLog).slice(beforeChat).find(e => e.method === "session/new"));
       const server = session.params.mcpServers.find((s) => s.name === "elpis-agents");
       assert.ok(server, "a Claude chat gets the elpis-agents server with the Subagents switch off");
       assert.equal(server.env.find((e) => e.name === "ELPIS_WORKFLOW_TOOL")?.value, "1");
