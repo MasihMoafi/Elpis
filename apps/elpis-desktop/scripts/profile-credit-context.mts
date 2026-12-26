@@ -70,7 +70,7 @@ try {
       });
       await page.locator('.composer .context-ring').click();
       const panel = page.getByRole('dialog',{name:'Context window usage'});
-      const head = panel.locator('.context-ledger-head:enabled');
+      const head = panel.locator('.context-ledger-head:enabled').filter({hasText:'Context window'});
       await head.waitFor();
       if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
       const row = panel.locator('li[data-category="agentMessages"]');
