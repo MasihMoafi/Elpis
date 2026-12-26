@@ -1,0 +1,30 @@
+name: Measure loaded chats
+on:
+  push:
+    branches: [perf/measure-tools-1226]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - name: Fetch verified comparison builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fetch() {
+            gh run download "$1" -n unverified-diagnostic-runtime -D "$2"
+            (cd "$2" && test "$(cat runtime-source.txt)" = "$3" && sha256sum -c runtime-SHA256SUMS && chmod +x elpis codex-code-mode-host bwrap && install -Dm755 bwrap codex-resources/bwrap)
+          }
+          fetch 51091768345 before fd3456ebf5620dea49003ca6ea0990ed7783adc0
+      - run: npm install --prefix probe --ignore-scripts --no-audit --no-fund shadcn@4.24.1
+      - run: node scripts/measure-loaded-chats.mts before
