@@ -636,7 +636,10 @@ impl McpConnectionSet {
                 McpStartupPolicy::LazyWhenCached => true,
                 McpStartupPolicy::LazyOptionalStdio => {
                     !configured_config.required
-                        && matches!(configured_config.transport, McpServerTransportConfig::Stdio { .. })
+                        && matches!(
+                            configured_config.transport,
+                            McpServerTransportConfig::Stdio { .. }
+                        )
                 }
             };
             let defer_startup = can_defer

@@ -686,7 +686,10 @@ async fn cached_stdio_starts_on_first_use(subagent: bool) -> anyhow::Result<()> 
     let NewThread {
         thread: eager_thread,
         ..
-    } = fixture.thread_manager.start_thread(required_options).await?;
+    } = fixture
+        .thread_manager
+        .start_thread(required_options)
+        .await?;
     let eager_pid = wait_for_new_pid(fs.as_ref(), &pid_file, Some(&first_pid)).await?;
     wait_for_mcp_server(&eager_thread, SERVER_NAME).await?;
     eager_thread.shutdown_and_wait().await?;
