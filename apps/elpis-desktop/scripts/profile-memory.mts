@@ -19,14 +19,19 @@ function measure(root: number) {
   }
   const tree = (pid: number): number[] => [pid, ...(children.get(pid) ?? []).flatMap(tree)];
   const pids = tree(root);
+  const byProcess: Record<string, number> = {};
   let kib = 0;
   for (const pid of pids) {
     try {
       const rollup = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
-      kib += Number(/^Pss:\s+(\d+)/m.exec(rollup)![1]);
+      const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+      const label = args.find(arg => arg.startsWith('--type=')) ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!);
+      const size = Number(/^Pss:\s+(\d+)/m.exec(rollup)![1]);
+      kib += size;
+      byProcess[label] = (byProcess[label] ?? 0) + Math.round(size / 1024);
     } catch (error) { if (!['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
   }
-  return { mib: Math.round(kib / 1024), count: pids.length };
+  return { mib: Math.round(kib / 1024), count: pids.length, byProcess };
 }
 
 const binary = path.resolve(process.argv[2]!);
@@ -57,7 +62,7 @@ for (const mode of modes) {
   fs.writeFileSync(store, JSON.stringify(Object.fromEntries(Array.from({ length: 120 }, (_, i) => [
     `saved-${i}`, { turns: [{ items: [{ type: 'agentMessage', text: `${i}:` + 'history '.repeat(12500) }] }] },
   ]))));
-  const service = spawn(process.execPath, mode === 'compact' ? ['--optimize-for-size', bridge] : [bridge], { cwd: home, stdio: 'inherit', env: {
+  const service = spawn(process.execPath, ['--optimize-for-size', bridge], { cwd: home, stdio: 'inherit', env: {
     ...env, ACP_BRIDGE_STORE: store, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
   } });
   const credit = spawn(process.execPath, ['--input-type=module', '-e', provider], {
@@ -70,7 +75,7 @@ for (const mode of modes) {
     for (let n = 0; n < 200 && !fs.existsSync(socket); n++) await pause(50);
     assert.ok(fs.existsSync(socket));
     app = await _electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'),
-      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11'],
+      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', ...(mode === 'compact' ? ['--js-flags=--optimize-for-size'] : [])],
       env: { ...env, ELPIS_APP_BRIDGE_SOCKET: socket } });
     const page = await app.firstWindow();
     await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor({timeout: 15000});

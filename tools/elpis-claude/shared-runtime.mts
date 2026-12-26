@@ -189,7 +189,9 @@ async function ensureBridge(
 
   const from = exists(rt.log) ? fs.statSync(rt.log).size : 0;
   const fd = fs.openSync(rt.log, "a", 0o600);
-  const child = spawn(process.execPath, [bridgeScript], {
+  // Reduce retained heap after parsing large session stores, without imposing a heap cap.
+  const args = process.platform === "linux" ? ["--optimize-for-size", bridgeScript] : [bridgeScript];
+  const child = spawn(process.execPath, args, {
     detached: true, stdio: ["ignore", fd, fd], cwd: process.env.HOME || "/",
     env: { ...process.env, ELPIS_SHARED_BRIDGE: "1", ELPIS_BRIDGE_SOCKET: rt.sock },
   });
