@@ -15,7 +15,7 @@ const order = ['base', 'new', 'new', 'base', 'base', 'new', 'new', 'base'] as co
 for (const [size, distance] of [[100, 1], [10000, 1], [10000, 200]] as const) {
   const history: Entry[] = Array.from({ length: size }, (_, i) => ({ turnId: `t${i}`, item: { id: 'reply', type: 'agentMessage', text: 'saved' } }));
   const params = { threadId: 'chat', turnId: `t${size - distance}`, itemId: 'reply', delta: 'x' };
-  for (const mode of ['base', 'new', ...order] as const) {
+  for (const [run, mode] of (['base', 'new', ...order] as const).entries()) {
     const merge = mode === 'base' ? old.mergeLiveItem : mergeLiveItem;
     let rows = history;
     const start = performance.now();
@@ -24,7 +24,7 @@ for (const [size, distance] of [[100, 1], [10000, 1], [10000, 200]] as const) {
     assert.equal(rows.length, size);
     assert.equal(rows[size - distance]!.item.text, 'saved' + 'x'.repeat(1500));
     assert.equal(history[size - distance]!.item.text, 'saved');
-    console.log('merge-ms', mode, size, distance, elapsed.toFixed(2));
+    if (run >= 2) console.log('merge-ms', mode, size, distance, elapsed.toFixed(2));
   }
 }
 

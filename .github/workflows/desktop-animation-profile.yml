@@ -50,7 +50,9 @@ jobs:
           done
           node --test tests/live-events.test.mts
           node scripts/profile-stream.mts ../../comparison/apps/elpis-desktop
-          node --test --test-name-pattern='streamed' tests/chat-horizontal-overflow.test.cts
+          node --test --test-concurrency=1 \
+            --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
+            tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
     if: inputs.stream_base == ''
     runs-on: ubuntu-24.04
