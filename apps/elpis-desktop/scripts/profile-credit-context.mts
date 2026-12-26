@@ -62,6 +62,12 @@ try {
         console.log('isolated desktop', (await page.locator('body').innerText()).slice(-900));
         throw error;
       });
+      await page.addLocatorHandler(page.getByRole('alertdialog'), async dialog => {
+        console.log('isolated startup dialog', (await dialog.innerText()).slice(0,300));
+        const dismiss = dialog.getByRole('button', {name:/^(Cancel|Close|Not now|Dismiss|OK|Skip|Later)$/i});
+        if (await dismiss.count()) await dismiss.first().click();
+        else await page.keyboard.press('Escape');
+      });
       await page.locator('.composer .context-ring').click();
       const panel = page.getByRole('dialog',{name:'Context window usage'});
       const head = panel.locator('.context-ledger-head:enabled');
