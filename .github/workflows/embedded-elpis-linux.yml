@@ -209,6 +209,7 @@ jobs:
         run: |
           cargo build --profile dev-small --locked -p codex-rmcp-client --bins
           cargo test --profile dev-small --locked -p codex-core --test all -- mcp_tool_cache::cached_stdio_starts_on_first_use mcp_tool_cache::mcp_calls_stay_bound_to_each_thread
+          cargo test --profile dev-small --locked -p codex-app-server --test all -- thread_read::thread_turns_list_
       - name: Verify workspace selection and recovery with a mock backend
         if: inputs.verification == 'routing'
         working-directory: codex-rs

@@ -3507,13 +3507,14 @@ impl ThreadRequestProcessor {
             Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
             None => false,
         };
+        let items_view = items_view.unwrap_or(TurnItemsView::Summary);
         let active_turn = if loaded_thread.is_some() {
             // Persisted history may not yet include the currently running turn. The
             // app-server listener has already projected live turn events into ThreadState,
             // so merge that in-memory snapshot before paginating.
             let thread_state = self.thread_state_manager.thread_state(thread_uuid).await;
             let state = thread_state.lock().await;
-            state.active_turn_snapshot()
+            state.active_turn_snapshot_with_items_view(items_view)
         } else {
             None
         };
@@ -3528,7 +3529,7 @@ impl ThreadRequestProcessor {
                 cursor: cursor.as_deref(),
                 limit,
                 sort_direction: sort_direction.unwrap_or(SortDirection::Desc),
-                items_view: items_view.unwrap_or(TurnItemsView::Summary),
+                items_view,
             },
         )
     }
@@ -6157,48 +6158,35 @@ fn paginate_thread_turns(
         ));
     }
 
-    let mut keyed_turns: Vec<_> = turns.into_iter().enumerate().collect();
-    match sort_direction {
-        SortDirection::Asc => {
-            if let (Some(anchor), Some(anchor_index)) = (anchor.as_ref(), anchor_index) {
-                keyed_turns.retain(|(index, _)| {
-                    if anchor.include_anchor {
-                        *index >= anchor_index
-                    } else {
-                        *index > anchor_index
-                    }
-                });
-            }
+    // Skip the prefix without allocating a second indexed copy of every turn.
+    let skip = match (anchor, anchor_index) {
+        (Some(anchor), Some(index)) => {
+            let before = match sort_direction {
+                SortDirection::Asc => index,
+                SortDirection::Desc => turns.len() - 1 - index,
+            };
+            before + usize::from(!anchor.include_anchor)
         }
-        SortDirection::Desc => {
-            keyed_turns.reverse();
-            if let (Some(anchor), Some(anchor_index)) = (anchor.as_ref(), anchor_index) {
-                keyed_turns.retain(|(index, _)| {
-                    if anchor.include_anchor {
-                        *index <= anchor_index
-                    } else {
-                        *index < anchor_index
-                    }
-                });
-            }
-        }
+        _ => 0,
+    };
+    let more_turns_available = turns.len() - skip > page_size;
+    let mut turns = turns;
+    if matches!(sort_direction, SortDirection::Desc) {
+        turns.reverse();
     }
-
-    let more_turns_available = keyed_turns.len() > page_size;
-    keyed_turns.truncate(page_size);
-    let backwards_cursor = keyed_turns
+    let turns: Vec<_> = turns.into_iter().skip(skip).take(page_size).collect();
+    let backwards_cursor = turns
         .first()
-        .map(|(_, turn)| serialize_thread_turns_cursor(&turn.id, /*include_anchor*/ true))
+        .map(|turn| serialize_thread_turns_cursor(&turn.id, /*include_anchor*/ true))
         .transpose()?;
     let next_cursor = if more_turns_available {
-        keyed_turns
+        turns
             .last()
-            .map(|(_, turn)| serialize_thread_turns_cursor(&turn.id, /*include_anchor*/ false))
+            .map(|turn| serialize_thread_turns_cursor(&turn.id, /*include_anchor*/ false))
             .transpose()?
     } else {
         None
     };
-    let turns = keyed_turns.into_iter().map(|(_, turn)| turn).collect();
 
     Ok(ThreadTurnsPage {
         turns,
@@ -6236,14 +6224,15 @@ fn build_thread_turns_page_response(
     active_turn: Option<Turn>,
     options: ThreadTurnsPageOptions<'_>,
 ) -> Result<ThreadTurnsListResponse, JSONRPCErrorError> {
-    let mut turns = reconstruct_thread_turns_for_turns_list(
+    let turns = reconstruct_thread_turns_for_turns_list(
         items,
         loaded_status,
         has_live_running_thread,
         active_turn,
     );
-    apply_thread_turns_items_view(&mut turns, options.items_view);
-    let page = paginate_thread_turns(turns, options.cursor, options.limit, options.sort_direction)?;
+    let mut page =
+        paginate_thread_turns(turns, options.cursor, options.limit, options.sort_direction)?;
+    apply_thread_turns_items_view(&mut page.turns, options.items_view);
     Ok(ThreadTurnsListResponse {
         data: page.turns,
         next_cursor: page.next_cursor,
