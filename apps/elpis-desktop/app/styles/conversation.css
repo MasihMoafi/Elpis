@@ -271,8 +271,13 @@
 :is(.worked-for, .activity-group, .step) > summary > .disclosure-chevron { translate:calc(-8 * var(--disclosure-size) / 24) 0; }
 :is(.worked-for, .activity-group, .step)[open] > summary > .disclosure-chevron { translate:calc(-5 * var(--disclosure-size) / 24) 0; }
 .activity-group > summary:hover { color:var(--foreground); background:var(--hover); }
-.activity-group[open] > summary { position:sticky; top:calc(-1 * var(--chat-top-inset, 0px)); z-index:1; width:100%; background:var(--background); }
-.activity-group[open] > summary:hover { background:var(--hover); }
+/* Keep an opaque base under the hover tint from the first frame the row pins. */
+.activity-group[open] > summary {
+  position:sticky; top:calc(-1 * var(--chat-top-inset, 0px)); z-index:1;
+  width:auto; max-width:none; margin-inline-end:calc(-1 * var(--disclosure-inset));
+  background:var(--background); transition-property:color;
+}
+.activity-group[open] > summary:hover { background:linear-gradient(var(--hover), var(--hover)) var(--background); }
 .activity-group > summary:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 .activity-group-label, .live-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* What the agent viewed and made, as Claude's chats show it (components/file-cards.tsx): thumbnails on a row, a larger
