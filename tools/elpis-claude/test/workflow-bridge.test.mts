@@ -55,7 +55,7 @@ if (process.argv.includes("app-server")) {
         if (fs.existsSync(path.join(home, "unreadable"))) return send({ id: msg.id, error: { code: -32603, message: "settings unavailable" } });
         return ok({ config: { model: "fake-model", features: { multi_agent: fs.existsSync(path.join(home, "enabled")) } } });
       case "configRequirements/read": return ok({ requirements: null });
-      case "model/list": return ok({ data: [] });
+      case "model/list": return ok({ data: [{ id: "fixture-model", displayName: sock ? "shared engine" : "private engine" }] });
       case "thread/start": {
         const thread: Thread = { id: randomUUID(), cwd: p.cwd ?? home, model: p.model ?? "fake-model", modelProvider: p.modelProvider ?? "fake", status: { type: "idle" }, turns: [], preview: "", createdAt: 1, updatedAt: 1, config: p.config ?? null };
         save(thread);
@@ -73,6 +73,7 @@ if (process.argv.includes("app-server")) {
         if (t.status.type === "active") return send({ id: msg.id, error: { code: -32600, message: "thread already has an active turn" } });
         assert.ok(p.input); const text = p.input.map((i) => i.text ?? "").join("\n");
         const turn = { id: randomUUID(), status: "inProgress", items: [{ id: randomUUID(), type: "userMessage", content: p.input }] };
+        fs.writeFileSync(path.join(home, `${t.id}.pid`), String(process.pid));
         t.turns.push(turn); t.status = { type: "active", activeFlags: [] }; save(t);
         ok({ turn }); bcast({ method: "turn/started", params: { threadId: t.id, turn } });
         if (text.includes("[hold]")) return;
@@ -284,16 +285,23 @@ return { a, b }`;
       const start = () => invoke("delegate", { task: "[hold] check", model: "fake-model", cwd: root, wait: false });
       try {
         fs.writeFileSync(enabled, "");
+        for (let i = 0; i < 2; i++) assert.match(await invoke("list_models", {}), /fixture-model: shared engine/);
         const started = await start();
         const thread_id = /Elpis thread ([\w-]+)/.exec(started)?.[1];
         assert.ok(thread_id, started);
         await until("helper work", async () => (await ok("thread/read", { threadId: thread_id })).thread.status.type === "active");
+        const owner = () => Number(fs.readFileSync(path.join(root, `${thread_id}.pid`), "utf8"));
+        const exited = (pid: number) => { try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; } };
+        const first = owner();
+        assert.equal(exited(first), false);
         fs.unlinkSync(enabled);
         assert.match(await start(), /Subagents are off/);
         assert.match(await invoke("delegate_steer", { thread_id, message: "change course" }), /Subagents are off/);
         assert.match(await invoke("delegate_status", { thread_id }), /status: running/);
         await invoke("delegate_stop", { thread_id });
         await until("stop", async () => (await invoke("delegate_status", { thread_id })).includes("status: interrupted"));
+        await until("stopped helper engine exits", () => exited(first));
+        assert.match(await invoke("delegate_status", { thread_id }), /status: interrupted/);
         const resume = () => invoke("delegate", { thread_id, task: "continue" });
         assert.match(await resume(), /Subagents are off/);
         fs.writeFileSync(enabled, "");
@@ -301,6 +309,10 @@ return { a, b }`;
         assert.match(await resume(), /could not verify/i);
         fs.unlinkSync(unreadable);
         assert.match(await resume(), /engine answered: continue/);
+        const second = owner();
+        assert.notEqual(second, first);
+        await until("completed helper engine exits", () => exited(second));
+        assert.match(await invoke("delegate_status", { thread_id }), /engine answered: continue/);
       } finally {
         for (const file of [enabled, unreadable]) fs.rmSync(file, { force: true });
       }

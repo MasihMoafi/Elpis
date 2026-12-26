@@ -14,7 +14,7 @@ import { z } from "zod";
 type Connection = ReturnType<typeof connectAppServer>;
 type Model = { id: string; description?: string; displayName?: string; supportedReasoningEfforts?: { reasoningEffort: string }[] };
 type Notification = { threadId?: string; delta?: string; turn?: { id?: string; status?: string; error?: unknown }; item?: { type?: string; command?: string; text?: string } };
-type Run = { label: string; conn: Connection; status?: string; text?: string; commands?: (string | undefined)[]; error?: unknown; turnId?: string | null; done?: Promise<void>; parentThreadId?: string; recovered?: boolean };
+type Run = { label: string; conn: Connection; status?: string; text?: string; commands?: (string | undefined)[]; error?: unknown; turnId?: string | null; done?: Promise<void>; parentThreadId?: string; recovered?: boolean; released?: boolean };
 type ActiveRun = Run & { status: string; text: string; commands: (string | undefined)[]; turnId: string | null; done: Promise<void> };
 type ReportRun = Pick<ActiveRun, 'label' | 'status' | 'text' | 'commands'> & { error?: unknown };
 type MemoryResult = { error?: string; enabled?: boolean; description?: string; memoryEditsDescription?: string; checkpointDescription?: string; memoryChanged?: boolean; checkpointChanged?: boolean };
@@ -52,11 +52,14 @@ async function delegationBlock() {
 }
 
 // What each model is for, grouped by where it runs, from the app server's own model list.
-let catalogConn: Connection | null = null;
 async function modelCatalog() {
-  catalogConn ??= connect();
-  await catalogConn.ready;
-  const list = (await catalogConn.call<{ data?: Model[] }>("model/list", { cursor: null, limit: null, includeHidden: false }))?.data ?? [];
+  // Reading the catalog needs neither a private helper engine nor a lasting subscription.
+  const conn = connect("elpis-model-catalog");
+  let list: Model[];
+  try {
+    await conn.ready;
+    list = (await conn.call<{ data?: Model[] }>("model/list", { cursor: null, limit: null, includeHidden: false }))?.data ?? [];
+  } finally { conn.close(); }
   const groups: [string, (model: Model) => boolean][] = [
     ["Elpis engine (your OpenAI sign-in; provider openai)", (m) => !bridgedModel(m.id)],
     ["Antigravity (your Google sign-in)", (m) => m.id.startsWith("agy/")],
@@ -107,9 +110,16 @@ function startTurn(threadId: string, task: string) {
   Object.assign(run, { status: "running", text: "", commands: [], error: null, turnId: null });
   run.done = new Promise<void>((resolve) => {
     const finish = (status: string, error?: unknown) => {
+      if (run.status !== "running") return;
       clearTimeout(timer);
       run.conn.listeners.delete(l);
       Object.assign(run, { status, error: error ?? null, turnId: null });
+      // Keep the report, not a private engine. A follow-up reopens the saved
+      // thread after checking ownership. The bridge protects active viewers.
+      if (BRIDGE && run.parentThreadId && status !== "timeout") {
+        run.released = true;
+        run.conn.close();
+      }
       log(`delegate thread=${threadId} status=${status} chars=${run.text.length}`);
       resolve();
     };
@@ -226,8 +236,8 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
         if (runs.get(threadId)?.status === "running") {
           return { content: [{ type: "text", text: `Thread ${threadId} is still working; use delegate_steer or delegate_stop.` }], isError: true };
         }
-        if (!runs.has(threadId)) {
-          // A thread from an earlier server process: load it back.
+        if (!runs.has(threadId) || runs.get(threadId)?.released) {
+          // A finished helper or a thread from an earlier server process.
           const conn = connect();
           try {
             await conn.ready;
@@ -242,7 +252,7 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
             conn.close();
             return { content: [{ type: "text", text: `Could not reopen thread ${threadId}: ${(e as Error).message ?? JSON.stringify(e)}` }], isError: true };
           }
-          opened = { label: "resumed agent", conn };
+          opened = { label: runs.get(threadId)?.label ?? "resumed agent", conn };
         }
         log(`delegate follow-up thread=${threadId}`);
       } else {
@@ -325,7 +335,12 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
       if (!turnId) {
         return { content: [{ type: "text", text: `Thread ${thread_id} is not working now (${run.status}).` }] };
       }
-      await run.conn.call("turn/interrupt", { threadId: thread_id, turnId });
+      try {
+        await run.conn.call("turn/interrupt", { threadId: thread_id, turnId });
+      } catch (error) {
+        // The terminal event can arrive before the interrupt acknowledgement.
+        if (!run.released || run.status !== "interrupted") throw error;
+      }
       log(`delegate stop thread=${thread_id}`);
       if (run.recovered) {
         let stopped;
