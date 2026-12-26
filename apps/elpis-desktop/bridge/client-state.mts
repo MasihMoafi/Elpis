@@ -122,6 +122,7 @@ export class ClientState {
   claudeAccountsKey: string | undefined;
   approvals = new Map<unknown, Approval>();
   mutating = new Set<unknown>();
+  releaseAfterMutation = new Map<unknown, () => void>();
   mutationWaiters = new Map<unknown, (() => void)[]>();
   closed = false;
   ready = false;

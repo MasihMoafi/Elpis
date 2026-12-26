@@ -377,10 +377,10 @@ impl Session {
             desired.environments.ready_environment_handles(),
         );
         McpRuntimeInput {
-            startup_policy: if matches!(desired.session_source, SessionSource::SubAgent(_)) {
-                McpStartupPolicy::LazyWhenCached
-            } else {
-                McpStartupPolicy::Eager
+            startup_policy: match desired.session_source {
+                SessionSource::SubAgent(_) => McpStartupPolicy::LazyWhenCached,
+                SessionSource::VSCode | SessionSource::Cli => McpStartupPolicy::LazyOptionalStdio,
+                _ => McpStartupPolicy::Eager,
             },
             config: mcp_config,
             plugins_available,

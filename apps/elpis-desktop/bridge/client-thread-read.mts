@@ -100,13 +100,20 @@ export function internal_forgetSubscription(this: DesktopClient, clientState: Cl
 /** Once background work is idle, release this client's subscription so the engine's
  * existing idle-unload path can discard its history and tool servers. */
 export async function internal_releaseIdle(this: DesktopClient, clientState: ClientState, id: unknown) {
+  // A stop can deliver its final idle notice before the reply. Keep just one
+  // recheck behind the last queued mutation, not a timer or an idle snapshot.
+  const busy = () => {
+    if (!clientState.mutating.has(id)) return false;
+    clientState.releaseAfterMutation.set(id, () => void internal_releaseIdle.call(this, clientState, id));
+    return true;
+  };
   const retained = () =>
     clientState.closed ||
     clientState.disposed ||
     id === clientState.opened ||
     !clientState.owned.has(id) ||
+    busy() ||
     clientState.attaching.has(id) ||
-    clientState.mutating.has(id) ||
     clientState.side.has(id) ||
     clientState.interviewThreads.has(id) ||
     [...clientState.approvals.values()].some(

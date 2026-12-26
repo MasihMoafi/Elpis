@@ -8,7 +8,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, follow-check, goals, continuity, routing, compaction, terminal, ui, full, build]
+        options: [check, follow-check, goals, continuity, routing, tools, compaction, terminal, ui, full, build]
       runtime_run:
         description: 'Successful Linux verification run to reuse for terminal checks'
         type: string
@@ -151,7 +151,7 @@ jobs:
           key: ${{ steps.schema_cache.outputs.cache-primary-key }}
 
   check:
-    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity' || inputs.verification == 'routing')
+    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity' || inputs.verification == 'routing' || inputs.verification == 'tools')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -200,6 +200,15 @@ jobs:
             codex-rs/target
           key: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
           restore-keys: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+      - name: Check tool process startup and chat isolation
+        if: inputs.verification == 'tools'
+        working-directory: codex-rs
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          cargo build --profile dev-small --locked -p codex-rmcp-client --bins
+          cargo test --profile dev-small --locked -p codex-core --test all -- mcp_tool_cache::cached_stdio_starts_on_first_use mcp_tool_cache::mcp_calls_stay_bound_to_each_thread
       - name: Verify workspace selection and recovery with a mock backend
         if: inputs.verification == 'routing'
         working-directory: codex-rs

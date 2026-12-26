@@ -388,6 +388,33 @@ test("opening a chat and finishing background work release idle chats, keeping s
   assert.equal(reopened.thread.id, CREATED, "the released chat can be resumed from its durable history");
 });
 
+test("background Stop receives idle before its reply and releases the chat exactly once (A47)", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  await client.models();
+  await client.createThread({ model: MODEL });
+  await client.send(CREATED, { text: "Work", model: MODEL });
+  await client.resume(ROOT, {});
+  const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+  await tick();
+  const released = () => socket.sent.filter(row => row.method === "thread/unsubscribe").length;
+  const send = socket.send;
+  socket.send = raw => {
+    if (JSON.parse(raw).method === "turn/interrupt") {
+      const idle = { threadId: CREATED, status: { type: "idle" } };
+      socket.emit("message", JSON.stringify({ method: "thread/status/changed", params: idle }));
+      socket.emit("message", JSON.stringify({ method: "thread/status/changed", params: idle }));
+      assert.equal(released(), 0, "the pending stop still owns its subscription");
+    }
+    send(raw);
+  };
+  await client.interrupt(CREATED, { turnId: "new-turn" });
+  await tick();
+  assert.equal(released(), 1, "no further event or chat switch should be needed");
+  assert.equal((await client.resume(CREATED, {})).thread.id, CREATED);
+});
+
 test("five ordinary sends keep the same delegation instructions from the first visible turn", async t => {
   const { client, socket, threads } = fixture();
   t.after(() => client.close());
