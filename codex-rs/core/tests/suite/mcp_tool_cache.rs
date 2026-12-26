@@ -580,8 +580,10 @@ async fn cached_http_mcp_starts_lazily_for_subagents(
 }
 
 // Keep spawned tasks on the thread with the scoped tracing subscriber.
+#[test_case(false; "ordinary chat")]
+#[test_case(true; "subagent")]
 #[tokio::test(flavor = "current_thread")]
-async fn cached_mcp_startup_is_eager_for_root_and_lazy_for_subagents() -> anyhow::Result<()> {
+async fn cached_stdio_starts_on_first_use(subagent: bool) -> anyhow::Result<()> {
     skip_if_wine_exec!(
         Ok(()),
         "requires a Windows test_stdio_server in the Wine-exec environment"
@@ -671,13 +673,20 @@ async fn cached_mcp_startup_is_eager_for_root_and_lazy_for_subagents() -> anyhow
         &format!("Echo from {first_process}."),
     );
 
+    // Required servers must still connect even when the catalog is warm.
+    let mut required_config = fixture.config.clone();
+    let mut servers = required_config.mcp_servers.get().clone();
+    servers
+        .get_mut(SERVER_NAME)
+        .expect("configured server")
+        .required = true;
+    required_config.mcp_servers.set(servers)?;
+    let mut required_options = StartThreadOptions::new(required_config);
+    required_options.session_source = Some(SessionSource::VSCode);
     let NewThread {
         thread: eager_thread,
         ..
-    } = fixture
-        .thread_manager
-        .start_thread(StartThreadOptions::new(fixture.config.clone()))
-        .await?;
+    } = fixture.thread_manager.start_thread(required_options).await?;
     let eager_pid = wait_for_new_pid(fs.as_ref(), &pid_file, Some(&first_pid)).await?;
     wait_for_mcp_server(&eager_thread, SERVER_NAME).await?;
     eager_thread.shutdown_and_wait().await?;
@@ -700,22 +709,21 @@ async fn cached_mcp_startup_is_eager_for_root_and_lazy_for_subagents() -> anyhow
         /*sandbox*/ None,
     )
     .await?;
+    let mut options = StartThreadOptions::new(fixture.config.clone());
+    options.session_source = Some(SessionSource::VSCode);
+    if subagent {
+        options.session_source = Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+            parent_thread_id: fixture.session_configured.thread_id,
+            depth: 1,
+            agent_path: None,
+            agent_nickname: None,
+            agent_role: None,
+        }));
+    }
     let NewThread {
         thread: second_thread,
         ..
-    } = fixture
-        .thread_manager
-        .start_thread(StartThreadOptions {
-            session_source: Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id: fixture.session_configured.thread_id,
-                depth: 1,
-                agent_path: None,
-                agent_nickname: None,
-                agent_role: None,
-            })),
-            ..StartThreadOptions::new(fixture.config.clone())
-        })
-        .await?;
+    } = fixture.thread_manager.start_thread(options).await?;
     second_thread.submit(Op::Interrupt).await?;
 
     binding_captures.store(0, Ordering::SeqCst);
@@ -784,7 +792,7 @@ async fn cached_mcp_startup_is_eager_for_root_and_lazy_for_subagents() -> anyhow
             .await?
             .trim(),
         eager_pid,
-        "cached tool definitions should not start an unused subagent-owned MCP process"
+        "cached tool definitions should not start an unused MCP process"
     );
 
     let app_only_call_id = "cached-app-only-call";

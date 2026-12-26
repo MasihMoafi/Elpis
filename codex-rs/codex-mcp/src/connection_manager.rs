@@ -279,8 +279,7 @@ impl McpConnectionSet {
         let mut reused_ready = Vec::new();
         let mut join_set = JoinSet::new();
         // Explicit reconnects have no previous set and must replace their clients eagerly.
-        let allow_deferred_startup =
-            startup_policy == McpStartupPolicy::LazyWhenCached && previous.is_some();
+        let can_defer = previous.is_some();
         let reusable_previous = previous.filter(|previous| {
             !previous.servers.is_empty()
                 && previous.elicitation_requests.update(
@@ -632,7 +631,16 @@ impl McpConnectionSet {
                 protocol_mode,
                 catalog_item_limit,
             );
-            let defer_startup = allow_deferred_startup
+            let eligible = match startup_policy {
+                McpStartupPolicy::Eager => false,
+                McpStartupPolicy::LazyWhenCached => true,
+                McpStartupPolicy::LazyOptionalStdio => {
+                    !configured_config.required
+                        && matches!(configured_config.transport, McpServerTransportConfig::Stdio { .. })
+                }
+            };
+            let defer_startup = can_defer
+                && eligible
                 && !tool_plugin_context.is_selected_plugin_mcp_server(&server_name)
                 && async_managed_client
                     .tool_catalog_cache_context

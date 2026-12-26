@@ -73,6 +73,8 @@ pub enum McpStartupPolicy {
     Eager,
     /// Start servers with cached tool definitions on first use.
     LazyWhenCached,
+    /// Defer optional local tool processes, not required servers or remote connections.
+    LazyOptionalStdio,
 }
 
 /// Configuration and owning-thread state needed to materialize an MCP runtime.
