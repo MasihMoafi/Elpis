@@ -67,7 +67,17 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   };
   const replayPlan = async (threadId: string) => {
     await storeChain();
-    const saved = (await loadStore())[threadId]?.plan;
+    const entry = (await loadStore())[threadId];
+    const saved = entry?.plan;
+    // Credits do not write a native token-count record. Replay only the current
+    // provider session and turn; a live measurement wins over a disk read.
+    const running = activeTurns.get(threadId);
+    const snapshot = running?.creditSnapshot ?? entry?.creditSnapshot;
+    if (snapshot && entry?.agent === "openai-credits" && snapshot.sessionId === entry.session
+      && snapshot.model === claudeModel.get(threadId) && snapshot.model === entry.model
+      && snapshot.turnId === (running?.creditSnapshot ? running.turnId : entry.turns?.at(-1)?.id)) {
+      notify("thread/tokenUsage/updated", { threadId, turnId: snapshot.turnId, tokenUsage: snapshot.usage });
+    }
     if (saved?.plan?.length) notify("turn/plan/updated", { threadId, turnId: saved.turnId, explanation: saved.explanation, plan: saved.plan });
   };
   const toTui = (msg: BridgeMessage) => { shareHelper(msg); notePlan(msg); ws.send(JSON.stringify(msg)); };
@@ -208,7 +218,14 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   }
   const connectionId = randomUUID();
   const { sessionModel, threadCollab, threadAccess, noteAccess, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode } = createConnectionAccess({ resumeResults, threadPolicy, chatAccess, relayed, ws, settleRelay, fullFor, explicitChatChoices, threadSandbox, confirmations: () => confirmations });
-  const { tokenSums, ctxChars, devChars, addChars, transcriptOf, lastContext, lastTurnUsage, sendUsage } = createUsageTracker({ sessions, threadCwd, claudeAccounts, notify });
+  const { tokenSums, ctxChars, devChars, addChars, transcriptOf, lastContext, lastTurnUsage, sendUsage } = createUsageTracker({
+    sessions, threadCwd, claudeAccounts, notify,
+    rememberCredit(threadId, turnId, usage) {
+      const running = activeTurns.get(threadId), session = sessions.get(threadId), model = claudeModel.get(threadId);
+      if (running?.turnId === turnId && session?.agent === "openai-credits" && model)
+        running.creditSnapshot = { sessionId: session.id, turnId, model, usage };
+    },
+  });
   async function recoverClaudeTurn(threadId: string) {
     const running = activeTurns.get(threadId);
     if (running) { await running.recover?.(); return; }

@@ -822,6 +822,7 @@ test("credit context retains assistant messages after reopening and restarting",
     model: "luna-test", prepare: (_, env) => fs.writeFileSync(path.join(env.ELPIS_HOME, "models_cache.json"),
       JSON.stringify({ models: [{ slug: model, context_window: 272000 }] })),
   });
+  await f.client.resume(f.id, {}); // Select it in the composer rather than running a background task.
   const { turn } = await sendTurn(f.client, f.id, { text: "hello", model: `openai-credits/${model}` });
   await until(() => f.ended(turn.id), "credit turn ends");
   assert.equal(f.ended(turn.id)?.params.turn?.status, "completed", f.ended(turn.id)?.params.turn?.error?.message);

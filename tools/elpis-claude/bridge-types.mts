@@ -37,7 +37,11 @@ export type ContextFile = { name: string; path: string; estimatedTokens?: number
 export type Goal = { threadId: string; objective: string; status: string; tokenBudget: number | null; tokensUsed: number; timeUsedSeconds: number; createdAt: number; updatedAt: number };
 export type ActiveRecord = { turnId: string; startedAt: number; startedAtMs?: number; pid: number; cwd?: string; userItems?: TranscriptItem[]; items?: TranscriptItem[]; preview?: string; transcriptOffset?: number; inputs?: string[] | undefined };
 export type ForkLink = { threadId: string; at?: number; beforeTurnId?: string | null; lastTurnId?: string | null; copied?: boolean };
-export type SavedSession = { model?: string | null | undefined; nativeModel?: string; effort?: string | null; serviceTier?: string | null; agent?: string; mode?: string; session?: string; sessions?: Record<string, string>; claudeAccountId?: string | null; turns?: TranscriptTurn[]; active?: ActiveRecord; parentThreadId?: string; rootThreadId?: string; thread?: EngineThread; cwd?: string; contextFiles?: ContextFile[]; contextSessionId?: string | undefined; forkOf?: ForkLink; goal?: Goal | null; plan?: { turnId: string; explanation: string | null; plan: { step: string; status: string }[] }; providerHistory?: boolean };
+export type CreditSnapshot = {
+  sessionId: string; turnId: string; model: string;
+  usage: { total: Record<string, number>; last: Record<string, number>; modelContextWindow: number | null; contextAttribution: Record<string, number> };
+};
+export type SavedSession = { creditSnapshot?: CreditSnapshot; model?: string | null | undefined; nativeModel?: string; effort?: string | null; serviceTier?: string | null; agent?: string; mode?: string; session?: string; sessions?: Record<string, string>; claudeAccountId?: string | null; turns?: TranscriptTurn[]; active?: ActiveRecord; parentThreadId?: string; rootThreadId?: string; thread?: EngineThread; cwd?: string; contextFiles?: ContextFile[]; contextSessionId?: string | undefined; forkOf?: ForkLink; goal?: Goal | null; plan?: { turnId: string; explanation: string | null; plan: { step: string; status: string }[] }; providerHistory?: boolean };
 export type SavedHelper = { parentThreadId: string; model?: string | null | undefined; requested?: string; ceiling?: Ceiling; startedAt?: number; workflowRunId?: string; workflowAgentId?: string | null };
 export type Store = Record<string, SavedSession> & { _default?: { model: string; effort?: string | null }; _delegations?: Record<string, SavedHelper> };
 export type StoreUpdate = { fn: (store: Store) => void; resolve: (success: boolean) => void };
@@ -131,6 +135,7 @@ export type GlobalRequest = { id: RequestId; method: string; params: GlobalParam
 export type ThreadRequest = { id: RequestId; method: string; params: ThreadParams };
 export type ClaudeTurnRequest = { id?: RequestId; kind?: string; params: { threadId: string; input?: PromptInput[]; clientUserMessageId?: string | null | undefined; collaborationMode?: GlobalParams["collaborationMode"] }; reviewHint?: string; acp?: Acp; sessionId?: string };
 export type ProviderTurn = {
+  creditSnapshot?: CreditSnapshot;
   threadId: string; turnId: string; done: Promise<unknown>; sessionId: string | null; items: TranscriptItem[]; closeMessage: () => void;
   cancelled: boolean; ready: Promise<string | null>; toolsIdle: (() => void)[]; steers: Promise<void>; promptEnded: boolean; bufferedUpdates: AcpUpdate[] | null;
   toolsBusy: () => boolean; whenToolsIdle: () => Promise<void>; snapshot: (view?: string) => TranscriptTurn;

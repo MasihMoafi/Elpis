@@ -1,4 +1,4 @@
-import type { NoticeParams,LiveSession,ContextChars,UsageTotals } from "./bridge-types.mts";
+import type { CreditSnapshot,NoticeParams,LiveSession,ContextChars,UsageTotals } from "./bridge-types.mts";
 import { splitContext,splitTokens,transcriptReader } from "./context-split.mts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import type { CreditParts } from "./credit-context.mts";
 export type LastContext = { used?: number; size?: number | null; parts?: CreditParts | undefined };
 
 type Dependencies = {
+  rememberCredit?: (threadId: string, turnId: string, usage: CreditSnapshot["usage"]) => void;
   claudeAccounts: Pick<BridgeEnvironment["claudeAccounts"], "configDir">;
   sessions: Map<string, LiveSession>;
   threadCwd: Map<string, string>;
@@ -16,7 +17,7 @@ type Dependencies = {
 };
 
 /** Track per-chat token usage and attribute context to transcript parts. */
-export function createUsageTracker({ sessions, threadCwd, claudeAccounts, notify }: Dependencies) {
+export function createUsageTracker({ rememberCredit, sessions, threadCwd, claudeAccounts, notify }: Dependencies) {
   const tokenSums = new Map<string, UsageTotals>();
   const ctxChars = new Map<string, ContextChars>();
   const devChars = new Map<string, number>();
@@ -62,7 +63,9 @@ export function createUsageTracker({ sessions, threadCwd, claudeAccounts, notify
     if (last) lastTurnUsage.set(threadId, last);
     const contextAttribution = typeof ctx.used !== "number" ? undefined
       : ctx.parts ? splitTokens(ctx.parts, ctx.used) : attribution(threadId, ctx.used);
-    notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: usageBreakdown(sum), last: lastB, modelContextWindow: ctx.size ?? null, ...(contextAttribution && { contextAttribution }) } });
+    const usage = { total: usageBreakdown(sum), last: lastB, modelContextWindow: ctx.size ?? null };
+    if (ctx.parts && contextAttribution) rememberCredit?.(threadId, turnId, { ...usage, contextAttribution });
+    notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { ...usage, ...(contextAttribution && { contextAttribution }) } });
   };
   return { tokenSums, ctxChars, devChars, addChars, transcriptOf, lastContext, lastTurnUsage, sendUsage };
 }

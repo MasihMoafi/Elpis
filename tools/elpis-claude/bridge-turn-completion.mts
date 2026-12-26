@@ -36,6 +36,8 @@ export async function completeProviderTurn({ now, updateStore, sessions, activeT
                             loaded.set(action.path, { name: basename(dirname(action.path)), path: action.path, group: 'skills', estimatedTokens: Math.ceil(bytes / 4), included: true, selectable: false, reason: `Read by ${agent.speaker} in this session` });
                         }
                     }
+            if (turnState.creditSnapshot) rest.creditSnapshot = turnState.creditSnapshot;
+            else delete rest.creditSnapshot;
             st[threadId] = { ...rest, turns: [...(rest.turns ?? []), record], contextSessionId: sessionId, contextFiles: [...loaded.values()] };
         });
     }
