@@ -54,6 +54,7 @@ jobs:
           node --test ../../tools/elpis-claude/test/workflow-agents.test.mts
           node node_modules/electron/install.js
           node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
+          xvfb-run -a node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64
           xvfb-run -a node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64
   stream:
     if: inputs.stream_base != ''
