@@ -108,6 +108,8 @@ jobs:
           ../../tools/elpis-claude/test/workflow-bridge.test.mts
           ../../tools/elpis-claude/test/delegate-start.test.mts
           ../../tools/elpis-claude/test/helper-desktop.test.mts
+      - name: Check router engine lifetime across saved session reloads
+        run: node --test bridge/router/executor/adapters.test.mts
       - name: Check that background chats release idle tool processes
         run: node --test --test-name-pattern='A47' bridge/bridge-fork.test.mts
       - name: Verify that existing chats reconnect across desktop restarts

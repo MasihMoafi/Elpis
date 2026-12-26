@@ -163,3 +163,27 @@ it("does not start a paid turn if the ticket ends while its session is being ref
     adapter.close();
   }
 });
+
+it("reloading a saved router releases its old private engine without disturbing another chat", async () => {
+  const server = new FakeServer(), adapter = new ElpisAdapter(server.connect);
+  try {
+    const { threadId } = await adapter.open({ cwd: "/project", name: "Router", model: null });
+    const other = await adapter.open({ cwd: "/project", name: "Other", model: null });
+    const unaffected = await adapter.connection(other.threadId);
+    for (let i = 0; i < 2; i++) {
+      const prior = await adapter.connection(threadId);
+      await adapter.reload(threadId);
+      assert.equal(server.connections.has(prior), false);
+      assert.equal(server.connections.size, 2);
+      assert.equal(await adapter.connection(other.threadId), unaffected);
+    }
+    server.failure = method => method === "thread/archive" ? new Error("busy") : undefined;
+    await assert.rejects(adapter.archive(threadId), /busy/);
+    assert.equal(server.connections.size, 2);
+    server.failure = undefined;
+    await adapter.archive(threadId);
+    assert.equal(server.connections.size, 1);
+  } finally {
+    adapter.close();
+  }
+});
