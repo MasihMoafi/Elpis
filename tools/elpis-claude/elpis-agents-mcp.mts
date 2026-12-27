@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { appendLog } from "./log-redaction.mts";
 import { callingChat, directParent, relationshipGuide, type Lineage } from "./agent-relationships.mts";
+import { assignmentLabel } from "./workflow-label.mts";
 import { registerMatildaTools } from "./matilda-mcp.mts";
 import { connectAppServer } from "./app-server-connection.mts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -14,9 +15,9 @@ import { z } from "zod";
 type Connection = ReturnType<typeof connectAppServer>;
 type Model = { id: string; description?: string; displayName?: string; supportedReasoningEfforts?: { reasoningEffort: string }[] };
 type Notification = { threadId?: string; delta?: string; turn?: { id?: string; status?: string; error?: unknown }; item?: { type?: string; command?: string; text?: string } };
-type Run = { label: string; conn: Connection; status?: string; text?: string; commands?: (string | undefined)[]; error?: unknown; turnId?: string | null; done?: Promise<void>; parentThreadId?: string; recovered?: boolean; released?: boolean };
+type Run = { label: string; model?: string | undefined; conn: Connection; status?: string; text?: string; commands?: (string | undefined)[]; error?: unknown; turnId?: string | null; done?: Promise<void>; parentThreadId?: string; recovered?: boolean; released?: boolean };
 type ActiveRun = Run & { status: string; text: string; commands: (string | undefined)[]; turnId: string | null; done: Promise<void> };
-type ReportRun = Pick<ActiveRun, 'label' | 'status' | 'text' | 'commands'> & { error?: unknown };
+type ReportRun = Pick<ActiveRun, 'label' | 'model' | 'status' | 'text' | 'commands'> & { error?: unknown };
 type MemoryResult = { error?: string; enabled?: boolean; description?: string; memoryEditsDescription?: string; checkpointDescription?: string; memoryChanged?: boolean; checkpointChanged?: boolean };
 
 const LOG = process.env.ELPIS_AGENTS_LOG ?? "/tmp/acp-bridge/elpis-agents.log";
@@ -97,6 +98,7 @@ const runs = new Map<string, Run>();
 function report(threadId: string, run: ReportRun = runs.get(threadId) as ReportRun) {
   return [
     `Agent: ${run.label} (Elpis thread ${threadId}), status: ${run.status}`,
+    run.model ? `Model: ${run.model}` : "",
     run.commands.length ? `Commands it ran: ${run.commands.join("; ")}` : "Commands it ran: none",
     run.error ? `Error: ${(run.error as { message?: string }).message ?? JSON.stringify(run.error)}` : "",
     "Answer:",
@@ -156,7 +158,7 @@ async function storedRun(threadId: string, parent: string | undefined, connectio
   const conn = connection ?? connect();
   try {
     await conn.ready;
-    const thread = (await conn.call<{ thread?: Lineage & { model?: string; status?: { type?: string } } }>(
+    const thread = (await conn.call<{ thread?: Lineage & { name?: string | null; model?: string; status?: { type?: string } } }>(
       "thread/read", { threadId, includeTurns: false },
     ))?.thread;
     if (thread?.id !== threadId || thread.archived || directParent(thread) !== parent) return null;
@@ -165,7 +167,7 @@ async function storedRun(threadId: string, parent: string | undefined, connectio
       : turn?.status ?? (thread.status?.type === "systemError" ? "failed" : "completed");
     const items = turn?.items ?? [];
     return {
-      label: thread.model ?? "helper", status,
+      label: assignmentLabel(thread.name, "", `Agent ${threadId.slice(-6)}`), model: thread.model, status,
       parentThreadId: parent,
       turnId: status === "running" ? turn?.id ?? null : null,
       commands: items.filter((item) => item.type === "commandExecution").map((item) => item.command),
@@ -213,6 +215,7 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
         "Pass thread_id only for a direct child this chat spawned; it keeps that conversation. " +
         "Pass wait=false to return at once and follow it with delegate_status, delegate_steer and delegate_stop.",
       inputSchema: {
+        label: z.string().optional().describe("For a new helper, give a short, distinct assignment title for the agent list, such as 'Review imports'. Omit paths and setup instructions."),
         task: z.string().describe("Complete instructions for the agent; it does not see this conversation."),
         thread_id: z.string().optional().describe("Continue this earlier delegated thread instead of starting a new one."),
         wait: z.boolean().default(true).describe("Wait for the answer (true) or return the thread id at once (false)."),
@@ -223,7 +226,7 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
         allow_writes: z.boolean().default(true).describe("Let the agent change files in the folder (the default); false keeps it read-only."),
       },
     },
-    async ({ task, thread_id, wait, model, provider, effort, cwd, allow_writes }, extra) => {
+    async ({ task, label, thread_id, wait, model, provider, effort, cwd, allow_writes }, extra) => {
       const blocked = await delegationBlock();
       if (blocked) return blocked;
       // A Claude chat's server is started for that chat; an engine chat's names its thread in each call (A37).
@@ -248,11 +251,11 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
               return { content: [{ type: "text", text: `Thread ${threadId} is still working; use delegate_steer or delegate_stop.` }], isError: true };
             }
             await conn.call("thread/resume", { threadId });
+            opened = { label: run.label, model: run.model, conn };
           } catch (e) {
             conn.close();
             return { content: [{ type: "text", text: `Could not reopen thread ${threadId}: ${(e as Error).message ?? JSON.stringify(e)}` }], isError: true };
           }
-          opened = { label: runs.get(threadId)?.label ?? "resumed agent", conn };
         }
         log(`delegate follow-up thread=${threadId}`);
       } else {
@@ -260,8 +263,8 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
           return { content: [{ type: "text", text: `${model} runs only through the Elpis Claude bridge; pick an engine model from list_models.` }], isError: true };
         }
         const folder = cwd ?? process.cwd();
-        const label = bridgedModel(model) ? model : `${provider}/${model}`;
-        log(`delegate model=${label} effort=${effort ?? "default"} writes=${allow_writes} cwd=${folder}`);
+        const modelName = bridgedModel(model) ? model : `${provider}/${model}`;
+        log(`delegate model=${modelName} effort=${effort ?? "default"} writes=${allow_writes} cwd=${folder}`);
         // Each helper has its own connection, so helpers on the same model can run side by side.
         const conn = connect();
         let started;
@@ -280,11 +283,9 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
           return { content: [{ type: "text", text: `Could not start helper: ${(error as Error).message ?? JSON.stringify(error)}` }], isError: true };
         }
         threadId = started.thread.id;
-        // Titled by its task: the agent list already shows it under the chat that started it.
-        const firstLine = task.trim().split("\n")[0] as string;
-        const title = firstLine.length <= 80 ? firstLine : `${firstLine.slice(0, 80).replace(/\s+\S*$/, "")}…`;
+        const title = assignmentLabel(label, task, `Agent ${threadId.slice(-6)}`);
         await conn.call("thread/name/set", { threadId, name: title }).catch(() => {});
-        opened = { label, conn };
+        opened = { label: title, model: modelName, conn };
       }
       // Opening or recovering a helper may have taken long enough for the setting to change.
       const changed = await delegationBlock();
@@ -377,6 +378,7 @@ if (WORKFLOW_TOOL) {
         "(a PURE literal: no variables, calls, spreads or interpolation), then a plain JavaScript body (no TypeScript) with top-level await and `return value`.\n" +
         "Hooks: agent(prompt, {label, phase, schema, model, effort, isolation: 'worktree'}) -> Promise of the agent's final text, or, with schema " +
         "(JSON Schema, {type:'object', properties} at the root, required among properties), the validated object; null if the agent failed after its retries or was skipped. " +
+        "Give each agent a short, distinct label describing its assignment, without paths or setup instructions. " +
         "Each agent is a new helper chat that does not see this conversation: give it complete instructions. model defaults to this chat's model; effort 'low'..'max'. " +
         "parallel(thunks) is a barrier (a throwing thunk gives null); pipeline(items, stage1, stage2, ...) runs each item through the stages with no barrier " +
         "(each stage gets (prevResult, item, index)); prefer pipeline. phase(title), log(message), args (this call's args, verbatim JSON), " +

@@ -4,6 +4,9 @@ import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
 import { createHash } from "node:crypto";
 import { readProjectLedger } from "./project-ledger.mts";
+import type { ListedThread } from "./client-thread-list.mts";
+import { isAgentRun } from "../lib/agent-runs.mts";
+import { readPins, PINS_KEY } from "../lib/pins.ts";
 import { readProjects } from "../lib/projects.ts";
 import { preferredLedgerRoot } from "../lib/project-checklist.ts";
 export { readProjectLedger };
@@ -203,7 +206,7 @@ export async function handleThreadRoutes(
   }
   if (url.pathname === "/api/threads") {
     if (method === "GET") {
-      const query = pageQuery(url, true);
+      const { includePinned, ...query } = pageQuery(url, true);
       const seen = new Set<string>();
       let page = query;
       for (;;) {
@@ -213,13 +216,32 @@ export async function handleThreadRoutes(
         const background = await state.automations?.discoveryThreadIds(listed.data);
         // Keep a page of private reviews from leaving Recents empty when ordinary chats follow it.
         const next = listed.nextCursor;
-        if (next && listed.data.length && listed.data.every(row => background?.has(row.id))) {
+        if (next && listed.data.every(row => background?.has(row.id))) {
           if (next === page.cursor || seen.has(next)) throw new BridgeError("Conversation paging stalled.", 502);
           seen.add(next);
           page = { ...query, cursor: next };
           continue;
         }
-        const data = await state.mother.list(listed.data, query, id => trash.has(id) || !!background?.has(id));
+        const visible: ListedThread[] = [...listed.data];
+        // Restore pins outside the first page without consuming its slots or moving the history cursor.
+        if (includePinned && next && !query.cursor && !query.searchTerm && !query.archived &&
+            !query.ancestorThreadId && !query.includeAgentRuns) {
+          const values = options.workspaceStore?.snapshot().values;
+          const pins = values ? readPins(PINS_KEY, { getItem: key => values[key] ?? null }) : [];
+          const known = new Set(listed.data.map(row => row.id));
+          const missing = [...new Set(pins)].filter(id => !known.has(id) && !trash.has(id));
+          for (let start = 0; start < missing.length; start += 4) {
+            const rows = await Promise.all(missing.slice(start, start + 4).map(id =>
+              client.readThreadMetadata(id).catch(() => undefined),
+            ));
+            const hidden = await state.automations?.discoveryThreadIds(rows.filter(row => row !== undefined));
+            for (const row of rows)
+              if (row && !row.archived && row.archivedAt == null && !row.ephemeral && !isAgentRun(row) && !hidden?.has(row.id) &&
+                  (row.desktopAccess.mode !== "unavailable" || row.status?.type === "active"))
+                visible.push(row);
+          }
+        }
+        const data = await state.mother.list(visible, query, id => trash.has(id) || !!background?.has(id));
         json(response, 200, { ...listed, data });
         return true;
       }

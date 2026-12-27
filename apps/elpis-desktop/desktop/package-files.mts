@@ -206,6 +206,7 @@ export const productionFiles = [
   "desktop/love-spot-icon.png",
   "desktop/love-spot-icon.svg",
   "lib/agent-runs.mts",
+  "lib/pins.ts",
   "lib/ledger-flow.ts",
   "lib/project-checklist.ts",
   "lib/workflow-limits.mts",

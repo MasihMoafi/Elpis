@@ -13,6 +13,7 @@ export type PageQuery = {
   archived?: boolean;
   searchTerm?: string;
   includeAgentRuns?: boolean;
+  includePinned?: boolean;
   provider?: string;
   inputModality?: string;
   outputModality?: string;
@@ -139,7 +140,7 @@ export function pageQuery(url: URL, ancestor = false, models = false): PageQuery
       ![
         "limit",
         "cursor",
-        ...(ancestor ? ["ancestorThreadId", "archived", "searchTerm", "includeAgentRuns"] : []),
+        ...(ancestor ? ["ancestorThreadId", "archived", "searchTerm", "includeAgentRuns", "includePinned"] : []),
         ...(models ? ["provider", "inputModality", "outputModality", "refresh"] : []),
       ].includes(key) ||
       result[key] !== undefined
@@ -148,7 +149,7 @@ export function pageQuery(url: URL, ancestor = false, models = false): PageQuery
     if (key === "searchTerm") {
       if (!value.trim() || value.length > 200) throw new BridgeError("Search must contain 1 through 200 characters");
       result.searchTerm = value.trim();
-    } else if (key === "archived" || key === "includeAgentRuns" || key === "refresh") {
+    } else if (key === "archived" || key === "includeAgentRuns" || key === "includePinned" || key === "refresh") {
       if (!["true", "false"].includes(value)) throw new BridgeError(`${key} must be true or false`);
       result[key] = value === "true";
     } else if (key === "limit") {

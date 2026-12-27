@@ -1,4 +1,5 @@
-import { excludedFromTeam, teamParentId } from "./agent-family.ts";
+import { LineageGraph } from "../bridge/resources/agent-relationships.mts";
+import { excludedFromTeam } from "./agent-family.ts";
 import { recordedAgentName } from "./agent-runs.mts";
 import { agentState } from "./agents.ts";
 import { taskOf, title, type Thread } from "./api.ts";
@@ -21,32 +22,45 @@ export function sessionTeamMap(
   const empty: SessionsGraph = { nodes: [], edges: [] };
   const rootId = "thread:" + root.id;
   const cards = new Map<string, SessionsGraph["nodes"][number]>();
-  const parents = new Map<string, string | null>();
+  const lineage = new LineageGraph();
 
   // A run can share a threadId with a chat. Only native thread cards prove a spawn.
   for (const node of graph.nodes) {
     if (!node.threadId || node.id !== "thread:" + node.threadId || (node.kind !== "agent" && node.kind !== "chat")) continue;
     cards.set(node.id, waitingIds.has(node.threadId) ? { ...node, state: "needs you" } : node);
   }
-  for (const { source, target, type } of graph.edges) {
-    if (type !== undefined || !cards.has(source) || cards.get(target)?.kind !== "agent") continue;
-    const previous = parents.get(target);
-    parents.set(target, previous === undefined || previous === source ? source : null);
+  const rows = [root, ...threads];
+  const loaded = new Map<string, Thread>();
+  for (const thread of rows) {
+    const id = "thread:" + thread.id;
+    const previous = loaded.get(id);
+    if (!previous || (thread.updatedAt ?? 0) >= (previous.updatedAt ?? 0)) loaded.set(id, thread);
   }
-
-  // A partial row can supply live status before its spawn metadata arrives.
-  const loaded = new Map(threads.map(thread => ["thread:" + thread.id, thread]));
   loaded.set(rootId, { ...root, ...loaded.get(rootId) });
-  for (const [id, thread] of loaded) {
+
+  // A status-only row can use a saved link. A contradictory live record cannot.
+  const recorded = new Set<string>();
+  for (const thread of rows) {
+    const id = "thread:" + thread.id;
+    if ((thread.updatedAt ?? 0) !== (loaded.get(id)?.updatedAt ?? 0)) continue;
     if (excludedFromTeam(thread)) {
-      parents.delete(id);
       loaded.delete(id);
       cards.delete(id);
       continue;
     }
-    const parent = teamParentId(thread);
-    if (id === rootId || (!parent && thread.parentThreadId === null)) parents.delete(id);
-    else if (parent) parents.set(id, "thread:" + parent);
+    if (thread.parentThreadId === undefined && thread.source === undefined) continue;
+    recorded.add(id);
+    lineage.add(thread);
+  }
+  for (const { source, target, type, relation } of graph.edges) {
+    if (type !== undefined || relation || recorded.has(target) || cards.get(target)?.kind !== "agent") continue;
+    const parent = cards.get(source)?.threadId, id = cards.get(target)?.threadId;
+    if (parent && id) lineage.add({ id, parentThreadId: parent });
+  }
+  const parents = new Map<string, string>();
+  for (const id of new Set([...cards.keys(), ...loaded.keys()])) {
+    const parent = lineage.directParent(id.slice("thread:".length));
+    if (parent && id !== rootId) parents.set(id, "thread:" + parent);
   }
 
   function cardFor(id: string): SessionsGraph["nodes"][number] | undefined {
@@ -79,7 +93,6 @@ export function sessionTeamMap(
   if (!first) return empty;
   const children = new Map<string, string[]>();
   for (const [child, parent] of parents) {
-    if (!parent) continue;
     const siblings = children.get(parent) ?? [];
     siblings.push(child);
     children.set(parent, siblings);
@@ -108,12 +121,13 @@ export function mergeSessionTeam(graph: SessionsGraph, family: SessionsGraph): S
   for (const card of family.nodes) {
     if (!nodes.has(card.id) || native(card.id)) nodes.set(card.id, card);
   }
-  const incoming = new Map(family.edges.map(edge => [edge.target, edge]));
+  const refreshed = new Set(family.nodes.map(node => node.id));
+  const incoming = new Map(family.edges.filter(edge => !edge.relation && !edge.type).map(edge => [edge.target, edge]));
   const kept = new Set<string>();
-  const edges = graph.edges.filter(({ source, target, type }) => {
-    if (type !== undefined || !native(target)) return true;
+  const edges = graph.edges.filter(({ source, target, type, relation }) => {
+    if (type !== undefined || relation || !native(target)) return true;
     const parent = incoming.get(target);
-    if (!parent) return true;
+    if (!parent) return !refreshed.has(source) || !native(source);
     if (parent.source !== source) return !native(source);
     if (kept.has(target)) return false;
     kept.add(target);

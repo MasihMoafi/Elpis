@@ -11,7 +11,7 @@ import { WorkflowRunner, agentKey, personAskedForWorkflow, noticeText, NOTICE_TA
 import { parseScript } from "../workflow-script.mts";
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 
-type Open = { model: string; cwd: string; parentThreadId: string };
+type Open = { label: string; model: string; cwd: string; parentThreadId: string };
 type Turn = { threadId: string; text: string; outputSchema?: { required?: string[]; additionalProperties?: boolean }; signal?: AbortSignal };
 type Agent = { id: string; label: string; state: string; attempts: number; threadId: string; phase: string; group: string; cached: boolean; elapsedMs: number; worktree: string; worktreeBranch: string };
 type Run<Result = unknown> = { id: string; dir: string; name: string; scriptPath: string; status: string; createdAt: number; updatedAt: number; endedAt: number | null; agents: Agent[]; error: string | null; result: Result; notice: { state: string }; scriptErrors: { message: string }[] };
@@ -119,6 +119,23 @@ test("agent() returns its final text, runs as a helper chat on the starting chat
   assert.equal(fs.readFileSync(started.scriptPath, "utf8").startsWith("export const meta"), true);
 });
 
+test("workflow records and helper chats use the assignment without exposing setup paths", async () => {
+  const ex = executor(), r = runner(ex);
+  const kickoff = "Read ~/private/instructions.md first.";
+  const { run: done } = await run(r, `${META}
+    await agent(args, { label: "  Review imports  " })
+    await agent(args + "\\nTask: Check dependencies")
+    await agent(args, { label: "Read /private/instructions.md" })
+    await agent("Review exports")
+  `, { args: kickoff });
+  assert.equal(done.status, "completed", done.error ?? undefined);
+  const expected = ["Review imports", "Check dependencies", "Agent 3", "Review exports"];
+  assert.deepEqual(ex.opened.map(o => o.label), expected);
+  assert.deepEqual(readRun(r, done.id).agents.map(a => a.label), expected);
+  assert.deepEqual(journal(done.dir).filter(a => a.type === "started").map(a => a.label), expected);
+  assert.ok(required(ex.turns[0]).text.includes(kickoff), "the helper still receives its full instructions");
+});
+
 test("parallel() is a barrier; a throwing thunk gives null and the call never rejects (WR2)", async () => {
   const ex = executor({ delay: (p) => (p === "slow" ? 120 : 5) });
   const r = runner(ex);
@@ -208,7 +225,7 @@ test("the concurrency cap is shared by simultaneous runs", async () => {
   assert.equal(ex.maxActive, 3);
 });
 
-test("budget is a hard ceiling: spent counts output tokens and agent() throws once it is reached (WR2)", async () => {
+test("spent counts output tokens and agent() throws once the budget is reached (WR2)", async () => {
   const ex = executor();
   const r = runner(ex);
   const { run: done } = await run<{ seen: number[]; n: number; error: string }>(r, `${META}const seen = [budget.total, budget.spent(), budget.remaining()]
@@ -221,6 +238,26 @@ test("budget is a hard ceiling: spent counts output tokens and agent() throws on
   assert.match(done.result.error, /token budget \(25\) is spent/);
   const { run: open } = await run(r, `${META}return [budget.total, budget.remaining()]`);
   assert.deepEqual(open.result, [null, null], "Infinity is not JSON; no budget means no ceiling");
+});
+
+test("a spent workflow budget blocks queued agents and structured answer retries (WR2)", { timeout: 10_000 }, async () => {
+  const ex = executor();
+  const queued = Promise.withResolvers<void>();
+  const turn = ex.turn;
+  ex.turn = async input => { await queued.promise; return turn(input); };
+  const r = runner(ex, home(), { concurrency: 1 });
+  r.on("updated", update => {
+    if (update.agent?.state === "queued" && update.agent.label === "queued") queued.resolve();
+  });
+  const { run: done } = await run(r, `${META}return await parallel([
+    () => agent('first', { schema: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } }),
+    () => agent('queued')
+  ])`, { budget: 10 });
+  assert.equal(done.status, "completed", done.error ?? undefined);
+  assert.deepEqual(done.result, [null, null]);
+  assert.equal(ex.opened.length, 1);
+  assert.deepEqual(ex.turns.map(t => t.prompt), ["first"]);
+  assert.deepEqual(done.agents.map(a => a.state), ["failed", "failed"]);
 });
 
 test("resumeFromRunId: same script and args are fully cached; an edited call and everything after it run live (WR4)", async () => {

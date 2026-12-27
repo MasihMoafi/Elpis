@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { WebSocketServer } from 'ws';
 import { test } from 'node:test';
+import { directParent, LineageGraph, relationship, type Lineage } from '../agent-relationships.mts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -55,7 +56,7 @@ test('the MCP server loads manager modules from an isolated engine bundle', asyn
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const bundle = path.join(root, 'tools', 'elpis-claude'), modules = path.join(bundle, 'matilda');
   await fs.mkdir(modules, { recursive: true });
-  for (const name of ['agent-relationships.mts', 'elpis-agents-mcp.mts', 'matilda-mcp.mts', 'log-redaction.mts', 'app-server-connection.mts', 'bridge-wire.mts', 'proxy-env.mts']) await fs.copyFile(new URL(`../${name}`, import.meta.url), path.join(bundle, name));
+  for (const name of ['agent-relationships.mts', 'workflow-label.mts', 'elpis-agents-mcp.mts', 'matilda-mcp.mts', 'log-redaction.mts', 'app-server-connection.mts', 'bridge-wire.mts', 'proxy-env.mts']) await fs.copyFile(new URL(`../${name}`, import.meta.url), path.join(bundle, name));
   for (const name of ['matilda-goals.mts', 'matilda-sessions.mts']) await fs.copyFile(new URL(`../../../apps/elpis-desktop/bridge/${name === 'matilda-sessions.mts' ? 'router/executor/discovery.mts' : name}`, import.meta.url), path.join(modules, name));
   await fs.symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), path.join(bundle, 'node_modules'));
   const client = new Client({ name: 'matilda-bundle-test', version: '1' });
@@ -121,6 +122,41 @@ test('the session directory distinguishes a saved recipient from a busy chat wit
   assert.ok(calls.every(method => ['initialize', 'initialized', 'thread/list', 'thread/read'].includes(method)));
 });
 
+test('a direct edge requires distinct, identified Elpis chats and consistent spawn metadata', () => {
+  const root = { id: 'root', source: 'cli' };
+  const child = { id: 'child', parentThreadId: root.id };
+  assert.equal(relationship(root, child), 'child');
+  assert.equal(relationship(child, root), 'parent');
+  const fork = { id: 'fork', source: 'cli', forkedFromId: root.id };
+  assert.equal(relationship(root, fork), 'peer');
+  const graph = new LineageGraph();
+  for (const chat of [root, child, fork, { id: 'grandchild', parentThreadId: child.id }]) graph.add(chat);
+  assert.equal(graph.relationship('grandchild', root.id), 'unknown');
+  assert.equal(graph.relationship(root.id, 'grandchild'), 'unknown');
+  assert.equal(graph.relationship('grandchild', fork.id), 'peer');
+  graph.add({ id: root.id, parentThreadId: 'grandchild' });
+  assert.equal(graph.directParent(child.id), undefined);
+  for (const id of ['', ' ', undefined]) {
+    const missing = { id } as Lineage;
+    assert.equal(relationship(missing, missing), 'unknown');
+    assert.equal(relationship(missing, root), 'unknown');
+    assert.equal(relationship(root, missing), 'unknown');
+  }
+  for (const bad of [
+    { ...child, archived: true },
+    { ...child, path: '/home/archived_sessions/rollout.jsonl' },
+    { ...child, runtime: 'codex' },
+    { ...child, parentThreadId: child.id },
+    { ...child, source: { subAgent: { thread_spawn: { parent_thread_id: 'root', parentThreadId: 'other' } } } },
+    { ...child, source: { subAgent: { thread_spawn: { parent_thread_id: 'root' }, threadSpawn: { parentThreadId: 'other' } } } },
+    { ...child, source: { subAgent: { thread_spawn: { parent_thread_id: 'root' } }, subagent: { threadSpawn: { parentThreadId: 'other' } } } },
+  ]) {
+    assert.equal(directParent(bad), undefined);
+    assert.equal(relationship(root, bad), 'unknown');
+    assert.equal(relationship(bad, root), 'unknown');
+  }
+});
+
 test('native spawn records agree across formats and an unavailable directory cannot prove a relationship', async t => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'lineage-'));
   const directory = path.join(home, 'sessions/2026/12/01'), socket = path.join(home, 'bridge.sock');
@@ -137,13 +173,17 @@ test('native spawn records agree across formats and an unavailable directory can
   await fs.mkdir(directory, { recursive: true });
   for (const key of [parent, other, conflict]) await fs.writeFile(path.join(directory, 'rollout-' + key + '.jsonl'),
     JSON.stringify({ type: 'session_meta', payload: { id: key, source: 'vscode', cwd: '/same' } }) + '\n');
-  const records = [
+  const codex = path.join(home, '.codex/sessions/2026/12/01');
+  await fs.mkdir(codex, { recursive: true });
+  await fs.copyFile(path.join(directory, 'rollout-' + parent + '.jsonl'), path.join(codex, 'rollout-' + parent + '.jsonl'));
+  const records: (Lineage & { name?: string })[] = [
     { id: parent, source: 'vscode' },
     { id: caller, source: { subagent: { thread_spawn: { parent_thread_id: parent } } } },
     { id: sibling, source: { subAgent: { threadSpawn: { parentThreadId: parent } } } },
     { id: other, source: 'cli', name: 'My child' },
     { id: conflict, parentThreadId: caller, source: { subAgent: { thread_spawn: { parent_thread_id: parent } } } },
   ];
+  let nextPage: Lineage[] = [];
   const requests: string[] = [];
   server.on('connection', ws => ws.on('message', raw => {
     const { method, id, params } = JSON.parse(raw.toString());
@@ -151,7 +191,7 @@ test('native spawn records agree across formats and an unavailable directory can
     if (method === 'initialize') ws.send(JSON.stringify({ id, result: {} }));
     if (method === 'thread/list') {
       const data = records.filter(r => typeof r.source === 'string' || params.sourceKinds.includes('subAgentThreadSpawn'));
-      ws.send(JSON.stringify({ id, result: { data, nextCursor: null } }));
+      ws.send(JSON.stringify({ id, result: { data: params.cursor ? nextPage : data, nextCursor: !params.cursor && nextPage.length ? 'more' : null } }));
     }
   }));
   http.listen(socket); await once(http, 'listening'); await fs.chmod(socket, 0o600);
@@ -159,8 +199,8 @@ test('native spawn records agree across formats and an unavailable directory can
     command: process.execPath, args: [fileURLToPath(new URL('../elpis-agents-mcp.mts', import.meta.url))],
     env: { PATH: process.env.PATH ?? '', HOME: home, ELPIS_HOME: home, ELPIS_BRIDGE_URL: 'ws+unix://' + socket + ':/', ELPIS_AGENT_TOOLS: '0' },
   }));
-  const status = async (target: string) => {
-    const r = await client.callTool({ name: 'session_status', arguments: { id: target }, _meta: { threadId: caller } });
+  const status = async (target: string, from = caller, runtime = 'elpis') => {
+    const r = await client.callTool({ name: 'session_status', arguments: { id: target, ...(runtime && { runtime }) }, _meta: { threadId: from } });
     assert.ok(Array.isArray(r.content)); assert.ok(!r.isError);
     return JSON.parse(r.content[0].text);
   };
@@ -168,6 +208,22 @@ test('native spawn records agree across formats and an unavailable directory can
   assert.equal((await status(parent)).relationship, 'parent');
   assert.equal((await status(other)).relationship, 'peer');
   assert.equal((await status(conflict)).relationship, 'unknown');
+  assert.equal((await status(caller, parent)).relationship, 'child');
+  assert.equal((await status(parent, caller, 'codex')).relationship, 'unknown');
+  assert.equal((await status(parent, caller, '')).status, 'ambiguous');
+  records.push({ id: sibling, parentThreadId: other });
+  assert.equal((await status(sibling)).relationship, 'unknown');
+  records.pop();
+  // Both endpoints are on page one. The final edge on page two closes a cycle.
+  records[0] = { id: parent, parentThreadId: id(6) };
+  nextPage = [{ id: id(6), parentThreadId: caller }];
+  const cycle = await status(parent);
+  assert.equal(cycle.relationship, 'unknown');
+  assert.equal(cycle.parentThreadId, undefined);
+  assert.equal((await status(caller, parent)).relationship, 'unknown');
+  assert.equal((await status(sibling)).relationship, 'unknown');
+  nextPage = [{ id: id(6), source: 'vscode' }];
+  assert.equal((await status(parent)).relationship, 'parent');
   assert.ok(requests.every(m => ['initialize', 'initialized', 'thread/list'].includes(m)));
   const count = requests.length;
   await fs.chmod(socket, 0o666);

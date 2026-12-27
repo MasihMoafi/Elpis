@@ -112,16 +112,35 @@ test("native waiting flags and pending approvals override activity without inven
   });
 });
 
-test("spawn sources connect nested workers and explicit parents take precedence over stale lineage", () => {
+test("a conflicting spawn cannot be repaired by a stale link or an explicit parent", () => {
   const team: Thread[] = [
     { id: "lead", source: { subAgent: { thread_spawn: { parent_thread_id: root.id } } } },
     { id: "worker", source: { subAgent: { threadSpawn: { parentThreadId: "lead" } } } },
     { ...child("reviewer", "lead"), source: { subAgent: { threadSpawn: { parentThreadId: "other" } } } },
   ];
   const stale = { nodes: [node(root.id, "chat"), node("reviewer")], edges: [edge(root.id, "reviewer")] };
-  assertTeam(sessionTeamMap(root, team, new Set(), stale), [
-    child("lead"), child("worker", "lead"), child("reviewer", "lead"),
-  ]);
+  const family = sessionTeamMap(root, team, new Set(), stale);
+  assertTeam(family, [child("lead"), child("worker", "lead")]);
+  assert.deepEqual(mergeSessionTeam(stale, family).edges, family.edges);
+});
+
+test("live duplicates must agree and a selected root cannot hide a cycle through a saved child", () => {
+  const saved = { nodes: [node(root.id, "chat"), node("worker")], edges: [edge(root.id, "worker")] };
+  const duplicate = [child("worker"), child("worker", "other")];
+  for (const rows of [duplicate, duplicate.toReversed()]) {
+    assertTeam(sessionTeamMap(root, [...rows, child("valid")], new Set(), saved), [child("valid")]);
+  }
+  assert.deepEqual(sessionTeamMap({ ...root, parentThreadId: "worker" }, [], new Set(), saved), empty);
+});
+
+test("a current valid fork supersedes stale saved parentage without changing workflow membership", () => {
+  const membership = { ...edge(root.id, "fork"), relation: "workflow" as const };
+  const saved = { nodes: [node(root.id, "chat"), node("lead"), node("fork")],
+    edges: [edge(root.id, "lead"), edge(root.id, "fork"), membership] };
+  const fork = { ...child("fork", "lead"), forkedFromId: root.id, updatedAt: 20 };
+  const current = sessionTeamMap(root, [fork, { ...child("fork"), updatedAt: 10 }], new Set(), saved);
+  assertTeam(current, [child("lead"), fork]);
+  assert.deepEqual(mergeSessionTeam(saved, current).edges, [edge(root.id, "lead"), membership, edge("lead", "fork")]);
 });
 
 test("orphans, cycles, archived branches and background commands do not make a team", () => {
@@ -142,6 +161,7 @@ test("only unambiguous native agent edges can fill gaps left by the thread list"
     edges: [
       edge(root.id, "lead"), edge("lead", "worker"), edge("other", "ambiguous"), edge(root.id, "ambiguous"),
       edge(root.id, "ticket"), edge(root.id, "router"), { source: "workflow:run", target: "thread:workflow-child" },
+      { ...edge(root.id, "contact"), relation: "ticket" },
       { ...edge("lead", "contact"), type: "message" }, { ...edge("other", "worker"), type: "dependency" },
     ],
   };

@@ -151,7 +151,17 @@ test("conversation pages keep a full page of chats when recent agent runs outnum
     assert.equal(id, "./api");
     return { isAgentRun };
   });
-  const server = await startDesktopServer({ client: f.client });
+  const olderPin = required(chats.at(-1)).id;
+  const archived = randomUUID();
+  f.threads.set(archived, { ...required(chats[0]), id: archived, archived: true });
+  const pins = [required(chats[0]).id, olderPin, olderPin, archived, randomUUID()];
+  const server = await startDesktopServer({
+    client: f.client,
+    workspaceStore: {
+      snapshot: () => ({ values: { "elpis-pinned-chats-v1": JSON.stringify(pins) }, revision: 1 }),
+      patch: async () => { throw Error("Listing must not change pins"); },
+    },
+  });
   try {
     const url = new URL(server.url),
       origin = url.origin;
@@ -171,19 +181,26 @@ test("conversation pages keep a full page of chats when recent agent runs outnum
       return response.json();
     };
     const first = await loaded.loadConversationPage(request);
-    assert.equal(first.data.filter(thread => !isAgentRun(thread)).length, 100);
     assert.deepEqual(
       first.data.filter(thread => !isAgentRun(thread)).map(thread => thread.id),
-      chats.slice(0, 100).map(thread => thread.id),
+      [...chats.slice(0, 100).map(thread => thread.id), olderPin],
+      "restore an older pin once without displacing recent chats or reviving archived or missing pins",
     );
     assert.ok(first.data.some(isAgentRun), "recent background runs remain available in their own section");
     assert.equal(first.nextCursor, "100");
+    const plain = await request("/threads?limit=1");
+    assert.deepEqual(plain.data.map((row: { id: string }) => row.id), [required(chats[0]).id]);
     const second = await loaded.loadConversationPage(request, first.nextCursor);
     assert.deepEqual(
       second.data.map(thread => thread.id),
       chats.slice(100).map(thread => thread.id),
     );
     assert.equal(second.nextCursor, null);
+    required(f.threads.get(required(chats[0]).id)).ephemeral = true;
+    const afterHidden = await request("/threads?limit=1");
+    assert.deepEqual(afterHidden.data.map((row: { id: string }) => row.id), [required(chats[1]).id],
+      "a filtered-out page must not strand older chats");
+    assert.equal(afterHidden.nextCursor, "2");
     const queries = f.socket.sent.filter(request => request.method === "thread/list");
     assert.equal(
       queries.filter(

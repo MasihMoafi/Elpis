@@ -23,11 +23,11 @@ import { startDesktopServer } from "../../../apps/elpis-desktop/bridge/server.mt
 
 type Schema = { properties?: Record<string, { type?: string | string[] }> };
 type Turn = { id: string; status: string; items: { id: string; type: string; text?: string; content?: { text?: string }[] }[] };
-type Thread = { id: string; cwd: string; model: string; modelProvider: string; status: { type: string; activeFlags?: string[] }; turns: Turn[]; preview: string; createdAt: number; updatedAt: number; config: object | null };
-type Params = { threadId?: string; cwd?: string; model?: string; modelProvider?: string; config?: object; approvalPolicy?: string; includeTurns?: boolean; limit?: number; input?: { text?: string }[]; outputSchema?: Schema };
+type Thread = { id: string; name?: string; cwd: string; model: string; modelProvider: string; status: { type: string; activeFlags?: string[] }; turns: Turn[]; preview: string; createdAt: number; updatedAt: number; config: object | null };
+type Params = { threadId?: string; name?: string; cwd?: string; model?: string; modelProvider?: string; config?: object; approvalPolicy?: string; includeTurns?: boolean; limit?: number; input?: { text?: string }[]; outputSchema?: Schema };
 type Wire = { id?: number | string; method?: string; params?: Params };
-type Run = { status: string; model: string; origin: string; notice: { state: string }; result: { a: string; b: unknown }; agents: { state: string; threadId: string; phase: string }[]; phases: { title: string }[] };
-type Results = { "initialize": object; "thread/start": { thread: { id: string } }; "thread/read": { thread: { status: { type: string }; parentThreadId?: string; workflowRunId?: string } }; "turn/start": object; "turn/interrupt": object; "thread/turns/list": { data: { items: { content: { text: string }[] }[] }[] } };
+type Run = { status: string; model: string; origin: string; notice: { state: string }; result: { a: string; b: unknown }; agents: { state: string; threadId: string; phase: string; label: string }[]; phases: { title: string }[] };
+type Results = { "initialize": object; "thread/start": { thread: { id: string } }; "thread/read": { thread: { name?: string; status: { type: string }; parentThreadId?: string; workflowRunId?: string } }; "turn/start": object; "turn/interrupt": object; "thread/turns/list": { data: { items: { content: { text: string }[] }[] }[] } };
 type Reply<T> = { id?: number | string; result?: T; error?: { code: number; message: string } };
 type AcpEntry = { method: string; params: { mcpServers: { name: string; env: { name: string; value: string }[] }[]; _meta: { claudeCode: { options: { disallowedTools: string[] } } } } };
 type ApiBody = { runId?: string; run?: Run; data?: { id: string }[] };
@@ -61,6 +61,13 @@ if (process.argv.includes("app-server")) {
         save(thread);
         ok({ thread: { ...thread, turns: [] }, model: thread.model, modelProvider: thread.modelProvider, approvalPolicy: p.approvalPolicy ?? "never", sandbox: { type: "dangerFullAccess" }, cwd: thread.cwd });
         return bcast({ method: "thread/started", params: { thread: { ...thread, turns: [] } } });
+      }
+      case "thread/name/set": {
+        assert.ok(t && p.name);
+        t.name = p.name;
+        save(t);
+        ok({});
+        return bcast({ method: "thread/name/updated", params: { threadId: t.id, threadName: t.name } });
       }
       case "thread/resume": return t ? ok({ thread: { ...t, turns: [] }, model: t.model, modelProvider: t.modelProvider, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" }, cwd: t.cwd }) : send({ id: msg.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
       case "thread/read": return t ? ok({ thread: { ...t, turns: p.includeTurns ? t.turns : [] } }) : send({ id: msg.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
@@ -170,7 +177,7 @@ if (process.argv.includes("app-server")) {
     };
     const SCRIPT = `export const meta = { name: 'bridge-check', description: 'through the bridge', phases: [{ title: 'Ask' }] }
 phase('Ask')
-const [a, b] = await parallel([() => agent('first ' + args.word), () => agent('second', { schema: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } })])
+const [a, b] = await parallel([() => agent('first ' + args.word, { label: 'Review imports' }), () => agent('second', { schema: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } })])
 return { a, b }`;
     const runOf = (text: string) => /as (wf_[\w-]+)/.exec(text)?.[1];
     const runFile = (id: string): Run => JSON.parse(fs.readFileSync(path.join(root, "workflows/runs", id, "run.json"), "utf8"));
@@ -215,13 +222,16 @@ return { a, b }`;
           }
           return { text, error: Boolean(r.isError) };
         };
-        const spawn = async () => {
-          const r = await call(parent, "delegate", { task: "private fixture answer", model: "fake-model", cwd });
+        const spawn = async (label: string) => {
+          const task = "Read ~/private/instructions.md first.\nprivate fixture answer";
+          const r = await call(parent, "delegate", { task, label, model: "fake-model", cwd });
+          assert.ok(r.text.startsWith(`Agent: ${label} (`), r.text);
           const id = /Elpis thread ([\w-]+)/.exec(r.text)?.[1];
           assert.ok(id, r.text);
+          assert.equal((await ok("thread/read", { threadId: id })).thread.name, label);
           return id;
         };
-        const first = await spawn(), second = await spawn();
+        const first = await spawn("Write import rules"), second = await spawn("Review import rules");
         names.set(first, "Writer");
         names.set(second, "Reviewer");
         const restricted = await tool({ ELPIS_PARENT_THREAD: first, ELPIS_AGENT_TOOLS: "0" });
@@ -242,7 +252,9 @@ return { a, b }`;
             assert.doesNotMatch(denied.text, /private fixture/);
           }
           assert.equal((await call(peer, "delegate_status", status, c)).error, true);
-          assert.match((await call(parent, "delegate_status", status, c)).text, /private fixture answer/);
+          const report = (await call(parent, "delegate_status", status, c)).text;
+          assert.match(report, /^Agent: Review import rules /);
+          assert.match(report, /private fixture answer/);
         }
         assert.ok(!(await restricted.listTools()).tools.some(t => t.name.startsWith("delegate")));
         const inspect = async (caller: string, target: string, client = shared) => {
@@ -268,7 +280,10 @@ return { a, b }`;
         assert.equal((await inspect(parent, second, noControl)).relationship, "child");
         assert.equal((await call(parent, "delegate_status", status, noControl)).error, true);
         assert.equal((await call(first, "delegate_status", status, restricted)).error, true);
-        assert.match((await call(parent, "delegate", { ...status, task: "authorized followup" }, fresh)).text, /authorized followup/);
+        const followup = await call(parent, "delegate", { ...status, task: "authorized followup", label: "Replacement" }, fresh);
+        assert.match(followup.text, /^Agent: Review import rules /);
+        assert.match(followup.text, /authorized followup/);
+        assert.equal((await ok("thread/read", { threadId: second })).thread.name, "Review import rules");
       } finally { fs.rmSync(enabled, { force: true }); }
     });
 
@@ -345,6 +360,8 @@ return { a, b }`;
       assert.equal(run.model, "fake-model");
       const firstAgent = run.agents[0]; assert.ok(firstAgent);
       const helper = (await ok("thread/read", { threadId: firstAgent.threadId })).thread;
+      assert.equal(firstAgent.label, "Review imports");
+      assert.equal(helper.name, firstAgent.label);
       assert.equal(helper.parentThreadId, parent);
       assert.equal(helper.workflowRunId, id);
       const helperTool = await launch(chat, { script: SCRIPT }, { threadId: firstAgent.threadId });

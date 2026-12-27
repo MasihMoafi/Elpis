@@ -12,7 +12,8 @@ export type MapNode = {
 
 export type SessionsGraph = {
   nodes: (MapNode & { updatedAt?: number })[];
-  edges: { source: string; target: string; type?: string | undefined }[];
+  /** A native parent link has neither a group relation nor a message/dependency type. */
+  edges: { source: string; target: string; relation?: "ticket" | "workflow"; type?: string | undefined }[];
 };
 
 type TeamBranch = { node: MapNode; working: number; waiting: number; total: number; members: MapNode[] };
@@ -26,9 +27,9 @@ export function matchesTeamMember(node: MapNode, query: string): boolean {
 export function teamBranches(graph: SessionsGraph, rootId: string, query = "") {
   const byId = new Map(graph.nodes.map(node => [node.id, node]));
   const children = new Map<string, MapNode[]>();
-  for (const { source, target, type } of graph.edges) {
+  for (const { source, target, type, relation } of graph.edges) {
     const node = byId.get(target);
-    if (type !== undefined || !node || !byId.has(source)) continue;
+    if (relation || type !== undefined || !node || !byId.has(source)) continue;
     const group = children.get(source) ?? [];
     group.push(node);
     children.set(source, group);
@@ -79,7 +80,7 @@ export function teamScopes(graph: SessionsGraph, runs: RunGroup[] = []): TeamSco
   };
   add("all", "All agents", graph.nodes.map(node => node.id));
   const byThread = new Map(graph.nodes.map(node => [node.threadId, node.id]));
-  const parents = new Map(graph.edges.filter(edge => !edge.type).map(edge => [edge.target, edge.source]));
+  const parents = new Map(graph.edges.filter(edge => !edge.relation && !edge.type).map(edge => [edge.target, edge.source]));
   for (const run of runs) {
     const ids = new Set<string>();
     for (const member of run.members) {
@@ -136,15 +137,19 @@ type Group = { ids: { id: string; depth: number; row: number }[]; activity: numb
 export function layoutSessions(graph: SessionsGraph) {
   const byId = new Map(graph.nodes.map(node => [node.id, node]));
   const children = new Map<string, string[]>(), incoming = new Set<string>();
-  const nested = new Set<string>();
-  for (const { source, target, type } of graph.edges) {
-    if (!type && byId.get(source)?.kind === "agent" && byId.get(target)?.kind === "agent") {
+  const nested = new Set<string>(), parented = new Set<string>();
+  for (const { source, target, type, relation } of graph.edges) {
+    if (type || relation || !byId.has(source) || !byId.has(target)) continue;
+    parented.add(target);
+    if (byId.get(source)?.kind === "agent" && byId.get(target)?.kind === "agent") {
       nested.add(source);
       nested.add(target);
     }
   }
-  for (const { source, target, type } of graph.edges) {
+  for (const { source, target, type, relation } of graph.edges) {
     if (!byId.has(source) || !byId.has(target)) continue;
+    // A group can position a standalone member, but its recorded parent always takes precedence.
+    if (relation && parented.has(target)) continue;
     // Messages and dependencies still draw wires, but cannot reparent team members.
     if (type && (nested.has(source) || nested.has(target))) continue;
     const siblings = children.get(source) ?? [];

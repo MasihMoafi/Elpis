@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { callingChat, directParent, relationship, type Lineage } from './agent-relationships.mts';
+import { callingChat, LineageGraph, type Lineage } from './agent-relationships.mts';
 import { connectAppServer } from './app-server-connection.mts';
 import { redactSecrets } from './log-redaction.mts';
 import type { GoalFields, GoalPatch } from '../../apps/elpis-desktop/bridge/matilda-goals.mts';
@@ -32,7 +32,7 @@ const safe = <T,>(value: T): T => {
 type Session = Awaited<ReturnType<typeof sessionsModule.listSessions>>[number];
 type Thread = Lineage & { status?: { type?: string }; canAcceptDirectInput?: boolean | null; path?: string; cwd?: string };
 type ThreadPage = { data: Thread[]; nextCursor?: string | null };
-type DirectoryRow = Session & { relationship?: ReturnType<typeof relationship>; parentThreadId?: string | null };
+type DirectoryRow = Session & { relationship?: ReturnType<LineageGraph['relationship']>; parentThreadId?: string | null };
 
 // Process discovery cannot distinguish a saved desktop chat from an inaccessible process.
 // Keep ordinary discovery boundaries. Related agents omitted from transcript discovery get
@@ -40,12 +40,14 @@ type DirectoryRow = Session & { relationship?: ReturnType<typeof relationship>; 
 async function reconcileElpisSessions(rows: DirectoryRow[], elpisHome: string, callerId: string | undefined, target?: string, cwd?: string) {
   const url = process.env.ELPIS_BRIDGE_URL;
   const pending = new Map(rows.filter(r => r.runtime === 'elpis' && r.lastActivity).map(r => [r.id, r]));
-  for (const row of rows) row.relationship = 'unknown';
   if ((!pending.size && !callerId) || !url?.startsWith('ws+unix:///') || !url.endsWith(':/')) return;
   const threads = new Map<string, Thread>();
+  const graph = new LineageGraph();
   const visible = new Set(pending.keys());
   function record(thread: Thread) {
-    if (!thread.id || thread.archived || thread.path?.includes('/archived_sessions/')) return;
+    if (!thread.id || (thread.runtime !== undefined && thread.runtime !== 'elpis')) return;
+    graph.add(thread);
+    if (thread.archived || thread.path?.includes('/archived_sessions/')) return;
     threads.set(thread.id, thread);
     const row = pending.get(thread.id);
     if (!row) return;
@@ -74,7 +76,7 @@ async function reconcileElpisSessions(rows: DirectoryRow[], elpisHome: string, c
         cursor, limit: 100, archived: false, useStateDbOnly: true, modelProviders: [], sourceKinds: callerId ? ['cli', 'vscode', 'appServer', 'subAgent', 'subAgentThreadSpawn', 'subAgentOther'] : ['cli', 'vscode'],
       });
       for (const thread of result.data) record(thread);
-      if ((target && threads.has(target) && (!callerId || threads.has(callerId))) ||
+      if ((target && !graph.needsMore(target) && (!callerId || !graph.needsMore(callerId))) ||
           !result.nextCursor || cursor === result.nextCursor) break;
       cursor = result.nextCursor;
     }
@@ -106,11 +108,10 @@ async function reconcileElpisSessions(rows: DirectoryRow[], elpisHome: string, c
     clearTimeout(timer);
     conn?.close();
   }
-  const caller = callerId ? threads.get(callerId) : undefined;
   const existing = new Map(rows.filter(r => r.runtime === 'elpis').map(r => [r.id, r]));
   for (const thread of threads.values()) {
     if (target && target !== thread.id) continue;
-    const relation = relationship(caller, thread);
+    const relation = graph.relationship(callerId, thread.id);
     let row = existing.get(thread.id);
     if (row && !visible.has(row.id)) continue;
     if (!row) {
@@ -122,7 +123,7 @@ async function reconcileElpisSessions(rows: DirectoryRow[], elpisHome: string, c
       rows.push(row);
     }
     row.relationship = relation;
-    const parent = directParent(thread);
+    const parent = graph.directParent(thread.id);
     if (parent !== undefined && relation !== 'unknown') row.parentThreadId = parent;
   }
 }
@@ -136,6 +137,7 @@ export function registerMatildaTools(server: McpServer) {
     if (filter.runtime) settings.runtimes = settings.runtimes.filter(value => value === filter.runtime);
     const all = await sessionsModule.listSessions({ home, elpisHome, claudeHome, settings });
     const rows: DirectoryRow[] = all.filter(row => (!filter.id || row.id === filter.id) && (!filter.cwd || row.cwd === filter.cwd));
+    for (const row of rows) row.relationship = 'unknown';
     if (settings.runtimes.includes('elpis')) await reconcileElpisSessions(rows, elpisHome, caller, filter.id, filter.cwd);
     // Never lose the current family behind the 500-entry limit in a busy workspace.
     const family = (row: DirectoryRow) => Number(['self', 'parent', 'child', 'sibling'].includes(row.relationship ?? ''));

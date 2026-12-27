@@ -27,6 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { parseScript, checkSchema, validate, strictSchema, fromStrict, jsonAnswer } from "./workflow-script.mts";
+import { assignmentLabel } from "./workflow-label.mts";
 import { autoConcurrency } from "./workflow-concurrency.mts";
 
 export const LIMITS = Object.freeze({ agents: 1000, items: 4096 });
@@ -38,7 +39,6 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 const sorted = (v: unknown) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
 // The reference's cache key: the prompt and the options exactly as the script passed them.
 export const agentKey = (prompt: string, opts: AgentOptions | null | undefined) => `v2:${sha256(sorted({ prompt, opts: opts ?? {} }))}`;
-const firstLine = (s: string) => { const l = String(s).trim().split("\n")[0] as string; return l.length <= 80 ? l : `${l.slice(0, 80).replace(/\s+\S*$/, "")}…`; };
 const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal?.aborted) { reject(signal.reason); return; }
   const t = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
@@ -293,16 +293,21 @@ export class WorkflowRunner extends EventEmitter {
     for (const k of ["label", "phase", "model", "agentType"] as const) if (opts[k] !== undefined && typeof opts[k] !== "string") throw new TypeError(`${k} must be a string`);
   }
 
+  #checkBudget(run: Run) {
+    if (run.budget != null && run.spent >= run.budget)
+      throw Object.assign(new RangeError(`The token budget (${run.budget}) is spent: ${run.spent} output tokens.`), { terminal: true });
+  }
+
   async #agent(run: Run, live: Live, m: AgentMessage) {
     const { prompt, opts } = m;
     this.#validate(prompt, opts);
     const { state } = live;
     if (state.count >= this.#maxAgents) throw new RangeError(`This run reached its limit of ${this.#maxAgents} agents.`);
-    if (run.budget != null && run.spent >= run.budget) throw new RangeError(`The token budget (${run.budget}) is spent: ${run.spent} output tokens.`);
+    this.#checkBudget(run);
     state.count++;
     const key = agentKey(prompt, opts);
     const phase = opts.phase ?? m.phase ?? null;
-    const label = opts.label ?? firstLine(prompt);
+    const label = assignmentLabel(opts.label, prompt, `Agent ${state.count}`);
     const group = m.group ?? null;
     const cache = state.cache;
     // The longest unchanged prefix returns journaled results; the first call the journal never saw (edited or
@@ -381,6 +386,8 @@ export class WorkflowRunner extends EventEmitter {
       for (let attempt = 1; ; attempt++) {
         rec.attempts = attempt;
         try {
+          // Other agents may have spent the balance while this one queued or backed off.
+          this.#checkBudget(run);
           if (!rec.threadId) {
             const model = opts.model ?? run.model ?? null;
             const opened = await this.#executor.open({ runId: run.id, agentId: rec.id, label: rec.label, phase: rec.phase, model,
@@ -428,6 +435,7 @@ export class WorkflowRunner extends EventEmitter {
   // A structured answer is validated; a mismatch asks again in the same chat, and is final after its tries.
   async #ask(run: Run, rec: AgentRecord, text: string, schema: Schema | undefined, signal: AbortSignal) {
     for (let i = 1; ; i++) {
+      this.#checkBudget(run);
       const r = await this.#executor.turn({ threadId: rec.threadId as string, text, outputSchema: schema ? strictSchema(schema) : null, signal });
       this.#spend(run, r.outputTokens ?? 0);
       if (!schema) return r.text ?? "";
