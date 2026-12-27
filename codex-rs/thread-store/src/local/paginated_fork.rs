@@ -179,33 +179,35 @@ pub(super) async fn history_base_at_boundary(
             // A child may have a synthetic interruption row for this turn. Its delivered
             // messages live in the original visible segment, bounded by the child's cutoff.
             let visible = lineage.for_history_page().await?;
-            let row = find_source_turn(pool, &visible, &turn_id).await?;
+            let row = find_source_turn(pool, &visible, turn_id).await?;
             let segment = visible
                 .segments()
                 .iter()
                 .find(|segment| segment.rollout_id() == row.rollout_id)
-                .ok_or_else(|| invalid_turn_position(&turn_id))?;
+                .ok_or_else(|| invalid_turn_position(turn_id))?;
             let mut end = segment.end.unwrap_or(latest_position);
             if let Some(offset) = row.rollout_end_byte_offset {
                 end.end_byte_offset = end
                     .end_byte_offset
-                    .min(u64::try_from(offset).map_err(|_| invalid_turn_position(&turn_id))?);
+                    .min(u64::try_from(offset).map_err(|_| invalid_turn_position(turn_id))?);
             }
             if let Some(ordinal) = row.rollout_end_ordinal {
                 end.end_ordinal_exclusive = end
                     .end_ordinal_exclusive
-                    .min(u64::try_from(ordinal).map_err(|_| invalid_turn_position(&turn_id))? + 1);
+                    .min(u64::try_from(ordinal).map_err(|_| invalid_turn_position(turn_id))? + 1);
             }
             let start = HistoryPosition {
                 thread_id: row.rollout_id,
                 end_ordinal_exclusive: u64::try_from(row.rollout_ordinal)
-                    .map_err(|_| invalid_turn_position(&turn_id))?,
+                    .map_err(|_| invalid_turn_position(turn_id))?,
                 end_byte_offset: u64::try_from(
                     row.rollout_byte_offset
-                        .ok_or_else(|| missing_turn_position(&turn_id))?,
+                        .ok_or_else(|| missing_turn_position(turn_id))?,
                 )
-                .map_err(|_| invalid_turn_position(&turn_id))?,
+                .map_err(|_| invalid_turn_position(turn_id))?,
             };
+            let turn_id = turn_id.clone();
+            let message_id = message_id.clone();
             let path = segment.rollout_path.clone();
             let reads = visible.reads.clone();
             let (stop, _keep_running) = tokio::sync::oneshot::channel::<()>();
@@ -361,5 +363,30 @@ fn missing_turn_position(turn_id: &str) -> ThreadStoreError {
 fn invalid_turn_position(turn_id: &str) -> ThreadStoreError {
     ThreadStoreError::Internal {
         message: format!("invalid rollout position for turn {turn_id}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fork_before_follow_up_honors_cancellation_before_decoding() {
+        let start = HistoryPosition {
+            thread_id: ThreadId::default(),
+            end_byte_offset: 0,
+            end_ordinal_exclusive: 0,
+        };
+        let end = HistoryPosition {
+            end_byte_offset: 1,
+            end_ordinal_exclusive: 1,
+            ..start
+        };
+        let bytes = std::io::Cursor::new([0_u8]);
+        let result = before_follow_up(bytes, start, end, "turn", "message", || true);
+        assert!(matches!(
+            result,
+            Err(ThreadStoreError::Internal { message }) if message.contains("cancelled")
+        ));
     }
 }

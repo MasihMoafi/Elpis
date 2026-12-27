@@ -1280,6 +1280,23 @@ async fn fork_before_follow_up_preserves_model_context_and_bounds_inherited_hist
             Err(crate::ThreadStoreError::InvalidRequest { .. })
         ));
     }
+    // The parent message exists inside the inherited bytes but an attached
+    // child cannot name it from the visible history.
+    let attached = ThreadId::default();
+    create_paginated_child(&store, attached, Some(base), None, Some(thread_id)).await;
+    store
+        .persist_thread(attached, PersistContext::Standard)
+        .await
+        .expect("persist attached child");
+    assert!(matches!(
+        store
+            .prepare_fork(PrepareForkParams {
+                thread_id: attached,
+                boundary: before("second"),
+            })
+            .await,
+        Err(crate::ThreadStoreError::InvalidRequest { .. })
+    ));
     let earlier = prepare_paginated_fork(&store, child_id, before("second")).await;
     assert!(contains_user_message(&earlier.model_context, "original"));
     assert!(!contains_user_message(&earlier.model_context, "retain"));
@@ -3671,16 +3688,33 @@ async fn create_paginated_subagent_thread(
     history_base: Option<HistoryPosition>,
     subagent_history_start_ordinal: Option<u64>,
 ) {
+    create_paginated_child(
+        store,
+        thread_id,
+        history_base,
+        subagent_history_start_ordinal,
+        /*attached_parent*/ None,
+    )
+    .await;
+}
+
+async fn create_paginated_child(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    history_base: Option<HistoryPosition>,
+    subagent_history_start_ordinal: Option<u64>,
+    attached_parent: Option<ThreadId>,
+) {
     store
         .create_thread(CreateThreadParams {
-            attached_thread: false,
+            attached_thread: attached_parent.is_some(),
             creator_user_id: None,
             creator_account_id: None,
             session_id: thread_id.into(),
             thread_id,
             extra_config: None,
-            forked_from_id: None,
-            parent_thread_id: None,
+            forked_from_id: attached_parent,
+            parent_thread_id: attached_parent,
             source: SessionSource::Exec,
             thread_source: None,
             originator: "test_originator".to_string(),

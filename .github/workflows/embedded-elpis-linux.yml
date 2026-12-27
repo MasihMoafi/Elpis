@@ -216,10 +216,10 @@ jobs:
           CARGO_BUILD_JOBS: '4'
           CARGO_INCREMENTAL: '0'
         run: |
+          cargo test --profile dev-small --locked -p codex-thread-store --lib -- fork_before_follow_up named_fork_boundaries
           cargo build --profile dev-small --locked -p codex-rmcp-client --bins
           cargo test --profile dev-small --locked -p codex-core --test all -- cached_stdio mcp_tool_cache::mcp_calls_stay_bound_to_each_thread mcp_tool_cache::cached_http_mcp_starts_lazily_for_subagents mcp_refresh_cleanup
           cargo test --profile dev-small --locked -p codex-mcp --lib -- cached_bindings_follow_the_clients_catalog_revision cached_bindings_are_scoped_to_the_published_runtime
-          cargo test --profile dev-small --locked -p codex-thread-store --lib -- fork_before_follow_up named_fork_boundaries
           cargo test --profile dev-small --locked -p codex-app-server --test all -- thread_read::thread_turns_list_
       - name: Verify workspace selection and recovery with a mock backend
         if: inputs.verification == 'routing'
@@ -694,6 +694,10 @@ jobs:
           mkdir -p target/release/codex-resources
           install -m 0755 target/release/bwrap target/release/codex-resources/bwrap
           echo "$PWD/target/release/codex-resources" >> "$GITHUB_PATH"
+      - name: Verify the follow-up history boundary before compiling the full application tests
+        if: inputs.verification == 'build'
+        working-directory: codex-rs
+        run: cargo test --profile dev-small --locked -p codex-thread-store --lib -- fork_before_follow_up named_fork_boundaries
       - name: System proxy routing and direct IPv4 HTTP and WebSocket regressions
         working-directory: codex-rs
         run: |
@@ -710,7 +714,6 @@ jobs:
         if: inputs.verification == 'build'
         working-directory: codex-rs
         run: |
-          cargo test --profile dev-small --locked -p codex-thread-store --lib -- fork_before_follow_up_preserves_model_context
           cargo test --profile dev-small --locked -p codex-app-server --test all -- turn_settings_update smart_prune_log websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
           cargo test --profile dev-small --locked -p codex-core -p codex-tui --lib -- smart_prune_log
       - name: Claude account migration tests
