@@ -29,7 +29,7 @@ export type WorkflowRun = {
     evidence?: string[];
     routing?: { attempts?: { status?: string; reason?: string }[] };
   }[];
-  next?: { tasks?: WorkflowRun["tasks"] };
+  next?: { status: string; tasks?: NonNullable<WorkflowRun["tasks"]> };
   mother?: { threads?: string[]; assignedThreadId?: string; sessionId?: string };
 };
 export function motherChatId(run: Pick<WorkflowRun, "mother" | "rootThreadId">) {

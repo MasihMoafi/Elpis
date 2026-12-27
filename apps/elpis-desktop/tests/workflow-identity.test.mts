@@ -23,7 +23,7 @@ test('members are each chat once, in run order, with checks and the Mother marke
 });
 
 test('second-stage attempts keep their own run membership without claiming the root', () => {
-  const saved = run('running', [], { next: { tasks: [
+  const saved = run('running', [], { next: { status: 'running', tasks: [
     { id: 'check', title: 'Review', threads: ['root', 'first', 'second'], assignedThreadId: 'second' },
   ] } });
   assert.deepEqual(workflowMembers(saved).map(member => member.threadId), ['first', 'second']);
