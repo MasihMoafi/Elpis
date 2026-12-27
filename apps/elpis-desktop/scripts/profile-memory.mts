@@ -36,13 +36,17 @@ if (referenceRenderer) {
   assert.ok(path.isAbsolute(referenceRenderer));
   assert.ok(fs.existsSync(path.join(referenceRenderer, 'index.html')));
 }
-const screens = process.env.ELPIS_MEMORY_LOW_END_SHOTS;
+const screens = process.env.ELPIS_MEMORY_SHOTS;
+const compiled = process.env.ELPIS_MEMORY_COMPILED_BRIDGE;
 if (screens) {
   assert.equal(process.env.CI, 'true');
   assert.ok(path.isAbsolute(screens));
-  assert.equal(candidateEngine, baselineEngine, 'Use the same verified engine for the desktop comparison');
-  assert.ok(!reference && !referenceRenderer, 'Change only desktop memory mode');
   fs.mkdirSync(screens, { recursive: true });
+}
+if (compiled) {
+  assert.equal(process.env.CI, 'true');
+  assert.equal(candidateEngine, baselineEngine, 'Use the same verified engine for the bridge comparison');
+  assert.ok(!reference && !referenceRenderer && path.isAbsolute(compiled), 'Change only the bridge format');
 }
 const experiment = reference || referenceRenderer || candidateEngine ? 'candidate' : 'rust-trim';
 const modes = ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
@@ -125,11 +129,11 @@ for (const mode of modes) {
     fs.symlinkSync(referenceRenderer, 'out', 'dir');
   }
   const started = performance.now();
-  const entry = reference && mode !== experiment ? reference : bridge;
+  const entry = mode === experiment ? compiled || bridge : reference || bridge;
   const service = spawn(process.execPath, ['--optimize-for-size', entry], { cwd: home, stdio: 'inherit', env: {
     ...env, ACP_BRIDGE_STORE: store, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
   } });
-  const creditModule = pathToFileURL(path.join(path.dirname(entry), 'openai-credits-tools.mts'));
+  const creditModule = pathToFileURL(path.join(path.dirname(entry), 'openai-credits-tools' + path.extname(entry)));
   const credit = spawn(process.execPath, ['--input-type=module', '-e', provider, creditModule.href], {
     env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
@@ -139,12 +143,10 @@ for (const mode of modes) {
     assert.ok(definitions > 0);
     for (let n = 0; n < 200 && !fs.existsSync(socket); n++) await pause(50);
     assert.ok(fs.existsSync(socket));
-    const flags = screens && mode === experiment ? ['--enable-low-end-device-mode'] : [];
     app = await _electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'),
-      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', '--js-flags=--optimize-for-size', ...flags],
+      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', '--js-flags=--optimize-for-size'],
       env: { ...env, ELPIS_APP_BRIDGE_SOCKET: socket } });
     const page = await app.firstWindow();
-    if (screens) assert.equal(await app.evaluate(({ app }) => app.commandLine.hasSwitch('enable-low-end-device-mode')), flags.length > 0);
     await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor({timeout: 15000});
     await page.locator('.startup-splash').waitFor({state:'detached'});
     const readyMs = performance.now() - started;
@@ -157,13 +159,23 @@ for (const mode of modes) {
     const sample = (phase: string) => {
       assert.equal(String(startTicks(`/proc/${engine.pid}`)), engine.token);
       let pssKiB: ReturnType<typeof processPssKiB> | undefined;
+      const agents: string[] = [];
       const desktop = measure(app!.process().pid!), backend = measure(service.pid!, '/proc', (pid, pages) => {
         if (pid === engine.pid) pssKiB = pages;
+        if (compiled && phase === 'five-chats') {
+          const args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0');
+          agents.push(...args.filter(arg => arg.endsWith('/elpis-agents-mcp.mts') || arg.endsWith('/elpis-agents-mcp.mjs')));
+        }
       });
       assert.ok(pssKiB, 'Selected engine missing from bridge tree');
       console.log('engine-memory', mode, phase, JSON.stringify({ binary, pssKiB }));
       assert.ok(backend.count >= 2 && desktop.count >= 3);
       if (phase === 'five-chats') {
+        if (compiled) {
+          const expected = path.join(path.dirname(entry), 'elpis-agents-mcp' + path.extname(entry));
+          assert.ok(agents.length && agents.every(agent => agent === expected), JSON.stringify(agents));
+          console.log('verified modules', mode, entry, creditModule.href, expected);
+        }
         const executable = path.basename(mode === 'node' ? process.execPath : native);
         const browser = backend.helpers[executable + '/browser-mcp.mts'] ?? 0;
         const schedule = backend.helpers[executable + '/schedule-mcp.mts'] ?? 0;
@@ -232,7 +244,27 @@ for (const mode of modes) {
         assert.equal(await field.inputValue(), draft);
       }
       const round = results.get(`${mode} five-chats`)!.length;
-      await page.screenshot({ path: path.join(screens, `${mode}-${round}.png`), animations: 'disabled' });
+      // Electron's 110% zoom makes the CSS clip rectangle smaller than the physical surface.
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        const effects = document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity);
+        await Promise.race([Promise.allSettled(effects.map(a => a.finished)), new Promise(resolve => setTimeout(resolve, 1200))]);
+      });
+      const size = await button('Send message').evaluate(send => {
+        const rect = send.getBoundingClientRect();
+        const y = rect.top + rect.height / 2;
+        return { width: innerWidth * devicePixelRatio, height: innerHeight * devicePixelRatio,
+          reachable: [rect.left + 5, rect.right - 5].every(x => send.contains(document.elementFromPoint(x, y))) };
+      });
+      assert.ok(size.reachable, 'Send must be clickable at both edges');
+      const session = await page.context().newCDPSession(page);
+      try {
+        const { data } = await session.send('Page.captureScreenshot', { format: 'png' });
+        const frame = Buffer.from(data, 'base64');
+        assert.ok(Math.abs(frame.readUInt32BE(16) - size.width) <= 1 && Math.abs(frame.readUInt32BE(20) - size.height) <= 1,
+          'Screenshot does not include the full desktop window');
+        fs.writeFileSync(path.join(screens, `${mode}-${round}.png`), frame);
+      } finally { await session.detach(); }
       console.log('draft preserved', mode, round);
     }
   } finally {
