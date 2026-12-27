@@ -116,7 +116,9 @@ test('an experimental arm may regress but must report all three trials at each p
     if (key.startsWith('rust ')) results.set('trial' + key.slice(4), [600, 650, 625]);
   }
   reportMemory(results, 'trial');
-  delete results.get('trial idle')![1];
+  const incomplete = [600];
+  incomplete[2] = 625; // The middle trial never reported a value.
+  results.set('trial idle', incomplete);
   assert.throws(() => reportMemory(results, 'trial'), /trial idle/);
   results.set('trial idle', [600, 650, 625]);
   results.set('trial five-chats', [1, 2]);
