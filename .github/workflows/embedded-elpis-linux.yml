@@ -10,7 +10,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, history, compaction, terminal, ui, full, build]
+        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, history, compaction, terminal, ledger-replay, ui, full, build]
       build_profile:
         description: 'Runtime for build and full runs. Version tags always use distribution.'
         type: choice
@@ -52,6 +52,38 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  ledger-replay:
+    if: github.event_name == 'workflow_dispatch' && inputs.verification == 'ledger-replay'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52104242368
+          name: unverified-diagnostic-runtime
+          path: runtime
+      - name: Replay all viewport and keyboard controls against the original binary
+        run: |
+          set -euo pipefail
+          (cd runtime && test "$(cat runtime-source.txt)" = 0f29246ce8cb25bea1a28910d15b680c3a1c6635 && sha256sum --check runtime-SHA256SUMS)
+          chmod +x runtime/elpis runtime/codex-code-mode-host runtime/bwrap
+          install -Dm755 runtime/bwrap runtime/codex-resources/bwrap
+          command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
+          status=0
+          node scripts/evals/ledger-close-placement.cts --binary "$PWD/runtime/elpis" --output "$RUNNER_TEMP/ledger" --phase candidate || status=$?
+          node -e 'console.log(JSON.stringify(require(process.argv[1]).checks.map(c => [c.width,c.light,c.errors,c.placementPass,c.keyboard,c.shortcutTip])))' "$RUNNER_TEMP/ledger/result.json"
+          exit "$status"
+
   terminal:
     if: github.event_name == 'workflow_dispatch' && inputs.verification == 'terminal'
     runs-on: ubuntu-24.04
