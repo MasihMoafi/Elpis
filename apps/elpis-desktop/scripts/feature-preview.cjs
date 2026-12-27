@@ -56,7 +56,7 @@ async function mapFixture() {
   const family=teams.flatMap(([lead,...workers],i)=>[lead,...workers].map((name,j)=>{
     const parent=j?'lead-'+i:root.id;
     const id=j?'worker-'+i+'-'+j:'lead-'+i;
-    return {...root,id,name,preview:name,parentThreadId:parent,reasoningEffort:'high',
+    return {...root,id,name,workflowTaskTitle:name,preview:'',parentThreadId:parent,reasoningEffort:'high',
       status:{type:(i+j)%3===1?'active':'idle'},
       source:{subAgent:{thread_spawn:{parent_thread_id:parent,agent_path:'/root/'+(j?parent+'/':'')+id}}}};
   }));
@@ -102,6 +102,7 @@ async function capture(name) {
       await p.locator('.nav-list').getByRole('button',{name:'Workflows',exact:true}).click();
       await jump.waitFor();
       await p.locator('.react-flow__edge').first().waitFor({state:'attached'});
+      await p.getByRole('button',{name:/fit view/i}).click();
     }
     if (trajectory) await f.open('chat-a');
     if(!map&&!board) await p.locator('.nav-list').getByRole('button',{name:ledger?'Ledger':'Observability',exact:true}).click();
@@ -154,12 +155,12 @@ async function capture(name) {
     await shot(14);
     if(map){
       if(!await search.isVisible())await choose(jump,5);
-      await search.click();
+      await choose(search,2);
       for(const letter of 'examples'){await p.keyboard.type(letter);await shot(2)}
       await shot(8);
       await choose(p.locator('[aria-label="Team branches"] [aria-label="Run examples"]'),15);
       await choose(p.locator('.react-flow__node').filter({hasText:'Run examples'}).first(),5);
-      await p.getByText('The first example passed.',{exact:false}).first().waitFor();
+      await p.getByText(/The first example passed/).first().waitFor();
       await shot(36);
     } else if(board) {
       await choose(draw,19);
@@ -194,4 +195,4 @@ async function capture(name) {
     throw e;
   } finally { await f.close(); }
 }
-(async()=>{for(const name of ['release-ledger','team-map','board'])try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();
+(async()=>{for(const name of ['team-map','board','release-ledger','trajectory','observability'])try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();

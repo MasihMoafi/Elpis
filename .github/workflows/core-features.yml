@@ -40,13 +40,9 @@ jobs:
         if: always()
         run: |
           ffmpeg=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')
-          for item in release-ledger team-map board; do
+          for item in team-map board release-ledger trajectory observability; do
             test -f "$item/0000.png" || continue
-            case "$item" in
-              workflows) input=(-i ../../website/assets/technical/plan-tour.webm);;
-              map) input=(-i ../../website/assets/technical/map-guide.webm);;
-              *) input=(-framerate 12 -i "$item/%04d.png");;
-            esac
+            input=(-framerate 12 -i "$item/%04d.png")
             "$ffmpeg" -hide_banner -loglevel error "${input[@]}" -vf 'fps=12,scale=min(1120\,iw):-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle' -loop 0 "preview/$item.gif"
             "$ffmpeg" -hide_banner -loglevel error -i "preview/$item.gif" -vf 'fps=1,scale=420:-1,tile=3x4:padding=4:margin=4:color=gray' -fps_mode vfr "preview/$item-%02d.jpg"
             ls -lh preview
