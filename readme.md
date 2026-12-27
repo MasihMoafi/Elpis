@@ -50,6 +50,54 @@ Choose a package from the [v0.5.4 release](https://github.com/MasihMoafi/Elpis/r
 
 </details>
 
+## Core features
+
+A release guide is ready for review. Someone checked the links. Did anyone actually run the examples?
+
+### Ledger
+
+Open **Check links** and select **Trace this path**. The line leads to **Review the guide**. You can also see the other prerequisite, **Run examples**, and inspect the evidence each task needs before you sign off.
+
+![Trace a prerequisite from the project checklist to the release review](docs/assets/core-features/release-ledger.gif)
+
+### Workflows
+
+Open **Workflows → Board** and choose **Draw from Ledger**. The link check and example check can run side by side. The review waits for both. Select **Check links** and edit the assignment before you run the graph.
+
+![Draw the plan, inspect the two parallel checks and edit an assignment](docs/assets/core-features/board.gif)
+
+### Map
+
+The examples failed. In **Workflows → Map**, search for **examples** and open **Run examples**. The first example passed. The second stopped because it couldn’t find `sample.csv`. You can give that worker the missing file without rerunning the link check.
+
+![Find the Run examples worker and open the failed command](docs/assets/core-features/team-map.gif)
+
+### Observability in a review
+
+Open **Observability → Trajectory** and select “How do I fix it?” In the sample run, **Timing** shows 2.8 seconds. **Usage** separates the 10,160 input tokens for the request from the 27,800 across the session.
+
+![Inspect a follow-up request and compare timing and token use](docs/assets/core-features/trajectory.gif)
+
+In **Codebase**, select a week to see which files changed most. Open **Churn** and sort by **Size** to distinguish a large file from a small one that keeps getting rewritten.
+
+![Compare two weeks of repository activity and sort the files by size](docs/assets/core-features/observability.gif)
+
+The [recordings](https://github.com/MasihMoafi/Elpis/actions/runs/52056649409) use sample data. They show how to follow a decision from the task list to the work behind it.
+
+### What changed when we used this approach
+
+An early Elpis memory test reported zero for several helpers because it rounded each process before adding them. A reviewer caught the error. The revised check counts each executable and adds the memory before rounding. That makes a missing helper visible instead of counting it as a saving.
+
+In a [controlled Linux comparison](https://github.com/MasihMoafi/Elpis/actions/runs/52054685812), the same twelve browser and scheduling helpers used about **416 MiB with Node.js** and **4.8 MiB with Rust**. With five chats loaded, the whole application used **370 MiB less memory**.
+
+| Desktop state | Node.js helpers | Rust helpers |
+| --- | ---: | ---: |
+| Five shell chats loaded | 1,146 MiB | 776 MiB |
+| One shell chat loaded | 898 MiB | 755 MiB |
+| Idle after the chats settled | 707 MiB | 638 MiB |
+
+Each figure is the median of three runs. The totals cover the desktop, engine, bridge and helpers, with shared memory divided among the processes using it. The comparison measures the transport change. The review caught a counting error before we relied on those numbers.
+
 ## Map at scale
 
 A single conversation can branch into hundreds of agents. This overview comes from one saved Elpis Map. Read down each strip, then continue at the top of the next. The lines show how the work branched across the history of the project. The cards were not all running at once.
