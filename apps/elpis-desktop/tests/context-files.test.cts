@@ -628,3 +628,43 @@ test('hidden ring exposes the armed threshold through /context until cancellatio
   assert.equal(f.posts.filter(post => /\/(compact|turns|steer)$/.test(post.path)).length, 0);
   assert.deepEqual(f.errors, []);
 });
+
+test('the ring and slash command share one compaction even while its turn is starting', async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ routes: {
+    ...contextRoutes(),
+    '/api/threads/chat-a/context': () => ({ threadId: 'chat-a',
+      ledger: { used: 140000, window: 200000, categories: [] }, compact: { available: true } }),
+    '/api/threads/chat-a/compact': async () => { await held; return {}; },
+  } });
+  t.after(async () => { release(); await f.close(); });
+  const { page, composer } = f;
+  const popup = popupOf(page);
+  const ring = page.locator('.composer .context-ring');
+  const compact = popup.getByRole('button', { name: 'Compact session' });
+  const command = async (text: string) => { await composer.fill(text); await composer.press('Enter'); };
+  const writes = () => f.posts.filter(post => /\/(compact|turns|steer)$/.test(post.path));
+  await f.open('chat-a');
+  await command('/compact 180');
+  await ring.click();
+  await popup.getByText('Compacts once at 180,000 tokens.', { exact: true }).waitFor();
+  await compact.click();
+  await popup.getByRole('button', { name: 'Starting compaction…', disabled: true }).waitFor();
+  f.emit('message', { method: 'thread/tokenUsage/updated', params: { threadId: 'chat-a',
+    tokenUsage: { last: { totalTokens: 180000 }, modelContextWindow: 200000 } } });
+  release();
+  await popup.waitFor({ state: 'hidden' });
+  await command('/compact');
+  await page.getByText('Compaction already requested.', { exact: true }).waitFor();
+  await ring.click();
+  await popup.getByRole('button', { name: 'Starting compaction…', disabled: true }).waitFor();
+  assert.equal(await popup.getByText(/Compacts once/).count(), 0);
+  assert.deepEqual(writes(), [{ path: '/api/threads/chat-a/compact', body: {} }]);
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a',
+    turn: { id: 'compact-once', status: 'completed', items: [{ type: 'contextCompaction', id: 'compact-item' }] } } });
+  await compact.waitFor();
+  assert.ok(await compact.isEnabled());
+  assert.equal(writes().length, 1);
+  assert.deepEqual(f.errors, []);
+});
