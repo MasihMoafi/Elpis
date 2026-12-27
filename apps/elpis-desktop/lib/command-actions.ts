@@ -13,7 +13,7 @@ import {
   type ProviderSettings,
   type Thread,
 } from "@/lib/api";
-import { awaitingCompaction, beginCompaction } from "@/lib/follow-ups";
+import { beginCompaction } from "@/lib/follow-ups";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
 import type { modelSelection } from "@/lib/model-selection";
@@ -127,12 +127,7 @@ export function createCommandActions({
     focusComposer();
   }
   function compactChat(thread: Thread, guidance?: string) {
-    if (awaitingCompaction(thread.id)) return;
-    const cancel = beginCompaction(thread.id);
-    api(`/threads/${encodeURIComponent(thread.id)}/compact`, guidance ? { instructions: guidance } : {}).catch(e => {
-      cancel();
-      setError(errorText(e));
-    });
+    void beginCompaction(thread.id, guidance).catch(e => setError(errorText(e)));
   }
   async function exportChat(thread: Thread) {
     try {

@@ -64,16 +64,21 @@ export const pendingCompactions: ReadonlyMap<string, CompactionPlan> = compactio
 const acceptedFollowUps = new Map<string, string>();
 const compacting = new Map<string, symbol>();
 
-// /compact only acknowledges the request. Its turn can start after that response.
-export function beginCompaction(threadId: string) {
+// The ring and /compact must share a reservation. The HTTP reply only
+// acknowledges the request, so keep it until the corresponding turn ends.
+export async function beginCompaction(threadId: string, guidance?: string) {
+  if (compacting.has(threadId)) return;
   compactionPlans.delete(threadId);
   const request = Symbol();
   compacting.set(threadId, request);
   completed.delete(threadId);
   notify();
-  return () => {
+  try {
+    await api(`/threads/${encodeURIComponent(threadId)}/compact`, guidance ? { instructions: guidance } : {});
+  } catch (error) {
     if (compacting.get(threadId) === request && compacting.delete(threadId)) notify();
-  };
+    throw error;
+  }
 }
 
 export const awaitingCompaction = (threadId: string) => compacting.has(threadId);

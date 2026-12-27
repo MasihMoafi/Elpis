@@ -11,9 +11,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { measureContextReminder, REMINDER_LABEL, REMINDER_TOKENS, setContextReminder, useContextReminder } from "@/lib/context-reminder";
 import { ContextFiles, contextRequest, contextSaveIssue, type ContextSaveIssue } from "@/components/context-files";
-import { api, retryableReadError } from "@/lib/api";
+import { retryableReadError } from "@/lib/api";
 import { cacheUse, reconciledCategories } from "@/bridge/token-accounting.mts";
-import { useCompactionPlan } from "@/lib/follow-ups";
+import { beginCompaction, useAwaitingCompaction, useCompactionPlan } from "@/lib/follow-ups";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
 import { useComposerDisplay } from "@/components/composer-visibility";
@@ -149,6 +149,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     };
   }, []);
   const plan = useCompactionPlan(threadId);
+  const starting = useAwaitingCompaction(threadId ?? "");
   const compactionStatus = plan === "queued"
     ? "Compaction queued for the end of this reply."
     : typeof plan === "number" ? `Compacts once at ${plan.toLocaleString("en-US")} tokens.` : null;
@@ -284,11 +285,11 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     setOpened(next);
   };
   const compact = async () => {
-    if (!threadId || (request && !request.error)) return;
+    if (!threadId || plan === "queued" || starting || (request && !request.error)) return;
     const pending = { threadId };
     setRequest(pending);
     try {
-      await api(`/threads/${encodeURIComponent(threadId)}/compact`, {});
+      await beginCompaction(threadId);
       setRequest(previous => previous === pending ? null : previous);
       if (ringRef.current?.dataset.owner === threadId) setOpened(false);
     } catch (e) {
@@ -354,7 +355,8 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
             ledger && used !== null && capacity && (pct >= COMPACT_FROM_PERCENT || (reminder && used >= REMINDER_TOKENS)) && current?.compact
               ? {
                   ...current.compact,
-                  ...(request && !request.error ? { starting: true, available: false } : {}),
+                  ...(plan === "queued" ? { available: false, reason: "Compaction is already queued." } : {}),
+                  ...(starting || (request && !request.error) ? { starting: true, available: false } : {}),
                   run: () => {
                     void compact();
                   },
