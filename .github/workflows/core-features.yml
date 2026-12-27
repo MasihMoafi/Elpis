@@ -1,0 +1,58 @@
+name: Preview core features
+on:
+  push:
+    branches: [demo/core-features-dec27]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer
+          run-id: 51945858219
+          github-token: ${{ github.token }}
+          path: apps/elpis-desktop
+      - run: |
+          test "$(cat out/.commit)" = 7489ac6e8812bc72cbcef33f853c4d4708e0eff3
+          npm ci --ignore-scripts --no-audit --no-fund
+          pip install --quiet imageio-ffmpeg==0.6.0
+      - name: Record interactions
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          mkdir -p preview
+          node scripts/feature-preview.cjs
+      - name: Prepare loops and inspect decoded frames
+        if: always()
+        run: |
+          ffmpeg=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')
+          for item in workflows map ledger observability; do
+            case "$item" in
+              workflows) input=(-i ../../website/assets/technical/plan-tour.webm);;
+              map) input=(-i ../../website/assets/technical/map-guide.webm);;
+              *) input=(-framerate 12 -i "$item/%04d.png");;
+            esac
+            "$ffmpeg" -hide_banner -loglevel error "${input[@]}" -vf 'fps=12,scale=min(1120\,iw):-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle' -loop 0 "preview/$item.gif"
+            "$ffmpeg" -hide_banner -loglevel error -i "preview/$item.gif" -vf 'fps=1,scale=420:-1,tile=3x4:padding=4:margin=4:color=gray' -fps_mode vfr "preview/$item-%02d.jpg"
+            ls -lh preview
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: core-feature-loops
+          path: apps/elpis-desktop/preview
+          retention-days: 1

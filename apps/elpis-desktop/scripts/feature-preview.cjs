@@ -1,0 +1,96 @@
+const { fixture } = require('../tests/parity-fixture.cts');
+const { report } = require('../tests/codebase-report-fixture.cts');
+const fs = require('node:fs/promises');
+const project = { root: '/work/Atlas', name: 'Atlas', usedAt: 1, hasLedger: true, committedAt: 1 };
+const task = (id, title, status, priority, needs, note, area = 'Release guide') =>
+  ({id, title, status, priority, needs, note, area});
+const tasks = [
+  task('draft', 'Draft the guide', 'Live', 1, [], 'The setup steps are ready for review.'),
+  task('links', 'Check links', 'Verify', 0, ['draft'], 'Two links changed. Check both destinations before review.'),
+  task('examples', 'Run examples', 'Open', 1, ['draft'], 'Run the quick start in a clean folder.'),
+  task('review', 'Review the guide', 'Open', 0, ['links', 'examples'], 'Check the links and examples before approving the guide.'),
+  task('publish', 'Publish the guide', 'Open', 1, ['review'], 'Publish the reviewed guide with the release.'),
+  task('icons', 'Export icons', 'Tested', 2, [], 'Check icon sizes in both themes.', 'Design'),
+  task('art', 'Refresh screenshots', 'Open', 2, ['icons'], 'Capture the new project view.', 'Design'),
+];
+const files = ['tests/map.test.ts','src/map.ts','src/graph.ts','src/sidebar.ts','tests/links.test.ts','src/guide.ts'];
+const stats = {
+  ...report('Atlas'),
+  code: [['lib',6250,36],['components',4360,25],['tests',3140,22],['bridge',1820,9],['scripts',780,6]].map(([k,v,n])=>({k,v,d:n+' files'})),
+  churnFiles: files.map((name,i)=>[name, [408,760,337,511,119,252][i]]),
+  churnLog: Array.from({length:84},(_,i)=>[new Date(Date.now()-i*86400000).toISOString().slice(0,10),
+    [[i%6, 8+(i*19)%57],[(i+2)%6, 2+Math.floor(85*Math.sin(i/6)**2)]]]),
+};
+async function capture(name) {
+  const f = await fixture({width:1210,height:800,colorScheme:'dark', cwd:project.root, routes:{
+    '/api/codebase/projects':()=>({projects:[project], current:project.root}),
+    '/api/codebase/ledger':()=>({name:project.name,tasks}),
+    '/api/codebase/report':()=>stats,
+  }});
+  const p=f.page;
+  try {
+    p.setDefaultTimeout(7500);
+    const ledger=name==='ledger';
+    await p.locator('.nav-list').getByRole('button',{name:ledger?'Ledger':'Observability',exact:true}).click();
+    const frame=p.frameLocator('iframe[title="Codebase"]');
+    const weeks=frame.locator('.source-weeks button');
+    if(ledger) await p.locator('.ledger-rows [data-pick="links"]').waitFor();
+    else {
+      await p.getByRole('radio',{name:'Codebase',exact:true}).click();
+      await weeks.first().waitFor();
+    }
+    await p.waitForTimeout(600);
+    const panel=await p.locator('.observability').boundingBox();
+    console.log(name,panel);
+    await fs.mkdir(name);
+    let count=0,x=panel.x+panel.width*0.58,y=panel.y+panel.height*0.45;
+    await p.evaluate(()=>{
+      const cursor=document.createElement('div');
+      cursor.id='demo-pointer';
+      cursor.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;width:28px;height:28px;display:grid;place-items:center;transform:translate(-50%,-50%);border-radius:50%;background:#ffbf4730;box-shadow:0 0 0 1px #ffbf4799';
+      cursor.innerHTML='<svg width="20" height="20" viewBox="0 0 20 20"><path d="M4 2L17 11L11 12L8 18Z" fill="white" stroke="#181818" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+      document.body.append(cursor);
+    });
+    async function shot(n=1,pressed=false) {
+      await p.evaluate(({x,y,pressed})=>{
+        Object.assign(document.querySelector('#demo-pointer').style,{left:x+'px',top:y+'px',background:pressed?'#ffbf47cf':'#ffbf4730'});
+      },{x,y,pressed});
+      const data=await p.screenshot({clip:panel});
+      for(let i=0;i<n;i++) await fs.writeFile(name+'/'+String(count++).padStart(4,'0')+'.png',data);
+    }
+    async function choose(loc,hold=14) {
+      await loc.scrollIntoViewIfNeeded();
+      const b=await loc.boundingBox();
+      const sx=x,sy=y;
+      for(let i=1;i<=9;i++){
+        const t=(1-Math.cos(Math.PI*i/9))/2;
+        x=sx+(b.x+b.width/2-sx)*t;
+        y=sy+(b.y+b.height/2-sy)*t;
+        await p.mouse.move(x,y);
+        await shot();
+      }
+      await shot(2,true);
+      await loc.click();
+      for(let i=0;i<4;i++) await shot();
+      await shot(hold);
+    }
+    await shot(14);
+    if(ledger){
+      await choose(p.locator('.ledger-rows [data-pick="links"]'));
+      await choose(p.getByRole('button',{name:'Trace this path'}),20);
+      await choose(p.locator('.ledger-dependencies [data-pick="review"]'),22);
+      await p.locator('.ledger-details h2').getByText('Review the guide').or(p.locator('.ledger-details h2').filter({hasText:'Review the guide'})).first().waitFor();
+    } else {
+      const n=await weeks.count();
+      await choose(weeks.nth(n-5));
+      await choose(weeks.nth(n-2));
+      await choose(frame.getByRole('button',{name:'Churn',exact:true}),19);
+      await choose(frame.getByRole('button',{name:'Sort by Size',exact:true}),19);
+    }
+    console.log(name,count,f.errors);
+  } catch(e) {
+    await p.screenshot({path:'preview/'+name+'-error.png'});
+    throw e;
+  } finally { await f.close(); }
+}
+(async()=>{for(const name of ['ledger','observability'])try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();
