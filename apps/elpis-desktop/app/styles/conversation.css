@@ -525,11 +525,11 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* Floating surfaces: menus, list pop-ups (selects, the model picker, slash commands), popovers and dialogs share one
    edge, corner, fill and glow. The components in components/ui apply these classes; callers add only width. */
 .hud-menu, .hud-popover, .hud-dialog { border:1px solid var(--hud-edge); background:var(--card); color:var(--foreground); box-shadow:var(--shadow), var(--glow); }
-.hud-menu { padding:6px; }
+.hud-menu { padding:var(--menu-pad); }
 .hud-popover { padding:var(--space-4); }
 .hud-dialog { padding:var(--space-5); }
 .hud-menu-title { line-height:1.2; color:var(--muted-foreground); padding:6px 8px 8px; margin:0; }
-.hud-menu-item { display:flex; align-items:center; gap:8px; padding:7px 8px; }
+.hud-menu-item { display:flex; align-items:center; gap:8px; padding:var(--menu-row-pad) var(--space-2); }
 .hud-menu-item > .grid { min-width:0; overflow-wrap:anywhere; }
 .hud-menu-item small { color:var(--muted-foreground); font-size:var(--text-small); line-height:1.35; }
 .hud-menu-item[data-highlighted] { background:var(--hover); }

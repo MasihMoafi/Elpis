@@ -59,6 +59,7 @@ html { font-size:var(--interface-size, 16px); }
  * 14; Tailwind's text-xs/sm/base read them too), one icon size per row, 28px composer controls, a 52px header, and pages
  * in Settings' rhythm (48px top, 20px under the header, 24px between sections, one 860px column). */
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
+  --menu-pad:6px; --menu-row-pad:7px;
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
   --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px;
   --workspace-inset:var(--space-4); --page-row-inset:var(--space-4); --page-row-pad:var(--space-3) var(--page-row-inset);
@@ -599,7 +600,16 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .project-error { font-size:var(--text-xs); color:var(--destructive); padding:4px; overflow-wrap:anywhere; }
 .project-dialog { max-height:calc(100dvh - 32px); overflow:auto; }
 /* As wide as its longest option, up to the room it has, so short labels keep one line (28 Oct: "Transcribe images" broke in two). */
-.elpis-select-content { max-height:min(320px,var(--available-height)); min-width:max(150px,var(--anchor-width)); width:max-content; max-width:min(420px,var(--available-width)); }
+/* Reserve whole rows for both the choices and the scroll arrows. */
+.elpis-select-content {
+  --choice-step:calc(1lh + 2 * var(--menu-row-pad));
+  --menu-frame:calc(2 * (var(--menu-pad) + 1px));
+  --list-height:min(320px,var(--available-height));
+  --whole-rows:round(down,var(--list-height) - var(--menu-frame),var(--choice-step));
+  max-height:min(var(--list-height),calc(var(--menu-frame) + max(var(--choice-step),var(--whole-rows))));
+  min-width:max(150px,var(--anchor-width)); width:max-content; max-width:min(420px,var(--available-width));
+}
+.elpis-select-content > [data-slot^="select-scroll-"] { height:var(--choice-step); }
 .model-picker-trigger { gap:8px; max-width:360px; cursor:pointer; padding:0 9px; border-color:var(--hairline); background:var(--background); }
 .model-picker-trigger > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .model-trigger-label { color:var(--foreground); font-size:var(--text-xs); font-weight:500; }

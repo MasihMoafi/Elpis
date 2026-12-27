@@ -48,12 +48,26 @@ for (const [colorScheme, width, selectedPalette] of [
   const list = page.getByRole('listbox');
   const elpis = list.getByRole('option').and(page.locator('[data-value="elpis"]'));
   const selected = list.getByRole('option', { selected: true });
+  const checkLabels = async () => {
+    const cut = await list.evaluate(node => {
+      const area = node.getBoundingClientRect();
+      return Array.from(node.querySelectorAll('[role="option"]')).flatMap(option => {
+        const label = document.createRange();
+        label.selectNodeContents(option);
+        const box = label.getBoundingClientRect();
+        const visible = Math.min(area.bottom, box.bottom) - Math.max(area.top, box.top);
+        return visible > 1 && visible < box.height - 1 ? [option.textContent] : [];
+      });
+    });
+    assert.deepEqual(cut, [], 'An open menu must not show clipped option labels');
+  };
   const checkMenu = async (id: string) => {
     await selected.waitFor();
     await list.evaluate(async node => {
       const popup = node.closest('[data-slot="select-content"]')!;
       await Promise.allSettled(popup.getAnimations().map(animation => animation.finished));
     });
+    await checkLabels();
     assert.equal(await selected.getAttribute('data-value'), id);
     await captureReview(page, `appearance-palette-${width}-${colorScheme}-${id}`);
     for (const row of id === 'elpis' ? [elpis] : [elpis, selected]) {
@@ -99,6 +113,7 @@ for (const [colorScheme, width, selectedPalette] of [
   await above.waitFor({ state: 'visible', timeout: 3000 });
   await more.waitFor({ state: 'hidden', timeout: 3000 });
   assert.ok((await inspectOption(last)).visible, 'End must reveal the final option');
+  await checkLabels();
   await captureReview(page, `appearance-palette-${width}-last`);
   await page.keyboard.press('Enter');
   await checkChoice(saved.id);
