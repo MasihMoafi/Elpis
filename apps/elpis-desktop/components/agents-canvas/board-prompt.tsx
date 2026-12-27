@@ -83,28 +83,31 @@ export function BoardPrompt({ view, starter, toggle }: {
       }}>
         <BoardRequest view={view} describedBy={status ? view.offlineReasonId : undefined} />
         <div className="composer-controls">
-          <BoardTools open={false} toggle={toggle} />
-          {view.workflowCatalog.runs.length > 0 && (
-            <WorkflowHistory catalog={view.workflowCatalog} onOpenChat={view.onOpenChat}
-              {...(view.onOpenRecordedRun ? { onOpenCanvas: view.onOpenRecordedRun } : {})} />
-          )}
-          {view.projectMenu}
-          <OptionSelect aria-label="Mother agent model" size="sm" className="min-w-0 max-w-full"
-            disabled={!!planning || starting}
-            value={mother.model ? `${mother.provider ?? ""}|${mother.model}` : ""}
-            onChange={event => {
-              const patch = view.modelPatch(event.target.value);
-              view.setMother({ model: patch.model ?? null, provider: patch.provider ?? null });
-            }}>
-            {view.motherModelOptions()}
-          </OptionSelect>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="composer-right">
+            <BoardTools open={false} toggle={toggle} />
+            {view.workflowCatalog.runs.length > 0 && (
+              <WorkflowHistory catalog={view.workflowCatalog} onOpenChat={view.onOpenChat}
+                {...(view.onOpenRecordedRun ? { onOpenCanvas: view.onOpenRecordedRun } : {})} />
+            )}
+            {view.projectMenu}
+            <OptionSelect aria-label="Mother agent model" size="sm" className="min-w-0 max-w-full"
+              disabled={!!planning || starting}
+              value={mother.model ? `${mother.provider ?? ""}|${mother.model}` : ""}
+              onChange={event => {
+                const patch = view.modelPatch(event.target.value);
+                view.setMother({ model: patch.model ?? null, provider: patch.provider ?? null });
+              }}>
+              {view.motherModelOptions()}
+            </OptionSelect>
+          </div>
+          <div className="composer-actions">
             {!starter && (
               <Button type="button" variant="outline" size="sm" disabled={!ready || !cwd || starting || !!planning || changed}
                 aria-describedby={status ? view.offlineReasonId : undefined}
+                aria-label={starting ? "Starting…" : "Run graph"}
                 title={changed ? "Design the changed request before running it" : "Run this plan"}
                 onClick={() => void view.start()}>
-                <Play />{starting ? "Starting…" : "Run graph"}
+                <Play /><span className="board-run-label">{starting ? "Starting…" : "Run graph"}</span>
               </Button>
             )}
             {planning ? (

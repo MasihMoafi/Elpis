@@ -264,7 +264,7 @@
 }
 @container composer (max-width:380px) {
   .composer-right > .fast-toggle { display:none; }
-  .composer-actions:has([aria-label="Cancel dictation"]) > .dictation-control:has([aria-label="Start voice chat"]) { display:none; }
+  .board-prompt .board-run-label { display:none; }
 }
 /* Fit the actual controls in order of importance. Keep the route visible even at icon size. */
 .composer-controls[data-fit] {
@@ -338,7 +338,7 @@
   & :is([data-control-label], [data-control-chevron]) { display:none; }
 }
 /* When even the icons cannot fit, Tab scrolls the focused option into view. */
-.composer-controls[data-fit="icons"] .composer-right {
+.composer-controls[data-fit="icons"] .composer-right, .board-prompt .composer-right {
   flex-shrink:1; overflow-x:auto; scrollbar-width:none;
   & :focus-visible { outline-offset:-2px; }
 }

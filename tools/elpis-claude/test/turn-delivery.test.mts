@@ -99,7 +99,7 @@ async function fixture(t: TestContext, extra: NodeJS.ProcessEnv = {}, { model = 
     child.stderr.on("data", data => { errors += data; });
     bridges.push(child); return child;
   };
-  const bridge = launch();
+  let bridge = launch();
   const clients: DesktopClientType[] = [];
   t.after(async () => {
     clients.forEach(client => client.close());
@@ -131,7 +131,7 @@ async function fixture(t: TestContext, extra: NodeJS.ProcessEnv = {}, { model = 
     const ended = once(bridge, "exit");
     if (crash) process.kill(-required(bridge.pid), "SIGKILL"); else bridge.kill("SIGTERM");
     await ended;
-    launch();
+    bridge = launch();
     await until(() => {
       // The restarting bridge unlinks the stale socket before it binds, so the path can vanish between two checks.
       const next = fs.statSync(socketPath, { throwIfNoEntry: false });
@@ -141,7 +141,7 @@ async function fixture(t: TestContext, extra: NodeJS.ProcessEnv = {}, { model = 
     if (reconnect) { await until(() => desktop.client.connected, "the existing desktop reconnects"); return desktop; }
     return connect();
   };
-  return { ...desktop, id, root, connect, restart, bridge, env, carrier,
+  return { ...desktop, id, root, connect, restart, get bridge() { return bridge; }, env, carrier,
     freeze: async () => { bridge.kill("SIGSTOP"); await until(() => /^State:\s+T/m.test(fs.readFileSync(`/proc/${bridge.pid}/status`, "utf8")), "the old bridge is stopped before Claude writes"); },
     agent: () => lines(agentLog), store: (): Record<string, Session> => fs.existsSync(storeFile) ? JSON.parse(fs.readFileSync(storeFile, "utf8")) : {},
     release: () => fs.writeFileSync(release, ""), releaseTools: () => fs.writeFileSync(toolRelease, ""),

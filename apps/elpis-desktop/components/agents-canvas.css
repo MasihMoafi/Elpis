@@ -360,7 +360,7 @@
 .agents-canvas[data-prompt="only"] { grid-template-rows:minmax(0,1fr); }
 .board-prompt { grid-column:1 / -1; align-self:center; padding:16px var(--thread-inset); min-width:0; max-height:100%; overflow:auto; }
 .board-prompt .composer { max-width:min(100%, 38rem); margin-inline:auto; }
-.board-prompt .composer-controls { flex-wrap:wrap; justify-content:flex-start; }
+.board-prompt .composer-right > * { flex-shrink:0; }
 .board-prompt .composer textarea:not(:placeholder-shown) { height:auto; max-height:min(200px,24vh); }
 .agents-canvas[data-prompt="plan"] .canvas-side { grid-column:2; grid-row:1; }
 .agents-canvas[data-prompt="plan"] .canvas-toolbar { display:none; }
