@@ -10,6 +10,7 @@ async fn terminal_size_telemetry_respects_reloaded_exporter_and_consent() -> Res
     let mut enabled = Vec::new();
     for config in [
         "[otel]\nmetrics_exporter = \"statsig\"\n",
+        "analytics.enabled = true\n[otel]\nmetrics_exporter = \"statsig\"\n",
         "[otel]\nmetrics_exporter = \"none\"\n",
         "[otel]\nmetrics_exporter = \"statsig\"\n[analytics]\nenabled = false\n",
         "analytics.enabled = false\n[otel.metrics_exporter.otlp-http]\nendpoint = \"http://127.0.0.1:4318/v1/metrics\"\nprotocol = \"json\"\n",
@@ -25,6 +26,6 @@ async fn terminal_size_telemetry_respects_reloaded_exporter_and_consent() -> Res
         app.local_settings = local_settings;
         enabled.push(crate::terminal_size_telemetry::enabled(&app.config));
     }
-    assert_eq!(enabled, vec![true, false, false, true]);
+    assert_eq!(enabled, vec![false, true, false, false, true]);
     Ok(())
 }

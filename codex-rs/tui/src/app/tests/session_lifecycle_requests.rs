@@ -99,6 +99,7 @@ async fn diff_result_matches_the_server_session_thread_and_cwd() -> Result<()> {
 #[tokio::test]
 async fn late_startup_skills_do_not_overwrite_a_notification_refresh() -> Result<()> {
     let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+    enable_bundled_skills(&mut app)?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut server = start_config_write_test_app_server(&app).await?;
     let cwd = app.config.codex_home.to_path_buf();
@@ -3850,8 +3851,8 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
         );
         app.chat_widget
             .clear_account_models(/*except_provider*/ None);
-        app.chat_widget
-            .dispatch_command(crate::slash_command::SlashCommand::Model);
+        // Open the provider's model list, one level below Elpis's /model picker.
+        app.chat_widget.open_model_popup();
         let request = std::iter::from_fn(|| events.try_recv().ok())
             .find_map(|event| match event {
                 AppEvent::FetchModels { request_id } => Some(request_id),

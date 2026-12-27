@@ -1200,6 +1200,7 @@ async fn keyboard_select_mode_preserves_the_draft_and_absorbs_enter_repeat() -> 
     app.transcript_cells = vec![user_cell("select this transcript")];
     app.chat_widget
         .apply_external_edit("composer draft".to_string());
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     app.keymap.app.find_transcript = vec![crate::key_hint::KeyBinding::from_event(
         KeyCode::Char('v').into(),
     )];
@@ -1328,6 +1329,7 @@ async fn inline_select_mode_routes_find_and_returns_to_the_preserved_draft() -> 
 #[tokio::test]
 async fn inline_transcript_scroll_burst_moves_once_per_input_on_the_next_frame() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
+    app.local_settings.tui.mouse_scroll_speed = Some(1.0);
     attach_thread(&mut app, ThreadId::new());
     app.transcript_cells = vec![
         user_cell("Show the log"),
@@ -2312,6 +2314,7 @@ async fn fullscreen_composer_mouse_copy_and_input_ownership() -> Result<()> {
     }
     assert!(app.chat_widget.side_draft().1.edit_target().replaces_text());
     crate::app::test_support::enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     app.sidebar_mut()
         .show(sidebar::SidebarContent::Chooser, sidebar::PaneFocus::Main);
     let only = KeyEvent::from(KeyCode::Char('o'));

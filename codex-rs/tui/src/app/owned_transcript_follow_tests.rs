@@ -79,10 +79,15 @@ async fn follow_control_click_preserves_draft_caret_and_composer_geometry() -> R
         app.finish_conversation(&mut tui, painted)?;
         let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
         let resized = super::tests::buffer_text(buffer);
-        assert_eq!(
-            resized.lines().nth(usize::from(area.y)).map(str::trim),
-            Some(first_row.trim())
-        );
+        // The scrollbar follows the right edge of each viewport.
+        let inset_row = resized.lines().nth(usize::from(area.y)).expect("inset row");
+        fn transcript_text(row: &str) -> &str {
+            row.trim()
+                .strip_suffix(['│', '┃'])
+                .expect("scrollbar on overflowing transcript")
+                .trim_end()
+        }
+        assert_eq!(transcript_text(inset_row), transcript_text(first_row));
         assert!(resized.contains("draft stays here"));
         tui.screen_size_for_event(&TuiEvent::Resize(size))?;
         let mut painted = Default::default();

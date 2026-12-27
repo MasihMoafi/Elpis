@@ -479,6 +479,7 @@ async fn ledger_saved_width_is_loaded_at_the_next_start() -> Result<()> {
         .build()
         .await?;
     let (mut app, _events, _operations) = make_test_app_with_channels().await;
+    app.local_settings = crate::test_support::client_settings(&config);
     app.config = config;
     crate::app::tests::set_test_initial_prompt(&mut app, String::new());
     assert_eq!(app.chat_widget.context_ledger_width(SIZE.width), 67);

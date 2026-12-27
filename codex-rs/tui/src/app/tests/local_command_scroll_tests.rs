@@ -92,7 +92,7 @@ async fn composer_modals_preserve_the_reading_anchor_through_open_and_close() ->
 
     for (command, close) in [
         ("/model", KeyCode::Esc),
-        ("/status", KeyCode::Esc),
+        ("/usage", KeyCode::Esc),
         ("/theme", KeyCode::Enter),
         ("/keymap", KeyCode::Esc),
         // Elpis: /memories is hidden (R3), so it cannot be typed.
@@ -395,7 +395,7 @@ async fn keymap_daemon_validates_before_saving_or_applying_bindings() -> Result<
             recorded_params(&requests, "config/value/write"),
             vec![serde_json::json!({
                 "keyPath": "tui.keymap.editor.move_line_start",
-                "value": ["home", "ctrl-a", "super-left", "f12"],
+                "value": ["home", "super-left", "f12"],
                 "mergeStrategy": "replace",
                 "filePath": path.display().to_string(),
                 "expectedVersion": null,
@@ -408,7 +408,7 @@ async fn keymap_daemon_validates_before_saving_or_applying_bindings() -> Result<
             assert_eq!(
                 crate::keymap_setup::active_binding_specs(&app.keymap, "editor", "move_line_start")
                     .expect("editor bindings"),
-                vec!["home", "ctrl-a", "super-left", "f12"],
+                vec!["home", "super-left", "f12"],
             );
         } else {
             assert_eq!(std::fs::read_to_string(&path)?, "# retained config\n");
@@ -416,7 +416,7 @@ async fn keymap_daemon_validates_before_saving_or_applying_bindings() -> Result<
             assert_eq!(
                 crate::keymap_setup::active_binding_specs(&app.keymap, "editor", "move_line_start")
                     .expect("editor bindings"),
-                vec!["home", "ctrl-a", "super-left"],
+                vec!["home", "super-left"],
             );
             let error = app.transcript_cells.last().expect("save error");
             insta::assert_snapshot!(

@@ -536,6 +536,7 @@ async fn dot_reply_panel_keeps_room_and_draft_through_repeated_visits() -> Resul
     ))?;
     tui.set_owned_screen(/*owned*/ true)?;
     install_fixture_dot(&mut app, &mut tui, client);
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     app.chat_widget
         .apply_external_edit("Please include the setup steps".into());
     let room = app.threads.dots.room.as_mut().unwrap();
@@ -679,6 +680,7 @@ async fn dot_reply_panel_keeps_room_and_draft_through_repeated_visits() -> Resul
     }
     assert!(app.chat_widget.dot_reply.is_none());
     assert!(!tui.terminal.hidden_cursor);
+    assert!(!app.chat_widget.context_ledger_has_focus());
     screens.push(format!("editing the draft\n{}", frame(&tui)));
     let draft = "Please include the setup steps for macOS.";
     assert_eq!(app.chat_widget.composer_text_with_pending(), draft);

@@ -746,10 +746,11 @@ async fn owned_ledger_displays_complete_source_names_at_narrow_widths() -> anyho
     }
     seed_ledger_from_disk(&mut chat)?;
     for width in [28, 32, 48, 52] {
-        let area = Rect::new(0, 0, width, 180);
+        // The owned Ledger's right edge is the terminal width used for hit testing.
+        let area = Rect::new(WIDTH - width, 0, width, 180);
         let mut buffer = ratatui::buffer::Buffer::empty(area);
         chat.render_context_ledger_column(area, &mut buffer);
-        let text = rows(&buffer, 0..width).join("\n");
+        let text = rows(&buffer, area.x..area.right()).join("\n");
         for name in ["MEMORY.md", "Global AGENTS.md", "Project AGENTS.md"] {
             assert!(
                 text.contains(name),
@@ -758,7 +759,7 @@ async fn owned_ledger_displays_complete_source_names_at_narrow_widths() -> anyho
         }
         // Reconstruct wrapped file text from the body cells, excluding the decorative rule
         // and margins between rows. Wide-character continuation cells contain only spaces.
-        let flattened = rows(&buffer, 2..width - 1)
+        let flattened = rows(&buffer, area.x + 2..area.right() - 1)
             .join("")
             .chars()
             .filter(|ch| !ch.is_whitespace())
@@ -837,7 +838,7 @@ async fn owned_ledger_displays_complete_source_names_at_narrow_widths() -> anyho
             );
         }
         assert!(
-            (0..width).all(|x| !buffer[(x, 0)].symbol().contains("\x1b]8;")),
+            (area.x..area.right()).all(|x| !buffer[(x, 0)].symbol().contains("\x1b]8;")),
             "the pinned Close row never inherits a file hyperlink"
         );
         let expected_sources = chat.continuity_sources().len();
@@ -877,10 +878,10 @@ async fn owned_ledger_close_stays_above_scrolled_source_links_and_hits() -> anyh
         .expect("source file URL")
         .to_string();
     let escape = format!("\x1b]8;;{destination}\x07");
-    let area = Rect::new(0, 0, 28, 4);
+    let area = Rect::new(WIDTH - 28, 0, 28, 4);
     let mut buffer = ratatui::buffer::Buffer::empty(area);
     chat.render_context_ledger_column(area, &mut buffer);
-    let text = rows(&buffer, 0..area.width).join("\n");
+    let text = rows(&buffer, area.x..area.right()).join("\n");
     assert!(
         text.contains("CONTEXT LEDGER"),
         "the title stays pinned while the sources scroll: {text}"
@@ -889,11 +890,11 @@ async fn owned_ledger_close_stays_above_scrolled_source_links_and_hits() -> anyh
         text.contains("ES.md"),
         "the selected source fits below the header: {text}"
     );
-    let close_x = (0..area.width)
+    let close_x = (area.x..area.right())
         .find(|&x| buffer[(x, 1)].symbol() == "[")
         .expect("pinned ON toggle");
     assert!(
-        (0..area.width).all(|x| !buffer[(x, 1)].symbol().contains("\x1b]8;")),
+        (area.x..area.right()).all(|x| !buffer[(x, 1)].symbol().contains("\x1b]8;")),
         "the Close row has no source file links after scrolling"
     );
     let last = area
@@ -951,7 +952,7 @@ async fn owned_ledger_tiny_areas_do_not_expose_a_clipped_toggle() {
     for width in [0, 1, 2, 3, 5, 6, 28] {
         for height in 0..=2 {
             show_context_ledger(&mut chat);
-            let area = Rect::new(7, 5, width, height);
+            let area = Rect::new(WIDTH - width, 5, width, height);
             let mut buffer = Buffer::empty(area);
             chat.render_context_ledger_column(area, &mut buffer);
             let text = area
@@ -1270,8 +1271,13 @@ async fn ctrl_x_preserves_custom_vim_search_after_live_keymap_update() {
 
 #[tokio::test]
 async fn ctrl_x_leaves_menus_and_completions_in_control() {
-    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(None).await;
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(None).await;
     chat.dispatch_command(SlashCommand::Feedback);
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::OpenFeedback))
+    );
+    chat.open_feedback(crate::ThreadParamsMode::Embedded);
     let before = render_bottom_popup(&chat, 80);
     chat.handle_key_event(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     assert_eq!(render_bottom_popup(&chat, 80), before);

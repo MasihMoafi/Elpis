@@ -243,6 +243,7 @@ async fn safety_recourse_handles_a_policy_block() -> Result<()> {
             /*initial_user_message*/ None,
         )
         .await?;
+        crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
         let selected_model = "gpt-5.1";
         app.chat_widget.set_model(selected_model);
         submit_prompt(&mut app, "Blocked original prompt");

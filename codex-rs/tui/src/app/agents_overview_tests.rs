@@ -2840,7 +2840,7 @@ async fn shared_overview_shows_only_root_sessions() {
             .expect("render full-screen dashboard");
         assert!(
             dashboard.lines().any(|row| row
-                .split_once("Task details")
+                .split_once("│ ● Inspect unnamed task")
                 .is_some_and(|(before, _)| before.chars().count() >= 80)),
             "{dashboard}"
         );
@@ -3267,7 +3267,9 @@ async fn root_switch_loads_local_preferences_from_disk() -> Result<()> {
     let wide = Size::new(/*width*/ 100, /*height*/ 24);
     let mut tui = crate::tui::test_support::make_test_tui_with_size(wide)?;
     tui.set_owned_screen(/*owned*/ true)?;
-    let expected = crate::test_support::client_settings(&config).for_tui(&tui);
+    let mut expected = crate::test_support::client_settings(&config).for_tui(&tui);
+    // A root switch reloads disk preferences while preserving the live tooltip toggle.
+    expected.tui.show_tooltips = app.local_settings.tui.show_tooltips;
     app.config.features.enable(Feature::TuiWorkspace)?;
     app.local_settings.transcript_mode = tui.transcript_mode();
     for id in [startup, target_thread_id] {
@@ -4812,7 +4814,10 @@ async fn command_center_action_failures_remain_visible() -> Result<()> {
     .await?;
     let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 96);
     assert!(rendered.contains("Unable to complete action"), "{rendered}");
-    assert!(rendered.contains("is unavailable"), "{rendered}");
+    assert!(
+        rendered.contains(&format!("Agent thread {thread_id} is no longer available.")),
+        "{rendered}"
+    );
     server.shutdown().await?;
     Ok(())
 }

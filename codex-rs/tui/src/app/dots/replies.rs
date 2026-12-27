@@ -172,8 +172,9 @@ impl App {
 
     pub(crate) fn guard_dot_focus_key(&mut self, key: KeyEvent) {
         use crate::activation_key_guard::ActivationKeySuppression;
-        // A held Tab can otherwise switch focus and immediately send the draft.
-        let suppression = if self.keymap.composer.queue.is_pressed(key)
+        // A held Tab must not open the Ledger or send the draft after entering the editor.
+        let suppression = if crate::key_hint::plain(KeyCode::Tab).is_press(key)
+            || self.keymap.composer.queue.is_pressed(key)
             || self.keymap.composer.submit.is_pressed(key)
         {
             ActivationKeySuppression::PressOnlyFallback

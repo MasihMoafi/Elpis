@@ -437,10 +437,6 @@ impl App {
                 .or(center.map(|_| content)),
             &frames,
         );
-        if previous_width != 0 && previous_width != prepared.transcript_width {
-            // Repaint wide-glyph continuation cells when the Ledger or scrollbar moves.
-            tui.terminal.invalidate_viewport();
-        }
         self.conversation_frame.sidebar = layout;
         self.conversation_frame.chat_strip = strip;
         self.conversation_frame.restore_header = restore_header.map(|areas| areas[0]);
@@ -525,6 +521,10 @@ impl App {
                 .take()
                 .unwrap_or_else(|| tui.terminal.previous_buffer().clone())
         });
+        if previous_width != 0 && previous_width != prepared.transcript_width {
+            // Invalidation clears the previous buffer. Preserve the outer pane first.
+            tui.terminal.invalidate_viewport();
+        }
         let mut hud = self.workspace_hud(tui, screen_size.into());
         if let Some(hud) = &mut hud {
             hud.viewport = caller_inset;

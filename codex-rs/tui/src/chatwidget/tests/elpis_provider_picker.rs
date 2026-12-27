@@ -92,8 +92,17 @@ async fn the_model_picker_names_its_provider_and_offers_a_change_of_provider() {
         popup = render_bottom_popup(&chat, /*width*/ 120);
     }
     assert!(popup.contains("Change provider…"), "{popup}");
-    // On the default model the row shows at once, without scrolling.
+    // Use the catalogue default, not the historical model pinned by transcript fixtures.
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let default = chat
+        .model_catalog
+        .models()
+        .iter()
+        .find(|model| model.is_default && model.show_in_picker)
+        .expect("catalogue default")
+        .model
+        .clone();
+    chat.set_model(&default);
     chat.open_all_models_popup();
     let first = render_bottom_popup(&chat, /*width*/ 120);
     assert!(first.contains("Change provider…"), "{first}");

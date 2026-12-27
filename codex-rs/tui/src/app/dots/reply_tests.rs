@@ -21,6 +21,7 @@ async fn fixture(owned: bool) -> Result<(Box<App>, AppServerSession, tui::Tui)> 
     tui.set_owned_screen(owned)?;
     app.enhanced_keys_supported = false;
     install_fixture_dot(&mut app, &mut tui, client);
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     let room = app.threads.dots.room.as_mut().unwrap();
     for minute in 0..10 {
         room.append_new_messages([serde_json::from_value(json!({
@@ -240,6 +241,8 @@ async fn uninterrupted_dot_replies_keep_the_exchange_accessible() -> Result<()> 
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ true)?;
     install_fixture_dot(&mut app, &mut tui, client);
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let generation = app.threads.dots.room.as_ref().unwrap().generation;
     let message = |id: u8, author: &str, text: &str, parent: Option<&str>| -> Message {
         serde_json::from_value(json!({
@@ -454,6 +457,7 @@ async fn opened_reply_stays_selected_after_scrolling_into_the_panel() -> Result<
         (false, 80, 18),
     ] {
         let (mut app, mut server, _) = fixture(owned).await?;
+        crate::app::test_support::use_ctrl_x_leader(&mut app)?;
         let mut tui = crate::tui::test_support::make_test_tui_with_size(
             ratatui::layout::Size::new(width, height),
         )?;
@@ -684,6 +688,7 @@ async fn sixel_geometry_changes_keep_dot_find_in_place_and_the_draft_intact() ->
 #[tokio::test]
 async fn replies_keep_quotes_to_earlier_replies_but_not_the_root() -> Result<()> {
     let (mut app, mut server, mut tui) = fixture(/*owned*/ true).await?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let room = app.threads.dots.room.as_mut().unwrap();
     room.messages.truncate(3);
     for message in &mut room.messages[1..] {
@@ -801,6 +806,7 @@ async fn replies_keep_quotes_to_earlier_replies_but_not_the_root() -> Result<()>
 #[tokio::test]
 async fn consecutive_escape_returns_from_inline_replies_and_room_reader() -> Result<()> {
     let (mut app, mut server, mut tui) = fixture(/*owned*/ false).await?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     for event in [
         TuiEvent::Draw,
         TuiEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)),
@@ -853,6 +859,7 @@ async fn returning_from_replies_preserves_the_accepted_find_hit() -> Result<()> 
 #[tokio::test]
 async fn enter_on_the_original_in_replies_keeps_the_reader_and_hints() -> Result<()> {
     let (mut app, mut server, mut tui) = fixture(/*owned*/ true).await?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     for event in [
         TuiEvent::Draw,
         TuiEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)),

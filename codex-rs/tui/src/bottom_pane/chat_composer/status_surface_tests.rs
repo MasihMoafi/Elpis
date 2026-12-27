@@ -1003,7 +1003,11 @@ fn shortcut_help_stays_above_the_prompt_and_bottom_status() {
         } else {
             "/keymap customize · In chat, Tab shows or hides the Context Ledger"
         };
-        assert!(rows[..prompt_row].iter().any(|line| line.trim() == help_footer));
+        assert!(
+            rows[..prompt_row]
+                .iter()
+                .any(|line| line.trim() == help_footer)
+        );
         assert_eq!(text.matches("? / esc close").count(), 1);
         assert_eq!(
             (

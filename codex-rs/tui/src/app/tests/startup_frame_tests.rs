@@ -112,10 +112,8 @@ async fn getting_started_survives_startup_notices_until_queued_command_runs() ->
 
     app.chat_widget
         .restore_startup_input_when_ready(&mut draft, &mut confirmed);
-    assert!(
-        std::iter::from_fn(|| events.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::FetchModels { .. }))
-    );
+    let popup = render_bottom_popup(&app.chat_widget, /*width*/ 100);
+    assert!(popup.contains("Choose a provider"), "{popup}");
     assert!(!guidance_visible(&app));
     server.shutdown().await?;
     Ok(())

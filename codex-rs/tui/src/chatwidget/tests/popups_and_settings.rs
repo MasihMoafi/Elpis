@@ -3642,7 +3642,7 @@ async fn memories_reset_confirmation_snapshot() {
     assert_chatwidget_snapshot!("memories_reset_confirmation", popup);
 
     chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
-    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Choose how Codex uses"));
+    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Choose how Elpis uses"));
     chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
     assert!(chat.no_modal_or_popup_active());
 }
@@ -4726,8 +4726,10 @@ async fn feedback_selection_popup_snapshot() {
         normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80))
     );
     chat.handle_key_event(KeyCode::Enter.into());
+    // The disabled command cannot open a sharing dialog or consume a draft.
+    assert_eq!(chat.composer_text_with_pending(), "/feedback");
     assert!(
-        std::iter::from_fn(|| rx.try_recv().ok())
+        !std::iter::from_fn(|| rx.try_recv().ok())
             .any(|event| matches!(event, AppEvent::OpenFeedback))
     );
     chat.open_feedback(crate::ThreadParamsMode::Embedded);

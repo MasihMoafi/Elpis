@@ -141,6 +141,7 @@ async fn split_status_lines_reflow_across_focus_switches() -> Result<()> {
         }
         assert_eq!(app.current_displayed_thread_id(), Some(focused));
         enable_side_retention(&mut app)?;
+        crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
         app.local_settings.tui.animations = false;
         let size = Size::new(width, height);
         // Resize refreshes the active native status, so install the fixture after reflow.
@@ -239,7 +240,7 @@ async fn split_status_lines_reflow_across_focus_switches() -> Result<()> {
         let frame = side_frame(&mut app, &mut tui, size)?;
         let prefix = frame
             .lines()
-            .find_map(|line| line.split_once("Working ("))
+            .find_map(|line| line.split_once(&format!("{} (", crate::branding::WORKING_LABEL)))
             .expect("companion status")
             .0;
         assert_eq!(!prefix.trim().is_empty(), animations, "{frame}");

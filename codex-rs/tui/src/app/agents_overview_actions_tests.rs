@@ -1330,6 +1330,9 @@ async fn lifecycle_removes_background_and_current_tasks_without_losing_the_dashb
             );
             assert!(app.agents_overview.visible_thread_ids.contains(&id));
             if attach_child {
+                // Reopening starts a new read to replace the deliberately stale parent.
+                finish_overview_refresh(&mut app, &app_server, &mut rx).await;
+                assert!(app.agents_overview.visible_thread_ids.contains(&id));
                 assert!(app.agents_overview.visible_thread_ids.contains(&primary));
             }
             assert_eq!(
@@ -1428,6 +1431,10 @@ async fn lifecycle_removes_background_and_current_tasks_without_losing_the_dashb
             (app.root_thread_id(), app.chat_widget.thread_id()),
             (Some(primary), Some(primary))
         );
+        if missing_primary {
+            // The archive check establishes membership only. The refresh restores the row.
+            finish_overview_refresh(&mut app, &app_server, &mut rx).await;
+        }
         assert_eq!(
             app.agents_overview.visible_thread_ids,
             if attach_child {

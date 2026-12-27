@@ -77,7 +77,7 @@ async fn missing_catalog_uses_configured_effort_for_shortcuts_and_effort() {
     ] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
         chat.thread_id = Some(ThreadId::new());
-        chat.set_model("gpt-6.1-terra");
+        chat.set_model("uncatalogued-model");
         chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
         assert!(chat.preset_for_current_model().is_none());
         let _ = history(&mut rx);
@@ -103,7 +103,7 @@ async fn missing_catalog_uses_configured_effort_for_shortcuts_and_effort() {
 
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     chat.thread_id = Some(ThreadId::new());
-    chat.set_model("gpt-6.1-terra");
+    chat.set_model("uncatalogued-model");
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
     chat.dispatch_command(SlashCommand::Effort);
     let popup = render_bottom_popup(&chat, 120);
@@ -116,7 +116,7 @@ async fn missing_catalog_uses_configured_effort_for_shortcuts_and_effort() {
     assert_eq!(
         effort_events(&mut rx),
         (
-            vec!["gpt-6.1-terra".to_string()],
+            vec!["uncatalogued-model".to_string()],
             vec![Some(ReasoningEffortConfig::Medium)]
         )
     );

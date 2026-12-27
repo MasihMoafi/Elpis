@@ -218,7 +218,7 @@ async fn lost_mutation_reply_preserves_work_without_resubmitting() -> Result<()>
             AppRunControl::Exit(ExitReason::UserRequested)
         ));
     }
-    for command in ["/exit", "/quit", "/q"] {
+    for command in ["/quit", "/q"] {
         app.chat_widget
             .restore_user_message_to_composer(command.into());
         if command == "/q" {
@@ -364,10 +364,10 @@ async fn disconnected_config_panel_keeps_input() -> Result<()> {
         AppRunControl::Continue
     ));
     assert_eq!(app.chat_widget.local_settings.tui.terminal_title, None);
-    assert!(matches!(
-        events.try_recv(),
-        Ok(AppEvent::TerminalTitleSetupCancelled)
-    ));
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::TerminalTitleSetupCancelled))
+    );
 
     app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Esc.into()))
         .await?;

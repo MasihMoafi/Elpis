@@ -1994,7 +1994,7 @@ async fn check_resumed_backend_handoff(running: bool) -> Result<()> {
         .lines()
         .find_map(|row| row.split_once("◌ Opening…"))
         .expect("opening task row");
-    insta::assert_snapshot!(opening_task.trim(), @"› ○ Untitled task");
+    assert_eq!(opening_task.trim(), "› ○ Untitled task");
     let source_approval =
         exec_approval_request(current, "running", "command", /*approval_id*/ None);
     let mut resolved_approval =
@@ -2149,7 +2149,7 @@ async fn check_resumed_backend_handoff(running: bool) -> Result<()> {
             .find(|line| line.contains("destination draft"))
             .expect("destination composer is visible")
             .trim();
-        insta::assert_snapshot!(composer, @"› destination draft");
+        assert_eq!(composer, "› destination draft");
         app.resume_backend_session(
             &mut tui,
             &mut backends,
@@ -2936,6 +2936,7 @@ async fn fresh_session_saves_input_restored_by_a_queued_interrupt() -> Result<()
 #[tokio::test]
 async fn create_statusline_keeps_the_draft_editable() -> Result<()> {
     let (mut app, mut events, mut ops) = make_test_app_with_channels().await;
+    enable_bundled_skills(&mut app)?;
     let cwd = app.config.codex_home.to_path_buf();
     let user_skill = cwd.join("skills/create-statusline");
     std::fs::create_dir_all(&user_skill)?;

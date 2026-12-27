@@ -76,8 +76,8 @@ async fn cloud_plugins_picker_preserves_draft_and_autocomplete_submits() {
     let plugin_id = "plugins~Plugin_calendar";
     chat.insert_str("Draft");
 
-    let drain = chat.submit_queued_slash_prompt(UserMessage::from("/plugins").into());
-    assert_eq!(drain, QueueDrain::Stop);
+    // Elpis hides the slash command. Exercise the cloud picker through its normal action.
+    chat.dispatch_command(SlashCommand::Plugins);
     let plugins = vec![PluginCapabilitySummary {
         config_name: plugin_id.to_string(),
         display_name: "Calendar".to_string(),

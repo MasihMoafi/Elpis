@@ -84,12 +84,12 @@ async fn a_split_bold_opener_waits_for_the_heading_text() {
     let start = Instant::now();
     for (ms, chunk) in [(0, "*"), (32, "*Reading files*")] {
         delta(&mut chat, "first", chunk);
-        assert_heading(&mut chat, start, &[ms], "Working");
+        assert_heading(&mut chat, start, &[ms], crate::branding::WORKING_LABEL);
     }
-    // Repeating Working between draws should preserve the handoff from that label.
+    // Repeating the working label between draws should preserve the handoff from that label.
     chat.restore_reasoning_status_header();
     delta(&mut chat, "first", "*");
-    assert_heading(&mut chat, start, &[64], "Working");
+    assert_heading(&mut chat, start, &[64], crate::branding::WORKING_LABEL);
     assert_heading(&mut chat, start, &[1000], "Reading files");
 }
 
@@ -124,12 +124,8 @@ async fn reasoning_status_accepts_bold_text_with_a_plain_suffix() {
         .header()
         .to_string();
 
-    insta::assert_debug_snapshot!(vec![before_close, after_close], @r###"
-    [
-        "Working",
-        "Checking tests: running suite",
-    ]
-    "###);
+    assert_eq!(before_close, crate::branding::WORKING_LABEL);
+    assert_eq!(after_close, "Checking tests: running suite");
 }
 
 #[tokio::test]
@@ -211,7 +207,7 @@ async fn reasoning_status_tracks_items_and_restores_after_tool_activity() {
     chat.on_task_started();
     assert_eq!(
         chat.bottom_pane.status_widget().unwrap().header(),
-        "Working"
+        crate::branding::WORKING_LABEL
     );
 }
 

@@ -241,9 +241,6 @@ async fn commands_can_precede_the_sparkle_but_inserted_or_typed_drafts_cannot() 
                     type_into(&mut app.chat_widget, command);
                     app.chat_widget
                         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-                    if command == "/status" {
-                        app.chat_widget.handle_key_event(KeyCode::Esc.into());
-                    }
                 }
             }
             "mention" => {
@@ -370,7 +367,7 @@ async fn a_command_pending_on_fresh_astra_start_can_finish_before_the_sparkle() 
         );
 
         app.chat_widget.handle_key_event(KeyCode::Enter.into());
-        if command == "/status" {
+        if command == "/usage" {
             app.chat_widget.handle_key_event(KeyCode::Esc.into());
         }
         assert_eq!(visible(&app.chat_widget), visible_after, "{command}");

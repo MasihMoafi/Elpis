@@ -2765,6 +2765,7 @@ async fn open_agent_picker_selects_delegated_app_server_helper() -> Result<()> {
     let picker = render_bottom_popup(&app.chat_widget, /*width*/ 80);
     assert!(picker.contains("Helper"), "{picker}");
     while app_event_rx.try_recv().is_ok() {}
+    app.chat_widget.handle_key_event(KeyCode::Down.into());
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_matches!(
@@ -3426,6 +3427,8 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
     while events.try_recv().is_ok() {}
     let mut tui = crate::tui::test_support::make_test_tui()?;
     enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     app.local_settings.tui.animations = false;
     tui.set_owned_screen(/*owned*/ true)?;
 
@@ -3665,7 +3668,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
     assert_eq!(app.current_displayed_thread_id(), Some(parent));
     app.threads.pending_server_profiles.remove(&parent);
     app.local_settings.tui.keymap = toml::from_str("[list]\naccept = ['f5 g']")?;
-    enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let painted_frame = std::mem::take(&mut app.conversation_frame);
     let pane = app.sidebar_mut();
     let child_choice = pane.chat_tabs().choice_index(child).expect("saved child");
@@ -13514,6 +13517,18 @@ async fn side_backtrack_rejection_reports_unavailable_message_snapshot() {
         rendered
     );
 }
+
+fn enable_bundled_skills(app: &mut App) -> Result<()> {
+    let path = app.config.codex_home.join("config.toml");
+    let settings = "[skills]\ndefault_enabled = true\n[skills.bundled]\nenabled = true\n";
+    std::fs::write(&path, settings)?;
+    app.config.config_layer_stack = app
+        .config
+        .config_layer_stack
+        .with_user_config(&path, toml::from_str(settings)?)?;
+    Ok(())
+}
+
 async fn start_config_write_test_app_server(app: &App) -> Result<AppServerSession> {
     Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await
 }

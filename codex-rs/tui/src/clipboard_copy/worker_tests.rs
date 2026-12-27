@@ -599,10 +599,10 @@ async fn right_click_paste_uses_normal_input_and_discards_stale_reads() {
             .unwrap();
         }
         if matches!(change, "submit" | "queue") {
-            let code = if change == "submit" {
-                KeyCode::Enter
+            let key = if change == "submit" {
+                KeyEvent::from(KeyCode::Enter)
             } else {
-                KeyCode::Tab
+                crate::chatwidget::tests::helpers::queue_key()
             };
             for kind in [
                 KeyEventKind::Press,
@@ -612,10 +612,7 @@ async fn right_click_paste_uses_normal_input_and_discards_stale_reads() {
                 app.handle_tui_event(
                     &mut tui,
                     &mut server,
-                    TuiEvent::Key(KeyEvent {
-                        kind,
-                        ..code.into()
-                    }),
+                    TuiEvent::Key(KeyEvent { kind, ..key }),
                 )
                 .await
                 .unwrap();

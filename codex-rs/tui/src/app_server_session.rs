@@ -5831,7 +5831,7 @@ mod tests {
         let mut meta: serde_json::Value = serde_json::from_str(meta)?;
         meta["payload"]["history_base"] = serde_json::json!({
             "thread_id": ThreadId::new().to_string(),
-            "end_ordinal_exclusive": meta["ordinal"].clone(),
+            "end_ordinal_exclusive": 45_271,
             "end_byte_offset": 41_901_968,
         });
         std::fs::write(&path, format!("{meta}\n{rest}"))?;

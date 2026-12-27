@@ -973,24 +973,24 @@ async fn slash_popup_paints_pending_text_and_selection_together() -> Result<()> 
     app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
         .await?;
     let before = screen(&tui);
-    assert!(before.contains("› /skills "), "{before}");
+    assert!(before.contains("› /settings "), "{before}");
 
     app.handle_tui_event(
         &mut tui,
         &mut server,
-        TuiEvent::Key(KeyCode::Char('t').into()),
+        TuiEvent::Key(KeyCode::Char('k').into()),
     )
     .await?;
     app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
         .await?;
-    // A preview of /st would still offer /skills on Enter until the edit settles.
+    // A preview of /sk would still offer /settings on Enter until the edit settles.
     assert_eq!(screen(&tui), before);
     tokio::time::advance(Duration::from_millis(10)).await;
     app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
         .await?;
     let after = screen(&tui);
     assert!(
-        after.contains("› /st\n") && after.contains("› /status "),
+        after.contains("› /sk\n") && after.contains("› /skills "),
         "{after}"
     );
     tokio::time::resume();

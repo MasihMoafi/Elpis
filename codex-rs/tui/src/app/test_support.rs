@@ -129,9 +129,24 @@ pub(super) fn use_modal_agents_overview(app: &mut App) {
         .push(("features.tui_workspace".to_owned(), false.into()));
 }
 
+/// Opt into Ctrl+X chords when driving the leader from the main composer.
+/// Without an explicit binding, Elpis reserves Ctrl+X for the Context Ledger.
+pub(super) fn use_ctrl_x_leader(app: &mut App) -> Result<()> {
+    app.local_settings.tui.keymap.global.leader = Some(codex_config::types::KeybindingsSpec::One(
+        codex_config::types::KeybindingSpec("ctrl-x".into()),
+    ));
+    resolve_test_keymap(app)?;
+    app.update_chat_keymap(app.local_settings.tui.keymap.clone());
+    Ok(())
+}
+
 pub(super) fn enable_side_retention(app: &mut App) -> Result<()> {
     app.config.features.enable(Feature::TuiWorkspace)?;
     app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
+    resolve_test_keymap(app)
+}
+
+fn resolve_test_keymap(app: &mut App) -> Result<()> {
     app.keymap = crate::keymap::RuntimeKeymap::for_session(
         &app.local_settings.tui.keymap,
         app.local_settings.workspace_enabled(&app.config),

@@ -1024,7 +1024,7 @@ async fn status_modal_selects_and_copies_fields_through_an_active_turn() {
     chat.bottom_pane.set_task_running(/*running*/ true);
     let running = render(&chat, 80);
     assert!(
-        running.contains("Working") && !running.contains("to interrupt"),
+        running.contains(crate::branding::WORKING_LABEL) && !running.contains("to interrupt"),
         "{running}"
     );
     chat.handle_key_event(KeyCode::Esc.into());

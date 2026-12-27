@@ -127,7 +127,7 @@ async fn agents_overview_startup_restores_saved_grouping_and_lists_late_cloud_th
         }
     })
     .await??;
-    insta::assert_snapshot!(grouping_header, @"Agent command center  Group: Status  ⌃g");
+    insta::assert_snapshot!(grouping_header, @"Agent command center  Group: Status  ⌃g  View: list");
 
     // Local renders before discovery finishes. Cross the old startup deadline without
     // a wall-clock sleep, then deliver Cloud while Command Center is still open.

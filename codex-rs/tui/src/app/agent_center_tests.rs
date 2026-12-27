@@ -533,23 +533,23 @@ async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
     let mut arrival = overview_thread(delta, /*parent_thread_id*/ None, "Delta", working);
     arrival.updated_at += 100;
     threads.push(arrival);
-    let mut child = overview_thread(
+    let mut child_thread = overview_thread(
         child,
         /*parent_thread_id*/ None,
         "Child",
         ThreadStatus::SystemError,
     );
-    child.parent_thread_id = Some(bravo.to_string());
-    threads.push(child);
+    child_thread.parent_thread_id = Some(bravo.to_string());
+    threads.push(child_thread);
     assert_eq!(
         app.agents_overview_view(threads.clone(), Some(bravo))
             .thread_ids(),
-        vec![delta, alpha, bravo, charlie]
+        vec![delta, alpha, bravo, child, charlie]
     );
     threads[1].status = ThreadStatus::Idle;
     let mut view = app.agents_overview_view(threads.clone(), Some(bravo));
     view.dock_focused = Some(true);
-    assert_eq!(view.thread_ids(), vec![delta, alpha, bravo, charlie]);
+    assert_eq!(view.thread_ids(), vec![delta, alpha, bravo, child, charlie]);
     let selected = &view.rows[view.selected_index().unwrap()];
     assert_eq!(selected.group, AgentsOverviewGroup::Ready);
     assert!(selected.details.lines.is_empty());
@@ -572,7 +572,7 @@ async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
         active_flags: vec![ThreadActiveFlag::WaitingOnApproval],
     };
     let mut view = app.agents_overview_view(threads.clone(), Some(bravo));
-    assert_eq!(view.thread_ids(), vec![bravo, delta, alpha, charlie]);
+    assert_eq!(view.thread_ids(), vec![bravo, child, delta, alpha, charlie]);
     // A heading and a blank row in the list don't select or activate a task.
     let heading = painted_row(&text, "Working  ");
     let blank = area.height - 3;
@@ -1882,10 +1882,8 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
     let wide = Size::new(/*width*/ 90, /*height*/ 14);
     let mut tui = crate::tui::test_support::make_test_tui_with_size(wide)?;
     tui.set_owned_screen(/*owned*/ true)?;
-    app.config.features.enable(Feature::TuiWorkspace)?;
-    app.keymap =
-        RuntimeKeymap::for_session(&app.local_settings.tui.keymap, /*workspace*/ true).unwrap();
-    app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
+    crate::app::test_support::enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let id = ThreadId::from_u128(/*value*/ 12);
     app.bind_test_backend(server.backend_id());
     app.backend_registry.connect(&server);
@@ -2344,14 +2342,14 @@ async fn search_sort_tab_respects_configured_list_bindings_and_rename() {
         ThreadStatus::Idle,
     );
     let config: TuiKeymap = toml::from_str(
-        "[list]\nmove_down = 'tab'\naccept = 'x'\n[agents]\ntoggle_grouping = 'ctrl-a'",
+        "[list]\nmove_down = 'tab'\naccept = 'x'\n[agents]\ntoggle_grouping = 'ctrl-e'",
     )
     .unwrap();
     app.keymap = RuntimeKeymap::from_config(&config).unwrap();
     let mut view = app.agents_overview_view(vec![thread], Some(id));
     view.handle_key_event(KeyCode::Char('/').into());
     let search = screen(&view, /*width*/ 88, /*height*/ 16);
-    let group_key = crate::key_hint::ctrl(KeyCode::Char('a')).display_label();
+    let group_key = crate::key_hint::ctrl(KeyCode::Char('e')).display_label();
     assert!(
         search.contains(&format!("Group: Project  {group_key}")),
         "{search}"
@@ -2375,7 +2373,7 @@ async fn search_sort_tab_respects_configured_list_bindings_and_rename() {
         "{rename}"
     );
     assert!(!rename.contains("x rename"), "{rename}");
-    view.handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    view.handle_key_event(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
     assert_eq!(
         app.agents_overview.view_state.lock().unwrap().grouping,
         AgentsOverviewGrouping::Project
@@ -2798,11 +2796,17 @@ async fn tui_pointer_selects_visible_agents_and_updates_the_conversation() -> Re
                 .iter()
                 .map(ratatui::buffer::Cell::symbol)
                 .collect::<String>();
-            assert_eq!(
-                text.contains("No matching tasks"),
-                empty,
-                "painted filter tab {label}"
-            );
+            assert_eq!(text.contains("Pointer task "), !empty, "painted filter tab {label}");
+            if filtered && empty {
+                // The history request is still in flight, so an empty result is not final.
+                assert!(text.contains("Searching history…"), "{text}");
+            } else {
+                assert_eq!(
+                    text.contains("No matching tasks"),
+                    empty,
+                    "painted filter tab {label}"
+                );
+            }
         }
         if !filtered {
             app.handle_tui_event(

@@ -3,6 +3,7 @@
 A hung test must fail the job without hiding other failures or unreviewed frames.
 The ordinary Cargo environment and the complete libtest inventory are preserved.
 """
+import contextlib
 import os
 import re
 import signal
@@ -15,10 +16,17 @@ TIMEOUT = 120
 
 
 def run(binary, names, flags):
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile() as output, contextlib.ExitStack() as cleanup:
+        # Startup drains queued input before the first interactive modal. A pipe
+        # on a headless worker cannot exercise crossterm's terminal reader.
+        stdin = None
+        if any("::agents_overview_startup_" in name for name in names):
+            master, stdin = os.openpty()
+            cleanup.callback(os.close, master)
+            cleanup.callback(os.close, stdin)
         child = subprocess.Popen(
             [binary, *names, "--exact", *flags],
-            stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+            stdin=stdin, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
         )
         try:
             code = child.wait(timeout=TIMEOUT if len(names) > 1 else 45)

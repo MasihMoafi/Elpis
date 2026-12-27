@@ -121,6 +121,7 @@ async fn system_motion_suppresses_animations_without_changing_saved_preferences(
 async fn local_load_preserves_defaults_and_resolved_overrides() -> anyhow::Result<()> {
     for (config_text, expected_server) in [
         ("", None),
+        ("[tui]\nfullscreen_transcript = true\n", None),
         (
             r#"
 [tui]
@@ -185,7 +186,7 @@ fast_default_opt_out = true
         ];
         // Only the final load sees this managed layer.
         let managed = home.path().join("managed_config.toml");
-        let managed_override = !config_text.is_empty();
+        let managed_override = expected_server.is_some();
         if managed_override {
             std::fs::write(
                 &managed,
@@ -202,8 +203,8 @@ fast_default_opt_out = true
             .await?;
         assert_eq!(config.startup_warnings, Vec::<String>::new());
         assert_eq!(config.tui_mouse_scroll_speed, Some(1.5));
-        assert!(config.tui_fullscreen_transcript);
-        assert_eq!(config.tui_collapse_turn_details, config_text.is_empty());
+        assert_eq!(config.tui_fullscreen_transcript, !config_text.is_empty());
+        assert_eq!(config.tui_collapse_turn_details, !managed_override);
         let bootstrap = crate::legacy_core::config::load_config_toml_with_layer_stack(
             home.path(),
             Some(&project_cwd),
@@ -222,7 +223,7 @@ fast_default_opt_out = true
         )?;
         assert_eq!(early.tui.disable_paste_burst, Some(true));
         let mut expected = early;
-        expected.history = if config_text.is_empty() {
+        expected.history = if !managed_override {
             History::default()
         } else {
             History {
@@ -237,7 +238,10 @@ fast_default_opt_out = true
         }
         let settings = LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?;
         assert_eq!(settings, expected);
-        assert_eq!(settings.transcript_mode.is_owned(), !managed_override);
+        assert_eq!(
+            settings.transcript_mode.is_owned(),
+            !config_text.is_empty() && !managed_override
+        );
         assert_eq!(config.features.legacy_feature_usages().count(), 1);
         assert_eq!(settings.tui.theme.as_deref(), Some("project-theme"));
         assert_eq!(

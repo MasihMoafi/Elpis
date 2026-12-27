@@ -363,7 +363,7 @@ async fn disconnected_tab_keeps_exact_exit_out_of_the_queue() {
 #[tokio::test]
 async fn reconnect_keeps_a_split_command_unselected_in_the_new_widget() {
     let (mut chat, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.apply_external_edit("/exit".into());
+    chat.apply_external_edit("/quit".into());
     for key in [KeyCode::End, KeyCode::Left, KeyCode::Left, KeyCode::Down] {
         chat.handle_key_event(key.into());
     }
@@ -379,7 +379,7 @@ async fn reconnect_keeps_a_split_command_unselected_in_the_new_widget() {
             restored.composer_text_with_pending(),
             restored.bottom_pane.composer_cursor()
         ),
-        ("/exit".to_owned(), "/ex".len())
+        ("/quit".to_owned(), "/qu".len())
     );
 }
 
@@ -391,11 +391,14 @@ async fn reconnect_keeps_a_dismissed_command_popup_closed() {
     let mut input = chat.capture_thread_input_state().expect("offline draft");
     input.reconnect_pending = true;
 
-    let (mut restored, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    let (mut restored, mut events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
     restored.restore_reconnected_input(Some(input), &[]);
     assert!(restored.bottom_pane.no_modal_or_popup_active());
     restored.handle_key_event(KeyCode::Enter.into());
-    assert!(restored.has_active_view());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::OpenConfigPanel(None)))
+    );
 }
 
 #[tokio::test]

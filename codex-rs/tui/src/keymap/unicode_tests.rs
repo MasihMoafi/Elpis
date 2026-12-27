@@ -123,7 +123,7 @@ fn reserved_shift_tab_rejects_configured_chords_and_leader() {
         let error = RuntimeKeymap::from_config(&config)
             .expect_err("configured Shift+Tab must remain reserved");
         assert!(
-            error.contains("fixed.cycle_collaboration_mode"),
+            error.contains("fixed.cycle_permission_mode"),
             "{setting}: {error}"
         );
     }

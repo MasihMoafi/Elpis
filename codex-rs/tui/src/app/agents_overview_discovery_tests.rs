@@ -171,7 +171,7 @@ async fn overview_excludes_unmaterialized_peers_until_their_first_turn() -> Resu
         HashSet::from([saved_id, empty_ids[0]])
     );
     // A fresh overview after reconnect repeats the same filtering.
-    app.agents_overview.initialized.clear();
+    app.reset_agents_overview_discovery(session.backend_id());
     app.threads.overview.threads.clear();
     app.refresh_agents_overview_threads(&session);
     finish_overview_refresh(&mut app, &session, &mut rx).await;

@@ -21,6 +21,7 @@ use unicode_width::UnicodeWidthStr;
 async fn sidebar_links_restore_hidden_and_unfocused_tabs_until_a_manual_switch() -> Result<()> {
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     app.local_settings.tui.animations = false;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ true)?;
@@ -996,9 +997,9 @@ size 123
     }
     assert!(app.sidebar().unwrap().visible_content() == document);
 
-    // Repeat the pointer round trip with the default workspace shortcut.
+    // Repeat the pointer round trip with the workspace shortcut on an explicit leader.
     app.local_settings.tui.keymap = Default::default();
-    enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let leader = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
     let toggle = KeyEvent::from(KeyCode::Char('s'));
     for key in [leader, toggle, leader] {

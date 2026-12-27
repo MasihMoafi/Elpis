@@ -351,6 +351,7 @@ async fn empty_thread_backend_chord_preserves_draft_until_first_submission() -> 
     let (mut app, mut events, _operations) = make_test_app_with_channels().await;
     let session = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
     app.configure_test_session(session);
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     app.chat_widget
         .apply_external_edit("first draft".to_string());
@@ -477,11 +478,8 @@ async fn vim_count_survives_only_completed_chords() -> Result<()> {
         ("02zz", "ab!cdef"),
     ] {
         let (mut app, mut tui, mut app_server) = chord_app().await?;
-        let config: TuiKeymap = toml::from_str("[vim_normal]\nmove_right = 'z z'")?;
-        let runtime =
-            RuntimeKeymap::from_config(&config).map_err(|error| color_eyre::eyre::eyre!(error))?;
-        app.chat_widget.apply_keymap_update(config, &runtime);
-        app.keymap = runtime;
+        app.local_settings.tui.keymap = toml::from_str("[vim_normal]\nmove_right = 'z z'")?;
+        crate::app::test_support::use_ctrl_x_leader(&mut app)?;
         app.chat_widget.toggle_vim_mode_and_notify();
         app.chat_widget.insert_str("abcdef");
         for (index, key) in command.chars().enumerate() {
@@ -1732,6 +1730,7 @@ async fn selection_after_live_commit_uses_the_refreshed_frame() -> Result<()> {
 async fn pane_direction_without_neighbor_preserves_fresh_typing() -> Result<()> {
     let (mut app, mut tui, mut app_server) = chord_app().await?;
     super::enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     tui.set_owned_screen(/*owned*/ true)?;
 
     press(&mut app, &mut tui, &mut app_server, ctrl('x')).await?;
@@ -1884,6 +1883,7 @@ async fn conversation_only_hides_both_panes_and_returns_typing_to_the_draft() ->
     let open_both = [ctrl('x'), plain('t'), ctrl('x'), plain('a')];
     let mut app = make_test_app().await;
     super::enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     app.local_settings.tui.animations = false;
     let mut server = start_config_write_test_app_server(&app).await?;
     let size = ratatui::layout::Size::new(/*width*/ 185, /*height*/ 18);
@@ -2031,6 +2031,7 @@ async fn conversation_only_allows_fresh_typing_but_guards_action_keys() -> Resul
 async fn sidebar_chooser_resize_survives_startup_thread_assignment() -> Result<()> {
     let (mut app, mut tui, mut server) = chord_app().await?;
     super::enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     tui.set_owned_screen(/*owned*/ true)?;
     app.local_settings.tui.animations = false;
     let size = ratatui::layout::Size::new(/*width*/ 165, /*height*/ 12);
@@ -2135,6 +2136,7 @@ async fn sidebar_chooser_preserves_the_parent_draft_and_starts_a_side_chat() -> 
     let mut tui = crate::tui::test_support::make_test_tui()?;
     app.local_settings.tui.keymap = toml::from_str("[list]\naccept = ['f5 g']")?;
     super::enable_side_retention(&mut app)?;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     tui.set_owned_screen(/*owned*/ true)?;
     let parent = ThreadId::new();
     server.remember_thread_history_mode(parent, ThreadHistoryMode::Legacy);

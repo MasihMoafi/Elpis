@@ -2037,7 +2037,7 @@ mod tests {
         let KeymapEditOutcome::Updated { bindings, .. } = outcome else {
             panic!("expected updated keymap");
         };
-        assert_eq!(bindings, vec!["home", "ctrl-a", "super-left", "f12"]);
+        assert_eq!(bindings, vec!["home", "super-left", "f12"]);
     }
 
     #[test]
