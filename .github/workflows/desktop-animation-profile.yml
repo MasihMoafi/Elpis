@@ -10,6 +10,10 @@ on:
         description: 'Optional ancestor commit for comparing the previous bridge on the same worker'
         type: string
         default: ''
+      renderer_reference:
+        description: 'Optional previously verified desktop run for the same five-chat comparison'
+        type: string
+        default: ''
       controls:
         description: 'Exercise custom controls, chat history and report appearance'
         type: boolean
@@ -57,7 +61,6 @@ jobs:
         run: |
           mkdir -p "$ELPIS_REVIEW_SHOTS"
           npm ci --ignore-scripts --no-audit --no-fund
-          node bridge/build-resources.mts
           npm run -s build
           node --test tests/follow-ups.test.mts
           node --test tests/palette-visibility.test.cts
@@ -68,11 +71,13 @@ jobs:
           node --test --test-name-pattern='compact|compaction|context threshold|live threshold' tests/{slash-commands,preferences}.test.cts
           node --test --test-name-pattern='a continued chat hides|a continued chat can hide|a failed local hide' tests/rewind-parity.test.cts
           node --test --test-name-pattern='a context reminder follows' desktop/state.test.cts
+          node --test --test-concurrency=1 --test-name-pattern='a new Board plans directly|empty map keeps|sessions map navigation|scheduling puts timing|a skill switch flips|a file is edited in place|Trajectory keeps|large Rust files paint' \
+            tests/{canvas-basics,sessions-map,automations,customize,files-pane,observability,file-opening-performance}.test.cts
           if [[ "${{ inputs.context_only }}" == 'true' ]]; then exit 0; fi
           node --test --test-concurrency=2 --test-name-pattern='a provisional inline edit|question draft recovery|an unanswered question in a split page|pending question navigation|Shift.Tab leaves|Tab queues typed text|queued image keeps|shell draft|empty shell' tests/{chat-feedback,history-paging,question-replies,mode-cycle,follow-up-queue}.test.cts
           node --test tests/{async-question-paste,send-feedback-ui}.test.cts
           node --test --test-concurrency=2 tests/{composer-labels-narrow,composer-labels,composer-visibility,composer-voice-errors,control-menu-focus,composer-consistency}.test.cts
-          node --test --test-concurrency=2 --test-name-pattern='moved branches stay visible|the Agents panel follows|working status keeps the layout steady|scroll-to-bottom button|a new Board plans directly|voice controls release the microphone|a number key answers|removing a sibling keeps|Trajectory keeps|later replies leave questions|a second question preserves|sending a separate message|the bar and open Matilda' \
+          node --test --test-concurrency=2 --test-name-pattern='moved branches stay visible|the Agents panel follows|working status keeps the layout steady|scroll-to-bottom button|voice controls release the microphone|a number key answers|removing a sibling keeps|later replies leave questions|a second question preserves|sending a separate message|the bar and open Matilda' \
             tests/{chat-organize,chat-working-layout,scroll-to-bottom,canvas-basics,voice,observability,chat-question-history,question-replies,matilda-companion}.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
@@ -181,6 +186,8 @@ jobs:
           base="$RUNNER_TEMP/bridge-reference"
           mkdir -p "$base"
           git archive "$REF" tools/elpis-claude codex-rs/prompts | tar -xf - -C "$base"
+          # Both bridges resolve the Matilda session and goal modules from this desktop.
+          ln -s "$GITHUB_WORKSPACE/apps" "$base/apps"
           ln -s "$GITHUB_WORKSPACE/tools/elpis-claude/node_modules" "$base/tools/elpis-claude/node_modules"
           echo "ELPIS_MEMORY_REFERENCE_BRIDGE=$base/tools/elpis-claude/acp-bridge.mts" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -192,6 +199,24 @@ jobs:
           run-id: 51924351753
           github-token: ${{ github.token }}
           path: engine
+      - name: Fetch the previously tested renderer
+        if: inputs.renderer_reference != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer
+          run-id: ${{ inputs.renderer_reference }}
+          github-token: ${{ github.token }}
+          path: comparison
+      - name: Check renderer ancestry before opening any windows
+        if: inputs.renderer_reference != ''
+        working-directory: .
+        run: |
+          set -euo pipefail
+          ref=$(cat comparison/out/.commit)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$ref" HEAD
+          test -s comparison/out/.elpis-ui-receipt.json
+          echo "ELPIS_MEMORY_REFERENCE_OUT=$PWD/comparison/out" >> "$GITHUB_ENV"
       - name: Compare whole application memory on isolated profiles
         run: |
           (cd ../../engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
@@ -205,17 +230,18 @@ jobs:
             bridge/{love-spot-pages,matilda-companion,love-spot-changing,love-spot-talk-matilda,love-spot-talk-note}.test.mts bridge/love-spot-painting.test.cts desktop/package.test.mts
           bash scripts/build-desktop-tool.sh
           node node_modules/electron/install.js
-          if ! command -v bwrap; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends bubblewrap
-          fi
-          bwrap --version
-          node --test --test-concurrency=1 ../../tools/elpis-claude/test/{openai-credits,openai-credits-acp}.test.mts
+          # Shell sandbox behavior is exercised on the namespace-capable Linux worker.
+          node --test ../../tools/elpis-claude/test/openai-credits-acp.test.mts
+          node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
       - name: Measure complete application trees and compare workloads
         if: "!cancelled()"
         run: |
-          xvfb-run -a node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64
-          xvfb-run -a node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true \
+              ELPIS_MEMORY_REFERENCE_BRIDGE="$4" ELPIS_MEMORY_REFERENCE_OUT="$5" \
+              xvfb-run -a bash -ec "node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64 && node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64"
+          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT"
   stream:
     if: inputs.stream_base != ''
     runs-on: ubuntu-24.04

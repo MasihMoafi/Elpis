@@ -2,14 +2,15 @@ import dynamic from "next/dynamic";
 import { LoveSpot } from "./love-spot-view";
 import type React from "react";
 import { AgentsGuide } from "@/components/agents-guide";
-import { CustomizeView } from "@/components/customize-view";
-import { ObservabilityView } from "@/components/observability-view";
 import type { SettingsDestination } from "@/components/settings-view";
 import type { useSidePanel } from "@/components/side-panel";
 import type { TerminalLaunch } from "@/components/terminal-view";
 import { ViewBoundary } from "@/components/view-boundary";
 import type { Thread } from "@/lib/api";
 import type { View } from "@/lib/workspace-types";
+
+const CustomizeView = dynamic(() => import("@/components/customize-view").then(m => m.CustomizeView), { ssr: false });
+const ObservabilityView = dynamic(() => import("@/components/observability-view").then(m => m.ObservabilityView), { ssr: false });
 
 const MotherPage = dynamic(() => import("@/components/mother"), {
   ssr: false,

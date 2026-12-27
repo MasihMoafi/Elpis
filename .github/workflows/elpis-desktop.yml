@@ -44,10 +44,8 @@ jobs:
           key: next-${{ hashFiles('apps/elpis-desktop/package-lock.json') }}-${{ github.sha }}
           restore-keys: next-${{ hashFiles('apps/elpis-desktop/package-lock.json') }}-
       - name: Build the renderer
-        run: |
-          node bridge/build-resources.mts
-          npm run -s build
-          printf '%s\n' "$GITHUB_SHA" > out/.commit
+        # npm runs prebuild to generate bridge resources and postbuild to stamp out/.commit.
+        run: npm run -s build
       - name: Prepare the retained UI checkpoint
         run: |
           bash scripts/fetch-retained.sh

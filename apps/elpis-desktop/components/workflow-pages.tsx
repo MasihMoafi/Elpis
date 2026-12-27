@@ -1,11 +1,10 @@
+import dynamic from "next/dynamic";
+import "@xyflow/react/dist/style.css";
 import { KEY, readGraph, saveRequestGraph } from "@/lib/canvas-storage";
 import { Button } from "@/components/ui/button";
 import { TEMPLATES, withMother, type CanvasGraph } from "@/lib/canvas";
-import { AgentsCanvas } from "@/components/agents-canvas";
-import { SessionsMap } from "@/components/sessions-map/sessions-map";
 import { useEffect, useRef, useState } from "react";
 import type { Viewport } from "@xyflow/react";
-import { AutomationsView } from "@/components/automations-view";
 import { CanvasGuideHelp } from "@/components/canvas-guide-help";
 import { ProjectMenu, projectAt } from "@/components/project-picker";
 import { ViewBoundary } from "@/components/view-boundary";
@@ -17,6 +16,10 @@ import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useSidebarThreads } from "@/lib/use-sidebar-threads";
 import type { useWorkspacePagesState } from "@/lib/use-workspace-pages-state";
 import type { View, WorkflowReplay } from "@/lib/workspace-types";
+
+const AgentsCanvas = dynamic(() => import("@/components/agents-canvas").then(m => m.AgentsCanvas), { ssr: false });
+const SessionsMap = dynamic(() => import("@/components/sessions-map/sessions-map").then(m => m.SessionsMap), { ssr: false });
+const AutomationsView = dynamic(() => import("@/components/automations-view").then(m => m.AutomationsView), { ssr: false });
 
 type Props = {
   teamRoot: Thread | null | undefined;

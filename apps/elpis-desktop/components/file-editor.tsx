@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { findFieldEvents } from "@/lib/find-in-file";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { selectPaneContent } from "@/lib/pane-select";
@@ -10,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
 import { Textarea } from "@/components/ui/textarea";
 import { languageOf } from "@/lib/file-language";
-import { WindowedFileEditor } from "@/components/windowed-file-editor";
+
+export const WindowedFileEditor = dynamic(() => import("@/components/windowed-file-editor").then(m => m.WindowedFileEditor), { ssr: false });
 
 /** The line height in pixels: the same number in components/files-pane.css (--fe-line), which every layer shares. */
 const LINE = 20;

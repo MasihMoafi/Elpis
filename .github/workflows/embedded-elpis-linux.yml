@@ -476,6 +476,12 @@ jobs:
       - name: Install locked desktop bridge dependencies
         working-directory: apps/elpis-desktop
         run: npm ci --ignore-scripts
+      - name: Check approved and refused workspace operations in the Linux sandbox
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          node --test tools/elpis-claude/test/openai-credits.test.mts
       - &provider_history
         name: Provider history and message retention checks
         run: |

@@ -28,7 +28,13 @@ const chats = 5;
 let baseline: { browser: number; schedule: number } | undefined;
 // Rotate each arm through each position to distribute warm-up and runner drift.
 const reference = process.env.ELPIS_MEMORY_REFERENCE_BRIDGE;
-const experiment = reference ? 'candidate' : 'rust-trim';
+const referenceRenderer = process.env.ELPIS_MEMORY_REFERENCE_OUT;
+if (referenceRenderer) {
+  assert.equal(process.env.CI, 'true', 'Only use the disposable comparison checkout');
+  assert.ok(path.isAbsolute(referenceRenderer));
+  assert.ok(fs.existsSync(path.join(referenceRenderer, 'index.html')));
+}
+const experiment = reference || referenceRenderer ? 'candidate' : 'rust-trim';
 const modes = ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
 // Only the disposable app roots receive this override. Leave the driver and launcher defaults alone.
 const tuning = 'glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=65536';
@@ -92,16 +98,21 @@ for (const mode of modes) {
   const home = fs.mkdtempSync('/tmp/elpis-mem-');
   const socket = path.join(home, 'bridge.sock');
   const env = {
-    ...(!reference && mode === experiment ? { GLIBC_TUNABLES: tuning } : {}),
+    ...(mode === 'rust-trim' ? { GLIBC_TUNABLES: tuning } : {}),
     PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY: process.env.XAUTHORITY!, HOME: home, LANG: 'C.UTF-8',
     ELPIS_HOME: home, CODEX_HOME: home, ELPIS_ENGINE_BIN: binary, ELPIS_NODE_BIN: process.execPath,
     XDG_RUNTIME_DIR: home, XDG_CONFIG_HOME: path.join(home, 'cfg'), TMPDIR: home };
-  fs.writeFileSync(path.join(home, 'config.toml'), 'thread_unload_delay_secs = 15\n');
+  fs.writeFileSync(path.join(home, 'config.toml'), 'thread_unload_delay_secs = 15\nopenai_base_url = "http://127.0.0.1:9/v1"\n');
   // Exercise a populated store without copying any user's history.
   const store = path.join(home, 'sessions.json');
   fs.writeFileSync(store, JSON.stringify(Object.fromEntries(Array.from({ length: 120 }, (_, i) => [
     `saved-${i}`, { turns: [{ items: [{ type: 'agentMessage', text: `${i}:` + 'history '.repeat(12500) }] }] },
   ]))));
+  const compareRenderer = referenceRenderer && mode !== experiment;
+  if (compareRenderer) {
+    fs.renameSync('out', 'out-candidate');
+    fs.symlinkSync(referenceRenderer, 'out', 'dir');
+  }
   const started = performance.now();
   const entry = reference && mode !== experiment ? reference : bridge;
   const service = spawn(process.execPath, ['--optimize-for-size', entry], { cwd: home, stdio: 'inherit', env: {
@@ -124,6 +135,10 @@ for (const mode of modes) {
     await page.locator('.startup-splash').waitFor({state:'detached'});
     const readyMs = performance.now() - started;
     await pause(2000);
+    const scriptBytes = await page.evaluate(() => performance.getEntriesByType('resource')
+      .map(row => row as PerformanceResourceTiming)
+      .filter(row => row.initiatorType === 'script')
+      .reduce((sum, row) => sum + row.decodedBodySize, 0));
     const engine = sessionEngine(home, service.pid!, binary);
     const sample = (phase: string) => {
       assert.equal(String(startTicks(`/proc/${engine.pid}`)), engine.token);
@@ -177,7 +192,7 @@ for (const mode of modes) {
     assert.equal(threadIds.size, chats);
     sample('five-chats');
     verifyAllocator(engine, service.pid!, app.process().pid!, credit.pid!, env.GLIBC_TUNABLES);
-    console.log('workload', mode, JSON.stringify({ readyMs, commandsMs, chats: threadIds.size, glibc: env.GLIBC_TUNABLES }));
+    console.log('workload', mode, JSON.stringify({ readyMs, commandsMs, scriptBytes, chats: threadIds.size, glibc: env.GLIBC_TUNABLES }));
     await pause(18000);
     sample('settled');
     const closed = once(credit, 'exit', { signal: AbortSignal.timeout(10000) });
@@ -193,6 +208,11 @@ for (const mode of modes) {
     if (mode === 'node') fs.renameSync(native + '.disabled', native);
     if (credit.connected) credit.send('close');
     await app?.close();
+    if (compareRenderer) {
+      assert.equal(fs.readlinkSync('out'), referenceRenderer);
+      fs.unlinkSync('out');
+      fs.renameSync('out-candidate', 'out');
+    }
     if (credit.exitCode === null) credit.kill();
     if (service.exitCode === null && service.signalCode === null) {
       const exited = once(service, 'exit', { signal: AbortSignal.timeout(10000) });
