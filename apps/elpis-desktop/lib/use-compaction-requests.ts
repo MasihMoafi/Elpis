@@ -1,10 +1,9 @@
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { contextRequest } from "@/components/context-files";
-import { awaitingCompaction, compactBeforeFollowUps } from "@/lib/follow-ups";
+import { awaitingCompaction, pendingCompactions, setCompactionPlan } from "@/lib/follow-ups";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import type { PendingCompaction } from "@/lib/use-composer-panels";
 
-type Threshold = { tokens: number; read?: AbortController };
 type Measurement = { threadId: string; ledger?: { used?: number | null } };
 type UsageEvent = { threadId: string; usage?: { last?: { totalTokens?: number | null } } };
 
@@ -13,21 +12,20 @@ type UsageEvent = { threadId: string; usage?: { last?: { totalTokens?: number | 
 export function useCompactionRequests(
   online: boolean,
   idle: boolean,
-  queued: PendingCompaction[],
   setQueued: Dispatch<SetStateAction<PendingCompaction[]>>,
   notice: Dispatch<SetStateAction<string>>,
 ) {
-  const thresholds = useRef(new Map<string, Threshold>()).current;
+  const reads = useRef(new Map<string, AbortController>()).current;
 
-  function disarm(threadId: string) {
-    thresholds.get(threadId)?.read?.abort();
-    return thresholds.delete(threadId);
+  function stopReading(threadId: string) {
+    reads.get(threadId)?.abort();
+    reads.delete(threadId);
   }
 
   function enqueue(threadId: string, guidance?: string) {
-    disarm(threadId);
+    stopReading(threadId);
     if (awaitingCompaction(threadId)) return;
-    compactBeforeFollowUps(threadId);
+    setCompactionPlan(threadId, "queued");
     setQueued(previous => {
       if (!guidance && previous.some(item => item.threadId === threadId)) return previous;
       return [...previous.filter(item => item.threadId !== threadId), { threadId, ...(guidance ? { guidance } : {}) }];
@@ -35,16 +33,16 @@ export function useCompactionRequests(
   }
 
   function measure(threadId: string, used: number | null | undefined) {
-    const threshold = thresholds.get(threadId);
-    if (!threshold || typeof used !== "number" || !Number.isSafeInteger(used) || used < 0) return;
-    threshold.read?.abort();
-    if (used >= threshold.tokens) enqueue(threadId);
+    const threshold = pendingCompactions.get(threadId);
+    if (typeof threshold !== "number" || typeof used !== "number" || !Number.isSafeInteger(used) || used < 0) return;
+    stopReading(threadId);
+    if (used >= threshold) enqueue(threadId);
   }
 
-  async function read(threadId: string, threshold: Threshold) {
-    threshold.read?.abort();
+  async function read(threadId: string) {
+    stopReading(threadId);
     const controller = new AbortController();
-    threshold.read = controller;
+    reads.set(threadId, controller);
     try {
       const result = await contextRequest<Measurement>(`/threads/${encodeURIComponent(threadId)}/context`, {
         signal: controller.signal,
@@ -52,6 +50,8 @@ export function useCompactionRequests(
       if (!controller.signal.aborted && result.threadId === threadId) measure(threadId, result.ledger?.used);
     } catch {
       // A missing measurement is never a reason to compact. Wait for live usage or reconnect.
+    } finally {
+      if (reads.get(threadId) === controller) reads.delete(threadId);
     }
   }
 
@@ -62,16 +62,25 @@ export function useCompactionRequests(
       measure(threadId, usage?.last?.totalTokens);
     };
     window.addEventListener(CONTEXT_CHANGED, changed);
-    for (const [threadId, threshold] of thresholds) void read(threadId, threshold);
+    for (const [threadId, plan] of pendingCompactions) if (typeof plan === "number") void read(threadId);
     return () => {
       window.removeEventListener(CONTEXT_CHANGED, changed);
-      for (const threshold of thresholds.values()) threshold.read?.abort();
+      for (const controller of reads.values()) controller.abort();
+      reads.clear();
     };
-  }, [online, thresholds]);
+  }, [online, reads]);
+
+  useEffect(() => () => {
+    for (const threadId of pendingCompactions.keys()) setCompactionPlan(threadId, null);
+  }, []);
 
   return (threadId: string, args?: string) => {
     if (args?.toLowerCase() === "cancel") {
-      notice(disarm(threadId) ? "Context threshold cancelled." : "No context threshold set.");
+      if (typeof pendingCompactions.get(threadId) === "number") {
+        stopReading(threadId);
+        setCompactionPlan(threadId, null);
+        notice("Context threshold cancelled.");
+      } else notice("No context threshold set.");
       return;
     }
     if (awaitingCompaction(threadId)) {
@@ -85,15 +94,13 @@ export function useCompactionRequests(
         notice("Use a positive whole number in thousands, such as /compact 200k.");
         return;
       }
-      if (queued.some(item => item.threadId === threadId)) {
+      if (pendingCompactions.get(threadId) === "queued") {
         notice("Compaction already requested.");
         return;
       }
-      disarm(threadId);
-      const threshold = { tokens };
-      thresholds.set(threadId, threshold);
+      setCompactionPlan(threadId, tokens);
       notice(`Compacts this chat once at ${tokens.toLocaleString("en-US")} tokens this session. Use /compact cancel to cancel.`);
-      void read(threadId, threshold);
+      void read(threadId);
       return;
     }
     enqueue(threadId, args);

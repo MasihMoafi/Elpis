@@ -13,6 +13,7 @@ import { measureContextReminder, REMINDER_LABEL, REMINDER_TOKENS, setContextRemi
 import { ContextFiles, contextRequest, contextSaveIssue, type ContextSaveIssue } from "@/components/context-files";
 import { api, retryableReadError } from "@/lib/api";
 import { cacheUse, reconciledCategories } from "@/bridge/token-accounting.mts";
+import { useCompactionPlan } from "@/lib/follow-ups";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
 import { useComposerDisplay } from "@/components/composer-visibility";
@@ -147,6 +148,10 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       window.removeEventListener(TOGGLE_CONTEXT_EVENT, toggle);
     };
   }, []);
+  const plan = useCompactionPlan(threadId);
+  const compactionStatus = plan === "queued"
+    ? "Compaction queued for the end of this reply."
+    : typeof plan === "number" ? `Compacts once at ${plan.toLocaleString("en-US")} tokens.` : null;
   const reminder = useContextReminder(threadId);
   const watching = Boolean(threadId) && (showContextUsage || opened || reminder !== null);
   useEffect(() => {
@@ -310,7 +315,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   };
   return (
     <Popover open={opened} onOpenChange={onOpenChange} triggerId={triggerId}>
-      <Tooltip content={tooltip} suppressed={opened}>
+      <Tooltip content={tooltip} detail={compactionStatus} suppressed={opened}>
         <PopoverTrigger
           ref={ringRef}
           id={triggerId}
@@ -337,6 +342,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
         className="context-ledger"
         style={{ visibility: revealed ? undefined : "hidden" }}
       >
+        {compactionStatus && <p className="context-ledger-note" role="status">{compactionStatus}</p>}
         <LedgerView
           ledger={ledger}
           cache={current?.cache ?? null}

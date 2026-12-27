@@ -127,7 +127,7 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
   });
   const { chooseEffort, startReview, compactChat, exportChat, turnSmartPruneOn, chooseFast, chooseGoal } =
     conversationCommands;
-  const requestCompaction = useCompactionRequests(connected && ready, idle, queuedCompact, setQueuedCompact, setSlashNotice);
+  const requestCompaction = useCompactionRequests(connected && ready, idle, setQueuedCompact, setSlashNotice);
   const nextCompact = useNextCompaction(queuedCompact.filter(({ threadId }) => {
     if (!connected || !ready || runtime.activeTurns[threadId]) return false;
     return selected?.id === threadId ? idle : threads.find(thread => thread.id === threadId)?.status?.type === "idle";

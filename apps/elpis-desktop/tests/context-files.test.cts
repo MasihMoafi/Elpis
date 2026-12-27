@@ -552,3 +552,79 @@ for (const hidden of [false, true]) test(`context reminder warns once, without s
   await popup.getByRole('switch', { name: 'Notify at 250k tokens', checked: false }).waitFor();
   assert.deepEqual(f.errors, []);
 });
+
+test('queued compaction stays visible while drafting, belongs to one chat and clears on handoff', async t => {
+  const f = await fixture({ routes: {
+    ...contextRoutes(),
+    '/api/threads/chat-a/compact': () => ({}),
+    '/api/threads/chat-b/context': () => ({ threadId: 'chat-b', ledger: { used: 10000, window: 200000, categories: [] } }),
+    '/api/threads/chat-b/session-context': () => ({ files: [], goal: null }),
+  } });
+  t.after(() => f.close());
+  const { page, composer } = f;
+  const ring = page.locator('.composer .context-ring');
+  const popup = popupOf(page);
+  const queued = 'Compaction queued for the end of this reply.';
+  await f.open('chat-a');
+  f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 'working' } } });
+  await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+  for (const command of ['/compact keep decisions', '/compact']) {
+    await composer.fill(command);
+    await composer.press('Enter');
+  }
+  await composer.fill('Draft متن');
+  await ring.hover();
+  await page.getByRole('tooltip').getByText(queued, { exact: true }).waitFor();
+  assert.ok(await focused(composer));
+  assert.equal(await composer.inputValue(), 'Draft متن');
+  await captureReview(page, 'context-queued-tooltip');
+  await ring.click();
+  await popup.getByText(queued, { exact: true }).waitFor();
+  await captureReview(page, 'context-queued');
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  assert.equal(await composer.inputValue(), 'Draft متن');
+  await f.open('chat-b');
+  await ring.click();
+  await popup.getByText(/10k \/ 200k/).waitFor();
+  assert.equal(await popup.getByText(queued).count(), 0);
+  assert.equal(f.posts.filter(post => post.path.endsWith('/compact')).length, 0);
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  const handoff = page.waitForResponse('**/api/threads/chat-a/compact');
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 'working', status: 'completed' } } });
+  await handoff;
+  await f.open('chat-a');
+  await ring.click();
+  await popup.getByText(/50k \/ 200k/).waitFor();
+  assert.equal(await popup.getByText(queued).count(), 0);
+  assert.deepEqual(f.posts.filter(post => /\/(compact|turns|steer)$/.test(post.path)),
+    [{ path: '/api/threads/chat-a/compact', body: { instructions: 'keep decisions' } }]);
+  assert.deepEqual(f.errors, []);
+});
+
+test('hidden ring exposes the armed threshold through /context until cancellation', async t => {
+  const f = await fixture({ width: 900, height: 730, colorScheme: 'dark', routes: contextRoutes(),
+    storage: { 'elpis-preferences-v1': JSON.stringify({ showContextUsage: false }) } });
+  t.after(() => f.close());
+  const { page, composer } = f;
+  const popup = popupOf(page);
+  const command = async (text: string) => { await composer.fill(text); await composer.press('Enter'); };
+  await f.open('chat-a');
+  await page.setViewportSize({ width: 600, height: 730 });
+  await command('/compact 200k');
+  await composer.fill('Draft متن');
+  assert.equal(await page.locator('.composer .context-ring').count(), 0);
+  await command('/context');
+  await popup.getByText('Compacts once at 200,000 tokens.', { exact: true }).waitFor();
+  await captureReview(page, 'context-armed-narrow');
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  assert.ok(await focused(composer));
+  await command('/compact cancel');
+  await command('/context');
+  await popup.getByText(/50k \/ 200k/).waitFor();
+  assert.equal(await popup.getByText(/Compacts once/).count(), 0);
+  assert.equal(f.posts.filter(post => /\/(compact|turns|steer)$/.test(post.path)).length, 0);
+  assert.deepEqual(f.errors, []);
+});
