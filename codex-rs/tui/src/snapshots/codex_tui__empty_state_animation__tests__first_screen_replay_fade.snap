@@ -1,0 +1,7 @@
+---
+source: tui/src/empty_state_animation_tests.rs
+expression: "fade_frames.join(\"\\n\")"
+---
+0ms: ⣀ Rgb(158, 170, 188)
+200ms: ⣀ Rgb(99, 108, 126)
+400ms: ⣀ Rgb(40, 47, 64)

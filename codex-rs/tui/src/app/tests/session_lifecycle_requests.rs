@@ -2948,6 +2948,14 @@ async fn cloud_startup_loss_holds_input_and_preserves_event_order() -> Result<()
                 vec!["follow-up"]
             };
             assert_eq!(app.chat_widget.queued_user_message_texts(), expected);
+            // Up reclaims all waiting prompts before it navigates local history.
+            app.chat_widget.handle_key_event(KeyCode::Up.into());
+            assert_eq!(
+                app.chat_widget.composer_text_with_pending(),
+                expected.join("\n")
+            );
+            assert!(app.chat_widget.queued_user_message_texts().is_empty());
+            app.chat_widget.apply_external_edit(String::new());
             if stale {
                 app.chat_widget.handle_key_event(KeyCode::Up.into());
                 assert_eq!(app.chat_widget.composer_text_with_pending(), "later");
@@ -3851,8 +3859,9 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
         );
         app.chat_widget
             .clear_account_models(/*except_provider*/ None);
-        // Open the provider's model list, one level below Elpis's /model picker.
+        // Enter the provider's model list with the same input guard as /model.
         app.chat_widget.open_model_popup();
+        app.chat_widget.defer_input_until_settings_applied();
         let request = std::iter::from_fn(|| events.try_recv().ok())
             .find_map(|event| match event {
                 AppEvent::FetchModels { request_id } => Some(request_id),

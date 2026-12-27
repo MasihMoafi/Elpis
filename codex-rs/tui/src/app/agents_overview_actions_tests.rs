@@ -1495,9 +1495,16 @@ async fn lifecycle_removes_background_and_current_tasks_without_losing_the_dashb
                 .status,
             ThreadStatus::Active { .. }
         ));
-        if attach_child {
-            app.chat_widget.handle_key_event(KeyCode::Up.into());
+        if missing_primary {
+            // The refresh replaced the fixture timestamps with the rollout dates.
+            for thread in app.threads.overview.threads.values_mut().flatten() {
+                thread.updated_at = *OVERVIEW_TIMESTAMP;
+            }
+            app.repaint_agents_overview();
         }
+        // A refresh can retain the parent selection. Up would wrap to the child.
+        app.chat_widget.handle_key_event(KeyCode::Home.into());
+        assert_eq!(app.overview_selected_thread_id(), Some(id));
         app.chat_widget.handle_key_event(key);
         let confirmation = std::iter::from_fn(|| rx.try_recv().ok())
             .find(|event| matches!(event, AppEvent::ConfirmAgentsOverviewAction { .. }))

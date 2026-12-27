@@ -3,41 +3,41 @@ source: tui/src/app/agent_center_tests.rs
 expression: "format!(\"Initial display:\\n{before}\\n\\nAfter subagents fail under Alpha and Ready task:\\n{after}\")"
 ---
 Initial display:
-  Agent command center  Group: Status  ⌃g
-   All 5   Needs you 1   Working 3   Ready 1   Inactive 0                          tab/⇧tab filter
+  Agent command center  Group: Status  ⌃g  View: list
+   All 5   Needs you 1   Working 3   Ready 1   Done 0   Inactive 0                 tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────
-      Tasks                                               │ Task details
-  Needs input  1                                          │
-    ! Needs input                                         │ Alpha
-      Error                                               │ ● Working
-                                                          │
-  Working  3                                              │ Model: Unknown
-    ● Bravo                                               │ Reasoning: Unknown
-      Working                                             │
-    ● Charlie                                             │ Project
-      Working                                             │ /tmp/project
-  › ● Alpha                                               │
-      Working                                             │ Prompt
+      Tasks                                               │ ● Alpha
+  Needs you  1                                            │ Unknown · OpenAI · asked by you
+    ● Needs input                                         │ Started by you
+      Error                                               │ you → Unknown  ask
                                                           │ Alpha
+  Working  3                                              │ Project: /tmp/project
+    ● Bravo                                               │
+      Working                                             │ ▎ Unknown  ◐ working
+    ● Charlie                                             │
+      Working                                             │
+  › ● Alpha                                               │
+      Working                                             │
+                                                          │
   ↓                                                       │
-  ? help · esc back · ↑/↓ move · enter open · n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new
 
 After subagents fail under Alpha and Ready task:
-  Agent command center  Group: Status  ⌃g
-   All 5   Needs you 1   Working 3   Ready 1   Inactive 0                          tab/⇧tab filter
+  Agent command center  Group: Status  ⌃g  View: list
+   All 7   Needs you 1   Working 3   Ready 1   Done 0   Inactive 2                 tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────
-      Tasks                                               │ Task details
-  Needs input  1                                          │
-    ! Needs input                                         │ Alpha
-      Error                                               │ ● Working
-                                                          │
-  Working  3                                              │ Model: Unknown
-    ● 📌  Charlie                                          │ Reasoning: Unknown
+      Tasks                                               │ ● Alpha
+  Needs you  1                                            │ Unknown · OpenAI · asked by you
+    ● Needs input                                         │ Started by you
+      Error                                               │ Children: Failed subagent · 0 running
+                                                          │ you → Unknown  ask
+  Working  4                                              │ Progress update 3
+    ● 📌  Charlie                                          │ Project: /tmp/project
       Working                                             │
-  › ● Alpha                                               │ Project
-      Working                                             │ /tmp/project
+  › ● Alpha                                               │ ▎ Unknown  ◐ working
+      Working                                             │
+    └─● Failed subagent                                   │
+      Inactive                                            │
     ● Bravo                                               │
-      Working                                             │ Prompt
-                                                          │ Progress update 3
   ↓                                                       │
-  ? help · esc back · ↑/↓ move · enter open · n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

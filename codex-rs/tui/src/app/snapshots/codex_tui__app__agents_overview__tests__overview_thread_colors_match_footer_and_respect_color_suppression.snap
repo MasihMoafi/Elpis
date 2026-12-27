@@ -3,5 +3,9 @@ source: tui/src/app/agents_overview_tests.rs
 assertion_line: 80
 expression: "snapshot.join(\"\\n\")"
 ---
-    ● Named task                Unknown                   │ Started by you | title style: Style::new().fg(Color::Rgb(242, 205, 205)).bg(Color::Reset).underline_color(Color::Reset)
-    ● Named task                Unknown                   │ Started by you | title style: Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset)
+selected dot Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset) | title Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset).bold()
+    ● Named task                                          │ Started by you | unread: Rgb(59, 130, 246) | title style: Style::new().fg(Color::Rgb(242, 205, 205)).bg(Color::Reset).underline_color(Color::Reset)
+selected dot Style::new().fg(Color::Reset).bg(Color::Rgb(59, 130, 246)).underline_color(Color::Reset).bold().reversed() | title Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset).bold().reversed()
+selected dot Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset) | title Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset).bold()
+    ● Named task                                          │ Started by you | unread: Reset | title style: Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset)
+selected dot Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset).bold().reversed() | title Style::new().fg(Color::Reset).bg(Color::Reset).underline_color(Color::Reset).bold().reversed()

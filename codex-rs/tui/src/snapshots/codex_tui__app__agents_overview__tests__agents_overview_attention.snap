@@ -3,19 +3,19 @@ source: tui/src/app/agents_overview_tests.rs
 assertion_line: 973
 expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{project}  2\"),\n&normalized_group).replace(&project, \"/tmp/project\")"
 ---
-  Agent command center  Group: Project  g  View: list
-   All 3   Needs you 2   Working 0   Ready 0   Done 0   Inactive 1             tab/⇧tab filter
+  Agent command center  Group: Project  ⌃g  View: list
+   All 4   Needs you 3   Working 0   Ready 0   Done 0   Inactive 1             tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                   Model                   │ ● Repair authentication
-  /tmp/project  3                                     │ Unknown · OpenAI · asked by you
+  /tmp/project  4                                     │ Unknown · OpenAI · asked by you
   › ● Repair authentication   Unknown                 │ Started by you
-    └─● Check dependencies    Unknown                 │ Children: Check dependencies · 0
-    ● Investigate parser      provider/provider/pro…  │ running
-                                                      │ you → Unknown  ask
-                                                      │ Repair authentication
-                                                      │
-                                                      │ ▎ Unknown  ! needs you
-                                                      │
+      Needs you                                       │ Children: Failed agent · 0 running
+    └─● Failed agent          Unknown                 │ you → Unknown  ask
+      Needs you                                       │ Repair authentication
+      └─● Check dependencies  Unknown                 │ Project: /tmp/project
+      Needs you                                       │
+    ● Investigate parser      provider/provider/pro…  │ ▎ Unknown  ! needs you
+      Inactive                                        │
                                                       │ Agent: Check dependencies
                                                       │ Which dependency version should I use?
                                                       │ Open task to review.
@@ -26,4 +26,4 @@ expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{proj
                                                       │
                                                       │
                                                       │
-  ? help  esc back  ↑/↓ move  enter open  s steer  x stop  n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

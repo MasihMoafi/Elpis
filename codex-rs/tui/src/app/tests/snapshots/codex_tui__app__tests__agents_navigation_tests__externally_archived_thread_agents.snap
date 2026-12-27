@@ -2,8 +2,8 @@
 source: tui/src/app/tests/agents_navigation_tests.rs
 expression: "render_bottom_popup(&app.chat_widget, 96)"
 ---
-  Agent command center  Group: Project  ⌃g
-   All 0   Needs you 0   Working 0   Ready 0   Inactive 0                      tab/⇧tab filter
+  Agent command center  Group: Project  ⌃g  View: list
+   All 0   Needs you 0   Working 0   Ready 0   Done 0   Inactive 0             tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────
   Loading tasks…                                      │
                                                       │
@@ -25,4 +25,4 @@ expression: "render_bottom_popup(&app.chat_widget, 96)"
                                                       │
                                                       │
                                                       │
-  ? help · esc back · ↑/↓ move · enter open · n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

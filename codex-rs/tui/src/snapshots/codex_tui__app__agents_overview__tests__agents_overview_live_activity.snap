@@ -3,12 +3,13 @@ source: tui/src/app/agents_overview_tests.rs
 assertion_line: 1185
 expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{project}  1\"),\n&normalized_group).replace(&project, \"/tmp/project\")"
 ---
-  Agent command center  Group: Project  g  View: list
+  Agent command center  Group: Project  ⌃g  View: list
    All 1   Needs you 0   Working 1   Ready 0   Done 0   Inactive 0             tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────
-      Tasks                   Model                   │ ● Check startup performance
+      Tasks                                           │ ● Check startup performance
   /tmp/project  1                                     │ Unknown · OpenAI · asked by you
-  › ● Check startup perform…  Unknown                 │ Started by you
+  › ● Check startup performance                       │ Started by you
+      Working                                         │ Project: /tmp/project
                                                       │
                                                       │ ▎ Unknown  ◐ working
                                                       │
@@ -25,5 +26,4 @@ expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{proj
                                                       │
                                                       │
                                                       │
-                                                      │
-  ? help  esc back  ↑/↓ move  enter open  s steer  x stop  n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

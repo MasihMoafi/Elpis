@@ -2,14 +2,12 @@
 source: tui/src/app/tests.rs
 expression: transcript
 ---
-  /usage - show this session's usage and limits
-  /permissions - choose what Elpis is allowed to do
-  /model - choose what model and reasoning effort to use
+
+  >_ Elpis (v0.5.5)
+     /tmp/project
 
 
 › retained prompt
-
-
 
   [Image #1]
   [Image #2]

@@ -3,15 +3,15 @@ source: tui/src/app/agent_center_tests.rs
 assertion_line: 346
 expression: "screen(&view, 40, 12)"
 ---
-  Agent command center  Group: Projec…
+  Command Center  by Project  ⌃g
   ‹  Ready 1   Done 0   Inactive 1
   ────────────────────────────────────
-      Tasks            Model
+      Tasks
   /tmp/project  1 of 3
-  › ● Unloaded task    Unknown
+  › ○ Unloaded task
+      Inactive
 
 
 
 
-
-  ? help  esc back  ↑/↓ move  enter o…
+  ? help · esc back · ↑/↓ move …

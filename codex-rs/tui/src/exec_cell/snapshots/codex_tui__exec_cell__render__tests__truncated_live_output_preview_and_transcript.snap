@@ -26,7 +26,7 @@ expression: "(preview, compact, transcript)"
     ],
     [
         Line::from_iter([
-            Span::from("•").red().bold(),
+            Span::from("•").bold(),
             Span::from(" "),
             Span::from("Interrupted").bold(),
             Span::from(" "),

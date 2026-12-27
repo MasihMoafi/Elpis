@@ -2153,6 +2153,9 @@ async fn check_resumed_backend_handoff(running: bool) -> Result<()> {
             .lines()
             .find(|line| line.contains("destination draft"))
             .expect("destination composer is visible")
+            .split('│')
+            .next()
+            .unwrap()
             .trim();
         assert_eq!(composer, "› destination draft");
         app.resume_backend_session(

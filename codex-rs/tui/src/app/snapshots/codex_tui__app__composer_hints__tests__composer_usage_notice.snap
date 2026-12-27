@@ -16,42 +16,42 @@ Conversation
   ? for shortcuts                                      ⚠ 1 warning · f2 to view
 
 80 columns, 12 rows, running=true, queued=false
-                                                                               │
-⚠ Heads up, you have less than 5% of your 5h limit left. Run /usage for a      │
+                                                                               ┃
+⚠ Heads up, you have less than 5% of your 5h limit left. Run /usage for a      ┃
   breakdown.                                                                   ┃
 
 • Elpising (0s • esc to interrupt)
 
-                                              ⚠ 5h limit: only 2% left · /usage
+                                             ⚠ 5h limit: only 2% left · /usage
 
 › draft stays
 
   GPT-5.6-Sol default · /tmp/project
-  tab to queue message
+  ⌥n to queue message
 
 32 columns, 10 rows, running=true, queued=false
   Run /usage for a breakdown.  ┃
 
 • Elpising (0s • esc to interru…
 
-                  ⚠ 5h <1% left
+                 ⚠ 5h <1% left
 
 › draft stays
 
   GPT-5.6-Sol default · /tmp/pr…
-  tab to queue message
+  ⌥n to queue message
 
 18 columns, 10 rows, running=true, queued=false
   a breakdown.   ┃
 
 • Elpising (0s • …
 
-     ⚠ 5h 5% left
+    ⚠ 5h 5% left
 
 › draft stays
 
   GPT-5.6-Sol def…
-  tab to queue
+  ⌥n to queue
 
 80 columns, 18 rows, running=true, queued=true
 Conversation row 18                                                            │
@@ -65,7 +65,7 @@ Conversation row 19                                                            �
 • Queued follow-up inputs
   ↳ queued follow-up
     ⇧← edit last queued message
-                                              ⚠ 5h limit: only 2% left · /usage
+                                             ⚠ 5h limit: only 2% left · /usage
 
 › draft stays
   second line
@@ -92,4 +92,4 @@ Conversation row 19                                                            �
 › draft stays
 
   GPT-5.6-Sol default · /tmp/project
-  tab to queue message
+  ⌥n to queue message

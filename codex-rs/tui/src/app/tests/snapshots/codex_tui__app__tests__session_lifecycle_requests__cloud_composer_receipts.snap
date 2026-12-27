@@ -6,8 +6,8 @@ expression: "rendered_receipts.join(\"\\n\\n\")"
 
 › follow up
 
-■ Conversation interrupted - use /feedback if something went wrong
-• Working (0s • esc to interrupt)
+■ Conversation interrupted - tell the model what to do differently
+• Elpising (0s • esc to interrupt)
 
 
 › Ask Elpis to do anything
@@ -16,15 +16,15 @@ expression: "rendered_receipts.join(\"\\n\\n\")"
   ? for shortcuts
 
 ── Steered ──
-■ Conversation interrupted - use /feedback if something went wrong
-■ Conversation interrupted - use /feedback if something went wrong
+■ Conversation interrupted - tell the model what to do differently
+■ Conversation interrupted - tell the model what to do differently
 › follow up
 
   gpt-test default · /tmp/project
 
 ── Unconfirmed ──
 ■ Cloud submission could not be confirmed: cloud/submitUserMessage transport error: cloud backend dropped its response
-■ Conversation interrupted - use /feedback if something went wrong
+■ Conversation interrupted - tell the model what to do differently
 • Queued follow-up inputs
   ↳ follow up
     ⇧← edit last queued message
@@ -36,16 +36,16 @@ expression: "rendered_receipts.join(\"\\n\\n\")"
 
 ── Rejected ──
 ■ reply stream closed before submission
-• Working (0s • esc to interrupt)
+• Elpising (0s • esc to interrupt)
 
 
 › follow up
 
   gpt-test default · /tmp/project
-  tab to queue message
+  ⌥n to queue message
 
 ── Duplicate ──
-■ Conversation interrupted - use /feedback if something went wrong
+■ Conversation interrupted - tell the model what to do differently
 • Queued follow-up inputs
   ↳ follow up
     ⇧← edit last queued message

@@ -70,7 +70,8 @@ fn queue_goal_with_large_paste(chat: &mut ChatWidget, paste: String) {
 fn recall_latest_after_clearing(chat: &mut ChatWidget) -> String {
     chat.bottom_pane
         .set_composer_text(String::new(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    // Ctrl+P navigates local history even when plain Up would reclaim queued input.
+    chat.handle_key_event(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
     chat.bottom_pane.composer_text()
 }
 
@@ -245,10 +246,19 @@ async fn queued_and_offline_dispatches_rank_the_next_slash_menu() {
     for _ in 0..2 {
         chat.submit_queued_slash_prompt(UserMessage::from("/statusline model").into());
     }
+    // /statusline is typeable but unlisted. Rank two visible commands whose
+    // names overlap so an exact match still beats a more frequent prefix match.
+    assert_eq!(
+        select(&mut chat, "/"),
+        InputResult::Command(SlashCommand::Config)
+    );
+    for _ in 0..2 {
+        chat.submit_queued_slash_prompt(UserMessage::from("/pruner-model default").into());
+    }
     for (input, expected) in [
-        ("/", SlashCommand::Statusline),
-        ("/sta", SlashCommand::Statusline),
-        ("/status", SlashCommand::Status),
+        ("/", SlashCommand::PrunerModel),
+        ("/pru", SlashCommand::PrunerModel),
+        ("/prune", SlashCommand::Prune),
     ] {
         assert_eq!(select(&mut chat, input), InputResult::Command(expected));
     }
@@ -266,6 +276,7 @@ async fn queued_goal_keeps_the_menu_after_catalog_refresh() {
     chat.handle_key_event(queue_key());
     assert_eq!(chat.queued_user_message_texts(), ["/goal"]);
     assert_eq!(recall_latest_after_clearing(&mut chat), "/goal");
+    assert_eq!(chat.queued_user_message_texts(), ["/goal"]);
     chat.bottom_pane
         .set_composer_text(String::new(), Vec::new(), Vec::new());
     let model = persistent_model(&chat);

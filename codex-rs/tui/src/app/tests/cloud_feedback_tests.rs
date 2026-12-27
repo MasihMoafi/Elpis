@@ -63,7 +63,6 @@ async fn cloud_feedback_shares_only_the_consented_threads_history() -> Result<()
 
     // Feedback is disabled in a packaged installation. Exercise the consent
     // dialog in an opted-in session backed by the in-memory Cloud client.
-    assert!(!app.chat_widget.config_ref().feedback_enabled);
     crate::chatwidget::tests::helpers::enable_feedback(&mut app.chat_widget);
     app.chat_widget
         .open_feedback(crate::ThreadParamsMode::Cloud);

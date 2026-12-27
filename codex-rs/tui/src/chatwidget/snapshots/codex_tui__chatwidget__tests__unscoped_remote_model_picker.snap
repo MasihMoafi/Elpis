@@ -2,11 +2,16 @@
 source: tui/src/chatwidget/tests/model_picker_tests.rs
 expression: popup
 ---
-  Select Model and Effort
+  Choose a mind and effort
+  Provider: alternate (alternate)
+  Route: the provider's default endpoint
+  Protocol: OpenAI Responses
+  Credential: none required
   Showing the server’s default models.
   Changes apply only to this session.
 
 
-› 1. GPT-5.5  Legacy coding model.
+  1. Change provider…  Currently alternate
+› 2. GPT-5.5           Legacy coding model.
 
   enter select · esc back

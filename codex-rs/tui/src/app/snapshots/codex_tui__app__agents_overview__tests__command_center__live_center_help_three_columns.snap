@@ -3,22 +3,22 @@ source: tui/src/app/agent_center_tests.rs
 assertion_line: 362
 expression: "screen(&view, width, height)"
 ---
-  Agent command center  Group: Project  g  View: list
-   All 3   Needs you 1   Working 0   Ready 1   Done 0   Inactive 1                 tab/⇧tab filter
+  Agent command center  Group: Project  View: list
+   All 3   Needs you 1   Working 0   Ready 1   Done 0   Inactive 1
   ────────────────────────────────────────────────────────────────────────────────────────────────
   Task shortcuts
 
-  Navigate            Tasks                      View
-  ↑      Up           n          New             tab/⇧tab  Filter
-  ↓      Down         w          New worktree    f3        Search
-  enter  Open         o          Resume          g         Group
-  pgup   Page up      f          Fork
-  pgdn   Page down    r          Rename
-  ⌃c     Quit         x          Stop
-                      a          Archive
-                      h          Hide
-                      backspace  Delete
-                      s          Steer
+  Navigate                 Tasks                      View
+  ↑      Up                n          New             tab/⇧tab  Filter
+  ↓      Down              w          New worktree    /         Search
+  enter  Open              o          Resume          ⌃g        Group
+  pgup   Page up           f          Fork
+  pgdn   Page down         r          Rename
+  g      First item        x          Stop
+  ⇧g     Last item         a          Archive
+  ⇧↓     Next group        h          Hide
+  ⇧↑     Previous group    backspace  Delete
+  ⌃c     Quit              s          Steer
 
 
 

@@ -863,13 +863,22 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
     }
     // Retiring subscriptions on reconnect keeps the docked child's visible links.
     app.retain_views_for_reset(/*keep_subscribed_views*/ true);
-    let screen = side_frame(&mut app, &mut tui, Size::new(140, 20))?;
-    let (row, column) = screen
-        .lines()
-        .enumerate()
-        .find_map(|(row, line)| {
+    app.transcript_view.begin_search();
+    app.transcript_view.paste_search("reviewer");
+    let reader = &mut app.view_for_thread_mut(child).unwrap().transcript_view;
+    reader.begin_search();
+    reader.paste_search("Review result");
+    // Route a real draw after the switch so the retained reader inherits link handling.
+    Box::pin(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+    let passive = app.conversation_frame.side_pane().unwrap().passive;
+    let buffer = tui.terminal.previous_buffer();
+    let (row, column) = (passive.top()..passive.bottom())
+        .find_map(|row| {
+            let line = (passive.left()..passive.right())
+                .map(|x| buffer[(x, row)].symbol())
+                .collect::<String>();
             let offset = line.find("/root/reviewer/helper")?;
-            Some((row as u16, line[..offset].chars().count() as u16))
+            Some((row, passive.x + line[..offset].chars().count() as u16))
         })
         .expect("visible link in passive child");
     let click = MouseEvent {
@@ -878,11 +887,6 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
         row,
         modifiers: KeyModifiers::CONTROL,
     };
-    app.transcript_view.begin_search();
-    app.transcript_view.paste_search("reviewer");
-    let reader = &mut app.view_for_thread_mut(child).unwrap().transcript_view;
-    reader.begin_search();
-    reader.paste_search("Review result");
     assert_eq!(app.current_displayed_thread_id(), Some(root));
     assert_eq!(app.sidebar_agent_link_root(&tui, child), Some(root));
     assert_eq!(

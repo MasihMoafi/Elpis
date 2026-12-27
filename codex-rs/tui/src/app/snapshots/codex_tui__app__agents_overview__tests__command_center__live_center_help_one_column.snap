@@ -3,7 +3,7 @@ source: tui/src/app/agent_center_tests.rs
 assertion_line: 362
 expression: "screen(&view, width, height)"
 ---
-  Agent command center  Group: Projec…
+  Command Center  by Project
    All 3   Needs you 1   Working 0   ›
   ────────────────────────────────────
   Task shortcuts
@@ -14,6 +14,10 @@ expression: "screen(&view, width, height)"
   enter  Open
   pgup   Page up
   pgdn   Page down
+  g      First item
+  ⇧g     Last item
+  ⇧↓     Next group
+  ⇧↑     Previous group
   ⌃c     Quit
 
   Tasks
@@ -30,8 +34,6 @@ expression: "screen(&view, width, height)"
 
   View
   tab/⇧tab  Filter
-  f3        Search
-  g         Group
-
-
+  /         Search
+  ⌃g        Group
   esc back

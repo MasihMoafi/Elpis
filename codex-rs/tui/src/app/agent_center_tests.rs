@@ -1918,7 +1918,14 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
     app.render_chat_widget_frame(&mut tui, wide)?;
     app.scroll_transcript(/*rows*/ -10);
     app.render_chat_widget_frame(&mut tui, wide)?;
-    let before = buffer_text(tui.terminal.previous_buffer());
+    // The scrollbar occupies the last column and its thumb changes on resize.
+    let conversation_text = |text: &str| {
+        text.lines()
+            .map(|line| line.trim_end_matches(['│', '┃']).trim_end())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let before = conversation_text(&buffer_text(tui.terminal.previous_buffer()));
     let first = before.lines().next().unwrap().trim();
     assert!(first.starts_with("Response row"));
     assert_eq!(
@@ -2069,7 +2076,8 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
     let bottom = app.render_chat_widget_frame(&mut tui, wide)?;
     let screen = buffer_text(tui.terminal.previous_buffer());
     assert!(screen.contains(title));
-    assert!(screen.lines().next().unwrap().ends_with(first));
+    let (_, top) = screen.lines().next().unwrap().split_once('│').unwrap();
+    assert_eq!(conversation_text(top).trim(), first);
     assert!(bottom.contains(tui.terminal.last_known_cursor_pos));
     assert_eq!(
         app.chat_widget.composer_text_with_pending(),
@@ -2232,7 +2240,7 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
     .await?;
     tui.screen_size_for_event(&TuiEvent::Resize(wide))?;
     app.render_chat_widget_frame(&mut tui, wide)?;
-    let returned = buffer_text(tui.terminal.previous_buffer());
+    let returned = conversation_text(&buffer_text(tui.terminal.previous_buffer()));
     let (header, body) = returned.split_once('\n').expect("restore header");
     assert_eq!(header.trim(), "‹");
     // The restore header replaces the last visible transcript row, without moving its start.

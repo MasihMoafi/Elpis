@@ -3,18 +3,19 @@ source: tui/src/app/agents_overview_tests.rs
 assertion_line: 1588
 expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{project}  3\"),\n&normalized_project_group).replace(&project, \"/tmp/project\")"
 ---
-  Agent command center  Group: Project  g  View: list
+  Agent command center  Group: Project  ⌃g  View: list
    All 4   Needs you 2   Working 1   Ready 0   Done 0   Inactive 1             tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                   Model                   │ ● Build the dashboard
-  /tmp/project  4                                     │ GPT-6.1-Sol · OpenAI · asked by you
-  › ● Build the dashboard     GPT-6.1-Sol             │ Started by you
-    └─● Inspect keyboard sh…  Unknown                 │ Children: Inspect keyboard shortcuts ·
-    ● Repair authentication   Unknown                 │ 0 running
-    ● Review yesterday's ch…  Unknown                 │ you → GPT-6.1-Sol  ask
-                                                      │ Build the dashboard
-                                                      │
-                                                      │ ▎ GPT-6.1-Sol  ! needs you
+  /tmp/project  4                                     │ GPT-6.3-Astra · OpenAI · asked by you
+  › ● Build the dashboard     GPT-6.3-Astra           │ Started by you
+      Needs you                                       │ Children: Inspect keyboard shortcuts ·
+    └─● Inspect keyboard sh…  Unknown                 │ 0 running
+      Needs you                                       │ you → GPT-6.3-Astra  ask
+    ● Repair authentication   Unknown                 │ Build the dashboard
+      Working                                         │ Project: /tmp/project
+    ● Review yesterday's ch…  Unknown                 │
+      Inactive                                        │ ▎ GPT-6.3-Astra  ! needs you
                                                       │
                                                       │ Agent: Inspect keyboard shortcuts
                                                       │ Open task to review.
@@ -25,5 +26,4 @@ expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{proj
                                                       │
                                                       │
                                                       │
-                                                      │
-  ? help  esc back  ↑/↓ move  enter open  s steer  x stop  n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

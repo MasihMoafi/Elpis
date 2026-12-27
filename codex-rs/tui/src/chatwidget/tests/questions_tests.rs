@@ -729,7 +729,7 @@ async fn question_key_repeats_do_not_consume_another_question() {
 }
 
 #[tokio::test]
-async fn question_queue_pop_becomes_an_ordinary_composer_draft_and_clears_questions_on_send() {
+async fn sending_a_recalled_draft_keeps_the_unanswered_questions_editable() {
     let (mut chat, _rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
     for text in ["older", "newer"] {
         chat.input_queue
@@ -755,16 +755,13 @@ async fn question_queue_pop_becomes_an_ordinary_composer_draft_and_clears_questi
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
     assert_answer(ops.try_recv().unwrap(), "older");
     chat.handle_key_event(forward);
-    assert_eq!(question_count(&chat), 0);
-    assert!(!chat.bottom_pane.questions.as_ref().unwrap().expanded);
+    assert_eq!(question_count(&chat), 2);
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert!(
-        !chat
-            .bottom_pane
-            .questions
-            .as_ref()
-            .unwrap()
-            .has_queued_messages
+        popup.contains("First?") || popup.contains("Second?"),
+        "{popup}"
     );
+    assert!(!popup.contains("queued messages"), "{popup}");
 }
 
 #[tokio::test]

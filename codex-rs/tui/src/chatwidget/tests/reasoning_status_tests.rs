@@ -110,22 +110,10 @@ async fn reasoning_status_accepts_bold_text_with_a_plain_suffix() {
         )),
         /*replay_kind*/ None,
     );
-    let before_close = chat
-        .bottom_pane
-        .status_widget()
-        .unwrap()
-        .header()
-        .to_string();
+    let start = Instant::now();
+    assert_heading(&mut chat, start, &[0], crate::branding::WORKING_LABEL);
     delta(&mut chat, "reasoning", "**: running suite");
-    let after_close = chat
-        .bottom_pane
-        .status_widget()
-        .unwrap()
-        .header()
-        .to_string();
-
-    assert_eq!(before_close, crate::branding::WORKING_LABEL);
-    assert_eq!(after_close, "Checking tests: running suite");
+    assert_heading(&mut chat, start, &[1000], "Checking tests: running suite");
 }
 
 #[tokio::test]
@@ -205,10 +193,8 @@ async fn reasoning_status_tracks_items_and_restores_after_tool_activity() {
     assert_eq!(chat.reasoning_header, None);
     assert!(!chat.bottom_pane.status_indicator_visible());
     chat.on_task_started();
-    assert_eq!(
-        chat.bottom_pane.status_widget().unwrap().header(),
-        crate::branding::WORKING_LABEL
-    );
+    let start = Instant::now();
+    assert_heading(&mut chat, start, &[0], crate::branding::WORKING_LABEL);
 }
 
 #[tokio::test]

@@ -346,8 +346,10 @@ async fn exercise_cloud_navigation(archived: bool) -> Result<()> {
     assert!(!app.chat_widget.cloud_submission_pending());
     assert!(!app.agents_overview.cloud_rows.preparing(key));
     let popup = render_bottom_popup(&app.chat_widget, /*width*/ 80);
-    insta::assert_snapshot!(popup.lines().find(|line| line.contains("sign-in")).unwrap().trim(),
-        @"Cloud sign-in changed. Sign in again and reopen Codex.");
+    assert!(
+        popup.contains("Check your Cloud sign-in and reopen Elpis."),
+        "{popup}"
+    );
     let view = app.agents_overview_view(vec![row], Some(id));
     assert_eq!(view.rows[0].pin_target, None);
     app.toggle_agents_overview_pin(id, /*pinned*/ true, queued, async |_| true);

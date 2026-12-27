@@ -352,6 +352,22 @@ impl ChatComposer {
             unreachable!();
         };
 
+        // Tab belongs to completion first. A separate queue binding queues the typed
+        // command without accepting a prefix, a disabled row or a different selection.
+        if mode == SlashPopupInputMode::Normal
+            && (self.is_task_running || self.queue_submissions)
+            && key_event.code != KeyCode::Tab
+            && self.keymap.composer.queue.is_pressed(key_event)
+        {
+            if let Some(selected) = popup.selected_item()
+                && parse_slash_name(self.draft.textarea.text())
+                    .is_some_and(|(name, _, _)| name == selected.command())
+            {
+                return self.handle_key_event_without_popup(key_event);
+            }
+            return (InputResult::None, true);
+        }
+
         match key_event {
             KeyEvent {
                 code: KeyCode::Up, ..
@@ -871,6 +887,45 @@ mod tests {
             press(&mut composer, KeyCode::Tab),
             InputResult::Command(SlashCommand::Quit)
         );
+    }
+
+    #[test]
+    fn slash_menu_queues_only_an_exact_command_on_the_configured_key() {
+        let (mut composer, _rx) = super::super::tests::new_test_composer();
+        composer.set_task_running(/*running*/ true);
+        let queue = crate::chatwidget::tests::helpers::queue_key();
+        let remapped = KeyEvent::new(KeyCode::F(8), KeyModifiers::NONE);
+        for (command, key) in [("/compact", queue), ("/model", remapped)] {
+            if key == remapped {
+                composer.keymap.composer.queue = vec![crate::key_hint::KeyBinding::from_event(key)];
+            }
+            composer.apply_external_edit(command.to_owned());
+            assert!(composer.popup_active());
+            if key == remapped {
+                assert_eq!(composer.handle_key_event(queue).0, InputResult::None);
+            }
+            let repeat = KeyEvent {
+                kind: crossterm::event::KeyEventKind::Repeat,
+                ..key
+            };
+            assert_eq!(composer.handle_key_event(repeat).0, InputResult::None);
+            assert_eq!(composer.current_text(), command);
+            assert_eq!(
+                composer.handle_key_event(key).0,
+                InputResult::Queued {
+                    text: command.to_owned(),
+                    text_elements: Vec::new(),
+                    action: QueuedInputAction::ParseSlash,
+                    pending_pastes: Vec::new(),
+                }
+            );
+            assert_eq!(composer.current_text(), "");
+        }
+        composer.apply_external_edit("/comp".to_owned());
+        assert_eq!(composer.handle_key_event(remapped).0, InputResult::None);
+        assert_eq!(composer.current_text(), "/comp");
+        assert_eq!(press(&mut composer, KeyCode::Tab), InputResult::None);
+        assert_eq!(composer.current_text(), "/compact ");
     }
 
     #[test]

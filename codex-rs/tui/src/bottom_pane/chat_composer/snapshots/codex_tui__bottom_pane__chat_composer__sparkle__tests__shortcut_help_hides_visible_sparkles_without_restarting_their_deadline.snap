@@ -10,17 +10,18 @@ initial:
        ⢀            ⠠     ⠄         ⠠          ⢀    ⠠     ⡀
   ? for shortcuts                                            100% context left
 shortcut help:
-  Keyboard shortcuts
+  Keyboard shortcuts  ·  Tab: Keyboard
 
   Compose                       Session
-  /        Commands             ⌥n    Send or queue
-  @        Mention files        ⇧tab  Permissions
-  !        Shell command        ⌥,    Less reasoning
-  ⌃j       New line             ⌥.    More reasoning
-  ⌃v       Paste image          f4    Inspect activity
-  ⌃g       External editor      ⌃c    Quit
-  ⌃r       Search history
-  esc esc  Edit last message    Transcript (open first)
+  /        Commands             ⌥n       Send or queue
+  @        Mention files        ⇧tab     Permissions
+  !        Shell command        ⌥,       Less reasoning
+  ⌃j       New line             ⌥.       More reasoning
+  ⌃v       Paste image          ⌥← / ⌥→  Subagents (empty prompt)
+  ⌃g       External editor      f4       Inspect activity
+  ⌃r       Search history       ⌃c       Quit
+  esc esc  Edit last message
+                                Transcript (open first)
                                 ⌃t            Open transcript
                                 f3            Find text
                                 pgup / pgdn   Scroll
@@ -28,8 +29,7 @@ shortcut help:
                                 ⌃home / ⌃end  Top / latest
                                 ⇧⌥, / ⇧⌥.     Top / latest
 
-  /keymap customize
-  Tab shows or hides the Context Ledger
+  /keymap customize · In chat, Tab shows or hides the Context Ledger
 
 › Ask Elpis to do anything
 
@@ -47,17 +47,18 @@ initial:
        ⢀            ⠠     ⠄         ⠠          ⢀    ⠠     ⡀
   ? for shortcuts                                            100% context left
 shortcut help:
-  Keyboard shortcuts
+  Keyboard shortcuts  ·  Tab: Keyboard
 
   Compose                       Session
-  /        Commands             ⌥n    Send or queue
-  @        Mention files        ⇧tab  Permissions
-  !        Shell command        ⌥,    Less reasoning
-  ⌃j       New line             ⌥.    More reasoning
-  ⌃v       Paste image          f4    Inspect activity
-  ⌃g       External editor      ⌃c    Quit
-  ⌃r       Search history
-  esc esc  Edit last message    Transcript (open first)
+  /        Commands             ⌥n       Send or queue
+  @        Mention files        ⇧tab     Permissions
+  !        Shell command        ⌥,       Less reasoning
+  ⌃j       New line             ⌥.       More reasoning
+  ⌃v       Paste image          ⌥← / ⌥→  Subagents (empty prompt)
+  ⌃g       External editor      f4       Inspect activity
+  ⌃r       Search history       ⌃c       Quit
+  esc esc  Edit last message
+                                Transcript (open first)
                                 ⌃t            Open transcript
                                 f3            Find text
                                 pgup / pgdn   Scroll
@@ -65,8 +66,7 @@ shortcut help:
                                 ⌃home / ⌃end  Top / latest
                                 ⇧⌥, / ⇧⌥.     Top / latest
 
-  /keymap customize
-  Tab shows or hides the Context Ledger
+  /keymap customize · In chat, Tab shows or hides the Context Ledger
 
 › Ask Elpis to do anything
 

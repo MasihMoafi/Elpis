@@ -3295,7 +3295,8 @@ async fn root_switch_loads_local_preferences_from_disk() -> Result<()> {
     assert_eq!(app.local_settings, expected);
     assert_eq!(app.chat_widget.local_settings, expected);
 
-    // This draft fits on a single line only after the wide dock has closed.
+    // Isolate the space returned by closing the task dock from the independent Ledger.
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     let draft = "Summarize the changes so far and list the questions we still need to answer.";
     let paste = TuiEvent::Paste(draft.into());
     Box::pin(app.handle_tui_event(&mut tui, &mut app_server, paste)).await?;

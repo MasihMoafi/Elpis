@@ -3,13 +3,13 @@ source: tui/src/app/agents_overview_tests.rs
 assertion_line: 919
 expression: normalize_agent_center_snapshot(&cached)
 ---
-"  Agent command center  Group: Project  g  View: list                                           "
+"  Agent command center  Group: Project  ⌃g  View: list                                          "
 "   All 1   Needs you 0   Working 0   Ready 1   Done 0   Inactive 0             tab/⇧tab filter  "
 "  ────────────────────────────────────────────────────────────────────────────────────────────  "
-"      Tasks                   Model                   │ ● Review parser                         "
+"      Tasks                                           │ ● Review parser                         "
 "  /tmp/project  1                                     │ Unknown · OpenAI · asked by you         "
-"  › ● Review parser           Unknown                 │ Started by you                          "
-"                                                      │ you → Unknown  ask                      "
+"  › ○ Review parser                                   │ Started by you                          "
+"      Ready                                           │ you → Unknown  ask                      "
 "                                                      │ Review parser and token handling.       "
 "                                                      │                                         "
 "                                                      │ Last message                            "
@@ -21,6 +21,7 @@ expression: normalize_agent_center_snapshot(&cached)
 "                                                      │ • Kept compatibility.                   "
 "                                                      │                                         "
 "                                                      │ let token = 1;                          "
+"                                                      │ Project: /tmp/project                   "
 "                                                      │                                         "
 "                                                      │ ▎ Unknown  ◇ ready                      "
 "                                                      │                                         "
@@ -41,5 +42,4 @@ expression: normalize_agent_center_snapshot(&cached)
 "                                                      │                                         "
 "                                                      │                                         "
 "                                                      │                                         "
-"                                                      │                                         "
-"  ? help  esc back  ↑/↓ move  enter open  s steer  x stop  n new                                "
+"  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new                          "

@@ -3693,7 +3693,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
         .lines()
         .filter_map(|row| row.split_once('│').map(|(_, pane)| pane.trim()))
         .find(|row| row.contains("Opening…"));
-    insta::assert_snapshot!(status.expect("opening row"), @"› ◌ Child-only prompt  Opening…");
+    assert_eq!(status, Some("› ◌ Child-only prompt  Opening…"));
     assert_eq!(app.current_displayed_thread_id(), Some(parent));
     // Hold the completed request at the foreground installation boundary. Moving away,
     // cancelling and reselecting the same child must share that request.
@@ -4503,6 +4503,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         ))
     );
 
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let leader = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
     let [minus, repeat, release] = [
         KeyEventKind::Press,
@@ -4532,9 +4533,11 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
                     .any(|(target, _)| *target == side_focus::SidebarTarget::Restore)
             );
         }
-        for marker in [child_row, "child draft!", "│"] {
+        for marker in [child_row, "child draft!"] {
             assert_eq!(frame.contains(marker), width == 100, "{frame}");
         }
+        // The transcript scrollbar also uses │. Only the pane divider reaches the footer.
+        assert_eq!(frame.lines().last().unwrap().contains('│'), width == 100);
         assert!(tui.terminal.last_known_cursor_pos.x < 62);
         assert!(frame.contains("New activity"), "{frame}");
     }
@@ -4597,7 +4600,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         "sidebar_existing_chat",
         chooser
             .lines()
-            .filter_map(|line| line.split_once('│').map(|(_, sidebar)| sidebar.trim_end()))
+            .filter_map(|line| line.rsplit_once('│').map(|(_, sidebar)| sidebar.trim_end()))
             .collect::<Vec<_>>()
             .join("\n")
     );
@@ -4689,7 +4692,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
                     let buffer = tui.terminal.previous_buffer();
                     dividers.push(
                         (0..width)
-                            .find(|&x| buffer[(x, 0)].symbol() == "│")
+                            .find(|&x| buffer[(x, size.height - 1)].symbol() == "│")
                             .expect("painted divider"),
                     );
                 }
@@ -4707,7 +4710,9 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         assert!(!app.chat_widget.is_in_paste_burst());
         let hidden = side_frame(&mut app, &mut tui, size)?;
         assert!(
-            hidden.contains(parent_row) && !hidden.contains(child_row) && !hidden.contains('│'),
+            hidden.contains(parent_row)
+                && !hidden.contains(child_row)
+                && !hidden.lines().last().unwrap().contains('│'),
             "{hidden}"
         );
         if width == 100 {

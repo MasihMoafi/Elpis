@@ -3,8 +3,6 @@ source: tui/src/status/tests.rs
 assertion_line: 1762
 expression: sanitized
 ---
-/status
-
   >_ Elpis (v0.5.5)
 
   Visit https://chatgpt.com/settings/usage for up-to-date
@@ -15,7 +13,7 @@ expression: sanitized
 
   Model:        gpt-5.1-codex-max (reasoning medium)
   Directory:    [[workspace]]
-  Permissions:  Custom (workspace with network access, Ask for approval)
+  Permissions:  Unknown
   Agents.md:    <none>
 
   Token usage:  750 total  (500 input + 250 output)

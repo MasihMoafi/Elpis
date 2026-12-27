@@ -3,14 +3,15 @@ source: tui/src/app/agents_overview_usage_tests.rs
 assertion_line: 136
 expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{project}  2\"),\n&group).replace(&project, \"/tmp/project\").replace(\"fwd del\", \"del\")"
 ---
-  Agent command center  Group: Project  g  View: list
+  Agent command center  Group: Project  ⌃g  View: list
    All 2   Needs you 1   Working 0   Ready 1   Done 0   Inactive 0             tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────
-      Tasks                   Model                   │ ● Review parser
+      Tasks                                           │ ● Review parser
   /tmp/project  2                                     │ Unknown · OpenAI · asked by you
-  › ● Review parser           Unknown                 │ Started by you
-    ● Other task              Unknown                 │ you → Unknown  ask
-                                                      │ Review parser
+  › ● Review parser                                   │ Started by you
+      Needs you                                       │ you → Unknown  ask
+    ○ Other task                                      │ Review parser
+      Ready                                           │ Project: /tmp/project
                                                       │
                                                       │ ▎ Unknown  ! needs you
                                                       │
@@ -25,5 +26,4 @@ expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{proj
                                                       │
                                                       │
                                                       │
-                                                      │
-  ? help  esc back  ↑/↓ move  enter open  s steer  x stop  n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

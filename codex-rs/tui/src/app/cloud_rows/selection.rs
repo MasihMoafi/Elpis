@@ -132,7 +132,7 @@ impl App {
         let rows = &mut self.agents_overview.cloud_rows;
         if saved && !matches!(&rows.handle, Some(h) if Box::pin(verify(h)).await) {
             rows.reset();
-            self.add_session_picker_error("Check your Cloud sign-in and reopen Codex.".into());
+            self.add_session_picker_error(CHECK_SIGN_IN.into());
             return Ok(());
         }
         let login = Arc::downgrade(&rows.login);
@@ -295,7 +295,7 @@ impl App {
             // Don't offer unarchive against an unverified account.
             self.chat_widget.cloud_task_login = std::sync::Weak::new();
             self.chat_widget.fail_cloud_connection();
-            self.add_session_picker_error("Check your Cloud sign-in and reopen Codex.".into());
+            self.add_session_picker_error(CHECK_SIGN_IN.into());
         }
         self.finish_thread_input_drain(tui, ThreadTransition::DiscardTypeahead);
     }

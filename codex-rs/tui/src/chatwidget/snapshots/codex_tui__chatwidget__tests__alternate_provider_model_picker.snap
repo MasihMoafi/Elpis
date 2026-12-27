@@ -2,10 +2,15 @@
 source: tui/src/chatwidget/tests/session_model_selection_tests.rs
 expression: popup
 ---
-  Select Model and Effort
+  Choose a mind and effort
+  Provider: alternate (alternate)
+  Route: the provider's default endpoint
+  Protocol: OpenAI Responses
+  Credential: none required
   Changes apply only to this session.
 
 
-› 1. GPT-5.5 (current)  Legacy coding model.
+  1. Change provider…   Currently alternate
+› 2. GPT-5.5 (current)  Legacy coding model.
 
-  enter session · esc back
+  enter this chat · esc back

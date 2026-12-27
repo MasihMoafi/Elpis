@@ -3,27 +3,27 @@ source: tui/src/app/agents_overview_tests.rs
 assertion_line: 1253
 expression: "render_bottom_popup(&app.chat_widget,\n100).replace(&test_path_display(\"/tmp/project\"),\n\"/tmp/project\").replace(\"fwd del\", \"del\")"
 ---
-  Agent command center  Group: Model  g  View: list
+  Agent command center  Group: Model  ⌃g  View: list
    All 4   Needs you 0   Working 0   Ready 4   Done 0   Inactive 0                 tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                     Model                     │ ● Legacy task
   Unknown  1                                              │ Unknown · OpenAI · asked by you
   › ● Legacy task               Unknown                   │ Started by you
-                                                          │ you → Unknown  ask
-  model-a  2                                              │ Legacy task
+      Ready                                               │ you → Unknown  ask
+                                                          │ Legacy task
+  model-a  2                                              │ Project: /tmp/project
     ● Recent task               model-a                   │
-    ● Older task                model-a                   │ ▎ Unknown  ◇ ready
+      Ready                                               │ ▎ Unknown  ◇ ready
+    ● Older task                model-a                   │
+      Ready                                               │
                                                           │
   model-b  1                                              │
     ● Other model               model-b                   │
+      Ready                                               │
                                                           │
                                                           │
                                                           │
                                                           │
                                                           │
                                                           │
-                                                          │
-                                                          │
-                                                          │
-                                                          │
-  ? help  esc back  ↑/↓ move  enter open  s steer  x stop  n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

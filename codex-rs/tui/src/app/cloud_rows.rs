@@ -19,6 +19,8 @@ use tokio::sync::OnceCell;
 
 mod selection;
 
+const CHECK_SIGN_IN: &str = "Check your Cloud sign-in and reopen Elpis.";
+
 // Limit speculative handshakes. Explicit opens never wait for a slot.
 const CONCURRENT_PRELOADS: usize = 4;
 
@@ -81,7 +83,7 @@ impl CloudRows {
 
     fn check_access(&mut self, owner: BackendId) -> Result<(), &'static str> {
         if self.sign_in_required {
-            return Err("Cloud sign-in changed. Sign in again and reopen Codex.");
+            return Err(CHECK_SIGN_IN);
         }
         let handle = self.handle.as_ref();
         if handle.is_some_and(CloudRequestHandle::model_catalog_is_current) {
@@ -89,7 +91,7 @@ impl CloudRows {
         }
         self.reset();
         self.owner = Some(owner);
-        Err("Cloud connection changed. Reopen Codex to continue.")
+        Err("Cloud connection changed. Reopen Elpis.")
     }
 
     pub(super) fn contains(&self, key: ThreadKey) -> bool {

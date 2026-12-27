@@ -8,12 +8,11 @@ Scenario: Clear context and implement the approved plan in a fresh thread.
 -- request 1 (request) --
 00:message/developer:
     Help the user.
-01:message/developer[3]:
-    [01] <SKILLS_INSTRUCTIONS>
-    [02] <PERMISSIONS_INSTRUCTIONS>
-    [03] <tools>
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
         Deferred tool namespaces:
-        - codex_tui: Manage Codex tasks available through the connected app server.
+        - codex_tui: Manage Elpis tasks available through the connected app server.
         </tools>
 02:message/user:
     <ENVIRONMENT_CONTEXT>

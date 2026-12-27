@@ -630,6 +630,11 @@ async fn check_restored_thread(plan: PlanType) -> Result<String> {
     let config_path = app.config.codex_home.join("config.toml");
     let original = "model = 'gpt-6-luna'\nplan_mode_reasoning_effort = 'low'\n";
     std::fs::write(&config_path, original)?;
+    // The restored thread uses Astra, but future launches still read the saved Luna choice.
+    app.config.config_layer_stack = app
+        .config
+        .config_layer_stack
+        .with_user_config(&config_path, toml::from_str(original)?)?;
     app.config.model = Some(old.into());
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     app.bind_test_backend(server.backend_id());

@@ -3,21 +3,21 @@ source: tui/src/app/agents_overview_actions_tests.rs
 assertion_line: 991
 expression: "normalize_agent_center_snapshot(render_bottom_popup(&app.chat_widget, 80))"
 ---
-  Agent command center  Group: Project  g  View: list
+  Agent command center  Group: Project  ⌃g  View: list
    All 1   Needs you 0   Working 0   Ready 1   Done 0   Inactive 0
   ────────────────────────────────────────────────────────────────────────────
-      Tasks                    Model                   Status         Updated
+      Tasks                                                   Status  Updated
   /tmp/project  1
-  › ● Current task             Unknown                 ◇ Ready         2m ago
+  › ○ Current task                                            Ready    2m ago
 
 
       Permanently delete “Current task”?
-      This stops any running work in this task and its child agents, then
-      permanently deletes their history. This cannot be undone.
+      This stops running work and permanently deletes this task, its child
+      agents, and its saved side chats.
 
 
     › 1. Cancel
-      2. Permanently delete task and child agents
+      2. Permanently delete task and history
 
       enter select · esc back
 
@@ -26,4 +26,4 @@ expression: "normalize_agent_center_snapshot(render_bottom_popup(&app.chat_widge
 
 
 
-  ? help  esc back  ↑/↓ move  enter open  s steer  x stop  n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

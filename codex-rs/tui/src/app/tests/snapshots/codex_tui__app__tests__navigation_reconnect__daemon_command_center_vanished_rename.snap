@@ -3,14 +3,15 @@ source: tui/src/app/tests/navigation_reconnect_tests.rs
 assertion_line: 409
 expression: "render_bottom_popup(&app.chat_widget, 100)"
 ---
-  Agent command center  Group: Project  g  View: list
+  Agent command center  Group: Project  ⌃g  View: list
    All 2   Needs you 0   Working 1   Ready 1   Done 0   Inactive 0                 tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────
-      Tasks                     Model                     │ ● Selected task
+      Tasks                                               │ ● Selected task
   /tmp/project  2                                         │ Unknown · test-provider · asked by you
-    ● New task                  Unknown                   │ Started by you
-  › ● Selected task             Unknown                   │ you → Unknown  ask
-                                                          │ Selected task
+    ● New task                                            │ Started by you
+      Working                                             │ you → Unknown  ask
+  › ○ Selected task                                       │ Selected task
+      Ready                                               │ Project: /tmp/project
                                                           │
                                                           │ ▎ Unknown  ◇ ready
                                                           │
@@ -25,5 +26,4 @@ expression: "render_bottom_popup(&app.chat_widget, 100)"
                                                           │
                                                           │
                                                           │
-                                                          │
-  ? help  esc back  ↑/↓ move  enter open  s steer  x stop  n new
+  ? help · esc back · ↑/↓ move · enter open · s steer · x stop · n new

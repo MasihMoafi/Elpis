@@ -3,16 +3,18 @@ source: tui/src/bottom_pane/chat_composer/status_surface_tests.rs
 expression: "format!(\"{buf:?}\")"
 ---
 Buffer {
-    area: Rect { x: 0, y: 0, width: 80, height: 8 },
+    area: Rect { x: 0, y: 0, width: 80, height: 10 },
     content: [
         "  /model         choose what model and reasoning effort to use                  ",
         "› /memory-model  set Smart Prune's fallback model; memory uses the responding   ",
         "                 agent: /memory-model <id|provider:id|default>                  ",
-        "  /mcp           list MCP tools; use /mcp verbose or /mcp login <name>          ",
+        "  /mcp           list MCP tools; /mcp verbose or /mcp login <name>              ",
+        "                 [--environment <id>]                                           ",
         "                                                                                ",
         "› /m                                                                            ",
         "                                                                                ",
         "  model · high · fast                                                           ",
+        "                                                                                ",
     ],
     styles: [
         x: 0, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
@@ -29,8 +31,10 @@ Buffer {
         x: 3, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: BOLD,
         x: 4, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
         x: 17, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
-        x: 70, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
-        x: 0, y: 5, fg: Reset, bg: Reset, underline: Reset, modifier: BOLD,
-        x: 1, y: 5, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 66, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 17, y: 4, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
+        x: 37, y: 4, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 6, fg: Reset, bg: Reset, underline: Reset, modifier: BOLD,
+        x: 1, y: 6, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
     ]
 }

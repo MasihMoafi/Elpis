@@ -2,7 +2,9 @@
 source: tui/src/chatwidget/tests/slash_commands.rs
 expression: "normalize_snapshot_paths(render_bottom_popup(&chat, 80))"
 ---
-› /permissions  choose what Codex is allowed to do
+› /permissions  choose what Elpis is allowed to do
+  /personal     view your working preferences, or /personal dismiss to hide the
+                tip
   /persistent   enable persistent mode
 
 › /pe
