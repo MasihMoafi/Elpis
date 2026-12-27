@@ -102,8 +102,11 @@ pub(super) async fn observe() -> anyhow::Result<Activation> {
                 return Ok(());
             }
             while let Some(signal) = changes.next().await {
-                let (_, changed, invalidated): (String, HashMap<String, OwnedVariant>, Vec<String>) =
-                    signal.body().deserialize()?;
+                let (_, changed, invalidated): (
+                    String,
+                    HashMap<String, OwnedVariant>,
+                    Vec<String>,
+                ) = signal.body().deserialize()?;
                 if changed
                     .get("LockedHint")
                     .and_then(|value| bool::try_from(value).ok())

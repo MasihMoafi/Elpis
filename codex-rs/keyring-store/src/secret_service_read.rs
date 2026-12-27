@@ -31,7 +31,10 @@ pub(super) fn get_password(
     let mut items = search.unlocked;
     items.extend(search.locked);
     let read = |item: &secret_service::Item<'_>| {
-        item.ensure_unlocked().map_err(decode_error)?;
+        // The synchronous backend's ensure_unlocked would request an unlock.
+        if item.is_locked().map_err(decode_error)? {
+            return Err(decode_error(secret_service::Error::Locked));
+        }
         keyring::secret_service::get_item_password(item)
     };
     match items.as_slice() {

@@ -74,7 +74,12 @@ jobs:
           cargo fmt --check -p codex-tui -p codex-keyring-store
       - name: Verify the credential adapter on Linux
         if: ${{ !cancelled() }}
-        run: cargo test --profile dev-small --locked -p codex-keyring-store --lib
+        run: |
+          set -euo pipefail
+          cargo test --profile dev-small --locked -p codex-keyring-store --lib
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+          bash ../scripts/check-secret-service.sh
 
   terminal:
     if: github.event_name == 'workflow_dispatch' && inputs.verification == 'terminal'
