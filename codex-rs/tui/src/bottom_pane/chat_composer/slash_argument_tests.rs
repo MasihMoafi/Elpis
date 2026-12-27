@@ -510,7 +510,10 @@ fn elpis_compact_offers_threshold_cancel_and_percent_but_enter_keeps_the_number(
         composer.draft.textarea.set_cursor(text.len());
         composer.sync_popups();
         composer.handle_key_event(KeyCode::Tab.into());
-        assert_eq!(composer.draft.textarea.text(), format!("/compact {expected}"));
+        assert_eq!(
+            composer.draft.textarea.text(),
+            format!("/compact {expected}")
+        );
     }
 
     let (mut composer, _rx) = super::super::tests::new_test_composer();

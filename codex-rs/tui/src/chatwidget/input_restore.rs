@@ -1171,8 +1171,9 @@ impl ChatWidget {
             .has_cloud_task_submission()
             .then(|| self.input_queue.startup_submission.take())
             .flatten();
-        self.input_queue.compact_at_tokens =
-            input_state.as_ref().and_then(|state| state.compact_at_tokens);
+        self.input_queue.compact_at_tokens = input_state
+            .as_ref()
+            .and_then(|state| state.compact_at_tokens);
         let preserve_in_flight_turn = restore_mode.preserve_in_flight_turn;
         let restored_task_running = preserve_in_flight_turn
             && (self.bottom_pane.is_task_running()

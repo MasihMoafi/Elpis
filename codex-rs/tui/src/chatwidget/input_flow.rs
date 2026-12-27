@@ -485,9 +485,10 @@ impl ChatWidget {
             return false;
         };
         if self.token_usage_pending
-            || self.token_info.as_ref().is_none_or(|info| {
-                info.last_token_usage.tokens_in_context_window() < threshold
-            })
+            || self
+                .token_info
+                .as_ref()
+                .is_none_or(|info| info.last_token_usage.tokens_in_context_window() < threshold)
             || self.thread_usage.replaying_turn_completion
             || self.read_only_history
             || self.queued_input_blocked()

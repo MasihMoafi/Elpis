@@ -136,7 +136,9 @@ impl InputQueueState {
             .any(QueuedUserMessage::is_unconfirmed)
     }
 
-    fn compact_argument(queued: &QueuedUserMessage) -> Option<super::elpis_commands::CompactArgument> {
+    fn compact_argument(
+        queued: &QueuedUserMessage,
+    ) -> Option<super::elpis_commands::CompactArgument> {
         if queued.action != QueuedInputAction::ParseSlash {
             return None;
         }
@@ -157,7 +159,9 @@ impl InputQueueState {
     pub(super) fn next_queued_input_is_compact(&self) -> bool {
         self.rejected_steers_queue.is_empty()
             && matches!(
-                self.queued_user_messages.front().and_then(Self::compact_argument),
+                self.queued_user_messages
+                    .front()
+                    .and_then(Self::compact_argument),
                 Some(super::elpis_commands::CompactArgument::Now)
             )
     }

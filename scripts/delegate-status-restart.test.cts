@@ -111,13 +111,20 @@ async function main() {
     threads.set('ordinary-chat', { id: 'ordinary-chat', source: 'cli', model: 'gpt-6.1-sol',
       status: { type: 'idle' }, turns: [{ status: 'completed', items: [{ type: 'agentMessage', text: 'Private answer.' }] }] });
     const fresh = await server();
+    // A replacement server must verify the whole ancestry before reading the answer.
+    const orphanStart = methods.length;
+    const orphan = await fresh.call('delegate_status', { thread_id: id });
+    assert.equal(orphan.isError, true);
+    assert.doesNotMatch(orphan.content[0]!.text, /Answer from previous server/);
+    assert.deepEqual(methods.slice(orphanStart), ['initialize', 'thread/read', 'thread/read']);
+    threads.set('parent-chat', { id: 'parent-chat', source: 'cli', status: { type: 'idle' }, turns: [] });
     const before = methods.length;
     const found = await fresh.call('delegate_status', { thread_id: id });
     assert.equal(found.isError, undefined, JSON.stringify(found));
     assert.match((found.content[0] as ToolContent).text, /status: completed/);
     assert.match((found.content[0] as ToolContent).text, /Commands it ran: printf fixture/);
     assert.match((found.content[0] as ToolContent).text, /Answer:\nAnswer from previous server\./);
-    assert.deepEqual(methods.slice(before), ['initialize', 'thread/read', 'thread/turns/list']);
+    assert.deepEqual(methods.slice(before), ['initialize', 'thread/read', 'thread/read', 'thread/turns/list']);
     console.log('PASS fresh server reads the completed helper answer and commands without resuming it');
 
     for (const [id, turnStatus, expected] of [
@@ -163,9 +170,12 @@ async function main() {
     threads.set('unrelated-helper', { id: 'unrelated-helper', parentThreadId: 'another-chat',
       status: { type: 'active' }, turns: [{ id: 'unrelated-turn', status: 'inProgress', items: [] }] });
     for (const name of ['delegate_steer', 'delegate_stop', 'delegate']) {
+      const attempt = methods.length;
       const refused = await fresh.call(name, { thread_id: 'unrelated-helper', task: 'Follow up.', message: 'Change course.' });
       assert.equal(refused.isError, true);
-      assert.match((refused.content[0] as ToolContent).text, /not a delegated helper of this chat/);
+      assert.match((refused.content[0] as ToolContent).text, /Cannot verify a direct child/);
+      assert(!methods.slice(attempt).some(method =>
+        ['thread/turns/list', 'thread/resume', 'turn/steer', 'turn/interrupt'].includes(method)));
     }
     console.log('PASS another chat\'s helper cannot be steered, stopped or reopened through this server');
   } finally {

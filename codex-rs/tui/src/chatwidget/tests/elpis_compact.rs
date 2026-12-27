@@ -6,7 +6,8 @@ use crate::legacy_core::pressure_compaction::PressureCompaction;
 use pretty_assertions::assert_eq;
 
 const SAVED_30: &str = "• Pressure compaction saved: 30% remaining. Checked before each turn. /compact alone compacts now.\n";
-const NOT_CHANGED: &str = "■ Compaction setting was not changed: Use /compact N% with 0 < N < 70.\n";
+const NOT_CHANGED: &str =
+    "■ Compaction setting was not changed: Use /compact N% with 0 < N < 70.\n";
 const GUIDANCE: &str = "keep the Cedar blockers";
 
 type Events = tokio::sync::mpsc::UnboundedReceiver<AppEvent>;
@@ -547,7 +548,11 @@ fn measure(chat: &mut ChatWidget, used: i64) {
 async fn a_threshold_uses_the_active_window_once_and_waits_for_the_turn() {
     for argument in ["200", "200k", "200K", "30", "387k"] {
         let (mut chat, mut rx, mut ops, home) = chat_with_home().await;
-        let tokens = argument.trim_end_matches(['k', 'K']).parse::<i64>().unwrap() * 1000;
+        let tokens = argument
+            .trim_end_matches(['k', 'K'])
+            .parse::<i64>()
+            .unwrap()
+            * 1000;
         measure(&mut chat, tokens - 1);
         type_and_submit(&mut chat, &format!("/compact {argument}"));
         assert_eq!(saved_percent(&home), None);
@@ -569,10 +574,22 @@ async fn a_threshold_uses_the_active_window_once_and_waits_for_the_turn() {
 async fn reached_threshold_starts_now_and_malformed_thresholds_never_start() {
     let (mut chat, mut rx, mut ops, home) = chat_with_home().await;
     measure(&mut chat, 250_000);
-    for argument in ["0", "-1", "0k", "1.5", "200 k", "25%%", "9999999999999999999999k"] {
+    for argument in [
+        "0",
+        "-1",
+        "0k",
+        "1.5",
+        "200 k",
+        "25%%",
+        "9999999999999999999999k",
+    ] {
         type_and_submit(&mut chat, &format!("/compact {argument}"));
         let sent = drain(&mut rx);
-        assert!(sent.cells.iter().any(|s| s.contains("positive whole number")));
+        assert!(
+            sent.cells
+                .iter()
+                .any(|s| s.contains("positive whole number"))
+        );
         assert!(!sent.ops.iter().any(is_compaction));
     }
     type_and_submit(&mut chat, "/compact 250");

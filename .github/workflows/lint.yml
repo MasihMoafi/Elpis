@@ -117,6 +117,8 @@ jobs:
           ../../tools/elpis-claude/test/workflow-bridge.test.mts
           ../../tools/elpis-claude/test/delegate-start.test.mts
           ../../tools/elpis-claude/test/helper-desktop.test.mts
+      - name: Verify recovered helper ownership before reading or controlling a turn
+        run: node ../../scripts/delegate-status-restart.test.cts
       - name: Check recorded relationships, workflow labels and budget stops
         run: |
           node --test bridge/sessions-map.test.mts bridge/sessions-map-route.test.mts tests/session-team-map.test.mts tests/workflow-identity.test.mts
