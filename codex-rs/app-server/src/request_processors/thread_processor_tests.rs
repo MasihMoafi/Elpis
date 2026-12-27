@@ -617,6 +617,166 @@ mod thread_processor_behavior_tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run each ELPIS_HISTORY_PROFILE mode in a fresh process for independent peaks"]
+    fn legacy_history_memory_profile() -> Result<()> {
+        use codex_protocol::items::FunctionCallOutputItem;
+        use codex_protocol::items::TurnItem;
+        use codex_protocol::models::FunctionCallOutputBody;
+        use codex_protocol::protocol::ItemCompletedEvent;
+        use sha2::Digest;
+        use sha2::Sha256;
+        use std::io::Write;
+
+        const TURNS: usize = 1024;
+        const PAGE: usize = 25;
+
+        fn memory_kib() -> Result<(u64, u64)> {
+            let status = std::fs::read_to_string("/proc/self/status")?;
+            let read = |key: &str| -> Result<u64> {
+                let value = status
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key))
+                    .and_then(|line| line.split_whitespace().next())
+                    .ok_or_else(|| anyhow::anyhow!("missing {key} in /proc/self/status"))?;
+                Ok(value.parse()?)
+            };
+            Ok((read("VmRSS:")?, read("VmHWM:")?))
+        }
+
+        fn list(
+            items: impl IntoIterator<Item = impl std::borrow::Borrow<RolloutItem>>,
+        ) -> ThreadTurnsListResponse {
+            build_thread_turns_page_response(
+                items,
+                ThreadStatus::Idle,
+                /*has_live_running_thread*/ false,
+                /*active_turn*/ None,
+                ThreadTurnsPageOptions {
+                    cursor: None,
+                    limit: Some(PAGE as u32),
+                    sort_direction: SortDirection::Desc,
+                    items_view: TurnItemsView::Full,
+                },
+            )
+            .expect("list legacy turns")
+        }
+
+        let mode = std::env::var("ELPIS_HISTORY_PROFILE")?;
+        let owned = match mode.as_str() {
+            "owned" => true,
+            "borrowed" => false,
+            _ => anyhow::bail!("ELPIS_HISTORY_PROFILE must be owned or borrowed"),
+        };
+        let event = |value| serde_json::from_value(value).map(RolloutItem::EventMsg);
+        let tool_output = |i: usize| {
+            let line = format!("case {i:04}: pass\n");
+            line.repeat(60 * 1024 / line.len())
+        };
+        let mut items = Vec::with_capacity(TURNS * 5 + 1);
+        let mut tool_bytes = 0;
+        for i in 0..TURNS {
+            let turn_id = format!("turn-{i}");
+            items.push(event(json!({"type": "turn_started", "turn_id": turn_id}))?);
+            items.push(event(json!({
+                "type": "user_message", "message": format!("Check batch {i}")
+            }))?);
+            let output = tool_output(i);
+            tool_bytes += output.len();
+            items.push(RolloutItem::EventMsg(EventMsg::ItemCompleted(
+                ItemCompletedEvent {
+                    thread_id: ThreadId::from_u128(1),
+                    turn_id: turn_id.clone(),
+                    item: TurnItem::FunctionCallOutput(FunctionCallOutputItem {
+                        id: format!("call-{i}"),
+                        name: "run_tests".to_string(),
+                        namespace: None,
+                        output: FunctionCallOutputBody::Text(output),
+                    }),
+                    content_token_count: None,
+                    started_at_ms: None,
+                    completed_at_ms: 0,
+                },
+            )));
+            if i == TURNS - 1 {
+                // Bypassing the persistence filter would mark this turn as failed.
+                items.push(event(json!({"type": "error", "message": "transient"}))?);
+            }
+            items.push(event(json!({
+                "type": "agent_message", "message": format!("Batch {i} passed")
+            }))?);
+            items.push(event(json!({"type": "turn_complete", "turn_id": turn_id}))?);
+        }
+        assert_eq!(tool_bytes, 60 * 1024 * 1024);
+        let (input_rss_kib, input_peak_kib) = memory_kib()?;
+        let start = Instant::now();
+        let page = if owned {
+            list(items)
+        } else {
+            let page = list(&items);
+            drop(items);
+            page
+        };
+        let elapsed_us = start.elapsed().as_micros();
+        let (rss_kib, peak_kib) = memory_kib()?;
+
+        // Validate and fingerprint the response only after sampling both modes.
+        assert_eq!(page.data.len(), PAGE);
+        for (offset, entry) in page.data.iter().enumerate() {
+            let i = TURNS - 1 - offset;
+            let turn = &entry.turn;
+            assert_eq!(turn.id, format!("turn-{i}"));
+            assert_eq!(turn.status, TurnStatus::Completed);
+            assert_eq!(turn.items_view, TurnItemsView::Full);
+            let [prompt, tool, reply] = turn.items.as_slice() else {
+                anyhow::bail!("expected prompt, tool result and reply for turn {i}");
+            };
+            assert_eq!(prompt.id(), format!("item-{}", 2 * i + 1));
+            assert_eq!(tool.id(), format!("call-{i}"));
+            assert_eq!(reply.id(), format!("item-{}", 2 * i + 2));
+            let ThreadItemPayload::UserMessage { content, .. } = &prompt.payload else {
+                anyhow::bail!("missing prompt for turn {i}");
+            };
+            assert!(matches!(
+                content.as_slice(),
+                [V2UserInput::Text { text, .. }] if text == &format!("Check batch {i}")
+            ));
+            assert!(matches!(
+                &tool.payload,
+                ThreadItemPayload::FunctionCallOutput {
+                    output: FunctionCallOutputBody::Text(text), ..
+                } if text == &tool_output(i)
+            ));
+            assert!(matches!(
+                &reply.payload,
+                ThreadItemPayload::AgentMessage { text, .. } if text == &format!("Batch {i} passed")
+            ));
+        }
+        for (cursor, i, include_anchor) in [
+            (&page.next_cursor, TURNS - PAGE, false),
+            (&page.backwards_cursor, TURNS - 1, true),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Value>(cursor.as_deref().expect("page cursor"))?,
+                json!({"turnId": format!("turn-{i}"), "includeAnchor": include_anchor})
+            );
+        }
+        let mut digest = Sha256::new();
+        serde_json::to_writer(&mut digest, &page)?;
+        let report = json!({
+            "mode": mode, "turns": TURNS, "tool_bytes": tool_bytes,
+            "input_rss_kib": input_rss_kib, "input_peak_kib": input_peak_kib,
+            "rss_kib": rss_kib, "peak_kib": peak_kib, "elapsed_us": elapsed_us,
+            "page_turns": page.data.len(),
+            "page_items": page.data.iter().map(|row| row.turn.items.len()).sum::<usize>(),
+            "page_sha256": format!("{:x}", digest.finalize()),
+            "next_cursor": page.next_cursor, "backwards_cursor": page.backwards_cursor,
+        });
+        writeln!(std::io::stdout().lock(), "\nELPIS_HISTORY_PROFILE {report}")?;
+        Ok(())
+    }
+
     #[test]
     fn thread_turns_list_merges_in_progress_active_turn_before_agent_status_running() {
         use codex_app_server_protocol::LiveThreadProjection;

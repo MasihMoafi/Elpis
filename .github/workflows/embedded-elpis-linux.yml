@@ -10,7 +10,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, compaction, terminal, ui, full, build]
+        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, history, compaction, terminal, ui, full, build]
       build_profile:
         description: 'Runtime for build and full runs. Version tags always use distribution.'
         type: choice
@@ -163,7 +163,7 @@ jobs:
           key: ${{ steps.schema_cache.outputs.cache-primary-key }}
 
   check:
-    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'compile' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity' || inputs.verification == 'routing' || inputs.verification == 'tools')
+    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'compile' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity' || inputs.verification == 'routing' || inputs.verification == 'tools' || inputs.verification == 'history')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -209,6 +209,37 @@ jobs:
           restore-keys: |
             elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
             elpis-parity-check-${{ runner.os }}-
+      - name: Compare legacy replay with equal input, page contents and cursors
+        if: inputs.verification == 'history'
+        working-directory: codex-rs
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          data="$RUNNER_TEMP/history-memory.jsonl"
+          for mode in borrowed owned owned borrowed borrowed owned; do
+            ELPIS_HISTORY_PROFILE=$mode cargo test --profile dev-small --locked -p codex-app-server --lib -- \
+              --ignored --nocapture legacy_history_memory_profile | tee "$RUNNER_TEMP/replay.log"
+            sed -n 's/^ELPIS_HISTORY_PROFILE //p' "$RUNNER_TEMP/replay.log" >> "$data"
+          done
+          python3 - "$data" <<'PY'
+          import json, statistics, sys
+          with open(sys.argv[1]) as log:
+              rows = list(map(json.loads, log))
+          assert len(rows) == 6
+          for key in ('page_sha256', 'next_cursor', 'backwards_cursor'):
+              assert rows[0][key] and len({row[key] for row in rows}) == 1, key
+          for row in rows:
+              assert (row['turns'], row['tool_bytes'], row['page_turns'], row['page_items']) == (1024, 60 * 1024**2, 25, 75)
+          for mode in ('borrowed', 'owned'):
+              arm = [row for row in rows if row['mode'] == mode]
+              assert len(arm) == 3
+              for metric in ('input_rss_kib', 'input_peak_kib', 'rss_kib', 'peak_kib', 'elapsed_us'):
+                  values = [row[metric] for row in arm]
+                  assert min(values) > 0
+                  print('REPLAY', mode, metric, 'median', statistics.median(values), 'range', min(values), max(values))
+          PY
       - name: Check tool process startup and chat isolation
         if: inputs.verification == 'tools'
         working-directory: codex-rs
