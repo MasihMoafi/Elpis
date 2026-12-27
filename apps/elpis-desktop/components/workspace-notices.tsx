@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Hammer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useImprovementActivity } from "@/components/improvement-activity";
+import { REMINDER_LABEL, setContextReminder, useContextReminder } from "@/lib/context-reminder";
 import { plainMessage } from "@/lib/use-workspace-notices";
 
 /** One quiet line: the text and its close button. Every notice under the chat is this shape (globals.css .error-banner). */
@@ -35,6 +36,7 @@ function Notice({
 /** Notices after the transcript, in their fixed order (a newer alert waits until the one before it is dismissed). `rewind` and
  * `recovery` are the page's own controls, placed where they belong in that order. */
 export function WorkspaceNotices({
+  threadId,
   connection,
   rewind,
   error,
@@ -44,6 +46,7 @@ export function WorkspaceNotices({
   onDismissConversationError,
   recovery,
 }: {
+  threadId: string | undefined;
   connection?: string;
   rewind?: ReactNode;
   error?: string;
@@ -53,6 +56,7 @@ export function WorkspaceNotices({
   onDismissConversationError: () => void;
   recovery?: ReactNode;
 }) {
+  const reminder = useContextReminder(threadId);
   return (
     <div className="workspace-notices">
       {connection && (
@@ -80,6 +84,11 @@ export function WorkspaceNotices({
         </Notice>
       )}
       {recovery}
+      {threadId && reminder === "reached" && (
+        <Notice tone="notice" label="Dismiss context reminder" onDismiss={() => setContextReminder(threadId, "dismissed")}>
+          Context reached {REMINDER_LABEL}. Use <code>/compact</code> when ready.
+        </Notice>
+      )}
     </div>
   );
 }

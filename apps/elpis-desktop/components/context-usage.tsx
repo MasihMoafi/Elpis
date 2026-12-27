@@ -8,6 +8,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSy
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Switch } from "@/components/ui/switch";
+import { measureContextReminder, REMINDER_LABEL, REMINDER_TOKENS, setContextReminder, useContextReminder } from "@/lib/context-reminder";
 import { ContextFiles, contextRequest, contextSaveIssue, type ContextSaveIssue } from "@/components/context-files";
 import { api, retryableReadError } from "@/lib/api";
 import { cacheUse, reconciledCategories } from "@/bridge/token-accounting.mts";
@@ -145,7 +147,8 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       window.removeEventListener(TOGGLE_CONTEXT_EVENT, toggle);
     };
   }, []);
-  const watching = Boolean(threadId) && (showContextUsage || opened);
+  const reminder = useContextReminder(threadId);
+  const watching = Boolean(threadId) && (showContextUsage || opened || reminder !== null);
   useEffect(() => {
     if (!threadId || !watching) return;
     let disposed = false,
@@ -216,6 +219,9 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   }, [threadId, watching, opened]);
   const current = threadId && read?.threadId === threadId ? read : null,
     ledger = current?.ledger ?? null;
+  useEffect(() => {
+    if (threadId && current) measureContextReminder(threadId, current.ledger.used);
+  }, [threadId, current]);
   const contentReady = !threadId || (filesReady && current !== null);
   useEffect(() => {
     if (!opened) {
@@ -339,7 +345,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
           expanded={expanded}
           onToggle={() => setExpanded(value => !value)}
           compact={
-            ledger && used !== null && capacity && pct >= COMPACT_FROM_PERCENT && current?.compact
+            ledger && used !== null && capacity && (pct >= COMPACT_FROM_PERCENT || (reminder && used >= REMINDER_TOKENS)) && current?.compact
               ? {
                   ...current.compact,
                   ...(request && !request.error ? { starting: true, available: false } : {}),
@@ -350,6 +356,19 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
               : null
           }
         />
+        {threadId && (reminder || (capacity && capacity >= REMINDER_TOKENS)) && (
+          <label className="flex items-center gap-3 px-4 py-1">
+            <Switch
+              size="sm"
+              checked={reminder !== null}
+              onCheckedChange={enabled => {
+                const state = used !== null && used >= REMINDER_TOKENS ? "reached" : "armed";
+                setContextReminder(threadId, enabled ? state : null);
+              }}
+            />
+            Notify at {REMINDER_LABEL}
+          </label>
+        )}
         {request?.error && <p className="context-ledger-note" role="alert">{request.error}</p>}
         {opened && threadId && (
           <ContextFiles

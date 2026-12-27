@@ -454,7 +454,7 @@ for (const slow of ['files', 'usage'] as const) test(`Context opens before slow 
 for (const hidden of [false, true]) test(`context reminder warns once, without sending or compacting (${hidden ? 'hidden ring' : 'visible ring'})`, async t => {
   let used = 249999;
   const f = await fixture({
-    width: hidden ? 600 : 1130, height: 730, colorScheme: hidden ? 'dark' : 'light',
+    width: hidden ? 900 : 1130, height: 730, colorScheme: hidden ? 'dark' : 'light',
     storage: { 'elpis-preferences-v1': JSON.stringify({ showContextUsage: !hidden, accent: 'teal' }) },
     routes: {
       ...contextRoutes(),
@@ -485,6 +485,7 @@ for (const hidden of [false, true]) test(`context reminder warns once, without s
       tokenUsage: { last: { totalTokens }, total: { totalTokens: 7000000 }, modelContextWindow: 828400 } } });
   };
   await f.open('chat-a');
+  if (hidden) await page.setViewportSize({ width: 600, height: 730 });
   await show();
   assert.equal(await reminder.isChecked(), false);
   await reminder.focus();
@@ -511,8 +512,10 @@ for (const hidden of [false, true]) test(`context reminder warns once, without s
   measure('chat-a', 260000);
   await animationFrames(page);
   assert.equal(await dismiss.count(), 0);
+  if (hidden) await page.setViewportSize({ width: 900, height: 730 });
   await page.reload();
   await f.open('chat-a');
+  if (hidden) await page.setViewportSize({ width: 600, height: 730 });
   await show();
   assert(await reminder.isChecked(), 'opt-in survived reopening');
   assert.equal(await dismiss.count(), 0, 'dismissal survives reopening');
