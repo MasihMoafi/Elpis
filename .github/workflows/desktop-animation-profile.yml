@@ -52,6 +52,8 @@ jobs:
           node bridge/build-resources.mts
           npm run -s build
           node --test tests/context-files.test.cts
+          node --test --test-name-pattern='a continued chat hides|a continued chat can hide|a failed local hide' tests/rewind-parity.test.cts
+          node --test --test-name-pattern='a context reminder follows' desktop/state.test.cts
           if [[ "${{ inputs.context_only }}" == 'true' ]]; then exit 0; fi
           node --test --test-concurrency=2 --test-name-pattern='a provisional inline edit|two refusals|a decoded image survives|question draft recovery|an unanswered question in a split page|pending question navigation|Shift.Tab leaves|Tab queues typed text|queued image keeps|shell draft|empty shell' tests/{chat-feedback,history-paging,question-replies,mode-cycle,follow-up-queue}.test.cts
           node --test tests/{async-question-paste,send-feedback-ui}.test.cts

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { deviceItemSubscription } from "@/lib/device-item-subscription";
 import { appStorage } from "@/lib/projects";
 
 export const REMINDER_TOKENS = 250_000;
@@ -19,20 +20,7 @@ function read(threadId: string | undefined): Reminder {
   }
 }
 
-function subscribe(refresh: () => void) {
-  const update = (key: string | null) => {
-    if (!key || key.startsWith(prefix)) refresh();
-  };
-  const storage = (event: StorageEvent) => update(event.key);
-  const off = window.elpisDesktop?.storage?.onChange?.(update);
-  window.addEventListener("storage", storage);
-  window.addEventListener(changed, refresh);
-  return () => {
-    off?.();
-    window.removeEventListener("storage", storage);
-    window.removeEventListener(changed, refresh);
-  };
-}
+const subscribe = deviceItemSubscription(prefix, changed);
 
 export function useContextReminder(threadId: string | undefined) {
   return useSyncExternalStore(subscribe, () => read(threadId), () => null);

@@ -454,8 +454,9 @@ for (const slow of ['files', 'usage'] as const) test(`Context opens before slow 
 for (const hidden of [false, true]) test(`context reminder warns once, without sending or compacting (${hidden ? 'hidden ring' : 'visible ring'})`, async t => {
   let used = 249999;
   const f = await fixture({
-    width: hidden ? 900 : 1130, height: 730, colorScheme: hidden ? 'dark' : 'light',
-    storage: { 'elpis-preferences-v1': JSON.stringify({ showContextUsage: !hidden, accent: 'teal' }) },
+    width: hidden ? 900 : 916, height: hidden ? 730 : 625, colorScheme: hidden ? 'dark' : 'light',
+    storage: { 'elpis-preferences-v1': JSON.stringify({ showContextUsage: !hidden, accent: hidden ? 'teal' : 'violet',
+      interfaceFont: 'serif', chatFont: 'serif', interfaceSize: 's' }) },
     routes: {
       ...contextRoutes(),
       '/api/threads/chat-a/context': () => ({
@@ -491,6 +492,11 @@ for (const hidden of [false, true]) test(`context reminder warns once, without s
   await reminder.focus();
   await reminder.press('Space');
   await popup.getByRole('switch', { name: 'Notify at 250k tokens', checked: true }).waitFor();
+  const file = popup.getByRole('switch', { name: 'Include GOAL.md', exact: true });
+  const a = await reminder.boundingBox(), b = await file.boundingBox();
+  assert(a && b);
+  assert.deepEqual([a.x, a.width, a.height], [b.x, b.width, b.height]);
+  console.log('Context switch geometry', hidden ? 'narrow' : 'laptop', [a.x, a.width, a.height], [b.x, b.width, b.height]);
   await captureReview(page, hidden ? 'context-reminder-narrow' : 'context-reminder');
   await page.keyboard.press('Escape');
   await popup.waitFor({ state: 'hidden' });

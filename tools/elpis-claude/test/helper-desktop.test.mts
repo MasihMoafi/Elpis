@@ -17,8 +17,22 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { DesktopClient } from '../../../apps/elpis-desktop/bridge/client.mts';
 import { startDesktopServer } from '../../../apps/elpis-desktop/bridge/server.mts';
+import { probe } from '../runtime-transport.mts';
 import { connectAppServer } from '../app-server-connection.mts';
 import { createTestTempDir, removeTestTempDir } from './temp-root.mts';
+
+// The pathname exists before listen has finished. No helper request is safe to
+// retry here, so establish readiness before opening the one protocol connection.
+async function waitForBridge(socketPath: string) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    const file = fs.lstatSync(socketPath, { throwIfNoEntry: false });
+    if (file?.isSocket() && file.uid === process.getuid?.() && (file.mode & 0o777) === 0o600 &&
+        (await probe(socketPath)).ok) return;
+    await pause(10);
+  }
+  assert.fail('a private bridge did not accept connections');
+}
 
 type Profile = ':read-only' | ':workspace' | ':danger-full-access';
 type Sandbox = 'read-only' | 'workspace-write' | 'danger-full-access';
@@ -195,8 +209,7 @@ if (process.argv.includes('app-server')) {
       try { process.kill(-pid, 'SIGKILL'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
       removeTestTempDir(root);
     });
-    const deadline = Date.now() + 8000;
-    while (!fs.existsSync(socketPath)) { assert.ok(Date.now() < deadline, 'bridge startup'); await pause(10); }
+    await waitForBridge(socketPath);
     socket = new WebSocket(`ws+unix://${socketPath}:/`); await once(socket, 'open');
     const pending = new Map<number, (value: RestrictionReply) => void>(); let seq = 0;
     const events: { method?: string; params?: { turn?: { status?: string; error?: { message?: string } } } }[] = [];
@@ -262,7 +275,7 @@ if (process.argv.includes('app-server')) {
       const deadline = Date.now() + 8000;
       while (!predicate()) { assert.ok(Date.now() < deadline, `${label}: ${stderr}`); await pause(10); }
     };
-    await until(() => fs.existsSync(socketPath), 'bridge startup');
+    await waitForBridge(socketPath);
     const socket = new WebSocket(`ws+unix://${socketPath}:/`); ws = socket; await once(socket, 'open');
     const pending = new Map<number, (value: RestrictionReply) => void>(); let seq = 0;
     socket.on('message', data => { const msg: RestrictionReply = JSON.parse(String(data)); const resolve = pending.get(msg.id); if (resolve) { resolve(msg); pending.delete(msg.id); } });
@@ -322,7 +335,7 @@ if (process.argv.includes('app-server')) {
       const deadline = Date.now() + 8000;
       while (!predicate()) { assert.ok(Date.now() < deadline, `${label}: ${stderr}`); await pause(10); }
     };
-    await until(() => ((fs.statSync(socketPath, { throwIfNoEntry: false })?.mode ?? 0) & 0o777) === 0o600, 'bridge startup');
+    await waitForBridge(socketPath);
     observer = new WebSocket(`ws+unix://${socketPath}:/`);
     await once(observer, 'open');
     const pending = new Map<number, (message: { result: RpcResult; error?: { message: string } }) => void>(); let seq = 0;
