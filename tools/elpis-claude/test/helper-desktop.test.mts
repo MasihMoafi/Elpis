@@ -193,6 +193,14 @@ if (process.argv.includes('app-server')) {
       case 'turn/settings/update': {
         if (!row) return missing();
         if (!row.thread.turns.some(turn => turn.id === p.turnId && turn.status === 'inProgress')) return reply({ status: 'targetUnavailable' });
+        if (p.approvalsReviewer && fs.existsSync(path.join(home, 'hold-reviewer-' + p.threadId))) {
+          fs.writeFileSync(path.join(home, 'reviewer-held'), '1');
+          const release = () => {
+            if (!fs.existsSync(path.join(home, 'release-reviewer'))) { setTimeout(release, 10); return; }
+            send({ id: msg.id, error: { code: -32600, message: 'fixture refuses live reviewer' } });
+          };
+          release(); return;
+        }
         row.runningTurn = { ...row.runningTurn, ...(p.serviceTier ? { serviceTier: p.serviceTier } : {}), ...(p.effort ? { effort: p.effort } : {}) }; save(row);
         return reply({ status: 'applied' });
       }

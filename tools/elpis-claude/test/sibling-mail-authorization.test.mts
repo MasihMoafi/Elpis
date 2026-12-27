@@ -136,6 +136,35 @@ test('only the two new delegate owners receive grants for their live native turn
   assert.deepEqual(await check(await connect(), request(recipient, sender)), denied);
 });
 
+test('a live reviewer change closes only its pair, even while pending or after refusal', { timeout: 40000 }, async t => {
+  const { root, connect, pair, launch } = await fixture(t);
+  const a = await pair(), b = await pair(), other = await launch();
+  const desktop = await connect('permission-menu');
+  const changeReviewer = ({ threadId, turnId }: Member) =>
+    desktop.call('turn/settings/update', { threadId, turnId, approvalsReviewer: 'auto_review' });
+  const verifyClosed = async ({ sender, recipient }: typeof a) => {
+    assert.deepEqual(await check(sender.client, request(sender, recipient)), denied);
+    assert.deepEqual(await check(recipient.client, request(recipient, sender)), denied);
+  };
+  assert.deepEqual(await changeReviewer(other), { status: 'applied' });
+  assert.deepEqual(await check(a.sender.client, request(a.sender, a.recipient)), a.granted);
+  assert.deepEqual(await check(b.sender.client, request(b.sender, b.recipient)), b.granted);
+  fs.writeFileSync(path.join(root, 'hold-reviewer-' + a.recipient.threadId), '1');
+  const refused = assert.rejects(changeReviewer(a.recipient), { message: /fixture refuses live reviewer/ });
+  try {
+    await until(() => fs.existsSync(path.join(root, 'reviewer-held')), 'engine did not receive the live change');
+    await verifyClosed(a);
+    assert.deepEqual(await check(b.sender.client, request(b.sender, b.recipient)), b.granted);
+  } finally {
+    fs.writeFileSync(path.join(root, 'release-reviewer'), '1');
+    await refused;
+  }
+  await verifyClosed(a);
+  assert.deepEqual(await check(b.sender.client, request(b.sender, b.recipient)), b.granted);
+  assert.deepEqual(await changeReviewer(b.sender), { status: 'applied' });
+  await verifyClosed(b);
+});
+
 test('a pending or refused permission change revokes only the affected pair before confirmation', { timeout: 40000 }, async t => {
   const { root, connect, pair } = await fixture(t);
   const a = await pair(), b = await pair();
