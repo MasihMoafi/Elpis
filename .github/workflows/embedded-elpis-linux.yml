@@ -795,6 +795,7 @@ jobs:
           # The product's working label appears across the TUI; review every affected render.
           ui_args=()
           if [[ -n "$UI_TEST_FILTER" ]]; then ui_args+=("$UI_TEST_FILTER" -- --nocapture); fi
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 $GITHUB_WORKSPACE/scripts/terminal-batches.py"
           cargo test --profile dev-small --locked -p codex-tui --lib "${ui_args[@]}" 2>&1 | tee "$RUNNER_TEMP/elpis-ui-checks.log"
           # Collect all renders in each test, while still rejecting unreviewed changes.
           shopt -s globstar nullglob
