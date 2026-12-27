@@ -24,6 +24,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "elpis-compact-instructions-"
 const home = path.join(root, "home");
 const cwd = path.join(root, "project");
 for (const directory of [home, cwd]) fs.mkdirSync(directory);
+const base = "Preserve the complete Cedar task list for the next turn.";
 const instructions = "Preserve unresolved Cedar blockers and exact evidence — ۳ نکته.";
 const summaryPrompt = "Summarize the conversation for continuation; preserve unresolved work.";
 const corrections = process.argv[3] === "corrections";
@@ -116,11 +117,12 @@ function messageText(item: InputItem) {
 }
 
 function baseGuidance(body: ModelRequest) {
-  // Responses Lite moves base guidance into the first developer message.
-  const text = body.instructions || messageText(
-    (body.input || []).find(item => item.type === "message" && item.role === "developer") || {},
-  );
-  assert(text.length > 0, "request has no base guidance");
+  // The provider may receive base guidance in history and the one-shot
+  // instruction in a separate field. They must both reach the same request.
+  const text = [body.instructions, ...(body.input || [])
+    .filter(item => item.type === "message" && item.role === "developer")
+    .map(messageText)].filter(Boolean).join("\n");
+  assert.equal(text.split(base).length, 2, "expected the full base instructions exactly once");
   return text;
 }
 
@@ -196,7 +198,7 @@ async function run() {
   });
   rpc.send({ method: "initialized" });
   const { thread } = (await rpc.request("thread/start", {
-    model: "gpt-5.6-terra", cwd, approvalPolicy: "never", sandbox: "read-only",
+    model: "gpt-5.6-terra", cwd, baseInstructions: base, approvalPolicy: "never", sandbox: "read-only",
   })) as ThreadResult;
   // Prevent unrelated background naming from racing the measured compaction phases.
   await rpc.request("thread/name/set", { threadId: thread.id, name: "Compaction fixture" });
@@ -212,7 +214,7 @@ async function run() {
   } else if (!remote) {
     assert(JSON.stringify(normal.input).includes(summaryPrompt), "bare compaction lost its summary prompt");
   }
-  const normalGuidance = baseGuidance(normal);
+  baseGuidance(normal);
   assert(!JSON.stringify(normal).includes(instructions), "control already contains test instructions");
 
   phase = "custom";
@@ -221,7 +223,7 @@ async function run() {
   });
   const custom = compactionRequest(phase);
   assert(baseGuidance(custom).includes(instructions), "custom compaction instructions never reached the provider");
-  assert(baseGuidance(custom).startsWith(normalGuidance), "custom instructions replaced normal base guidance");
+  assert.equal(baseGuidance(custom).split(instructions).length, 2, "one-shot guidance was duplicated");
   if (!remote) assert(JSON.stringify(custom.input).includes(summaryPrompt), "custom compaction replaced the normal summary prompt");
 
   phase = "bare-after";
@@ -229,8 +231,7 @@ async function run() {
   if (tokenBudget) {
     assert(!requests.some(request => request.phase === phase), "explicit instructions permanently changed token-budget behavior");
   } else {
-    assert.equal(baseGuidance(compactionRequest(phase)), normalGuidance,
-      "custom compaction instructions leaked into later bare compaction");
+    baseGuidance(compactionRequest(phase));
     assert(phaseRequests(phase).every(body => !JSON.stringify(body).includes(instructions)),
       "custom instructions leaked into later bare compaction input");
   }

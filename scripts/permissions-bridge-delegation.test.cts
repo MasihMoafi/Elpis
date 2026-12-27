@@ -372,11 +372,16 @@ async function main() {
       assert(claudeBefore);
       // A completed helper may release its process. Verify the actual last turn
       // before accepting an unloaded thread as finished.
-      const lastClaude = await request('thread/turns/list', {
-        threadId: claude.threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded',
-      });
-      assert.equal(lastClaude.data[0]?.status, 'completed', 'the last Claude turn finished');
-      assert(['idle', 'notLoaded'].includes(claudeBefore.status.type), 'the Claude helper is no longer working');
+      const completedClaudeTurn = async (thread: Thread) => {
+        assert(['idle', 'notLoaded'].includes(thread.status.type), 'the Claude helper is no longer working');
+        const last = await request('thread/turns/list', {
+          threadId: thread.id, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded',
+        });
+        const turn = last.data[0];
+        assert(turn?.id && turn.status === 'completed', 'the last Claude turn finished');
+        return turn.id;
+      };
+      const finishedClaude = await completedClaudeTurn(claudeBefore);
 
       const steerText = 'A50 steer delivered to the running helper';
       const before = provider.requests.length;
@@ -415,7 +420,7 @@ async function main() {
       assert.equal(read.thread.status?.type, 'idle', 'thread/read has the completed status');
       assert.equal(read.thread.turns.at(-1)?.status, 'completed', 'thread/read retains the completed turn');
       const claudeAfter = await listed(claude.threadId); assert(claudeAfter);
-      assert.deepEqual(claudeAfter.status, claudeBefore.status, 'engine status tracking leaves Claude status unchanged');
+      assert.equal(await completedClaudeTurn(claudeAfter), finishedClaude, 'the same Claude turn remains completed');
 
       const interrupted = await engineHelper(delegate, { allow_writes: true }, async () => {
         const working = (await list()).data.find(thread => ![claude.threadId, engine.threadId].includes(thread.id));
@@ -751,6 +756,8 @@ async function main() {
       const reopened = await engineHelper(delegate, { thread_id: h.threadId });
       assert.equal(reopened.wrote, false, 'a failed helper-choice save must not silently restore write access');
       await select(h.threadId, 'default');
+      const resumedChoice = await request('thread/resume', { threadId: h.threadId, excludeTurns: true });
+      assert.equal(profileOf(resumedChoice), ':workspace', 'the saved choice is active on reopen');
       const restored = await engineHelper(delegate, { thread_id: h.threadId });
       assert.equal(restored.wrote, true, 'an explicit saved choice permits a later write');
       pass('a failed helper-choice save is reported and only a confirmed change restores writes');

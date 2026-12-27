@@ -83,6 +83,10 @@ jobs:
           echo "$PWD/codex-resources" >> "$GITHUB_PATH"
       - name: Prepare disposable bridge tests
         run: |
+          # Match the sandbox prerequisites in the full build on this disposable runner.
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
           npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
           node apps/elpis-desktop/bridge/build-resources.mts --bridge-only
