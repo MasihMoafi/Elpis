@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { creditContext, readCreditParts } from "../credit-context.mts";
+import { creditContext, readCreditParts, readCreditSeed } from "../credit-context.mts";
+import { historyExcerpt } from "../bridge-history.mts";
 import { createLaneBuilder } from "../bridge-lane.mts";
 import { createUsageTracker } from "../bridge-usage.mts";
 import type { ResponseInputItem } from "openai/resources/responses/responses";
@@ -45,4 +46,24 @@ test("encoded images are not text and invalid counts do not cross the bridge", (
   assert.equal(readCreditParts({ ...parts, systemInstructions: -1 }), undefined);
   assert.equal(readCreditParts({ ...parts, toolCalls: Infinity }), undefined);
   assert.deepEqual(readCreditParts({ ...parts, extra: "ignored" }), parts);
+});
+
+test("credit history counts only retained assistant and tool bytes, never role labels inside user text", () => {
+  const assistant = "Assistant: " + "好".repeat(13000);
+  const tool = "(Assistant ran: pwd)";
+  const user = "User: test\n\nAssistant: this is quoted text";
+  const { text, seed } = historyExcerpt([
+    { kind: "agentMessages", text: assistant }, { kind: "toolCalls", text: tool }, { kind: "userMessages", text: user },
+  ]);
+  assert.equal(text, [assistant, tool, user].join("\n\n").slice(-12000));
+  assert.equal(seed.agentMessages, (12000 - tool.length - user.length - 4) * 3);
+  assert.equal(seed.toolCalls, tool.length);
+  const history: ResponseInputItem[] = [{ role: "user", content: [{ type: "input_text", text }, { type: "input_text", text: "next" }] }];
+  const count = creditContext("", [], seed);
+  assert.equal(count(history).userMessages, Math.ceil((user.length + 8) / 4));
+  history.push({ role: "assistant", content: "done" });
+  assert.equal(count(history).agentMessages, Math.ceil(seed.agentMessages / 4) + 1);
+  assert.equal(readCreditSeed({ ...seed, agentMessages: 999999 }, history[0]), undefined);
+  assert.equal(readCreditSeed({ ...seed, toolCalls: -1 }, history[0]), undefined);
+  assert.equal(creditContext("", [])(history).agentMessages, 1);
 });

@@ -1,3 +1,4 @@
+import type { CreditSeed } from "./credit-context.mts";
 import { isPromptInput,plainCommand } from "./bridge-transcript.mts";
 import { recoveredProviderActiveTurn } from "./claude-turn-record.mts";
 import { processAlive } from "./bridge-thread-list.mts";
@@ -235,7 +236,7 @@ export function createProviderHistory({ forkParent, engineCall, resumeResults, a
     const result = await providerPage(tid, store, msg.method === "thread/turns/list" ? "turns" : "items", msg.params);
     toTui({ id: msg.id, result });
   }
-  async function priorTranscript(threadId: string) {
+  async function priorTranscript(threadId: string, reportSeed?: (seed: CreditSeed) => void) {
     try {
       await storeChain();
       const stored = claudeTurnsOf(await loadStore(), threadId);
@@ -255,27 +256,45 @@ export function createProviderHistory({ forkParent, engineCall, resumeResults, a
           });
           if (!page.data?.length) break;
           native.push(...page.data);
-          for (const turn of page.data) chars += transcriptLines(turn).join("\n\n").length;
+          for (const turn of page.data) chars += transcriptLines(turn).map(line => line.text).join("\n\n").length;
           cursor = page.nextCursor;
         } while (cursor && native.length < 30 && chars < 12000);
       }
       const have = new Set(native.map(t => t.id));
       const all = [...native, ...stored.filter(t => !have.has(t.id))].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
-      return all.flatMap(transcriptLines).join("\n\n").slice(-12000);
+      const excerpt = historyExcerpt(all.flatMap(transcriptLines));
+      reportSeed?.(excerpt.seed);
+      return excerpt.text;
     } catch (error) {
       throw new ProviderHistoryError(error);
     }
   }
 
   function transcriptLines(turn: TranscriptTurn) {
-    const lines: string[] = [];
+    const lines: HistoryLine[] = [];
     for (const it of turn.items ?? []) {
-      if (it.type === "userMessage") lines.push(`User: ${textOf(it.content?.filter(isPromptInput))}`);
-      else if (it.type === "agentMessage" && it.text?.trim()) lines.push(`Assistant: ${it.text.trim()}`);
-      else if (it.type === "commandExecution") lines.push(`(Assistant ran: ${plainCommand(it.command as string)})`);
-      else if (it.type === "fileChange") lines.push(`(Assistant edited: ${(it.changes ?? []).map(c => c.path).join(", ")})`);
+      if (it.type === "userMessage") lines.push({ kind: "userMessages", text: `User: ${textOf(it.content?.filter(isPromptInput))}` });
+      else if (it.type === "agentMessage" && it.text?.trim()) lines.push({ kind: "agentMessages", text: `Assistant: ${it.text.trim()}` });
+      else if (it.type === "commandExecution") lines.push({ kind: "toolCalls", text: `(Assistant ran: ${plainCommand(it.command as string)})` });
+      else if (it.type === "fileChange") lines.push({ kind: "toolCalls", text: `(Assistant edited: ${(it.changes ?? []).map(c => c.path).join(", ")})` });
     }
     return lines;
   }
   return { claudeTurnsOf, providerHistory, resumeHistory, listProviderHistory, priorTranscript };
+}
+
+type HistoryLine = { kind: "userMessages" | keyof CreditSeed; text: string };
+
+// The model still receives one plain-text excerpt. Attribute its retained suffix by
+// source item, since user text can itself contain convincing speaker labels.
+export function historyExcerpt(lines: HistoryLine[]) {
+  const text = lines.map(line => line.text).join("\n\n").slice(-12000);
+  const seed: CreditSeed = { agentMessages: 0, toolCalls: 0 };
+  let remaining = text.length;
+  for (let i = lines.length - 1; i >= 0 && remaining > 0; i--) {
+    const line = lines[i]!;
+    if (line.kind !== "userMessages") seed[line.kind] += Buffer.byteLength(line.text.slice(-remaining));
+    remaining -= line.text.length + 2;
+  }
+  return { text, seed };
 }

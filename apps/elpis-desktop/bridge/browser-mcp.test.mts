@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { browserMcpConfig, handleMcp, callBrowser } from "./browser-mcp.mts";
+import { browserMcpConfig, desktopTransport, handleMcp, callBrowser } from "./browser-mcp.mts";
 type Result = { page: string; session: string };
 type Response = {
   result: { protocolVersion: string; tools: { name: string; description?: string }[]; content: { text: string }[]; isError: boolean };
@@ -199,6 +199,92 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
   }
   await assert.rejects(callBrowser(endpoint.path, "browser_tabs", {}));
 });
+
+async function browserStdio(t: TestContext, command: string) {
+  const endpoint = await startBrowserAgentSocket();
+  t.after(() => endpoint.close());
+  const config = browserMcpConfig(endpoint.path, process.execPath, endpoint.scope("owner"))["mcp_servers.elpis_browser"];
+  // Keep the host's ELPIS_THREAD_ID and connection record out of both transports.
+  const child = spawn(command, config.args, { env: config.env, stdio: ["pipe", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout });
+  const replies = lines[Symbol.asyncIterator]();
+  t.after(() => {
+    lines.close();
+    child.stdin.end();
+    child.kill();
+  });
+  const send = (line: string) => child.stdin.write(line + "\n");
+  const call = (id: string | number, params: object) =>
+    send(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "browser_tabs", ...params } }));
+  const read = async () => {
+    const line = await replies.next();
+    assert.ok(!line.done, "browser transport exited before replying");
+    return JSON.parse(line.value) as Response & { id: unknown; jsonrpc: string };
+  };
+  return { endpoint, send, call, read };
+}
+
+// The packaged Linux run exercises the same contract against both executables.
+for (const command of new Set([process.execPath, desktopTransport(process.execPath)])) {
+  const transport = path.basename(command);
+  test(`${transport} returns overlapping browser calls in completion order with their own ids and sessions`, { timeout: 10000 }, async t => {
+    const { endpoint, call, read } = await browserStdio(t, command);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    t.after(() => release.resolve());
+    endpoint.setResolver((session: string) => ({
+      call: async () => {
+        if (session === "slow") {
+          started.resolve();
+          await release.promise;
+        }
+        return { session };
+      },
+    }));
+    call("1", { _meta: { threadId: "slow" } });
+    await started.promise;
+    call(1, { _meta: { threadId: "fast" } });
+    const fast = await read();
+    assert.equal(fast.id, 1);
+    assert.deepEqual(JSON.parse(fast.result.content[0]!.text), { session: "fast" });
+    release.resolve();
+    const slow = await read();
+    assert.equal(slow.id, "1");
+    assert.deepEqual(JSON.parse(slow.result.content[0]!.text), { session: "slow" });
+  });
+
+  test(`${transport} rejects malformed input and missing host metadata, then accepts a valid call`, { timeout: 10000 }, async t => {
+    const { endpoint, send, call, read } = await browserStdio(t, command);
+    const sessions: string[] = [];
+    endpoint.setResolver((session: string) => {
+      sessions.push(session);
+      return { call: async () => ({ session }) };
+    });
+    const oversized = JSON.stringify({ id: 0, method: "ping", pad: "x".repeat(70000) });
+    for (const [line, code] of [
+      ["{", -32700],
+      ["null", -32600],
+      [oversized, -32700],
+    ] as const) {
+      send(line);
+      const reply = await read();
+      assert.equal(reply.jsonrpc, "2.0");
+      assert.equal(reply.id, null);
+      assert.equal(reply.error.code, code);
+    }
+    call(2, { arguments: { sessionId: "owner", threadId: "owner" } });
+    const denied = await read();
+    assert.equal(denied.id, 2);
+    assert.equal(denied.result.isError, true);
+    assert.match(denied.result.content[0]!.text, /host-owned session metadata/i);
+    assert.deepEqual(sessions, []);
+    call(3, { _meta: { threadId: "child" } });
+    const accepted = await read();
+    assert.equal(accepted.id, 3);
+    assert.deepEqual(JSON.parse(accepted.result.content[0]!.text), { session: "child" });
+    assert.deepEqual(sessions, ["child"]);
+  });
+}
 
 test("the same schedule tool follows a desktop restart and rejects a different chat or revoked scope", { timeout: 10000 }, async () => {
   const { scheduleMcpConfig } = await import("./schedule-mcp.mts");

@@ -19,7 +19,8 @@ function measure(root: number) {
   }
   const tree = (pid: number): number[] => [pid, ...(children.get(pid) ?? []).flatMap(tree)];
   const pids = tree(root);
-  const byProcess: Record<string, number> = {};
+  const byProcessKiB: Record<string, number> = {};
+  const helpers: Record<string, number> = {};
   let kib = 0;
   for (const pid of pids) {
     try {
@@ -29,10 +30,14 @@ function measure(root: number) {
       const label = kind ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!).split(' ')[0]!;
       const size = Number(/^Pss:\s+(\d+)/m.exec(rollup)![1]);
       kib += size;
-      byProcess[label] = (byProcess[label] ?? 0) + Math.round(size / 1024);
+      byProcessKiB[label] = (byProcessKiB[label] ?? 0) + size;
+      if (label === 'browser-mcp.mts' || label === 'schedule-mcp.mts') {
+        const key = path.basename(fs.readlinkSync(`/proc/${pid}/exe`)) + '/' + label;
+        helpers[key] = (helpers[key] ?? 0) + 1;
+      }
     } catch (error) { if (!['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
   }
-  return { mib: Math.round(kib / 1024), count: pids.length, byProcess };
+  return { mib: Math.round(kib / 1024), count: pids.length, byProcessKiB, helpers };
 }
 
 const binary = path.resolve(process.argv[2]!);
@@ -50,6 +55,8 @@ const provider = `
   process.send(tools.definitions.length);
 `;
 const native = path.resolve('bridge/resources/elpis-desktop-tool');
+const chats = 5;
+let baseline: { browser: number; schedule: number } | undefined;
 const modes = ['node', 'rust', 'rust', 'node', 'node', 'rust'];
 const results = new Map<string, number[]>();
 for (const mode of modes) {
@@ -86,6 +93,15 @@ for (const mode of modes) {
     const sample = (phase: string) => {
       const desktop = measure(app!.process().pid!), backend = measure(service.pid!);
       assert.ok(backend.count >= 2 && desktop.count >= 3);
+      if (phase === 'five-chats') {
+        const executable = path.basename(mode === 'rust' ? native : process.execPath);
+        const browser = backend.helpers[executable + '/browser-mcp.mts'] ?? 0;
+        const schedule = backend.helpers[executable + '/schedule-mcp.mts'] ?? 0;
+        assert.ok(browser >= chats && schedule >= chats && Object.keys(backend.helpers).length === 2, JSON.stringify(backend));
+        // Count any additional helpers consistently across both transports.
+        baseline ??= { browser, schedule };
+        assert.deepEqual({ browser, schedule }, baseline, JSON.stringify(backend));
+      }
       const tools = phase === 'idle' ? { mib: 0, count: 0 } : measure(credit.pid!);
       assert.equal(tools.count, phase === 'idle' ? 0 : 1);
       const total = desktop.mib + backend.mib + tools.mib;
@@ -95,7 +111,7 @@ for (const mode of modes) {
     };
     await pause(2000);
     sample('startup');
-    for (let n = 0; n < 5; n++) {
+    for (let n = 0; n < chats; n++) {
       await page.evaluate(async ({home, n}) => {
         async function request(route: string, body?: object) {
           const response = await fetch('/api/threads' + route, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {});
@@ -113,9 +129,6 @@ for (const mode of modes) {
       }, {home,n});
       if (!n) sample('one-chat');
     }
-    const backend = measure(service.pid!);
-    const helpers = (backend.byProcess['browser-mcp.mts'] ?? 0) + (backend.byProcess['schedule-mcp.mts'] ?? 0);
-    assert.ok(helpers > 0 && (mode === 'rust' ? helpers < 50 : helpers > 50), JSON.stringify(backend));
     sample('five-chats');
     await pause(18000);
     sample('settled');

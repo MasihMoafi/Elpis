@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 const LIMIT: u64 = 12 * 1024 * 1024;
+const REQUEST_LIMIT: usize = 64 * 1024;
 
 fn forward(params: &Value) -> Result<Value, Box<dyn std::error::Error>> {
     let thread = params["_meta"]["threadId"]
@@ -34,7 +35,9 @@ fn forward(params: &Value) -> Result<Value, Box<dyn std::error::Error>> {
         "capability": env::var("ELPIS_BROWSER_CAPABILITY")?,
         "sessionId": thread,
     });
-    writeln!(stream, "{request}")?;
+    let mut frame = serde_json::to_vec(&request)?;
+    frame.push(b'\n');
+    stream.write_all(&frame)?;
     let mut bytes = Vec::new();
     BufReader::new(stream).take(LIMIT + 1).read_until(b'\n', &mut bytes)?;
     if bytes.len() as u64 > LIMIT {
@@ -80,16 +83,26 @@ fn main() -> io::Result<()> {
     let mut line = Vec::new();
     loop {
         line.clear();
-        if input.by_ref().take(65538).read_until(b'\n', &mut line)? == 0 {
+        let frame_limit = REQUEST_LIMIT + 2; // Allow a trailing CRLF.
+        if input.by_ref().take(frame_limit as u64).read_until(b'\n', &mut line)? == 0 {
+            // A client can close stdin while still waiting for its last replies.
+            drop(slots);
+            for _ in available {}
             return Ok(());
         }
-        if line.len() == 65538 && !line.ends_with(b"\n") {
+        if line.len() == frame_limit && !line.ends_with(b"\n") {
             input.skip_until(b'\n')?;
+        } else {
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            }
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+        }
+        if line.len() > REQUEST_LIMIT {
             failure(&Value::Null, -32700, "Invalid JSON request");
             continue;
-        }
-        while matches!(line.last(), Some(b'\n' | b'\r')) {
-            line.pop();
         }
         let Ok(request) = serde_json::from_slice::<Value>(&line) else {
             failure(&Value::Null, -32700, "Invalid JSON request");

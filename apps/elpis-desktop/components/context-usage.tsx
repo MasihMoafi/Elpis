@@ -191,7 +191,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       setRead(previous => {
         const old = previous?.threadId === owner ? previous : null;
         const capacity = Number.isSafeInteger(usage.modelContextWindow) && usage.modelContextWindow > 0
-          ? usage.modelContextWindow : old?.ledger.window ?? null;
+          ? usage.modelContextWindow : null;
         const categories = reconciledCategories(usage.contextAttribution, used);
         const ledger: Ledger = { used, window: capacity, categories, ...(categories.length ? { basis: "engine" } : {}) };
         return { threadId, ledger, cache: cacheUse(usage), compact: old?.compact ?? null };

@@ -7,6 +7,52 @@ import { savePrompts } from "./app/prompts.mts";
 import { z } from "zod";
 import { SettingsSchema } from "./policy.mts";
 
+test("cold and saved idle routers wait for input and share one engine across simultaneous deliveries", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    await h.app.pump();
+    assert.equal(h.server.calls.length, 0);
+    const prompt = (id: string) => h.app.workers.sessions.prompt(h.app.masterId, id, id, "steer");
+    await Promise.all([prompt("first"), prompt("second")]);
+    const main = h.main();
+    assert.equal(h.server.connections.size, 1);
+    assert.equal(h.server.threads.size, 1);
+    assert.equal(h.server.threads.get(main)?.turns[0]?.items.length, 2);
+    h.server.finish(main);
+    await waitFor(() => assert.equal(h.app.workers.sessions.delivering, false));
+    await h.restart();
+    await h.app.pump();
+    assert.equal(h.server.connections.size, 0);
+    assert.equal(h.main(), main);
+    await prompt("third");
+    assert.equal(h.main(), main);
+    assert.equal(h.server.connections.size, 1);
+    assert.equal(h.server.threads.get(main)?.turns.length, 2);
+    assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("an unresolved decision reattaches on restart without replaying the delivery", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    h.message("pending", "Inspect this project");
+    await h.app.pump();
+    const main = h.main();
+    assert.ok(main);
+    await h.restart();
+    await h.app.pump();
+    assert.equal(h.server.connections.size, 1);
+    assert.equal(h.main(), main);
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
 test("reopening a bound chat preserves its disabled source until a person enables it", async () => {
   const h = fixture();
   try {

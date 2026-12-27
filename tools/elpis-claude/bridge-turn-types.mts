@@ -93,7 +93,7 @@ export type Dependencies = {
     activeTurns: Map<string, ProviderTurn>;
     reconnects: Map<string, NodeJS.Timeout>;
     pendingMirrors: Map<string, Promise<void>>;
-    priorTranscript: (threadId: string) => Promise<string>;
+    priorTranscript: (threadId: string, reportSeed?: (seed: import("./credit-context.mts").CreditSeed) => void) => Promise<string>;
     askTui: (method: string, params: NoticeParams, toolPermission?: boolean) => Promise<{
         decision?: string;
     } | null>;

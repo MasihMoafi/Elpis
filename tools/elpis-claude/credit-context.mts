@@ -30,7 +30,20 @@ function content(value: unknown): number {
   return bytes;
 }
 
-export function creditContext(instructions: string, tools: readonly unknown[]) {
+// Byte counts for the first text block of a conversation imported from another provider.
+export type CreditSeed = { agentMessages: number; toolCalls: number };
+export function readCreditSeed(value: unknown, first: ResponseInputItem | undefined): CreditSeed | undefined {
+  if (!wireObject(value) || !first || !("role" in first) || first.role !== "user" || !Array.isArray(first.content)) return;
+  const block = first.content[0];
+  if (block?.type !== "input_text") return;
+  const { agentMessages, toolCalls } = value;
+  if (typeof agentMessages !== "number" || !Number.isSafeInteger(agentMessages) || agentMessages < 0 ||
+      typeof toolCalls !== "number" || !Number.isSafeInteger(toolCalls) || toolCalls < 0 ||
+      agentMessages + toolCalls > text(block.text)) return;
+  return { agentMessages, toolCalls };
+}
+
+export function creditContext(instructions: string, tools: readonly unknown[], seed?: CreditSeed) {
   const bytes = emptyParts();
   bytes.systemInstructions = text(instructions);
   bytes.toolDefinitions = tools.length ? text(JSON.stringify(tools)) : 0;
@@ -39,6 +52,11 @@ export function creditContext(instructions: string, tools: readonly unknown[]) {
   return (items: readonly ResponseInputItem[]) => {
     for (; seen < items.length; seen++) {
       const item = items[seen]!;
+      if (seen === 0 && seed) {
+        bytes.userMessages -= seed.agentMessages + seed.toolCalls;
+        bytes.agentMessages += seed.agentMessages;
+        bytes.toolCalls += seed.toolCalls;
+      }
       if (item.type === "function_call_output") bytes.toolResults += content(item.output);
       else if (item.type === "function_call") bytes.toolCalls += text(item.name) + text(item.arguments);
       else if (item.type === "reasoning") {

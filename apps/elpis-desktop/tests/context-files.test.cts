@@ -71,10 +71,10 @@ test('a live update shows agent messages while a slower context refresh is pendi
   const panel = popupOf(f.page);
   const head = panel.locator('.context-ledger-head:enabled').filter({ hasText: 'Context window' });
   if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
-  const report = (threadId: string, agentMessages: number) => f.emit('message', {
+  const report = (threadId: string, agentMessages: number, modelContextWindow = 200000) => f.emit('message', {
     method: 'thread/tokenUsage/updated', params: { threadId, tokenUsage: {
       last: { totalTokens: 20000, inputTokens: 19000, cachedInputTokens: 15000 },
-      modelContextWindow: 200000, contextAttribution: { agentMessages, userMessages: 20000 - agentMessages },
+      modelContextWindow, contextAttribution: { agentMessages, userMessages: 20000 - agentMessages },
     } },
   });
   report('chat-a', 350);
@@ -83,7 +83,8 @@ test('a live update shows agent messages while a slower context refresh is pendi
   report('chat-b', 800);
   await animationFrames(f.page);
   assert.match(await row.innerText(), /≈350/);
-  report('chat-a', 700);
+  report('chat-a', 700, 0);
+  await f.page.getByRole('button', { name: 'Context window: 20k used' }).waitFor({ timeout: 3000 });
   await row.getByText('≈700', { exact: true }).waitFor({ timeout: 3000 });
   assert.deepEqual(f.errors, []);
 });

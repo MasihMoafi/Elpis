@@ -516,9 +516,14 @@ export class MotherApp implements SourceHost {
     this.started = true;
     try {
       await this.setup.run(this.store.settings());
-      await this.workers.sessions.ensure(this.masterId, this.machine.stateDir, "Elpis", "orchestrator");
+      // Each attached router owns a private engine. Keep source polling live while idle,
+      // and restore unfinished decisions and jobs before replaying their receipts.
+      const active = this.store.threads.active();
+      if (active.length || this.store.tickets.open().some(ticket => runningAssignment(ticket)) ||
+          this.workers.sessions.needsMainRecovery())
+        await this.workers.sessions.ensureMain();
       // A replaced router has no delivery receipts; an existing one deduplicates these persisted candidates.
-      for (const thread of this.store.threads.active()) {
+      for (const thread of active) {
         const triggerId = thread.evaluating?.triggerIds[0];
         const candidate = triggerId && this.engine.candidate(triggerId);
         if (candidate) this.assessor.request(candidate);

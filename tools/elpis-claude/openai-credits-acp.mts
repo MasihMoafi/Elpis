@@ -10,7 +10,7 @@ import type { Ceiling } from "./bridge-types.mts";
 import { withFileLock } from "./file-lock.mts";
 import { redactSecrets } from "./log-redaction.mts";
 import { buildCreditRequestParams, createCreditClient, creditEffortsForModel, creditModels, parseCreditEffort, parseCreditServiceTier, promptContent, readCreditKey, streamCreditResponse, type CreditReasoningEffort } from "./openai-credits.mts";
-import { creditContext } from "./credit-context.mts";
+import { creditContext, readCreditSeed, type CreditSeed } from "./credit-context.mts";
 import { CreditTools } from "./openai-credits-tools.mts";
 
 const home = process.env.ELPIS_HOME || join(homedir(), ".elpis-next");
@@ -30,7 +30,7 @@ async function creditWindow(model: string): Promise<number> {
   return 0;
 }
 
-type History = { version: number; cwd: string; items: ResponseInputItem[] };
+type History = { version: number; cwd: string; items: ResponseInputItem[]; seed?: CreditSeed };
 type Session = {
   cwd: string;
   instructions: string;
@@ -68,12 +68,12 @@ async function readHistory(id: string): Promise<History | null> {
   }
 }
 
-async function saveHistory(id: string, s: Session, items: ResponseInputItem[]) {
+async function saveHistory(id: string, s: Session, items: ResponseInputItem[], seed?: CreditSeed) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, id + ".json");
   await withFileLock(file, async () => {
     if (((await readHistory(id))?.version ?? 0) !== s.history.version) throw new Error("This credit chat changed in another window. Reopen it before sending again.");
-    const next = { version: s.history.version + 1, cwd: s.cwd, items };
+    const next = { version: s.history.version + 1, cwd: s.cwd, items, ...(seed && { seed }) };
     const tmp = file + ".tmp";
     await writeFile(tmp, JSON.stringify(next), { mode: 0o600 });
     await rename(tmp, file);
@@ -218,7 +218,8 @@ const app = agent({ name: "elpis-openai-credits" })
       if (!readOnly || (s.noBuiltinTools && s.mode !== "plan")) await tools.connect(s.servers, s.cwd, signal);
       const items: ResponseInputItem[] = [...s.history.items, { role: "user", content }];
       const size = await creditWindow(s.model);
-      const context = creditContext(s.instructions, tools.definitions);
+      const seed = readCreditSeed(s.history.items.length ? s.history.seed : params._meta?.["elpis/creditSeed"], items[0]);
+      const context = creditContext(s.instructions, tools.definitions, seed);
       let inputTokens = 0, outputTokens = 0, cachedReadTokens = 0;
       for (;;) {
         const requestParams = buildCreditRequestParams({ model: s.model, effort: s.effort, serviceTier: s.serviceTier, instructions: s.instructions, input: items, tools: tools.definitions });
@@ -242,7 +243,7 @@ const app = agent({ name: "elpis-openai-credits" })
         outputTokens += response.usage?.output_tokens ?? 0;
         const calls = response.output.filter(item => item.type === "function_call");
         if (!calls.length) {
-          if (!s.ephemeral) await saveHistory(id, s, items);
+          if (!s.ephemeral) await saveHistory(id, s, items, seed);
           return { stopReason: "end_turn", usage: { inputTokens: inputTokens - cachedReadTokens, cachedReadTokens, outputTokens, totalTokens: inputTokens + outputTokens } };
         }
         for (const call of calls) {

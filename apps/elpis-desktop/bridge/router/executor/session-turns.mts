@@ -363,6 +363,7 @@ export const RecordSchema = z.object({
   model: RoleModelSchema.nullable(),
   messages: z.array(MessageSchema).default([]),
   resultId: z.string().optional(),
+  running: z.boolean().optional(),
   /** "full": the session reaches Elpis tools through the tool server and runs with Full access. "mcp" (sandboxed) and absent
    * (dynamic tools) are older sessions, replaced on the next open. */
   tools: z.enum(["mcp", "full"]).optional(),
@@ -404,6 +405,10 @@ export class WorkerAgent implements Agent {
     const old = this.status;
     this.activeTurn = turn;
     this.status = turn ? "running" : "idle";
+    if (this.id === this.owner.options.mainSessionId && !!this.record.running !== !!turn) {
+      this.record.running = !!turn;
+      this.owner.save(this);
+    }
     if (!turn) {
       for (const resolve of this.idle) resolve();
       this.idle.clear();

@@ -842,13 +842,26 @@ test("credit context retains assistant messages after reopening and restarting",
   assert.equal(live.used, 20350);
   assert.equal(live.window, 272000);
   assert.ok(live.categories.some(row => row.id === "agentMessages" && row.tokens > 0));
-  for (const open of [f.connect, f.restart]) {
-    const { client } = await open();
+  const checkRestored = async (client: DesktopClientType) => {
     await client.resume(f.id, {});
     await until(async () => (await client.context(f.id)).ledger.used === live.used, "credit context restored", 2000);
     assert.deepEqual((await client.context(f.id)).ledger, live);
     assert.deepEqual((await client.context(f.id)).cache, cache);
-  }
+  };
+  await checkRestored((await f.connect()).client);
+  const { client, events } = await f.restart();
+  await checkRestored(client);
+  await checkRestored(client); // Replaying the same snapshot must not add it again.
+  const next = await sendTurn(client, f.id, { text: "continue", model: `openai-credits/${model}` });
+  const completed = await until(() => events.find(e => e.method === "turn/completed" && e.params.turn?.id === next.turn.id), "credit turn after restart ends");
+  assert.equal(completed.params.turn?.status, "completed", completed.params.turn?.error?.message);
+  assert.equal(round, 3);
+  const continued = await client.context(f.id);
+  assert.equal(continued.ledger.used, 20350);
+  assert.deepEqual(continued.cache?.last, cache?.last);
+  assert.equal(continued.cache?.total?.prompt, 58000);
+  assert.equal(continued.cache?.total?.cacheRead, 36000);
+  assert.equal(continued.cache?.total?.uncached, 22000);
 });
 
 test("a completed chat survives a graceful bridge restart with several turns in order", { timeout: 20000 }, async t => {

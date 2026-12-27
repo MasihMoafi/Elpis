@@ -50,3 +50,49 @@ test('a late replay respects partial answers, legacy answers and a subsequent or
     assert.deepEqual(pendingQuestions([request, ...rows, partial]).map(q => q.question), ['Language?']);
   }
 });
+
+test('streaming and a second reader reuse history while a replacement with the same ID takes effect', () => {
+  let reads = 0;
+  const previous = user('old', '');
+  previous.item.content = [{ type: 'text', get text() { reads++; return 'Keep going'; } }];
+  const streamed = (text: string) => ({ turnId: 'live', item: { type: 'agentMessage', id: 'live', text } });
+  const first = [previous, ask, streamed('Working')];
+  Object.freeze(first);
+  const cards = pendingQuestions(first);
+  cards[0]!.options![0]!.label = 'Changed';
+  cards.pop();
+  const second = pendingQuestions(first);
+  assert.equal(second.length, 2);
+  assert.equal(second[0]?.options?.[0]?.label, 'Internal');
+  assert.equal(second[0]?.source, question);
+  assert.equal(pendingQuestions([previous, ask, streamed('Working on it')]).length, 2);
+  assert.equal(reads, 1);
+
+  const answer = user('old', questionReplyMessage([{ questionItemId: 'm', question: 'Audience?', answer: 'External' }]));
+  assert.deepEqual(pendingQuestions([answer, ask, answer]), []);
+  assert.equal(pendingQuestions([previous, ask]).length, 2);
+});
+
+test('editing or removing an optimistic answer restores the unanswered questions', () => {
+  const draft = { ...user('pending', questionReplyMessage([
+    { questionItemId: '["request_user_input_async","m",1]', question: 'Language?', answer: 'English' },
+  ])), clientPending: true };
+  const rows = [ask, draft];
+  assert.deepEqual(pendingQuestions(rows).map(q => q.question), ['Audience?']);
+  draft.item.content[0]!.text = 'Please continue';
+  assert.deepEqual(pendingQuestions(rows).map(q => q.question), ['Audience?', 'Language?']);
+  assert.equal(pendingQuestions([ask]).length, 2);
+});
+
+test('a replayed question uses its latest source and respects a split answer envelope', () => {
+  const updated = { ...question, questions: [{ title: 'Audience?' }, { title: 'Which language?' }] };
+  const reply = questionReplyMessage([
+    { questionItemId: '["request_user_input_async","m",0]', question: 'Audience?', answer: 'Internal' },
+  ]);
+  const partial = user('reply', '');
+  partial.item.content = reply.split('\n').map(text => ({ type: 'text', text }));
+  const rows = [partial, ask, { ...ask, item: updated }, partial];
+  const cards = pendingQuestions(rows);
+  assert.deepEqual(cards.map(q => q.question), ['Which language?']);
+  assert.equal(cards[0]?.source, updated);
+});

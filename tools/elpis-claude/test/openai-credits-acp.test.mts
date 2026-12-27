@@ -290,6 +290,19 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
   await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "default" });
   await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "standard ping" }] });
   assert.equal(mock.requests[11]!.service_tier, undefined);
+
+  const imported = await acp.call("session/new", { cwd: ws, mcpServers: [] });
+  const seed = "Assistant: " + "a".repeat(401);
+  const prompt = [{ type: "text", text: seed }, { type: "text", text: "next" }];
+  await acp.call("session/prompt", { sessionId: imported.sessionId, prompt,
+    _meta: { "elpis/creditSeed": { agentMessages: seed.length, toolCalls: 0 } } });
+  assert.deepEqual(mock.requests[12]!.input, [{ role: "user", content: prompt.map(({ text }) => ({ type: "input_text", text })) }]);
+  assert.equal(parts(12).userMessages, 1);
+  assert.equal(parts(12).agentMessages, (seed.length + 4) / 4);
+  await acp.call("session/load", { sessionId: imported.sessionId, cwd: ws, mcpServers: [] });
+  await acp.call("session/prompt", { sessionId: imported.sessionId, prompt: [{ type: "text", text: "more" }] });
+  assert.equal(parts(13).userMessages, 2);
+  assert.equal(parts(13).agentMessages, (seed.length + 8) / 4);
 });
 
 test("bridge model/list exposes credit efforts without ultra, preserves sign-in models, and refreshes stale agy catalog", { timeout: 25_000 }, async t => {

@@ -42,25 +42,57 @@ export function isAsyncQuestion(item: Item): item is Item & { questions: AsyncQu
         (Array.isArray(question.options) && question.options.every(label => typeof label === "string" && !!label.trim()))));
 }
 
+type PendingQuestion = { id: string; source: Item; question: AsyncQuestion };
+type Content = NonNullable<Item["content"]>;
+
+// The transcript and composer share an immutable snapshot. Streaming replaces the
+// array but reuses recorded content. Keep only IDs for past user messages.
+const pendingBySnapshot = new WeakMap<Entry[], PendingQuestion[]>();
+const answersByContent = new WeakMap<Content, readonly string[]>();
+const noAnswers: readonly string[] = [];
+
+function answerIds(content: Content | undefined, pending: boolean): readonly string[] {
+  if (!content?.length) return noAnswers;
+  const cached = !pending && answersByContent.get(content);
+  if (cached) return cached;
+  const text = content.filter(part => part.type === "text").map(part => part.text).join("\n");
+  const ids = questionReplies(text)?.map(reply => reply.questionItemId) ?? noAnswers;
+  if (!pending) answersByContent.set(content, ids);
+  return ids;
+}
+
 /** Questions stay pending across ordinary messages. Match by ID even if the answer replays first. */
-export function pendingQuestions(entries: Entry[]): (Question & { source: Item })[] {
+function collectPending(entries: Entry[]): PendingQuestion[] {
   const answered = new Set<string>();
   const messages = new Map<string, Item & { questions: AsyncQuestion[] }>();
-  for (const { item } of entries) {
+  let hasDraft = false;
+  for (const { item, clientPending } of entries) {
+    if (clientPending) hasDraft = true;
     if (item.type === "userMessage") {
-      const text = item.content?.filter(part => part.type === "text").map(part => part.text).join("\n") ?? "";
-      for (const reply of questionReplies(text) ?? []) answered.add(reply.questionItemId);
+      for (const id of answerIds(item.content, !!clientPending)) answered.add(id);
     } else if (isAsyncQuestion(item)) {
       messages.set(item.id, item);
     }
   }
-  return [...messages].flatMap(([messageId, source]) =>
-    source.questions.flatMap(({ title, options }, index) => {
+  const questions: PendingQuestion[] = [];
+  for (const [messageId, source] of messages) {
+    if (answered.has(messageId)) continue;
+    source.questions.forEach((question, index) => {
       const id = JSON.stringify(["request_user_input_async", messageId, index]);
-      if (answered.has(id) || answered.has(messageId)) return [];
-      return [{ id, source, header: title, question: title, isOther: true, options: options?.map(label => ({ label })) ?? null }];
-    }),
-  );
+      if (!answered.has(id)) questions.push({ id, source, question });
+    });
+  }
+  if (!hasDraft) pendingBySnapshot.set(entries, questions);
+  return questions;
+}
+
+export function pendingQuestions(entries: Entry[]): (Question & { source: Item })[] {
+  const questions = pendingBySnapshot.get(entries) ?? collectPending(entries);
+  // Callers own their cards and options. The source must retain transcript identity.
+  return questions.map(({ id, source, question: { title, options } }) => ({
+    id, source, header: title, question: title, isOther: true,
+    options: options?.map(label => ({ label })) ?? null,
+  }));
 }
 
 export function questionReplyMessage(replies: QuestionReply[]): string {

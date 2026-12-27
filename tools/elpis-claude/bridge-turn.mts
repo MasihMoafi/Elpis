@@ -1,3 +1,4 @@
+import type { CreditSeed } from "./credit-context.mts";
 import { ProviderHistoryError } from "./bridge-history.mts";
 import { completeProviderTurn } from './bridge-turn-completion.mts';
 import { prepareProviderSession } from './bridge-provider-session.mts';
@@ -127,7 +128,10 @@ export function createProviderTurn({
       let userText = "";
       for (let attempt = 0; ; attempt++) {
         try {
-      const { acp, sessionId, history, ask, subagents, policy } = await prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors, priorTranscript, threadId, req, followup, agent, accountId, turnState, cwd });
+      const promptMeta: { "elpis/creditSeed"?: CreditSeed } = {};
+      const { acp, sessionId, history, ask, subagents, policy } = await prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors,
+        priorTranscript: id => priorTranscript(id, counts => { promptMeta["elpis/creditSeed"] = counts; }),
+        threadId, req, followup, agent, accountId, turnState, cwd });
       sessionReady(sessionId);
       // The chat's updates draw into this turn; a subagent's come under its own ACP session and
       // draw into its child thread (see spawnSubagent). The turn hears only its own sessions.
@@ -363,7 +367,9 @@ export function createProviderTurn({
       }
       const followupEnded = turnState.followupEnded;
       if (followup && !followupEnded) throw new Error("The provider follow-up has no completion signal.");
-      result = turnState.cancelled ? { stopReason: "cancelled" } : followupEnded ? await followupEnded : await acp.call("session/prompt", { sessionId, prompt });
+      result = turnState.cancelled ? { stopReason: "cancelled" } : followupEnded ? await followupEnded : await acp.call("session/prompt", {
+        sessionId, prompt, ...(agent.key === "openai-credits" && history && { _meta: promptMeta }),
+      });
       break;
         } catch (attemptError) {
           const canRecover = attempt === 0 && !followup && !compacting && !turnState.cancelled
