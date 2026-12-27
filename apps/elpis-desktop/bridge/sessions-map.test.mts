@@ -107,6 +107,18 @@ test("includes workflow runs with their agents and real states", () => {
   assert.deepEqual(graph.edges, [{ source: "workflow:run", target: "thread:agent", relation: "workflow" }]);
 });
 
+test("second-stage attempts share membership without sharing the latest model or state", () => {
+  const graph = buildSessionsMap({
+    threads: [thread("root"), thread("old", { model: "first", status: { type: "idle" } }), thread("latest")],
+    workflows: [{ id: "run", rootThreadId: "root", status: "running", next: { tasks: [
+      { title: "Check", threads: ["old", "latest"], assignedThreadId: "latest", status: "running", model: "second" },
+    ] } }],
+  });
+  assert.deepEqual(graph.nodes.slice(1).map(node => [node.threadId, node.state, node.model]),
+    [["old", "idle", "first"], ["latest", "working", "second"]]);
+  assert.deepEqual(graph.edges.map(edge => edge.relation), ["workflow", "workflow"]);
+});
+
 test("adds at most thirty recent independent chats when requested", () => {
   const threads = Array.from({ length: 32 }, (_, index) => thread(`chat${index}`, { updatedAt: index }));
   assert.equal(buildSessionsMap({ threads }).nodes.length, 0);
@@ -146,6 +158,21 @@ test("agents outside the loaded chat list use recorded titles without returning 
   assert.equal(graph.nodes.find(node => node.threadId === "nickname")?.title, "Ada");
   assert.equal(graph.nodes.find(node => node.threadId === "unnamed")?.taskTitle, undefined);
   assert.doesNotMatch(JSON.stringify(graph), /PRIVATE_KICKOFF/);
+});
+
+test("a truncated setup prompt never becomes the agent assignment", () => {
+  const preview = "Read /tmp/example/AGENTS.md and follow the setup instructions before working. Private task body.";
+  const name = preview.slice(0, 63) + "…";
+  const graph = buildSessionsMap({ threads: [
+    thread("root"),
+    thread("auto", { name, preview, source: "vscode", parentThreadId: "root" }),
+    thread("renamed", { name: "Check setup", preview, source: "vscode", parentThreadId: "root" }),
+    thread("explicit", { name, preview: "A different task", parentThreadId: "root" }),
+  ] });
+  const title = (id: string) => graph.nodes.find(row => row.threadId === id)?.title;
+  assert.equal(title("auto"), "Untitled agent");
+  assert.equal(title("renamed"), "Check setup");
+  assert.equal(title("explicit"), name);
 });
 
 test("a fork keeps its recorded parent, independently of its source chat and workflow assignments", () => {

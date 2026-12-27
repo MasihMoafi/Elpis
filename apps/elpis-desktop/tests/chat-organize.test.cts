@@ -89,6 +89,31 @@ const shot = async (page: Page, name: string) => {
   await page.screenshot({ path: path.join(dir, `organize-${name}.png`) });
 };
 
+test('moved branches stay visible without claiming ownership or revealing a lead kickoff', async () => {
+  const preview = 'Read /tmp/fixture/AGENTS.md before continuing with PRIVATE_KICKOFF and the rest of the assignment.';
+  const lead = { ...native, name: preview.slice(0, 63) + '…', preview, status: { type: 'active' },
+    source: { subAgent: { thread_spawn: { parent_thread_id: 'chat-a', agent_path: '/root/review' } } } };
+  const worker = { ...lead, id: 'worker', name: 'Check', parentThreadId: lead.id,
+    source: { subAgent: { thread_spawn: { parent_thread_id: lead.id } } } };
+  const conflict = { ...worker, id: 'conflict', parentThreadId: 'chat-z' };
+  const threads = [...chats, lead, worker, conflict];
+  const f = await open({ threads, storage: { ...storage, 'elpis-chat-groups-v1': JSON.stringify({
+    groups: [], members: {}, parents: { [lead.id]: 'chat-z' },
+  }) }, routes: { '/api/threads': () => ({ data: threads, nextCursor: null }) } });
+  try {
+    await f.open('chat-z');
+    const panel = f.page.locator('.team-panel');
+    await panel.getByText('Main chat · 0 direct', { exact: true }).waitFor();
+    assert.equal(await panel.locator('[data-thread-id="conflict"]').count(), 0);
+    await panel.locator('[data-thread-id="worker"]').hover();
+    const tip = f.page.getByRole('tooltip').filter({ hasText: 'Under Review' });
+    await tip.waitFor();
+    assert.doesNotMatch(await tip.innerText(), /PRIVATE_KICKOFF|AGENTS\.md/);
+    assert.doesNotMatch(await panel.innerText(), /PRIVATE_KICKOFF|AGENTS\.md/);
+    await shot(f.page, 'recorded-parent');
+  } finally { await f.close(); }
+});
+
 test('the Agents panel follows an agent taken out and put under another chat', async () => {
   const worker = { ...native, status: { type: 'active' } }, threads = [...chats, worker];
   const f = await open({ threads, staticDir: process.env.ELPIS_TEST_STATIC_DIR || undefined, routes: { '/api/threads': (_body, url) => ({

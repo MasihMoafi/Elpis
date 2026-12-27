@@ -69,6 +69,7 @@ export function ChatTeamPanel({
   const isExpanded = (id: string) => expansion.get(id) ?? direct(id).some(included);
   // A collapsed lead hides the open state retained by its descendants.
   const allClosed = !direct(teamRoot.id).some(thread => included(thread) && direct(thread.id).length > 0 && isExpanded(thread.id));
+  const rootReports = direct(teamRoot.id).filter(thread => teamParentId(thread) === teamRoot.id).length;
   const nested = children.size > 1;
   function expand(ids: string[], open: boolean) {
     setExpansion(previous => {
@@ -86,7 +87,8 @@ export function ChatTeamPanel({
     const expanded = isExpanded(thread.id);
     const shown = expansion.get(thread.id) ? reports : reports.filter(included);
     const parent = byId.get(owner(thread));
-    const metadata = [stateLabels[state], runtime, parent && `Under ${title({ ...parent, preview: "" })}`].filter(Boolean).join(" · ");
+    const placement = parent ? `Under ${title(parent)}` : teamParentId(thread) !== teamRoot.id ? "Moved here" : undefined;
+    const metadata = [stateLabels[state], runtime, placement].filter(Boolean).join(" · ");
     const countLabel = `${reports.length} ${reports.length === 1 ? "agent" : "agents"} reporting directly to ${name}`;
     const count = reports.length > 0 && <span className="text-xs tabular-nums text-muted-foreground">{reports.length}</span>;
     return (
@@ -171,7 +173,7 @@ export function ChatTeamPanel({
         >
           <span className="team-state"><i /></span>
           <span className="team-title">{title(teamRoot)}</span>
-          <small>Main chat{nested ? ` · ${direct(teamRoot.id).length} direct` : ""}</small>
+          <small>Main chat{nested ? ` · ${rootReports} direct` : ""}</small>
         </Button>
         {leads.length > 1 && (
           <Button variant="ghost" size="xs" onClick={() => expand(leads, allClosed)}>

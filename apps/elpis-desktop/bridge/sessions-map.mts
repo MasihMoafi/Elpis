@@ -1,5 +1,5 @@
 import { LineageGraph } from "./resources/agent-relationships.mts";
-import { agentSpawn, hasAgentSource, recordedAgentName, taskFromPath } from "../lib/agent-runs.mts";
+import { agentSpawn, hasAgentSource, recordedAgentName, taskFromPath, workflowOwner } from "../lib/agent-runs.mts";
 import { isArchivedThread } from "./client-thread-decorate.mts";
 import type { MapNode, MapState, SessionsGraph } from "../lib/sessions-map.ts";
 
@@ -26,6 +26,7 @@ type Workflow = {
   name?: string;
   status: string;
   tasks?: Member[];
+  next?: { tasks?: Member[] };
 };
 export type SessionsMapInputs = {
   threads: MapThread[];
@@ -109,7 +110,7 @@ export function buildSessionsMap(input: SessionsMapInputs): SessionsGraph {
     const id = `workflow:${run.id}`;
     if (included.has(id)) continue;
     const rootThread = run.rootThreadId ? byId.get(run.rootThreadId) : undefined;
-    const agents = (run.tasks ?? []).map(task => ({
+    const agents = [...(run.tasks ?? []), ...(run.next?.tasks ?? [])].map(task => ({
       task,
       threads: [...new Set([...(task.threads ?? []), ...(task.assignedThreadId ? [task.assignedThreadId] : [])])]
         .map(threadId => byId.get(threadId))
@@ -126,7 +127,10 @@ export function buildSessionsMap(input: SessionsMapInputs): SessionsGraph {
       ...(rootThread ? { threadId: rootThread.id } : {}), ...(rootThread?.model ? { model: rootThread.model } : {}),
     });
     for (const { task, threads: children } of agents)
-      for (const child of children) link(id, addThread(child, "agent", task.title, task.status, task.model), "workflow");
+      for (const child of children) {
+        const current = child.id === workflowOwner(task);
+        link(id, addThread(child, "agent", task.title, current ? task.status : undefined, current ? task.model : undefined), "workflow");
+      }
   }
   const children = new Map<string, MapThread[]>();
   for (const thread of threads) {

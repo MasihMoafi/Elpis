@@ -29,6 +29,7 @@ export type WorkflowRun = {
     evidence?: string[];
     routing?: { attempts?: { status?: string; reason?: string }[] };
   }[];
+  next?: { tasks?: WorkflowRun["tasks"] };
   mother?: { threads?: string[]; assignedThreadId?: string; sessionId?: string };
 };
 export function motherChatId(run: Pick<WorkflowRun, "mother" | "rootThreadId">) {
@@ -56,7 +57,7 @@ export function workflowMembers(run: WorkflowRun) {
     ...(owner?.assignedThreadId ? [owner.assignedThreadId] : fallback && owner?.sessionId ? [owner.sessionId] : []),
   ];
   const members: { threadId: string; title: string; mother?: true; check?: true }[] = [
-    ...(run.tasks ?? []).flatMap(task =>
+    ...[...(run.tasks ?? []), ...(run.next?.tasks ?? [])].flatMap(task =>
       chats(task).map(threadId => ({
         threadId,
         title: task.title || "Step",
@@ -65,10 +66,12 @@ export function workflowMembers(run: WorkflowRun) {
     ),
     ...chats(run.mother, true).map(threadId => ({ threadId, title: "Mother agent", mother: true as const })),
   ];
-  return members.filter(
-    (member, index) =>
-      member.threadId !== run.rootThreadId && members.findIndex(other => other.threadId === member.threadId) === index,
-  );
+  const seen = new Set([run.rootThreadId]);
+  return members.filter(({ threadId }) => {
+    if (seen.has(threadId)) return false;
+    seen.add(threadId);
+    return true;
+  });
 }
 /** A run row's second line, "2 of 2 done": how the run went, not who leads it (28 Oct, Masih: "mothers all over the
  * place"). The row's dot shows running or finished; the words name only a run that ended badly. A step is done once it

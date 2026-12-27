@@ -22,6 +22,13 @@ test('members are each chat once, in run order, with checks and the Mother marke
     { threadId: 't-a', title: 'Write' }, { threadId: 't-c', title: 'Check', check: true }, { threadId: 't-d', title: 'Step' }, { threadId: 't-m', title: 'Mother agent', mother: true }]);
 });
 
+test('second-stage attempts keep their own run membership without claiming the root', () => {
+  const saved = run('running', [], { next: { tasks: [
+    { id: 'check', title: 'Review', threads: ['root', 'first', 'second'], assignedThreadId: 'second' },
+  ] } });
+  assert.deepEqual(workflowMembers(saved).map(member => member.threadId), ['first', 'second']);
+});
+
 test('blocked work keeps the failed prerequisite owner and evidence, without relaying private details', async () => {
   const { workflowBlockers } = await import('../lib/workflow-blockers.ts');
   const tasks = [

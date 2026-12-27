@@ -110,7 +110,8 @@ jobs:
           ../../tools/elpis-claude/test/helper-desktop.test.mts
       - name: Check recorded relationships, workflow labels and budget stops
         run: |
-          node --test bridge/sessions-map.test.mts bridge/sessions-map-route.test.mts tests/session-team-map.test.mts
+          node --test bridge/sessions-map.test.mts bridge/sessions-map-route.test.mts tests/session-team-map.test.mts tests/workflow-identity.test.mts
+          node --test --test-name-pattern='ancestor recovery preserves' ../../tools/elpis-claude/test/resume-list.test.mts
           node --test ../../tools/elpis-claude/test/{workflow-runner,workflow-agents,app-server-connection}.test.mts
           node --test --test-name-pattern='chat pages and search skip' bridge/bridge-native.test.mts
           node --test --test-name-pattern='conversation pages keep' bridge/bridge-config.test.mts

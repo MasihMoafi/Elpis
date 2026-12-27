@@ -1,3 +1,4 @@
+import { directParent } from "./agent-relationships.mts";
 import { createConnectionRequests } from './bridge-connection-requests.mts';
 import type { AskForApproval } from '../../codex-rs/app-server-protocol/schema/typescript/v2/AskForApproval.ts';
 import { createConnectionAccess } from './bridge-connection-access.mts';
@@ -22,7 +23,7 @@ import { createProviderQueue } from "./bridge-queue.mts";
 import { createProviderHistory } from "./bridge-history.mts";
 import { inputSummary, clipTurn, jsonIn } from "./bridge-transcript.mts";
 import { Acp, lineReader } from "./bridge-acp.mts";
-import type { BridgeError, RequestId, BridgeClient, BridgeMessage, NoticeParams, ResumeResult, HelperScope, ProviderOwner, StartPick, BridgeContext, PromptInput, TranscriptTurn, SavedSession, SavedHelper, Store, ProviderAgent, EngineThread, BridgeResponses, ChildThread, ThreadParams, ThreadRequest, GlobalRequest, ProviderTurn, Ceiling } from "./bridge-types.mts";
+import type { BridgeError, RequestId, BridgeClient, BridgeMessage, NoticeParams, ResumeResult, HelperScope, ProviderOwner, StartPick, BridgeContext, PromptInput, TranscriptTurn, SavedSession, Store, ProviderAgent, EngineThread, BridgeResponses, ChildThread, ThreadParams, ThreadRequest, GlobalRequest, ProviderTurn, Ceiling } from "./bridge-types.mts";
 import type WebSocket from "ws";
 import { createEngine } from "./shared-runtime.mts";
 import { CREDIT_METADATA_PROVIDER } from "./runtime-process.mts";
@@ -372,11 +373,14 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       else turns[index] = { ...(turns[index] as TranscriptTurn), status: turn.status };
       return true;
     };
-    for (const t of [result?.thread, ...(Array.isArray(result?.data) ? result.data : [])]) {
-      if (!t || typeof t !== "object") continue;
+    const markDelegation = (t: EngineThread) => {
       const helper = helpers[t.id];
       if (helper && t.parentThreadId == null) { t.parentThreadId = helper.parentThreadId; changed = true; }
       if (helper?.workflowRunId && t.workflowRunId == null) { t.workflowRunId = helper.workflowRunId; t.workflowAgentId = helper.workflowAgentId ?? null; changed = true; }
+    };
+    for (const t of [result?.thread, ...(Array.isArray(result?.data) ? result.data : [])]) {
+      if (!t || typeof t !== "object") continue;
+      markDelegation(t);
       changed = ownModel(t, store) || changed;
       if (Array.isArray(result?.data)) changed = markHelperTurn(t) || changed;
     }
@@ -387,8 +391,9 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       for (const id of below) {
         if (id === ancestor || have.has(id)) continue;
         const t = (await engineCall("thread/read", { threadId: id, includeTurns: false }).catch(() => null))?.thread;
-        if (t) {
-          t.parentThreadId = (helpers[id] as SavedHelper).parentThreadId;
+        if (t?.id === id) {
+          markDelegation(t);
+          if (directParent(t) !== helpers[id]?.parentThreadId) continue;
           ownModel(t, store);
           markHelperTurn(t);
           result.data.push(t);
