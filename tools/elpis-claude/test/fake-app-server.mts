@@ -74,6 +74,8 @@ process.on("exit", () => { for (const id of heldLocks) { try { fs.rmSync(`${lock
 let seq = 0;
 const ask = (method: string, params: object) => new Promise<{ decision?: string } | undefined>((resolve) => { const id = `engine-${++seq}`; waiting.set(id, resolve); send({ id, method, params }); });
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const proUsage = () => process.env.FAKE_ENGINE_PRO_USAGE
+  ? Number(fs.readFileSync(process.env.FAKE_ENGINE_PRO_USAGE, "utf8")) : undefined;
 
 async function runTurn(threadId: string, turn: Turn, text: string) {
   const thread = threads.get(threadId);
@@ -99,6 +101,7 @@ async function runTurn(threadId: string, turn: Turn, text: string) {
     notify("item/completed", { threadId, turnId: turn.id, item: { type: "agentMessage", id, text: body, phase } });
   };
   if (text.includes("[crash]")) { await pause(20); process.exit(3); }
+  if (proUsage() === 100) return finish("failed", { error: { message: "Plan limit reached", codexErrorInfo: "usageLimitExceeded" } });
   if (text.includes("[fail]")) return finish("failed", { error: { message: "Fake engine failure" } });
   if (text.includes("[commentary]")) await message("note-1", "Looking around first.", "commentary");
   notify("item/reasoning/summaryTextDelta", { threadId, turnId: turn.id, itemId: "think-1", delta: "Thinking briefly.", summaryIndex: 0 });
@@ -213,6 +216,18 @@ function handle(msg: Wire, socket?: WebSocket) {
   const currentThread = () => { const thread = threads.get(threadId()); assert.ok(thread); return thread; };
   switch (msg.method) {
     case "initialize": log({ engineHome: process.env.ELPIS_HOME ?? null }); return reply({ userAgent: "fake-engine/0" });
+    case "account/read":
+      if (!process.env.FAKE_ENGINE_PRO_USAGE) return error(`fake engine: ${msg.method}`);
+      return reply({ account: { type: "chatgpt", planType: "pro", email: "fixture@example.test" }, requiresOpenaiAuth: true });
+    case "account/rateLimits/read": {
+      const usedPercent = proUsage();
+      if (usedPercent === undefined) return error(`fake engine: ${msg.method}`);
+      const codex = {
+        limitId: "codex", planType: "pro", primary: { usedPercent, windowDurationMins: 300, resetsAt: null },
+        secondary: null, credits: { hasCredits: false, unlimited: false, balance: "0" },
+      };
+      return reply({ rateLimits: codex, rateLimitsByLimitId: { codex } });
+    }
     case "model/list": {
       // The catalogue the test's config names, as the engine lists it; otherwise one test model.
       const catalog = homeConfig().config.model_catalog_json;

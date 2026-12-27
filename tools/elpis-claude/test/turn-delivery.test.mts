@@ -807,6 +807,92 @@ for (const [message, expected] of [
   assert.equal(required(required(required(f.ended(turn.id)).params.turn).error).codexErrorInfo, expected);
 });
 
+test("ordinary Pro chat with zero add-on credits uses the paid alias only when explicitly selected", { timeout: 20000, skip: !standInEngine }, async t => {
+  const model = "gpt-6-astra", paid = `openai-credits/${model}`;
+  const creditRequests: { method: string | undefined; url: string | undefined; body: string }[] = [];
+  const api = createServer(async (req, res) => {
+    if (req.method === "GET" && req.url === "/v1/models") {
+      return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        object: "list", data: [{ id: model, object: "model" }],
+      }));
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    creditRequests.push({ method: req.method, url: req.url, body });
+    res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({
+      error: { message: "Credit route refused", type: "invalid_request_error" },
+    }));
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== "string");
+  const f = await fixture(t, {
+    OPENAI_CREDITS_API_KEY: "test-only", OPENAI_CREDITS_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
+  }, {
+    model, connectOptions: { githubConnector: { instructions: async () => null } },
+    prepare: (root, env) => {
+      env.FAKE_ENGINE_PRO_USAGE = path.join(root, "pro-usage");
+      fs.writeFileSync(env.FAKE_ENGINE_PRO_USAGE, "89");
+      // Only the scripted engine runs this test. Give its chat the native subscription provider.
+      const file = path.join(env.ELPIS_HOME, "config.toml");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('model_provider="carrier"', 'model_provider="openai"'));
+    },
+  });
+  const catalog = (await f.client.models()).data.map(entry => entry.model);
+  assert.ok(catalog.includes(model) && catalog.includes(paid));
+  const { thread } = await f.client.resume(f.id, {});
+  assert.deepEqual([thread.modelProvider, thread.model], ["openai", model]);
+  const checkPlan = async (usedPercent: number) => {
+    const { auth, usage } = (await f.client.providers()).openai;
+    assert.deepEqual([auth.method, auth.plan], ["ChatGPT", "pro"]);
+    const limit = required(usage.find(row => row?.limitId === "codex"));
+    assert.equal(limit.primary?.usedPercent, usedPercent);
+    assert.deepEqual(limit.credits, { hasCredits: false, unlimited: false });
+  };
+  type NativeRequest = { method: string; params?: { threadId: string; model: string; input: { text: string }[] } };
+  const nativeTurns = () => fixtureLog<NativeRequest>(f.env.FAKE_ENGINE_LOG)
+    .filter(row => row.method === "turn/start")
+    .map(({ params }) => [params?.threadId, params?.model, params?.input.map(item => item.text)]);
+  const send = async (text: string, selected: string) => {
+    const { turn } = await sendTurn(f.client, f.id, { text, model: selected });
+    const ended = await until(() => f.ended(turn.id), `${text} finishes`);
+    return required(ended.params.turn);
+  };
+  const expected: [string, string, string[]][] = [];
+  const sendOnPlan = async (text: string) => {
+    const turn = await send(text, model);
+    expected.push([f.id, model, [text]]);
+    assert.deepEqual(nativeTurns(), expected, `${text} reached the selected native model exactly once`);
+    assert.equal(creditRequests.length, 0, `${text} must not use credits`);
+    return turn;
+  };
+  await checkPlan(89);
+  assert.equal((await sendOnPlan("Original request")).status, "completed");
+  const refused = await sendOnPlan("[fail] Rejected request");
+  assert.equal(refused.status, "failed");
+  assert.equal(refused.error?.message, "Fake engine failure");
+  fs.writeFileSync(required(f.env.FAKE_ENGINE_PRO_USAGE), "100");
+  await checkPlan(100);
+  const exhausted = await sendOnPlan("Full plan window");
+  assert.equal(exhausted.status, "failed");
+  assert.equal(exhausted.error?.codexErrorInfo, "usageLimitExceeded");
+
+  const explicit = await send("Explicit credit request", paid);
+  assert.equal(explicit.status, "failed");
+  assert.match(required(explicit.error?.message), /Credit route refused/);
+  assert.deepEqual(nativeTurns(), expected, "the failed credit turn never falls back to the plan");
+  assert.equal(creditRequests.length, 1);
+  const request = required(creditRequests[0]);
+  assert.deepEqual([request.method, request.url], ["POST", "/v1/responses"]);
+  const body: unknown = JSON.parse(request.body);
+  assert.ok(body && typeof body === "object" && "model" in body && "input" in body);
+  assert.equal(body.model, model);
+  assert.match(JSON.stringify(body.input), /Explicit credit request/);
+  assert.equal(f.agent().some(row => row.method === "session/prompt"), false);
+});
+
 test("an OpenAI credits API failure shows the provider's answer instead of a generic internal error", { timeout: 20000, skip: !standInEngine }, async t => {
   const detail = "Your API key has expired. Create a new API key to continue.";
   let failModels = true;

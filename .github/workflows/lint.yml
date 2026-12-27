@@ -107,7 +107,7 @@ jobs:
           node --test --test-name-pattern='the socket is already private|incomplete loaded chat inventory|missing or stale owner information|a detached turn stays reachable|a launch whose proxy settings differ|two private bundles hand over' ../../tools/elpis-claude/test/{handover-claude,bridge-idle}.test.mts
       - name: Check provider history and retries with the scripted engine
         run: >-
-          node --test --test-name-pattern='provider history|failed carrier persistence|completed chat survives|credit context retains'
+          node --test --test-name-pattern='provider history|failed carrier persistence|completed chat survives|credit context retains|ordinary Pro chat with zero add-on credits'
           ../../tools/elpis-claude/test/turn-delivery.test.mts
       - name: Verify the agent session directory and bundled tools
         run: node --test ../../tools/elpis-claude/test/matilda-mcp.test.mts bridge/router/executor/discovery.test.mts
