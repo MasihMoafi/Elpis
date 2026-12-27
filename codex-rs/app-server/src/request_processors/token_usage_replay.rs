@@ -83,8 +83,27 @@ fn latest_token_usage_turn_id_from_rollout_items(
             }
         )
     })?;
+    let history = &rollout_items[..token_count_index];
+    // An explicit start opens a fresh turn. Reuse the history builder for its events.
+    // A closed turn, rollback, or regenerated id still needs the original positions.
+    if let Some(start) = history
+        .iter()
+        .rposition(|item| matches!(item.event_msg(), Some(EventMsg::TurnStarted(_))))
+        && start > 0
+    {
+        let mut recent = ThreadHistoryBuilder::new();
+        for item in &history[start..] {
+            recent.handle_rollout_item(item);
+        }
+        if let Some(id) = recent.active_turn_id_if_explicit()
+            && (turns.is_empty() || turns.iter().any(|turn| turn.id == id))
+        {
+            return Some(id);
+        }
+    }
+
     let mut builder = ThreadHistoryBuilder::new();
-    for item in &rollout_items[..token_count_index] {
+    for item in history {
         builder.handle_rollout_item(item);
     }
 
@@ -183,6 +202,40 @@ mod tests {
             latest_token_usage_turn_id_from_rollout_items(&rollout_items, turns.as_slice()),
             Some(turns[2].id.clone())
         );
+    }
+
+    fn start(id: &str) -> RolloutItem {
+        let value = serde_json::json!({"type": "turn_started", "turn_id": id});
+        RolloutItem::EventMsg(serde_json::from_value(value).unwrap())
+    }
+
+    #[test]
+    fn replay_attribution_matches_the_explicit_turn_even_with_a_later_unmeasured_turn() {
+        let mut items = vec![start("earlier"), start("measured")];
+        items.extend(token_usage_history());
+        items.push(start("later"));
+        let mut turns = build_turns_from_rollout_items(&items);
+        assert_eq!(restored_token_usage_turn_id(&items, &[]), "measured");
+        assert_eq!(restored_token_usage_turn_id(&items, &turns), "measured");
+        turns[1].id = "replacement".to_string();
+        assert_eq!(restored_token_usage_turn_id(&items, &turns), "replacement");
+    }
+
+    #[test]
+    fn replay_attribution_keeps_the_preceding_turn_when_a_newer_turn_was_rolled_back() {
+        let mut items = vec![start("kept"), start("removed")];
+        items.push(RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
+            codex_protocol::protocol::ThreadRolledBackEvent { num_turns: 1 },
+        )));
+        items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
+            TokenCountEvent {
+                info: None,
+                rate_limits: None,
+            },
+        )));
+        let turns = build_turns_from_rollout_items(&items);
+        assert_eq!(restored_token_usage_turn_id(&items, &turns), "kept");
+        assert_eq!(restored_token_usage_turn_id(&items, &[]), "");
     }
 
     fn token_usage_history() -> Vec<RolloutItem> {
