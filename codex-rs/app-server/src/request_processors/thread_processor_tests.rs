@@ -666,8 +666,8 @@ mod thread_processor_behavior_tests {
         let mode = std::env::var("ELPIS_HISTORY_PROFILE")?;
         let owned = match mode.as_str() {
             "owned" => true,
-            "borrowed" => false,
-            _ => anyhow::bail!("ELPIS_HISTORY_PROFILE must be owned or borrowed"),
+            "borrowed" | "usage-full" | "usage-recent" => false,
+            _ => anyhow::bail!("Unknown ELPIS_HISTORY_PROFILE mode"),
         };
         let event = |value| serde_json::from_value(value).map(RolloutItem::EventMsg);
         let tool_output = |i: usize| {
@@ -709,6 +709,39 @@ mod thread_processor_behavior_tests {
             items.push(event(json!({"type": "turn_complete", "turn_id": turn_id}))?);
         }
         assert_eq!(tool_bytes, 60 * 1024 * 1024);
+        if matches!(mode.as_str(), "usage-full" | "usage-recent") {
+            use codex_protocol::protocol::TokenCountEvent;
+
+            let index = items.len() - 1;
+            items.insert(
+                index,
+                RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
+                    info: None,
+                    rate_limits: None,
+                })),
+            );
+            let (input_rss_kib, input_peak_kib) = memory_kib()?;
+            let start = Instant::now();
+            let id = if mode == "usage-full" {
+                let mut builder = codex_app_server_protocol::ThreadHistoryBuilder::new();
+                for item in &items[..index] {
+                    builder.handle_rollout_item(item);
+                }
+                builder.active_turn_id_if_explicit().unwrap()
+            } else {
+                restored_token_usage_turn_id(&items, &[])
+            };
+            let elapsed_ns = start.elapsed().as_nanos();
+            let (rss_kib, peak_kib) = memory_kib()?;
+            assert_eq!(id, format!("turn-{}", TURNS - 1));
+            let report = json!({
+                "mode": mode, "turns": TURNS, "tool_bytes": tool_bytes, "id": id,
+                "input_rss_kib": input_rss_kib, "input_peak_kib": input_peak_kib,
+                "rss_kib": rss_kib, "peak_kib": peak_kib, "elapsed_ns": elapsed_ns,
+            });
+            writeln!(std::io::stdout().lock(), "\nELPIS_USAGE_PROFILE {report}")?;
+            return Ok(());
+        }
         let (input_rss_kib, input_peak_kib) = memory_kib()?;
         let start = Instant::now();
         let page = if owned {

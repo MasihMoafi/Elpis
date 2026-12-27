@@ -240,6 +240,36 @@ jobs:
                   assert min(values) > 0
                   print('REPLAY', mode, metric, 'median', statistics.median(values), 'range', min(values), max(values))
           PY
+      - name: Check token ownership after resuming long chats
+        if: inputs.verification == 'history'
+        working-directory: codex-rs
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          cargo test --profile dev-small --locked -p codex-app-server --lib -- replay_attribution_
+          data="$RUNNER_TEMP/usage-memory.jsonl"
+          for mode in usage-full usage-recent usage-recent usage-full usage-full usage-recent; do
+            ELPIS_HISTORY_PROFILE=$mode cargo test --profile dev-small --locked -p codex-app-server --lib -- \
+              --ignored --nocapture legacy_history_memory_profile | tee "$RUNNER_TEMP/usage.log"
+            sed -n 's/^ELPIS_USAGE_PROFILE //p' "$RUNNER_TEMP/usage.log" >> "$data"
+          done
+          python3 - "$data" <<'PY'
+          import json, statistics, sys
+          with open(sys.argv[1]) as log:
+              rows = list(map(json.loads, log))
+          assert len(rows) == 6
+          for row in rows:
+              assert (row['turns'], row['tool_bytes'], row['id']) == (1024, 60 * 1024**2, 'turn-1023')
+          for mode in ('usage-full', 'usage-recent'):
+              arm = [row for row in rows if row['mode'] == mode]
+              assert len(arm) == 3
+              for metric in ('peak_kib', 'input_peak_kib', 'rss_kib', 'elapsed_ns'):
+                  values = [row[metric] for row in arm]
+                  assert min(values) > 0
+                  print('USAGE', mode, metric, 'median', statistics.median(values), 'range', min(values), max(values))
+          PY
       - name: Check tool process startup and chat isolation
         if: inputs.verification == 'tools'
         working-directory: codex-rs
