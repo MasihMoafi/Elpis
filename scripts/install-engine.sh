@@ -38,7 +38,9 @@ if [ -n "$FROM" ]; then
     { [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ -x "$BIN" ]; } || { printf 'the installed version %s has no engine binary (%s)\n' "$FROM" "$BIN" >&2; exit 1; }
     PROMPTS=$SRC/codex-rs/prompts
 fi
-OLD=$(dirname "$(readlink -f "$HOME/.local/bin/elpis-next")")
+engine="$HOME/.local/bin/elpis-next"
+previous_engine=$(readlink "$engine") || { printf 'cannot locate the previous engine link\n' >&2; exit 1; }
+OLD=$(dirname "$(readlink -f "$engine")")
 # current_exe resolves the compatibility alias into package/bin/codex.
 while [ ! -f "$OLD/elpis-wrapper" ] && [ "$OLD" != / ]; do OLD=$(dirname "$OLD"); done
 [ "$OLD" != / ] || { printf 'cannot locate the previous engine bundle\n' >&2; exit 1; }
@@ -247,12 +249,17 @@ fi
     # Allow recovery after a partial switch, but never overwrite a later launcher.
     # shellcheck disable=SC2016
     printf 'cmp -s %q "$HOME/.local/bin/elpis" || cmp -s %q "$HOME/.local/bin/elpis" || { echo "Launcher changed; rollback refused." >&2; exit 1; }\n' "$NEW/elpis-wrapper" "$NEW/previous-wrapper"
+    # The engine may have been switched independently of the wrapper.
+    # shellcheck disable=SC2016
+    printf 'engine=$(readlink "$HOME/.local/bin/elpis-next" || true)\n'
+    # shellcheck disable=SC2016
+    printf '[ "$engine" = %q ] || [ "$engine" = %q ] || { echo "Engine changed; rollback refused." >&2; exit 1; }\n' "$NEW/elpis-next" "$previous_engine"
     # shellcheck disable=SC2016
     printf 'cp %q "$HOME/.local/bin/elpis.new"\n' "$NEW/previous-wrapper"
     # shellcheck disable=SC2016
     printf 'mv "$HOME/.local/bin/elpis.new" "$HOME/.local/bin/elpis"\n'
     # shellcheck disable=SC2016
-    printf 'ln -sfn %q "$HOME/.local/bin/elpis-next"\n' "$OLD/elpis-next"
+    printf 'ln -sfn -- %q "$HOME/.local/bin/elpis-next"\n' "$previous_engine"
     # Restore the actual selector only while our link is still selected.
     # A regular file is left alone during activation and must survive rollback.
     if [ -L "$credits" ]; then
@@ -267,8 +274,13 @@ fi
     printf 'readlink "$HOME/.local/bin/elpis-next"\n'
 } > "$NEW/rollback.sh"
 chmod 755 "$NEW/rollback.sh"
-cmp -s "$HOME/.local/bin/elpis" "$NEW/previous-wrapper" || { printf 'the live launcher changed during installation\n' >&2; exit 1; }
+check_selection() {
+    [ "$(readlink "$engine")" = "$previous_engine" ] || { printf 'the engine changed during installation\n' >&2; exit 1; }
+    cmp -s "$HOME/.local/bin/elpis" "$NEW/previous-wrapper" || { printf 'the live launcher changed during installation\n' >&2; exit 1; }
+}
+check_selection
 bash "$HERE/install.sh" --configure-rag "$NEW/elpis-next"
+check_selection
 # Preserve rollback files if either launcher selection fails during activation.
 activated=true
 cp "$NEW/elpis-wrapper" "$HOME/.local/bin/elpis.new"

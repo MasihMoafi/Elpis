@@ -89,6 +89,8 @@ jobs:
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - name: Build the bridge resources the bridge imports
         run: node bridge/build-resources.mts
+      - name: Check subscription eligibility independently of the add-on balance
+        run: node --test --test-name-pattern='zero add-on credits' bridge/canvas-plan-agents.test.mts
       - name: Check context accounting with simulated credit responses
         working-directory: tools/elpis-claude
         run: node --test test/context-split.test.mts test/credit-context.test.mts test/openai-credits-acp.test.mts
