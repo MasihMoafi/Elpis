@@ -7,8 +7,8 @@ import { readCustomCharacters, updateCharacterPersonality } from "@/lib/custom-c
 export const MATILDA_CHANGED = "elpis:matilda-changed";
 // Opening the bar or switching chats must not restart the working signal out of phase.
 export function alignMatildaSignal(element: HTMLSpanElement | null) {
-  for (const animation of element?.getAnimations() ?? []) {
-    if (animation instanceof CSSAnimation && animation.animationName === "matilda-pulse") animation.startTime = 0;
+  for (const animation of element?.getAnimations({ subtree: true }) ?? []) {
+    if (animation instanceof CSSAnimation && (animation.animationName === "matilda-pulse" || animation.animationName === "spin")) animation.startTime = 0;
   }
 }
 const NOTICES_READ = "elpis:matilda-notices-read";

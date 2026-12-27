@@ -1,7 +1,7 @@
 // Adapted from DeepSeek dsh-superagent-prototype (MIT), tests/runtime.spec.ts, followups.spec.ts and tools.spec.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { waitFor } from "./executor/fixtures.mts";
+import { deferred, waitFor } from "./executor/fixtures.mts";
 import { fixture } from "./fixtures/app.mts";
 import { savePrompts } from "./app/prompts.mts";
 import { z } from "zod";
@@ -31,6 +31,34 @@ test("cold and saved idle routers wait for input and share one engine across sim
     assert.equal(h.server.threads.get(main)?.turns.length, 2);
     assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 1);
   } finally {
+    await h.close();
+  }
+});
+
+test("closing during tool setup leaves the first router delivery safe to retry", async () => {
+  const h = fixture(), preparing = deferred(), release = deferred();
+  try {
+    await h.app.start();
+    const sessions = h.app.workers.sessions;
+    const tools = sessions.toolRuntime!;
+    const transport = tools.transport.bind(tools);
+    tools.transport = async (...args) => {
+      const result = await transport(...args);
+      preparing.resolve();
+      await release.promise;
+      return result;
+    };
+    const delivery = assert.rejects(sessions.prompt(h.app.masterId, "first", "Inspect", "steer"), /abort/i);
+    await preparing.promise;
+    const restarting = h.restart();
+    await waitFor(() => assert.ok(sessions.lifetime.signal.aborted));
+    release.resolve();
+    await Promise.all([delivery, restarting]);
+    assert.equal(h.server.calls.length, 0);
+    await h.app.workers.sessions.prompt(h.app.masterId, "first", "Inspect", "steer");
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+  } finally {
+    release.resolve();
     await h.close();
   }
 });

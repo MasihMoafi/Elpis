@@ -516,6 +516,8 @@ export class MotherApp implements SourceHost {
     this.started = true;
     try {
       await this.setup.run(this.store.settings());
+      // Check command isolation before accepting work, even with no engine attached.
+      this.setup.workerEnvironment();
       // Each attached router owns a private engine. Keep source polling live while idle,
       // and restore unfinished decisions and jobs before replaying their receipts.
       const active = this.store.threads.active();

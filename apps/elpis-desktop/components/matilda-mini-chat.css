@@ -102,9 +102,10 @@
 }
 .matilda-mini-status .matilda-signal { display:inline-flex; }
 /* Keep the reply cue available without rotation when desktop animations are off. */
-:is(.thread-row.love-chat .thread-dot[data-state="working"], .matilda-mini-status .matilda-signal) {
+:is(.thread-row.love-chat .thread-dot[data-state="working"], .matilda-mini-status .matilda-signal,
+    .workspace.love-chat .turn-working-signal) {
   animation:matilda-pulse 1.2s ease-in-out infinite;
-  & .elpis-working-dot { animation:none; }
+  & :is(.elpis-working-dot, .elpis-working-edge) { animation:none; opacity:1; }
   @media (prefers-reduced-motion: reduce) {
     & .elpis-working-mark { animation:none; }
   }

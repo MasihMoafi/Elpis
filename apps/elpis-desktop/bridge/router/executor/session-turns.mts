@@ -75,6 +75,8 @@ export async function runOpen(
     tools && (record.runtime === "claude" || record.runtime === "gemini" || record.runtime === "elpis")
       ? await this.toolRuntime?.transport(id, tools, role)
       : undefined;
+  // Preparing the tool socket can outlive shutdown. No creation was attempted yet.
+  this.lifetime.signal.throwIfAborted();
   let remote: WorkerSession;
   if (record.threadId) {
     if (mcp) await adapter.configure?.(record.threadId, mcp, this.options.environment?.(id));
@@ -83,8 +85,6 @@ export async function runOpen(
     // A start with an unknown outcome may have created a paid worker. Never start another automatically.
     if (record.creating)
       throw new Error("Session creation outcome is unknown; bind the existing runtime session before retrying");
-    record.creating = true;
-    this.options.store.saveSession(id, record);
     const instructions = this.options.instructions?.(id);
     const options: OpenOptions = {
       cwd,
@@ -97,6 +97,8 @@ export async function runOpen(
       ...(instructions ? { instructions } : {}),
       ...(tools ? { tools } : {}),
     };
+    record.creating = true;
+    this.options.store.saveSession(id, record);
     try {
       remote = await initializeRoleModel(adapter, options, record.model);
     } catch (error) {

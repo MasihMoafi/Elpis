@@ -498,15 +498,25 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   const signal = await page.locator('.matilda-signal').elementHandle();
   const mark = page.locator('.thread-row.love-chat .thread-dot[data-state="working"]');
   await mark.waitFor();
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
+  const full = page.locator('.composer-working .turn-working-signal');
+  await full.waitFor();
   await page.waitForFunction(() => {
-    const row = document.querySelector('.love-chat .thread-dot')!;
-    const heart = document.querySelector('.matilda-signal')!;
-    return row.getAnimations().length && heart.getAnimations().length;
+    const signals = document.querySelectorAll('.thread-row.love-chat .thread-dot[data-state="working"], .matilda-signal, .composer-working .turn-working-signal');
+    return signals.length === 3 && Array.from(signals).every(node =>
+      node.getAnimations().some(animation => animation.startTime === 0));
   });
-  assert.ok(await mark.evaluate(row => {
-    const heart = document.querySelector('.matilda-signal')!;
-    return Math.abs(Number(getComputedStyle(heart).opacity) - Number(getComputedStyle(row).opacity)) < .05;
-  }), 'opening the bar keeps its pulse aligned with the row');
+  const marks = await full.evaluate(chat => [chat, document.querySelector('.matilda-signal')!,
+    document.querySelector('.thread-row.love-chat .thread-dot[data-state="working"]')!].map(node => ({
+    shape: node.querySelector('svg')!.dataset.shape,
+    opacity: Number(getComputedStyle(node).opacity),
+    animation: node.getAnimations({ subtree: true }).map(animation => [animation.startTime, animation.effect?.getTiming().duration]),
+  })));
+  assert.deepEqual(marks[0]?.animation, [[0, 1200], [0, 4000]]);
+  assert.deepEqual(marks[1], marks[0], 'opening the bar keeps its fade and rotation aligned with the full chat');
+  assert.deepEqual(marks[2], marks[0], 'the sidebar shows the same working signal as the full chat');
+  assert.equal(await page.locator('.composer-working .live-label').evaluate(label => getComputedStyle(label).opacity), '1');
+  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals-light.png' });
   const bar = page.locator('.matilda-mini-messages');
   const main = page.locator('.chat-scroll');
   const words = ['Sent in the bar', 'Sent in the thread'];
@@ -526,9 +536,10 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   await page.waitForTimeout(200);
   assert.ok(await bubble?.evaluate(node => node.isConnected), 'recording preserves the visible bubble');
   assert.ok(await signal?.evaluate(node => node.isConnected), 'acknowledging messages never restarts the pulse');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
   await page.waitForFunction(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const cues = await mark.evaluate(row => [row, document.querySelector('.matilda-signal')!].map(node => {
+  const cues = await mark.evaluate(row => [row, document.querySelector('.matilda-signal')!,
+    document.querySelector('.composer-working .turn-working-signal')!].map(node => {
     const icon = node.querySelector('svg')!;
     const { width, height } = icon.getBoundingClientRect();
     const animations = node.getAnimations({ subtree: true });
@@ -537,6 +548,7 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   assert.ok(cues[0]?.shape && cues[0].width > 0);
   assert.deepEqual(cues[0].pulse, [[0, 'running']]);
   assert.deepEqual(cues[1], cues[0], 'same working mark and pulse, without rotation');
+  assert.deepEqual(cues[2], cues[0], 'the full chat keeps the same pulse without rotation');
   if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals.png' });
   for (const view of [bar, main]) {
     const rendered = await view.innerText();
