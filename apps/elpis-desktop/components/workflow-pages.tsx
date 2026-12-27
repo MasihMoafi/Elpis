@@ -1,5 +1,5 @@
 import dynamic from "next/dynamic";
-import "@xyflow/react/dist/style.css";
+import { AgentsCanvas, SessionsMap } from "@/components/agents-canvas";
 import { KEY, readGraph, saveRequestGraph } from "@/lib/canvas-storage";
 import { Button } from "@/components/ui/button";
 import { TEMPLATES, withMother, type CanvasGraph } from "@/lib/canvas";
@@ -17,8 +17,6 @@ import type { useSidebarThreads } from "@/lib/use-sidebar-threads";
 import type { useWorkspacePagesState } from "@/lib/use-workspace-pages-state";
 import type { View, WorkflowReplay } from "@/lib/workspace-types";
 
-const AgentsCanvas = dynamic(() => import("@/components/agents-canvas").then(m => m.AgentsCanvas), { ssr: false });
-const SessionsMap = dynamic(() => import("@/components/sessions-map/sessions-map").then(m => m.SessionsMap), { ssr: false });
 const AutomationsView = dynamic(() => import("@/components/automations-view").then(m => m.AutomationsView), { ssr: false });
 
 type Props = {

@@ -1,6 +1,6 @@
-import dynamic from "next/dynamic";
 import { permissionLabel, type PermissionMode } from "@/components/composer-controls";
 import { OPEN_CONTEXT_EVENT } from "@/components/context-usage";
+import { SettingsView } from "@/components/settings-view";
 import { ViewBoundary } from "@/components/view-boundary";
 import type { Thread } from "@/lib/api";
 import type { createConversationActions } from "@/lib/conversation-actions";
@@ -10,8 +10,6 @@ import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useWorkspacePagesState } from "@/lib/use-workspace-pages-state";
 import type { View } from "@/lib/workspace-types";
-
-const SettingsView = dynamic(() => import("@/components/settings-view").then(m => m.SettingsView), { ssr: false });
 
 type Props = {
   pages: ReturnType<typeof useWorkspacePagesState>;
