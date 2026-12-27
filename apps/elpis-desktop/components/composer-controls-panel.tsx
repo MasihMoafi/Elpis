@@ -176,56 +176,56 @@ function ControlsRow({
   const toggleFast = () => void chooseFast(fastOn ? "off" : "on");
   return (
     <ComposerRow className="composer-controls">
-      <div className="model-controls">
-        {visible("add") && (
-          <PlusMenu
-            disabled={!ready || !connected || busy || projectChanging}
-            attachDisabled={shellMode || attaching || attachments.length >= ATTACHMENT_LIMITS.count}
-            slashDisabled={occupied}
-            plan={planMode}
-            // The Elpis chat takes files and mentions; commands, plan mode and the shell belong to an ordinary chat.
-            plain={!!selected?.motherAgent}
-            returnFocus={composerRef}
-            fast={{
-              hint: !fastAvailable && !fastOn ? "Not offered for this model" : speedHint(),
-              on: fastOn,
-              disabled: speedLocked,
-              onChange: toggleFast,
-            }}
-            onAttach={pickFiles}
-            onMention={() => {
-              setShellMode(false);
-              startMention();
-            }}
-            onSlash={() => {
-              setShellMode(false);
-              startSlash();
-            }}
-            onPlan={setPlan}
-            onShell={() => {
-              setShellMode(true);
-              slash.close();
-              mention.close();
-              promptKeys.cancel();
-              focusComposer();
-            }}
-          />
-        )}
-        {visible("plan") && planMode && <PlanPill disabled={!ready || busy} onOff={() => setPlan(false)} />}
-        {(visible("permissions") || requestedPicker === "permissions") && !selected?.motherAgent && (
-          <PermissionsMenu
-            mode={permissionMode}
-            pending={settings.pendingPermission}
-            disabled={permissionsLocked}
-            {...(requestedPicker === "permissions"
-              ? { temporary: { returnFocus: composerRef, close: () => setRequestedPicker(null) } }
-              : {})}
-            {...(settingsSnapshot?.managed ? { managed: settingsSnapshot.managed } : {})}
-            onChange={choosePermissions}
-          />
-        )}
-      </div>
       <div className="composer-right">
+        <div className="model-controls">
+          {visible("add") && (
+            <PlusMenu
+              disabled={!ready || !connected || busy || projectChanging}
+              attachDisabled={shellMode || attaching || attachments.length >= ATTACHMENT_LIMITS.count}
+              slashDisabled={occupied}
+              plan={planMode}
+              // The Elpis chat takes files and mentions; commands, plan mode and the shell belong to an ordinary chat.
+              plain={!!selected?.motherAgent}
+              returnFocus={composerRef}
+              fast={{
+                hint: !fastAvailable && !fastOn ? "Not offered for this model" : speedHint(),
+                on: fastOn,
+                disabled: speedLocked,
+                onChange: toggleFast,
+              }}
+              onAttach={pickFiles}
+              onMention={() => {
+                setShellMode(false);
+                startMention();
+              }}
+              onSlash={() => {
+                setShellMode(false);
+                startSlash();
+              }}
+              onPlan={setPlan}
+              onShell={() => {
+                setShellMode(true);
+                slash.close();
+                mention.close();
+                promptKeys.cancel();
+                focusComposer();
+              }}
+            />
+          )}
+          {visible("plan") && planMode && <PlanPill disabled={!ready || busy} onOff={() => setPlan(false)} />}
+          {(visible("permissions") || requestedPicker === "permissions") && !selected?.motherAgent && (
+            <PermissionsMenu
+              mode={permissionMode}
+              pending={settings.pendingPermission}
+              disabled={permissionsLocked}
+              {...(requestedPicker === "permissions"
+                ? { temporary: { returnFocus: composerRef, close: () => setRequestedPicker(null) } }
+                : {})}
+              {...(settingsSnapshot?.managed ? { managed: settingsSnapshot.managed } : {})}
+              onChange={choosePermissions}
+            />
+          )}
+        </div>
         {!selected?.motherAgent && <ContextUsage {...(selected ? { threadId: selected.id } : {})} />}
         {(visible("model") || requestedPicker === "model") && (
           <ModelPicker
@@ -324,95 +324,95 @@ function ControlsRow({
             </Button>
           )
         )}
-        <div className="composer-actions">
-          {ready && selected && (visible("voice") || voiceBusy) && (
-            <Voice
-              key={`voice:${selected.id}`}
-              threadId={selected.id}
-              disabled={!connected || projectChanging || dictating}
-              persistent={selectedLoveChat}
-              {...(loveSpotAudioReason !== undefined ? { unavailableReason: loveSpotAudioReason } : {})}
-              statusHost={statusHost}
-              showLabel={composerLabel(display, "voice") === true}
-              onBusy={setVoiceBusy}
-            />
-          )}
-          {ready && (visible("dictation") || dictating) && (
-            <Dictation
-              key={selected?.id || newDraftKey.current}
-              provider={dictationProvider}
-              disabled={!ready || !connected || busy || projectChanging || voiceBusy}
-              statusHost={statusHost}
-              showLabel={composerLabel(display, "dictation") === true}
-              onBusy={setDictating}
-              selection={() => ({
-                text: textRef.current,
-                start: composerRef.current?.selectionStart ?? textRef.current.length,
-                end: composerRef.current?.selectionEnd ?? textRef.current.length,
-              })}
-              onTranscript={(selection, transcript) => {
-                const result = insertTranscript(textRef.current, selection, transcript);
-                editDraft(result.text);
-                requestAnimationFrame(() => {
-                  composerRef.current?.focus();
-                  composerRef.current?.setSelectionRange(result.caret, result.caret);
-                });
-              }}
-            />
-          )}
-          {visible("stop") && activeTurn && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="stop-button shrink-0 gap-1.5"
-              data-composer-control="stop"
-              aria-label="Stop response"
-              aria-busy={stopping}
-              data-stopping={stopping ? "" : undefined}
-              title={
-                stopping
-                  ? "Stop requested. Waiting for the agent’s current turn to stop."
-                  : "Stop response: stops the agent’s current turn."
-              }
-              disabled={!ready || !connected || stopping}
-              onClick={() => {
-                if (selected) void stop(selected);
-              }}
-            >
-              {stopping ? <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
-              {stopLabel !== false && (
-                <span data-control-label="" className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
-              )}
-            </Button>
-          )}
-          {visible("send") && (
-            <Button
-              type="submit"
-              variant="cutPrimary"
-              className="send-button"
-              data-composer-control="send"
-              size={activeTurn && !continues ? "sm" : "icon"}
-              aria-label={shellMode ? "Run shell command" : activeTurn && !continues ? "Send follow-up" : "Send message"}
-              title={followUp ? followUpTooltip(preferences) : shellMode ? "Run shell command" : "Send message"}
-              disabled={sendBlocked}
-            >
-              {sendLabel ? (
-                <>
-                  <SendIcon size={18} />
-                  <span data-control-label="">{shellMode ? "Run" : followUp ? "Send follow-up" : "Send"}</span>
-                </>
-              ) : sendLabel === undefined && followUp ? (
-                <>
-                  <span className="composer-action-label">Send follow-up</span>
-                  <SendIcon size={18} className="followup-send-icon" aria-hidden="true" />
-                </>
-              ) : (
+      </div>
+      <div className="composer-actions">
+        {ready && selected && (visible("voice") || voiceBusy) && (
+          <Voice
+            key={`voice:${selected.id}`}
+            threadId={selected.id}
+            disabled={!connected || projectChanging || dictating}
+            persistent={selectedLoveChat}
+            {...(loveSpotAudioReason !== undefined ? { unavailableReason: loveSpotAudioReason } : {})}
+            statusHost={statusHost}
+            showLabel={composerLabel(display, "voice") === true}
+            onBusy={setVoiceBusy}
+          />
+        )}
+        {ready && (visible("dictation") || dictating) && (
+          <Dictation
+            key={selected?.id || newDraftKey.current}
+            provider={dictationProvider}
+            disabled={!ready || !connected || busy || projectChanging || voiceBusy}
+            statusHost={statusHost}
+            showLabel={composerLabel(display, "dictation") === true}
+            onBusy={setDictating}
+            selection={() => ({
+              text: textRef.current,
+              start: composerRef.current?.selectionStart ?? textRef.current.length,
+              end: composerRef.current?.selectionEnd ?? textRef.current.length,
+            })}
+            onTranscript={(selection, transcript) => {
+              const result = insertTranscript(textRef.current, selection, transcript);
+              editDraft(result.text);
+              requestAnimationFrame(() => {
+                composerRef.current?.focus();
+                composerRef.current?.setSelectionRange(result.caret, result.caret);
+              });
+            }}
+          />
+        )}
+        {visible("stop") && activeTurn && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="stop-button shrink-0 gap-1.5"
+            data-composer-control="stop"
+            aria-label="Stop response"
+            aria-busy={stopping}
+            data-stopping={stopping ? "" : undefined}
+            title={
+              stopping
+                ? "Stop requested. Waiting for the agent’s current turn to stop."
+                : "Stop response: stops the agent’s current turn."
+            }
+            disabled={!ready || !connected || stopping}
+            onClick={() => {
+              if (selected) void stop(selected);
+            }}
+          >
+            {stopping ? <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
+            {stopLabel !== false && (
+              <span data-control-label="" className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
+            )}
+          </Button>
+        )}
+        {visible("send") && (
+          <Button
+            type="submit"
+            variant="cutPrimary"
+            className="send-button"
+            data-composer-control="send"
+            size={activeTurn && !continues ? "sm" : "icon"}
+            aria-label={shellMode ? "Run shell command" : activeTurn && !continues ? "Send follow-up" : "Send message"}
+            title={followUp ? followUpTooltip(preferences) : shellMode ? "Run shell command" : "Send message"}
+            disabled={sendBlocked}
+          >
+            {sendLabel ? (
+              <>
                 <SendIcon size={18} />
-              )}
-            </Button>
-          )}
-        </div>
+                <span data-control-label="">{shellMode ? "Run" : followUp ? "Send follow-up" : "Send"}</span>
+              </>
+            ) : sendLabel === undefined && followUp ? (
+              <>
+                <span className="composer-action-label">Send follow-up</span>
+                <SendIcon size={18} className="followup-send-icon" aria-hidden="true" />
+              </>
+            ) : (
+              <SendIcon size={18} />
+            )}
+          </Button>
+        )}
       </div>
     </ComposerRow>
   );

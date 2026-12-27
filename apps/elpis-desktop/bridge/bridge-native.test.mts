@@ -217,7 +217,14 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
   threads.set(watchId, watcher);
   threads.set(ordinaryId, { ...reviewer, id: ordinaryId, cwd: directory, preview: "Ordinary chat" });
   threads.set(scheduledId, { ...reviewer, id: scheduledId, preview: "Another schedule" });
-  const app = await startDesktopServer({ client, elpisHome: home, automationsFile, loveSpot: { directory } });
+  const pins: string[] = [];
+  const app = await startDesktopServer({
+    client, elpisHome: home, automationsFile, loveSpot: { directory },
+    workspaceStore: {
+      snapshot: () => ({ values: { "elpis-pinned-chats-v1": JSON.stringify(pins) }, revision: 1 }),
+      patch: async () => { throw Error("Listing must not change pins"); },
+    },
+  });
   t.after(async () => {
     await app.close();
     await fs.rm(home, { recursive: true, force: true });
@@ -272,6 +279,15 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
   assert.deepEqual((await list("searchTerm=Matilda")).ids, [ordinaryId, scheduledId]);
   assert.deepEqual((await list("searchTerm=Private")).ids, []);
   assert.equal((await (await get(watchId)).json()).thread.id, watchId, "Scheduled can still open the run");
+  // The first four metadata reads omit the intermediate parent. Its child must stay private.
+  const parent = "20000000-0000-0000-0000-000000000004";
+  const descendant = "20000000-0000-0000-0000-000000000005";
+  threads.set(descendant, { ...reviewer, id: descendant, parentThreadId: parent, preview: "Nested review" });
+  threads.set(parent, { ...reviewer, id: parent, parentThreadId: ROOT });
+  pins.push(descendant, ROOT, watchId, scheduledId, parent);
+  assert.deepEqual((await list("limit=1&includePinned=true")).ids, [ordinaryId, scheduledId]);
+  assert.deepEqual((await list("searchTerm=Nested")).ids, []);
+  assert.equal((await get(descendant)).status, 410);
   reviewer.archived = true;
   assert.deepEqual((await list("archived=true")).ids, []);
   assert.equal((await client.readThreadMetadata(ROOT)).id, ROOT);

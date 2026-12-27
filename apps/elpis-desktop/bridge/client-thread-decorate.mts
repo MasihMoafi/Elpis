@@ -93,6 +93,7 @@ export type EngineTurn = Omit<Parameters<typeof interviewTurns>[0][number], "id"
 
 export type DecoratedInput = {
   id: string;
+  ephemeral?: boolean | undefined;
   archived?: boolean | undefined;
   cwd?: string | undefined;
   path?: string | null | undefined;

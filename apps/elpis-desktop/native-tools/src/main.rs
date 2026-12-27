@@ -72,8 +72,15 @@ fn main() -> io::Result<()> {
     } else {
         return Err(io::Error::other("Unknown desktop tool server"));
     };
-    let catalog: Value = serde_json::from_str(include_str!(env!("ELPIS_TOOL_CATALOG")))?;
-    let tools = catalog[kind].as_array().expect("built desktop catalog");
+    let mut catalog: Value = serde_json::from_str(include_str!(env!("ELPIS_TOOL_CATALOG")))?;
+    let tools = catalog[kind].as_array_mut().expect("built desktop catalog");
+    if let ("schedule", Ok(help)) = (kind, env::var("ELPIS_SCHEDULE_RULE_HELP")) {
+        for tool in tools.iter_mut() {
+            if let Some(rule) = tool.pointer_mut("/inputSchema/properties/rule") {
+                rule["description"] = Value::String(help.clone());
+            }
+        }
+    }
     // Calls may overlap (a browser interaction can wait on another request).
     let (slots, available) = mpsc::sync_channel(16);
     for _ in 0..16 {

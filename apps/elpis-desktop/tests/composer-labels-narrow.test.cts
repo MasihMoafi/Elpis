@@ -19,18 +19,29 @@ function preferences(labeled: boolean) {
 async function checkFit(page: Page) {
   const issues = await page.evaluate(() => {
     const problems: string[] = [];
+    const toolbar = document.querySelector<HTMLElement>('.composer .composer-controls')!;
+    const row = toolbar.getBoundingClientRect();
+    if (toolbar.scrollWidth > toolbar.clientWidth) problems.push('toolbar overflows');
     const items = [...document.querySelectorAll<HTMLElement>('.composer-controls :is(button,[role=combobox]), .composer-meta button')]
       .filter(node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden')
       .map(node => ({
         name: node.getAttribute('aria-label') || node.innerText || node.title,
         action: !!node.closest('.composer-actions'),
+        inRow: toolbar.contains(node),
+        send: node.matches('.send-button'),
         frame: node.closest('.composer, .composer-meta')!.getBoundingClientRect(),
         box: node.getBoundingClientRect(),
       }));
-    const actions = items.filter(item => item.action);
+    const controls = items.filter(item => item.inRow);
+    for (const { name, box } of controls) {
+      if (Math.abs(box.top + box.height / 2 - row.top - row.height / 2) > 0.5) problems.push(`${name} left the single row`);
+    }
+    const send = controls.find(item => item.send);
+    if (send && controls.some(item => item.box.right > send.box.right + 0.5)) problems.push('Send is not last');
+    const actions = controls.filter(item => item.action);
     for (const [index, { name, frame, box }] of actions.entries()) {
       const next = actions[index + 1]?.box;
-      if (next && Math.abs(next.top - box.top) < 0.5) {
+      if (next) {
         if (next.left < box.right - 0.5 || next.left - box.right > 14.5) problems.push(`${name} separated from its group`);
       } else {
         const inset = frame.right - box.right;
@@ -52,7 +63,7 @@ async function checkFit(page: Page) {
 }
 
 test('right-click customization keeps the visible chat actions together at the right edge', async t => {
-  const root = { ...THREADS[0], status: { type: 'active' } };
+  const root = { ...THREADS[0], model: 'gpt-6.3-astra', reasoningEffort: 'ultra', status: { type: 'active' } };
   const helper = { ...root, id: 'review', name: 'Check the parser', parentThreadId: root.id, source: 'subAgentThreadSpawn' };
   const f = await fixture({
     width: 1376, height: 776, deviceScaleFactor: 1.8, running: true, threads: [root, helper],
@@ -64,7 +75,12 @@ test('right-click customization keeps the visible chat actions together at the r
       }),
     },
     routes: {
-      '/api/voice': () => ({ available: true }), '/api/models': fastModels,
+      '/api/voice': () => ({ available: true }),
+      '/api/models': () => ({ data: [{
+        ...fastModels().data[0], id: root.model, model: root.model, displayName: 'GPT-6.3-Astra',
+        supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'ultra' }],
+      }] }),
+      '/api/threads/chat-a/resume': () => ({ thread: root, activeTurnId: 't4', permissions: 'full' }),
       '/api/threads': (_body: unknown, url: URL) => {
         const ancestor = url.searchParams.get('ancestorThreadId');
         const data = ancestor ? [helper].filter(item => item.parentThreadId === ancestor) : [root];
@@ -106,6 +122,19 @@ test('right-click customization keeps the visible chat actions together at the r
   await menu.waitFor({ state: 'hidden' });
   await checkFit(page);
   await captureReview(page, 'composer-actions-icons');
+  await bar.press('Shift+F10');
+  await menu.getByRole('menuitemcheckbox', { name: 'Add files and more', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Icons and text', exact: true }).click();
+  await menu.waitFor({ state: 'hidden' });
+  await bar.getByRole('button', { name: 'Send follow-up' }).click({ trial: true });
+  await checkFit(page);
+  assert.equal(await bar.locator('.composer-plus').count(), 0);
+  assert.equal((await bar.locator('.send-button').innerText()).trim(), '', 'Send yields its label to keep a single row');
+  await captureReview(page, 'composer-all-labels-compact');
+  await bar.press('Shift+F10');
+  await menu.getByRole('menuitemcheckbox', { name: 'Add files and more', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'All icons', exact: true }).click();
+  await menu.waitFor({ state: 'hidden' });
   await bar.press('Shift+F10');
   for (const [, name] of controls) {
     const item = menu.getByRole('menuitemcheckbox', { name, exact: true });
@@ -150,11 +179,24 @@ test('with labels requested for every control, a narrow running chat keeps Stop 
   await page.getByRole('button', { name: 'Subagents', exact: true }).waitFor();
   const draft = 'Keep this draft — ادامه بده';
   await f.composer.fill(draft);
+  const form = page.locator('.composer');
+  await form.evaluate(node => { node.style.width = '230px'; });
+  await page.waitForFunction(() => {
+    const strip = document.querySelector<HTMLElement>('.composer-right')!;
+    return strip.scrollWidth > strip.clientWidth;
+  });
+  await fast.focus();
+  await page.waitForFunction(() => document.querySelector('.composer-right')!.scrollLeft > 0);
+  const fastBox = await fast.boundingBox(), sendBox = await send.boundingBox(), formBox = await form.boundingBox();
+  assert.ok(fastBox && sendBox && formBox);
+  assert.ok(fastBox.x + fastBox.width <= sendBox.x && Math.abs(fastBox.y - sendBox.y) < 1);
+  assert.ok(Math.abs(formBox.x + formBox.width - sendBox.x - sendBox.width - 9) <= 1);
+  await form.evaluate(node => { node.style.removeProperty('width'); });
   for (const width of [520, 390, 1500, 390]) {
     await page.setViewportSize({ width, height: 800 });
+    await send.click({ trial: true });
     await checkFit(page);
     await stop.click({ trial: true });
-    await send.click({ trial: true });
     assert.equal(await f.composer.inputValue(), draft);
     if (width === 1500) assert.equal((await fast.innerText()).trim(), 'Fast', 'requested labels return with more room');
   }

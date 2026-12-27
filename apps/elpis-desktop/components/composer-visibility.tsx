@@ -45,7 +45,16 @@ const rowControls = {
 function fitChatControls(row: HTMLElement) {
   const fit = () => {
     delete row.dataset.fit;
-    if (!row.clientWidth || getComputedStyle(row).flexWrap !== "nowrap") return;
+    for (const control of row.querySelectorAll("[data-fit-icon]")) control.removeAttribute("data-fit-icon");
+    if (!row.clientWidth) return;
+    // Keep the model and effort readable longest. Restore labels from the user's choices on every resize.
+    const labeled = row.dataset.labeledControls?.split(" ");
+    if (labeled) {
+      for (const key of ["send", "stop", "dictation", "voice", "add", "context", "plan", "fast", "permissions"]) {
+        if (row.scrollWidth <= row.clientWidth) return;
+        if (labeled.includes(key)) row.querySelector(`[data-composer-control="${key}"]`)?.setAttribute("data-fit-icon", "");
+      }
+    }
     for (const mode of ["compact", "short", "symbol", "icons"]) {
       if (row.scrollWidth <= row.clientWidth) break;
       row.dataset.fit = mode;

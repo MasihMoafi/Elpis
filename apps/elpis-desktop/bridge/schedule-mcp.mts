@@ -103,11 +103,17 @@ export const tools = [
 ];
 
 export function scheduleMcpConfig(connectionFile: string, capability: string, node = process.env.ELPIS_NODE_BIN || "node") {
+  const command = desktopTransport(node);
   return {
     "mcp_servers.elpis_automations": {
-      command: desktopTransport(node),
+      command,
       args: [fileURLToPath(import.meta.url)],
-      env: { ELPIS_BROWSER_CONNECTION: connectionFile, ELPIS_BROWSER_CAPABILITY: capability },
+      env: {
+        ELPIS_BROWSER_CONNECTION: connectionFile,
+        ELPIS_BROWSER_CAPABILITY: capability,
+        // Rule help includes the desktop's local time zone, which the build host cannot supply.
+        ...(command === node ? {} : { ELPIS_SCHEDULE_RULE_HELP: RULE.description }),
+      },
     },
   };
 }

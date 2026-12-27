@@ -287,7 +287,7 @@ for (const command of new Set([process.execPath, desktopTransport(process.execPa
 }
 
 test("the same schedule tool follows a desktop restart and rejects a different chat or revoked scope", { timeout: 10000 }, async () => {
-  const { scheduleMcpConfig } = await import("./schedule-mcp.mts");
+  const { scheduleMcpConfig, tools } = await import("./schedule-mcp.mts");
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "schedule-reconnect-"));
   const connectionFile = path.join(home, "connection.json");
   let endpoint = await startBrowserAgentSocket({ connectionFile });
@@ -303,6 +303,11 @@ test("the same schedule tool follows a desktop restart and rejects a different c
     return reply.result;
   };
   try {
+    if (process.env.ELPIS_TEST_NATIVE_TOOLS) {
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/list" }) + "\n");
+      const listed = JSON.parse((await replies.next()).value as string) as Response;
+      assert.deepEqual(listed.result.tools, tools);
+    }
     endpoint.setSchedules(() => ({ automations: ["first"] }));
     assert.deepEqual(JSON.parse((await call()).content[0]!.text), { automations: ["first"] });
     await endpoint.close();

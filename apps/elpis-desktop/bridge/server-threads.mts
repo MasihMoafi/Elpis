@@ -213,7 +213,7 @@ export async function handleThreadRoutes(
         const listed = await (page.archived && client.listArchivedThreads
           ? client.listArchivedThreads(page)
           : client.listThreads(page));
-        const background = await state.automations?.discoveryThreadIds(listed.data);
+        let background = await state.automations?.discoveryThreadIds(listed.data);
         // Keep a page of private reviews from leaving Recents empty when ordinary chats follow it.
         const next = listed.nextCursor;
         if (next && listed.data.every(row => background?.has(row.id))) {
@@ -230,16 +230,20 @@ export async function handleThreadRoutes(
           const pins = values ? readPins(PINS_KEY, { getItem: key => values[key] ?? null }) : [];
           const known = new Set(listed.data.map(row => row.id));
           const missing = [...new Set(pins)].filter(id => !known.has(id) && !trash.has(id));
+          const restored: Awaited<ReturnType<typeof client.readThreadMetadata>>[] = [];
           for (let start = 0; start < missing.length; start += 4) {
             const rows = await Promise.all(missing.slice(start, start + 4).map(id =>
               client.readThreadMetadata(id).catch(() => undefined),
             ));
-            const hidden = await state.automations?.discoveryThreadIds(rows.filter(row => row !== undefined));
-            for (const row of rows)
-              if (row && !isArchivedThread(row) && !row.ephemeral && !isAgentRun(row) && !hidden?.has(row.id) &&
-                  (row.desktopAccess.mode !== "unavailable" || row.status?.type === "active"))
-                visible.push(row);
+            for (const row of rows) if (row) restored.push(row);
           }
+          // A review descendant can precede its parent on the page or in another metadata batch.
+          if (restored.length)
+            background = await state.automations?.discoveryThreadIds([...listed.data, ...restored]);
+          for (const row of restored)
+            if (!isArchivedThread(row) && !row.ephemeral && !isAgentRun(row) &&
+                (row.desktopAccess.mode !== "unavailable" || row.status?.type === "active"))
+              visible.push(row);
         }
         const data = await state.mother.list(visible, query, id => trash.has(id) || !!background?.has(id));
         json(response, 200, { ...listed, data });
