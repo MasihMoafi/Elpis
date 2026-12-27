@@ -73,9 +73,22 @@ test('a new Board plans directly from one request and waits for an explicit run'
     assert.equal(await tools.getAttribute('aria-expanded'), 'false');
     await canvas.getByRole('button', { name: 'Run graph', exact: true }).waitFor();
     assert.equal(f.posts.some(post => ['/api/threads', '/api/workflows/run'].includes(post.path)), false);
+    const planInView = () => page.waitForFunction(() => {
+      const board = document.querySelector('[aria-label="Workflow board"]');
+      const cards = board?.querySelectorAll('.react-flow__node');
+      if (!board || cards?.length !== 3) return false;
+      const box = board.getBoundingClientRect();
+      return [...cards].every(card => {
+        const rect = card.getBoundingClientRect();
+        return rect.width > 0 && rect.left >= box.left && rect.right <= box.right &&
+          rect.top >= box.top && rect.bottom <= box.bottom;
+      });
+    }, undefined, { timeout: 5000 });
+    await planInView();
     await captureReview(page, 'workflow-first-plan');
     for (const width of [490, 390, 960]) {
       await page.setViewportSize({ width, height: 750 });
+      await planInView();
       const row = canvas.getByRole('form', { name: 'New workflow' }).locator('.composer-controls');
       const frame = required(await row.boundingBox());
       const send = required(await create.boundingBox());
@@ -89,6 +102,14 @@ test('a new Board plans directly from one request and waits for an explicit run'
       assert.equal(await request.inputValue(), goal);
       if (width === 390) await captureReview(page, 'workflow-narrow-plan');
     }
+    const card = canvas.locator('.react-flow__node').first();
+    const beforeZoom = required(await card.boundingBox()).width;
+    await canvas.getByRole('button', { name: /zoom in/i }).click();
+    await page.waitForFunction(width => (document.querySelector('.react-flow__node')?.getBoundingClientRect().width ?? 0) > width + 1, beforeZoom);
+    const chosenZoom = required(await card.boundingBox()).width;
+    await page.setViewportSize({ width: 900, height: 750 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(Math.abs(required(await card.boundingBox()).width - chosenZoom) < 1, 'user zoom survives a resize');
     await request.fill('Different work');
     assert.equal(await canvas.getByRole('button', { name: 'Run graph', exact: true }).isDisabled(), true);
     await request.fill(goal);

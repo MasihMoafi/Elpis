@@ -54,7 +54,7 @@ function Canvas(props: Props) {
       data-panel={!promptOnly && panelOpen ? "open" : "closed"}
     >
       {!compact && <CanvasHeader view={view} toggleTools={view.run || view.scheduled ? undefined : toggle} />}
-      {!promptOnly && <CanvasBoard view={view} />}
+      {!promptOnly && <CanvasBoard view={view} fitPlan={compact} />}
       {compact && <BoardPrompt view={view} starter={starter} toggle={toggle} />}
       {promptOnly || !panelOpen ? null : sourceId ? (
         <WorkflowSources id={sourceId} onBack={() => setSourceId(null)} />

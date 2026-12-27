@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type MouseEvent } from "react";
 import { BoardExchange, CanvasOverlays } from "./canvas-overlays";
 import type { CanvasController } from "./use-canvas-controller";
-import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow } from "@xyflow/react";
+import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow, getViewportForBounds } from "@xyflow/react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IsoBoard } from "@/components/agents-iso";
@@ -15,10 +15,31 @@ import { CommandBar } from "./command-bar";
 import { CanvasMenu } from "./menu";
 import { AgentDashboard } from "./dashboard";
 
-export function CanvasBoard({ view }: { view: CanvasController }) {
+export function CanvasBoard({ view, fitPlan }: { view: CanvasController; fitPlan: boolean }) {
   const { setMenu, adding, menu, menuView, dashboard, flowEdit, undoLoad } = view;
   // Keep the selected card's Add button inside the board without resetting the zoom.
   const { board, flow, iso, panelOpen, nodeDrag, boxDrag } = view;
+  const { flowStore } = view;
+  // Follow a fitted plan across resizes. A hand-positioned viewport belongs to the user.
+  useLayoutEffect(() => {
+    if (!fitPlan || iso || panelOpen) return;
+    return flowStore.subscribe((next, prev) => {
+      if (next.width === prev.width && next.height === prev.height) return;
+      if (!next.width || !next.height || !prev.width || !prev.height || nodeDrag.current || boxDrag.current) return;
+      const cards = flow.getNodes();
+      if (!cards.length) return;
+      const bounds = flow.getNodesBounds(cards);
+      const [x, y, zoom] = prev.transform;
+      for (const { padding, maxZoom } of [FIT, OVERVIEW]) {
+        const fit = (width: number, height: number) =>
+          getViewportForBounds(bounds, width, height, FIT.minZoom, maxZoom, padding);
+        const old = fit(prev.width, prev.height);
+        if (Math.abs(old.x - x) > 1 || Math.abs(old.y - y) > 1 || Math.abs(old.zoom - zoom) > 0.001) continue;
+        void flow.setViewport(fit(next.width, next.height));
+        break;
+      }
+    });
+  }, [fitPlan, iso, panelOpen, flowStore, flow, nodeDrag, boxDrag]);
   const agentId = view.selected?.id;
   type Wire = Pick<CanvasEdge, "id" | "source" | "target">;
   const [picked, pick] = useState<{ edge: Wire; run: string }>();
