@@ -96,7 +96,10 @@ jobs:
           binary="$PWD/runtime/elpis"
           failed=0
           node scripts/delegate-status-restart.test.cts || failed=1
-          node scripts/delegate-reload.test.cts "$binary" || failed=1
+          for attempt in 1 2 3; do
+            echo "Helper handoff $attempt"
+            node scripts/delegate-reload.test.cts "$binary" || failed=1
+          done
           node scripts/permissions-bridge-delegation.test.cts "$binary" --keep-going || failed=1
           node scripts/shared-runtime.test.cts "$binary" || failed=1
           sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; bash scripts/release-runtime-evals.sh "$PWD/runtime/elpis"' || failed=1

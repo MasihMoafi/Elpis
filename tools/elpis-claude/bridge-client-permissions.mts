@@ -1,3 +1,4 @@
+import { setTimeout as pause } from 'node:timers/promises';
 import type { AskForApproval } from '../../codex-rs/app-server-protocol/schema/typescript/v2/AskForApproval.ts';
 import { wireId, wireObject } from "./bridge-wire.mts";
 import { checkSiblingMail, createHelperPermissions, requestSiblingMailTurn, requireSiblingWorkspace, reserveSiblingMail, revokeSiblingMail } from "./bridge-helper-permissions.mts";
@@ -33,7 +34,7 @@ export function createClientPermissions({ automaticThreads, blockedAutomaticThre
   // Frontends send their cached engine settings on starts/resumes/turns. Those are
   // not a user choice. Only the chat menu (settings/update), or an explicitly marked
   // new-chat choice, detaches a chat from Settings > Default permissions.
-  async function withPermissions(data: WebSocket.RawData | string) {
+  async function withPermissions(data: WebSocket.RawData | string, resumeAttempt = 0): Promise<void> {
     type PermissionParams = { threadId?: string | null; elpisPermissionSource?: string | null; elpisParentThreadId?: string | null; ephemeral?: boolean | null; model?: string | null; sandbox?: string | null; permissions?: string | null; approvalPolicy?: AskForApproval | null; cwd?: string | null; edits?: { keyPath: string }[] | null; [key: string]: unknown };
     const isPermissionMessage = (value: unknown): value is { id: RequestId; method: string; params: PermissionParams } => {
       if (!wireObject(value) || !wireId(value.id) || typeof value.method !== 'string' || !wireObject(value.params)) return false;
@@ -159,7 +160,19 @@ export function createClientPermissions({ automaticThreads, blockedAutomaticThre
                 ? Object.fromEntries(Object.entries(p.config).filter(([key]) =>
                     key === 'mcp_servers.elpis_mother' || key.startsWith('shell_environment_policy.')))
                 : undefined;
-              await engineCall('thread/resume', { threadId: tid, excludeTurns: true, ...(config ? { config } : {}) });
+              try {
+                await engineCall('thread/resume', { threadId: tid, excludeTurns: true, ...(config ? { config } : {}) });
+              } catch (error) {
+                // A finished delegate can drop its connection just before its private
+                // engine releases the writer. Retry only an explicit refusal to open
+                // that saved helper. Re-read ownership and permissions on every try.
+                const wait = [50, 150, 400, 900][resumeAttempt];
+                const conflict = (error as BridgeError).message?.endsWith(`thread ${tid} already has an active writer`);
+                if (!scope || !conflict || wait === undefined || helperScope.get(tid)?.activeOwner) throw error;
+                await pause(wait);
+                if (ws.readyState !== 1) throw error;
+                return withPermissions(data, resumeAttempt + 1);
+              }
             }
           }
           await engineCall('thread/settings/update', { threadId: tid, ...chosen });
