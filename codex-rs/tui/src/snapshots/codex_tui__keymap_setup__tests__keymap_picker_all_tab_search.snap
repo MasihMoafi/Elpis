@@ -2,17 +2,17 @@
 source: tui/src/keymap_setup.rs
 expression: snapshot
 ---
-Focus Main Composer | leader c (ctrl-x c) | Global focus_main_composer Focus Main Composer Focus the main conversation composer. A matching Agents binding takes priority in Command Center. leader c (ctrl-x c) Default
-Focus Sidebar Tabs | leader t (ctrl-x t) | Global focus_sidebar_tabs Focus Sidebar Tabs Open the sidebar tab chooser. leader t (ctrl-x t) Default
-Focus Sidebar Content | leader s (ctrl-x s) | Global focus_sidebar_content Focus Sidebar Content Focus the side conversation, or hide it when already focused. leader s (ctrl-x s) Default
-Hide Pane | leader - (ctrl-x -) | Global hide_pane Hide Pane Hide the focused sidebar pane. leader - (ctrl-x -) Default
-Hide All Sidebars | leader o (ctrl-x o) | Global hide_all_sidebars Hide All Sidebars Show the main conversation only with a key chord. A matching Agents binding takes priority in Command Center. leader o (ctrl-x o) Default
-Close Sidebar Tab | leader w (ctrl-x w) | Global close_sidebar_tab Close Sidebar Tab Close the active sidebar tab. leader w (ctrl-x w) Default
-Sidebar Up | leader shift-tab (ctrl-x shift-tab), leader up (ctrl-x up), leader k (ctrl-x k) | Global sidebar_up Sidebar Up Switch to the previous sidebar tab. leader shift-tab (ctrl-x shift-tab), leader up (ctrl-x up), leader k (ctrl-x k) Default
-Sidebar Down | leader tab (ctrl-x tab), leader down (ctrl-x down), leader j (ctrl-x j) | Global sidebar_down Sidebar Down Switch to the next sidebar tab. leader tab (ctrl-x tab), leader down (ctrl-x down), leader j (ctrl-x j) Default
-Focus Pane Left | leader left (ctrl-x left), leader h (ctrl-x h) | Global focus_pane_left Focus Pane Left Focus the parent conversation. leader left (ctrl-x left), leader h (ctrl-x h) Default
-Focus Pane Right | leader right (ctrl-x right), leader l (ctrl-x l) | Global focus_pane_right Focus Pane Right Focus the open side conversation. leader right (ctrl-x right), leader l (ctrl-x l) Default
-Minimize Pane Width | leader , (ctrl-x ,) | Global minimize_pane_width Minimize Pane Width Minimize the focused pane width. leader , (ctrl-x ,) Default
-Maximize Pane Width | leader . (ctrl-x .) | Global maximize_pane_width Maximize Pane Width Maximize the focused pane width. leader . (ctrl-x .) Default
-Equalize Pane Widths | leader = (ctrl-x =) | Global equalize_pane_widths Equalize Pane Widths Equalize visible pane widths. leader = (ctrl-x =) Default
-Resize Panes | leader r (ctrl-x r) | Global resize_panes Resize Panes Enter keyboard resize mode for visible dividers. leader r (ctrl-x r) Default
+Focus Main Composer | leader c (inactive in chat) | Global focus_main_composer Focus Main Composer Focus the main conversation composer. A matching Agents binding takes priority in Command Center. leader c (inactive in chat) Default
+Focus Sidebar Tabs | leader t (inactive in chat) | Global focus_sidebar_tabs Focus Sidebar Tabs Open the sidebar tab chooser. leader t (inactive in chat) Default
+Focus Sidebar Content | leader s (inactive in chat) | Global focus_sidebar_content Focus Sidebar Content Focus the side conversation, or hide it when already focused. leader s (inactive in chat) Default
+Hide Pane | leader - (inactive in chat) | Global hide_pane Hide Pane Hide the focused sidebar pane. leader - (inactive in chat) Default
+Hide All Sidebars | leader o (inactive in chat) | Global hide_all_sidebars Hide All Sidebars Show the main conversation only with a key chord. A matching Agents binding takes priority in Command Center. leader o (inactive in chat) Default
+Close Sidebar Tab | leader w (inactive in chat) | Global close_sidebar_tab Close Sidebar Tab Close the active sidebar tab. leader w (inactive in chat) Default
+Sidebar Up | leader shift-tab (inactive in chat), leader up (inactive in chat), leader k (inactive in chat) | Global sidebar_up Sidebar Up Switch to the previous sidebar tab. leader shift-tab (inactive in chat), leader up (inactive in chat), leader k (inactive in chat) Default
+Sidebar Down | leader tab (inactive in chat), leader down (inactive in chat), leader j (inactive in chat) | Global sidebar_down Sidebar Down Switch to the next sidebar tab. leader tab (inactive in chat), leader down (inactive in chat), leader j (inactive in chat) Default
+Focus Pane Left | leader left (inactive in chat), leader h (inactive in chat) | Global focus_pane_left Focus Pane Left Focus the parent conversation. leader left (inactive in chat), leader h (inactive in chat) Default
+Focus Pane Right | leader right (inactive in chat), leader l (inactive in chat) | Global focus_pane_right Focus Pane Right Focus the open side conversation. leader right (inactive in chat), leader l (inactive in chat) Default
+Minimize Pane Width | leader , (inactive in chat) | Global minimize_pane_width Minimize Pane Width Minimize the focused pane width. leader , (inactive in chat) Default
+Maximize Pane Width | leader . (inactive in chat) | Global maximize_pane_width Maximize Pane Width Maximize the focused pane width. leader . (inactive in chat) Default
+Equalize Pane Widths | leader = (inactive in chat) | Global equalize_pane_widths Equalize Pane Widths Equalize visible pane widths. leader = (inactive in chat) Default
+Resize Panes | leader r (inactive in chat) | Global resize_panes Resize Panes Enter keyboard resize mode for visible dividers. leader r (inactive in chat) Default

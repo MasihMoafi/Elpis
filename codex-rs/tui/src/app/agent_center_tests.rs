@@ -1953,7 +1953,9 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
         } else if !center_focused && app.workspace_center_owns_input() {
             let click = crossterm::event::MouseEvent {
                 kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: wide.width - 1,
+                // Focus the conversation. The rightmost column is a scrollbar,
+                // where a click on row zero intentionally jumps to the start.
+                column: wide.width - 2,
                 row: 0,
                 modifiers: KeyModifiers::NONE,
             };

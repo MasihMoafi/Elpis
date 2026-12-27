@@ -2921,7 +2921,7 @@ async fn slash_keymap_offers_change_host_only_with_an_alternate_backend() {
             .join("\n"),
         @r"
         no matches
-        › Global         Change Where to Run      leader b (ctrl-x b)
+        › Global         Change Where to Run      leader b (inactive in chat)
         "
     );
 }

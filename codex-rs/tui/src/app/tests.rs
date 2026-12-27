@@ -4415,6 +4415,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     enable_side_retention(&mut app)?;
     app.local_settings.tui.animations = false;
     tui.set_owned_screen(/*owned*/ true)?;
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     read_side_history(&mut app, &mut tui, "child")?;
     app.chat_widget.insert_str("child draft");
     app.chat_widget.handle_key_event(KeyCode::Char('!').into());
@@ -4432,6 +4433,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     )
     .await;
     drain_app_events(&mut app, &mut tui, &mut app_server, &mut app_event_rx).await?;
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     read_side_history(&mut app, &mut tui, "parent")?;
     app.chat_widget.insert_str("parent draft");
     app.select_agent_thread(&mut tui, &mut app_server, side_thread_id)

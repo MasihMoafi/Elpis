@@ -114,9 +114,11 @@ impl Fixture {
         render_bottom_popup(&self.app.chat_widget, /*width*/ 80)
     }
 
-    /// Choose the second provider (the gateway one) in the provider list.
+    /// Choose the configured gateway by name, independently of other providers.
     async fn choose_the_gateway_provider(&mut self) -> Result<()> {
-        self.key(KeyCode::Down);
+        for ch in GATEWAY.chars() {
+            self.key(KeyCode::Char(ch));
+        }
         self.key(KeyCode::Enter);
         self.pump().await
     }
@@ -164,6 +166,7 @@ impl Fixture {
                 },
             ))) = self.held.pop()
             {
+                assert_eq!(provider_id, GATEWAY);
                 return (provider_id, request_id);
             }
             let event =
@@ -503,7 +506,7 @@ async fn another_configured_connection_is_listed_by_the_app_server() -> Result<(
     else {
         unreachable!("only model replies are kept");
     };
-    // Whichever connection the second row is (Anthropic in CI), it is not the startup one.
+    assert_eq!(provider_id, GATEWAY);
     assert_ne!(
         Some(provider_id),
         crate::chatwidget::elpis_catalog_provider()

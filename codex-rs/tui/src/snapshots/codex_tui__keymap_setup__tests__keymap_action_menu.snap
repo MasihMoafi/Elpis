@@ -37,8 +37,8 @@ alt-shift-enter (key chord) | Replace `alt-shift-enter` with a two-stroke key ch
 conversation only:
 Replace one binding... | Choose which existing binding to replace | enabled
 Use leader... | Capture the key that follows the configured leader | enabled
-Replace with key chord | Replace `leader o, f12 o` with a two-stroke key chord | enabled
-Add alternate key chord | Keep `leader o, f12 o` and add a two-stroke key chord | enabled
+Replace with key chord | Replace `leader o (inactive in chat), f12 o` with a two-stroke key chord | enabled
+Add alternate key chord | Keep `leader o (inactive in chat), f12 o` and add a two-stroke key chord | enabled
 Remove custom binding | Restore the default keymap binding | enabled
 Back to shortcuts | Return to the shortcut list | enabled
 leader o (key chord) | Replace `leader o` with a two-stroke key chord | enabled

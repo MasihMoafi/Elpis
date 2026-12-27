@@ -113,6 +113,8 @@ async fn reasoning_status_accepts_bold_text_with_a_plain_suffix() {
     let start = Instant::now();
     assert_heading(&mut chat, start, &[0], crate::branding::WORKING_LABEL);
     delta(&mut chat, "reasoning", "**: running suite");
+    // Draw the first transition frame before inspecting the settled title.
+    assert_heading(&mut chat, start, &[32], crate::branding::WORKING_LABEL);
     assert_heading(&mut chat, start, &[1000], "Checking tests: running suite");
 }
 
