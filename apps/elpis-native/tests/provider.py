@@ -31,7 +31,8 @@ class Provider(BaseHTTPRequestHandler):
         if self.path != "/v1/responses":
             return self.send_error(404)
         try:
-            chat = json.loads(Path("profile/workspace.json").read_text())["chats"][0]
+            workspace = json.loads(Path("profile/workspace.json").read_text())
+            chat = workspace["chats"][workspace["selected"]]
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             chat = None
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -51,6 +52,8 @@ class Provider(BaseHTTPRequestHandler):
             return self.send_error(400, "Saved pending text does not match the request")
         if text == "plant a garden":
             self.reply("first", "Summer flowers", " are blooming")
+        elif text in ("garden 2", "garden 3", "garden 4", "garden 5"):
+            self.reply("plot" + text[-1], "Flowers in " + text)
         elif text == "another season":
             self.reply("second", "Winter snow", hold=True)
         else:

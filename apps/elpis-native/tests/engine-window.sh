@@ -93,17 +93,53 @@ saved() {
     [[ -s $state ]] && jq -e ".chats[.selected] | ($1)" "$state" >/dev/null
 }
 
+sample() {
+    [[ -n ${ELPIS_MEMORY_MODULE:-} ]] || return 0
+    node --input-type=module - "$pid" "$1" <<'NODE'
+import assert from "node:assert/strict";
+import path from "node:path";
+const { measure } = await import(process.env.ELPIS_MEMORY_MODULE);
+const tree = measure(Number(process.argv[2]));
+assert.ok(tree.byProcessKiB[path.basename(process.env.ELPIS_NATIVE_BIN)] > 0);
+assert.ok(tree.byProcessKiB[path.basename(process.env.ELPIS_TEST_ENGINE)] > 0);
+console.log("native memory", process.argv[3], JSON.stringify(tree));
+NODE
+}
+
 await test -f "$scratch/ready"
 start_app
 capture ready Connected
+sample ready
 xdotool type --delay 35 'plant a garden'
 await saved '.draft == "plant a garden"'
 xdotool key Return
 capture streaming 'Summer flowers'
+sample streaming
 touch "$scratch/finish"
 capture complete 'Summer flowers are blooming'
 await saved '.busy == false and (.thread | length > 0) and .pending == null'
 thread=$(jq -r '.chats[.selected].thread' "$state")
+expected='["plant a garden"]'
+if [[ -n ${ELPIS_MEMORY_MODULE:-} ]]; then
+    sample one-chat
+    for n in 2 3 4 5; do
+        xdotool key ctrl+n
+        await jq -e --argjson n "$n" '.selected == ($n - 1) and (.chats | length) == $n' "$state" >/dev/null
+        xdotool type --delay 35 "garden $n"
+        await saved ".draft == \"garden $n\""
+        xdotool key Return
+        await visible "Flowers in garden $n"
+        await saved '.busy == false and (.thread | length > 0) and .pending == null'
+    done
+    jq -e '([.chats[].thread] | unique | length) == 5' "$state" >/dev/null
+    expected='["plant a garden","garden 2","garden 3","garden 4","garden 5"]'
+    sample five-chats
+    sleep 18
+    sample settled
+    xdotool key ctrl+1
+    await visible 'Summer flowers are blooming'
+    await jq -e --arg thread "$thread" '.chats[.selected].thread == $thread' "$state" >/dev/null
+fi
 xdotool type --delay 35 'another season'
 xdotool key ctrl+s
 await saved '.draft == "another season"'
@@ -113,7 +149,8 @@ jq -e 'all(.chats[]; (.messages | length) == 0)' "$state" >/dev/null
 
 start_app
 capture restored 'Summer flowers are blooming' 'another season'
-jq -se '. == ["plant a garden"]' "$scratch/requests" >/dev/null
+sample restored
+jq -se --argjson expected "$expected" '. == $expected' "$scratch/requests" >/dev/null
 xdotool key Return
 capture pending 'Winter snow'
 xdotool key Escape
@@ -122,5 +159,5 @@ capture stopped 'Reply stopped'
 await saved '.busy == false and .draft == ""'
 quit_app
 jq -e --arg thread "$thread" '.chats[.selected].thread == $thread' "$state" >/dev/null
-jq -se '. == ["plant a garden", "another season"]' "$scratch/requests" >/dev/null
+jq -se --argjson expected "$expected" '. == ($expected + ["another season"])' "$scratch/requests" >/dev/null
 [[ ! -e $scratch/unexpected-auth ]]
