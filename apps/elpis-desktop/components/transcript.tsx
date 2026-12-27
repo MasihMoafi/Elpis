@@ -193,7 +193,7 @@ export function Transcript({
 
 type TurnEntries = { id: string; clientKey?: string; entries: Entry[] };
 
-function turnsOf(entries: Entry[]): TurnEntries[] {
+export function turnsOf(entries: Entry[]): TurnEntries[] {
   const turns: TurnEntries[] = [];
   const byId = new Map<string, TurnEntries>();
   for (const entry of entries) {

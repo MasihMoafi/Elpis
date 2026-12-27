@@ -6,7 +6,7 @@ import { ChatMessage, type DeleteControl } from "@/components/chat-message";
 import { ImageReplyProvider, type ReplyImage } from "@/components/image-reply";
 import { MatildaAutoVoice } from "@/components/matilda-auto-voice";
 import { SelectionReply } from "@/components/message-reply";
-import { Transcript } from "@/components/transcript";
+import { Transcript, turnsOf } from "@/components/transcript";
 import { ViewBoundary } from "@/components/view-boundary";
 import type { ConversationSpeaker } from "@/lib/use-love-chat-characters";
 import { mediaUrl, type Entry, type Thread } from "@/lib/api";
@@ -109,7 +109,21 @@ export function useConversationTranscript({
 }: Inputs) {
   const continued = !!selected?.forkedFromId && !selected.motherAgent && !readOnlyRun;
   const hidden = useHiddenMessages(displayedThreadId ?? undefined);
-  const pendingMessages = useMemo(() => new Set(pendingQuestions(shownEntries).map(q => q.source)), [shownEntries]);
+  const pendingMessages = useMemo(() => {
+    // The card replaces only the latest prompt. Once the conversation moves on,
+    // the original question belongs in history even while its card is unanswered.
+    const pending = new Set(pendingQuestions(shownEntries).map(q => q.source));
+    if (!pending.size) return pending;
+    // A replayed item may arrive after a later turn. Follow the displayed order.
+    const recent = new Set<Entry["item"]>();
+    for (const turn of turnsOf(shownEntries)) {
+      for (const { item } of turn.entries) {
+        if (item.type === "userMessage") recent.clear();
+        else if (pending.has(item)) recent.add(item);
+      }
+    }
+    return recent;
+  }, [shownEntries]);
   // Move an open draft to its durable identity as soon as the transcript matches the submission.
   useLayoutEffect(() => {
     if (!selected || displayedThreadId !== selected.id || !Object.keys(messageEdits).length) return;
