@@ -563,6 +563,72 @@ test("the end notice carries the run id, status, the return value and the script
   assert.match(noticeText(failed), /<status>failed<\/status>[\s\S]*nope/);
 });
 
+// During a handover both bridges can see the same run for the duration of a long parent turn.
+async function handoverRun() {
+  const h = home(), owner = runner(executor(), h), next = runner(executor(), h);
+  const { run: done } = await run(owner, `${META}return 'finished'`);
+  const file = path.join(done.dir, "run.json");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  const abandoned = { ...saved, owner: { ...saved.owner, token: "expired" } };
+  const write = (change: object = {}) => fs.writeFileSync(file, JSON.stringify({ ...abandoned, ...change }));
+  const notices: string[] = [];
+  next.on("ended", (r) => notices.push(r.id));
+  return { owner, next, file, id: done.id, write, saved, notices };
+}
+
+test("a successor cannot send the live owner's notice when a chat reopens", async () => {
+  const { owner, next, id, notices } = await handoverRun();
+  assert.ok(owner.pending(id));
+  next.recover();
+  assert.equal(next.pending(id), null);
+  assert.deepEqual(notices, []);
+});
+
+test("recovery respects a newer delivery receipt even if the successor saw a pending notice", async () => {
+  for (const state of ["delivered", "unconfirmed", "undeliverable"]) {
+    const { next, id, file, write, notices } = await handoverRun();
+    write();
+    assert.equal(next.read(id)?.notice, "pending");
+    write({ notice: { state, turnId: "original" } });
+    const before = fs.readFileSync(file, "utf8");
+    next.recover();
+    next.recover();
+    assert.deepEqual(notices, [], state);
+    assert.equal(next.read(id)?.notice, state);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
+  }
+});
+
+test("a cached running workflow cannot restart after the previous owner finished it", async () => {
+  const { next, id, file, write, notices } = await handoverRun();
+  write({ status: "running", notice: null, endedAt: null, result: null });
+  assert.equal(next.read(id)?.status, "running");
+  write({ notice: { state: "delivered" } });
+  try {
+    assert.deepEqual(next.recover(), []);
+    assert.equal(next.read(id)?.result, "finished");
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).launches, 1);
+    assert.deepEqual(notices, []);
+  } finally { next.close(); }
+});
+
+test("an unreadable or reassigned receipt must not be overwritten, and a real orphan is delivered once", async () => {
+  const { next, id, file, write, saved, notices } = await handoverRun();
+  write();
+  assert.equal(next.read(id)?.notice, "pending");
+  fs.writeFileSync(file, "{");
+  next.recover();
+  assert.equal(fs.readFileSync(file, "utf8"), "{");
+  write({ owner: saved.owner });
+  next.recover();
+  assert.deepEqual(notices, []);
+  write({ owner: null });
+  next.recover();
+  next.recover();
+  assert.deepEqual(notices, [id]);
+  assert.ok(next.pending(id));
+});
+
 test("list and read give the app what it shows: phases, agents with state, chat and elapsed time, logs, result (WR7)", async () => {
   const ex = executor({ delay: () => 15 });
   const r = runner(ex);
