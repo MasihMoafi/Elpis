@@ -126,6 +126,7 @@ async fn exercise_cloud_navigation(archived: bool) -> Result<()> {
     assert!(!app.ready_for_migration_hint());
     assert!(!app.agents_overview.workspace.is_open());
     let widget = app.chat_widget.view_id().clone();
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     app.chat_widget.handle_paste("abc".into());
     app.chat_widget.handle_key_event(KeyCode::Left.into());
     let draft = app.chat_widget.composer_draft_snapshot();

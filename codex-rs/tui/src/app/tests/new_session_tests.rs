@@ -1994,7 +1994,8 @@ async fn check_resumed_backend_handoff(running: bool) -> Result<()> {
         .lines()
         .find_map(|row| row.split_once("◌ Opening…"))
         .expect("opening task row");
-    assert_eq!(opening_task.trim(), "› ○ Untitled task");
+    let opening_task = opening_task.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(opening_task, "› ● Untitled task GPT-5.6-Sol");
     let source_approval =
         exec_approval_request(current, "running", "command", /*approval_id*/ None);
     let mut resolved_approval =

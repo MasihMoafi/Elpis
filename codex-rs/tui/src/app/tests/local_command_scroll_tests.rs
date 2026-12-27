@@ -55,15 +55,9 @@ async fn disconnected_feedback_reveals_the_thread_id_from_older_history() -> Res
     app.bind_thread_view(Some(id));
     app.reconnect.offline = true;
     hold_older_history(&mut app, &mut tui);
-    for ch in "/feedback".chars() {
-        app.handle_tui_event(
-            &mut tui,
-            &mut server,
-            TuiEvent::Key(KeyCode::Char(ch).into()),
-        )
-        .await?;
-    }
-    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Enter.into()))
+    // Elpis omits /feedback from its command list. An already-open form can
+    // still ask the app for feedback after the connection drops.
+    app.handle_event(&mut tui, &mut server, AppEvent::OpenFeedback)
         .await?;
     while let Ok(event) = events.try_recv() {
         app.handle_event(&mut tui, &mut server, event).await?;

@@ -1758,7 +1758,7 @@ async fn thread_snapshot_replayed_turn_started_marks_task_running() {
     let timer = regex_lite::Regex::new(r"\(\d+(?:h \d+m \d+s|m \d+s|s) •").unwrap();
     insta::assert_snapshot!(
         timer.replace_all(render_bottom_first_row(&chat, /*width*/ 80).trim(), "(<elapsed> •"),
-        @"• Working (<elapsed> • esc to interrupt)"
+        @"• Elpising (<elapsed> • esc to interrupt)"
     );
 }
 

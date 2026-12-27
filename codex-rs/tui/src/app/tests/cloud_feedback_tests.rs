@@ -65,7 +65,8 @@ async fn cloud_feedback_shares_only_the_consented_threads_history() -> Result<()
     // dialog in an opted-in session backed by the in-memory Cloud client.
     assert!(!app.chat_widget.config_ref().feedback_enabled);
     crate::chatwidget::tests::helpers::enable_feedback(&mut app.chat_widget);
-    app.chat_widget.open_feedback(crate::ThreadParamsMode::Cloud);
+    app.chat_widget
+        .open_feedback(crate::ThreadParamsMode::Cloud);
     app.chat_widget.handle_key_event(KeyCode::Enter.into());
     drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
     insta::assert_snapshot!(

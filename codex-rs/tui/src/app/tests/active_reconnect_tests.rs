@@ -696,6 +696,7 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
     assert!(app.threads.pending_server_profiles.contains_key(&primary));
     // Replay replaces the widget. Tab must still complete /config even though
     // /compact now sorts first.
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     let menu = render_bottom_popup(&app.chat_widget, /*width*/ 140);
     let choices = menu
         .lines()

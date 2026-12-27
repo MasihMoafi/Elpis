@@ -892,6 +892,7 @@ async fn scrollback_cycles_saved_side_chats_after_resume() -> Result<()> {
             if !footers.is_empty() {
                 app.chat_widget.insert_str("draft");
             }
+            crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
             let footer = render_bottom_popup(&app.chat_widget, /*width*/ 120);
             let (_, side_footer) = footer.split_once("Side ").expect("side chat footer");
             footers.push(side_footer.lines().next().unwrap().trim().to_string());

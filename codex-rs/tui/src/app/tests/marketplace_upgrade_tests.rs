@@ -7,6 +7,7 @@ use crate::custom_terminal::test_support::last_rendered_buffer;
 use codex_app_server_client::AppServerEvent;
 use codex_config::MarketplaceConfigUpdate;
 use codex_config::record_user_marketplace;
+use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn automatic_marketplace_upgrade_failure_shows_warning() -> Result<()> {
