@@ -2,7 +2,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export function measure(root: number, proc = '/proc') {
+// smaps_rollup rounds the three components down separately to whole KiB.
+export function enginePssKiB(rollup: string) {
+  function field(name: string) {
+    const value = Number(new RegExp(`^${name}: +([0-9]+) kB$`, 'm').exec(rollup)?.[1]);
+    assert.ok(Number.isSafeInteger(value), `Missing or invalid engine ${name}`);
+    return value;
+  }
+  const total = field('Pss'), anonymous = field('Pss_Anon'), file = field('Pss_File'), shared = field('Pss_Shmem');
+  const rounding = total - anonymous - file - shared;
+  assert.ok(total > 0 && rounding >= 0 && rounding <= 2, 'Inconsistent engine PSS breakdown');
+  return { total, anonymous, file, shared };
+}
+
+export function measure(root: number, proc = '/proc', observe?: (pid: number, rollup: string) => void) {
   const children = new Map<number, number[]>();
   for (const pid of fs.readdirSync(proc).filter(name => /^\d+$/.test(name))) {
     try {
@@ -19,6 +32,7 @@ export function measure(root: number, proc = '/proc') {
   for (const pid of pids) {
     // Once selected, every process must contribute. A partial tree understates memory.
     const rollup = fs.readFileSync(`${proc}/${pid}/smaps_rollup`, 'utf8');
+    observe?.(pid, rollup);
     const args = fs.readFileSync(`${proc}/${pid}/cmdline`, 'utf8').split('\0');
     const kind = /(?:^| )--type=([a-z-]+)/.exec(args.join(' '))?.[1];
     const label = kind ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!).split(' ')[0]!;

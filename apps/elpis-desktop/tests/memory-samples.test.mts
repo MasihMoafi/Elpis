@@ -3,8 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { measure, reportMemory, wholeAppMiB } from '../scripts/memory-samples.mts';
+import { enginePssKiB, measure, reportMemory, wholeAppMiB } from '../scripts/memory-samples.mts';
 import { createTestTempDir, removeTestTempDir } from './temp-root.cts';
+
+test('engine memory accounts for shared/file pages and rejects incomplete readings', () => {
+  const fields = 'Pss_Anon: 100 kB\nPss_File: 700 kB\nPss_Shmem: 10 kB\n';
+  assert.deepEqual(enginePssKiB('Pss: 812 kB\n' + fields),
+    { total: 812, anonymous: 100, file: 700, shared: 10 });
+  assert.throws(() => enginePssKiB('Pss: 812 kB\nPss_Anon: 100 kB\n'), /Pss_File/);
+  assert.throws(() => enginePssKiB('Pss: 820 kB\n' + fields), /Inconsistent/);
+});
 
 test('a vanished provider cannot count as one live process using zero memory', t => {
   const proc = createTestTempDir(path.join(os.tmpdir(), 'memory-root-'));

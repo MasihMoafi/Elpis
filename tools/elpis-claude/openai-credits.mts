@@ -1,14 +1,10 @@
 // The credit-funded API client owns its requests and credentials independently of Codex.
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { parseEnv } from "node:util";
+import { readCreditKey } from "./openai-credits-key.mts";
 import OpenAI from "openai";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { FunctionTool, Response, ResponseCreateParamsStreaming, ResponseInputItem, ResponseInputMessageContentList } from "openai/resources/responses/responses";
 
-const keyFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "elpis", "openai-credits.env");
-export const hasCreditKey = () => Boolean(process.env.OPENAI_CREDITS_API_KEY?.trim() || existsSync(keyFile()));
+export { hasCreditKey, readCreditKey } from "./openai-credits-key.mts";
 
 export type CreditReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
 export type CreditEffortOption = { value: CreditReasoningEffort; name: string; description: string };
@@ -56,17 +52,6 @@ function loopbackBaseUrl(raw: string | undefined): string {
     throw new Error("OPENAI_CREDITS_BASE_URL may only target a local loopback address.");
   }
   return url.toString().replace(/\/+$/, "");
-}
-
-export function readCreditKey() {
-  const direct = process.env.OPENAI_CREDITS_API_KEY?.trim();
-  if (direct) return direct;
-  try {
-    return parseEnv(readFileSync(keyFile(), "utf8")).OPENAI_API_KEY?.trim() || undefined;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
 }
 
 export function createCreditClient() {

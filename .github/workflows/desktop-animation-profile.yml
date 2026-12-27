@@ -6,6 +6,10 @@ on:
         description: 'Measure total desktop and engine memory on Linux'
         type: boolean
         default: false
+      memory_reference:
+        description: 'Optional ancestor commit for comparing the previous bridge on the same worker'
+        type: string
+        default: ''
       controls:
         description: 'Exercise custom controls, chat history and report appearance'
         type: boolean
@@ -155,7 +159,7 @@ jobs:
   memory:
     if: inputs.memory
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/elpis-desktop
@@ -163,6 +167,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 50
+      - name: Prepare the previous bridge for a matched comparison
+        if: inputs.memory_reference != ''
+        working-directory: .
+        env:
+          REF: ${{ inputs.memory_reference }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$REF" HEAD
+          git diff --exit-code "$REF" HEAD -- tools/elpis-claude/package.json tools/elpis-claude/package-lock.json
+          base="$RUNNER_TEMP/bridge-reference"
+          mkdir -p "$base"
+          git archive "$REF" tools/elpis-claude codex-rs/prompts | tar -xf - -C "$base"
+          ln -s "$GITHUB_WORKSPACE/tools/elpis-claude/node_modules" "$base/tools/elpis-claude/node_modules"
+          echo "ELPIS_MEMORY_REFERENCE_BRIDGE=$base/tools/elpis-claude/acp-bridge.mts" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -177,15 +197,16 @@ jobs:
           (cd ../../engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
-          # Both arms use the renderer and bridge from the revision under test.
+          # All trials use this renderer. Only the optional reference bridge changes.
           node bridge/build-resources.mts
           npm run -s build
-          node --test tests/memory-samples.test.mts ../../tools/elpis-claude/test/workflow-agents.test.mts
+          node --test tests/memory-samples.test.mts bridge/provider-availability.test.mts
+          node --test --test-concurrency=1 ../../tools/elpis-claude/test/{workflow-agents,bridge-store}.test.mts
           node --test --test-name-pattern='an empty desktop|opening a board replaces|one pin choice|each approved reply portrait|the package holds every local file|normal Love Spot chat turns|Matilda sends a heart reaction|board replies retain|a pinned chat can reconnect|the pinned chat can reconnect' \
             bridge/{love-spot-pages,matilda-companion,love-spot-changing,love-spot-talk-matilda,love-spot-talk-note}.test.mts bridge/love-spot-painting.test.cts desktop/package.test.mts
           bash scripts/build-desktop-tool.sh
           node node_modules/electron/install.js
-          node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
+          node --test --test-concurrency=1 ../../tools/elpis-claude/test/{openai-credits,openai-credits-acp}.test.mts
           xvfb-run -a node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64
           xvfb-run -a node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64
   stream:

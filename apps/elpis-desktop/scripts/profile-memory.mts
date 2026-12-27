@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import { _electron } from 'playwright-core';
-import { measure, reportMemory, wholeAppMiB } from './memory-samples.mts';
+import { enginePssKiB, measure, reportMemory, wholeAppMiB } from './memory-samples.mts';
 
 const binary = path.resolve(process.argv[2]!);
 const bridge = path.resolve('../../tools/elpis-claude/acp-bridge.mts');
@@ -27,12 +27,13 @@ const native = path.resolve('bridge/resources/elpis-desktop-tool');
 const chats = 5;
 let baseline: { browser: number; schedule: number } | undefined;
 // Rotate each arm through each position to distribute warm-up and runner drift.
-const experiment = 'rust-trim';
+const reference = process.env.ELPIS_MEMORY_REFERENCE_BRIDGE;
+const experiment = reference ? 'candidate' : 'rust-trim';
 const modes = ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
 // Only the disposable app roots receive this override. Leave the driver and launcher defaults alone.
 const tuning = 'glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=65536';
-// Check the actual launches, including the engine spawned indirectly by the shared bridge.
-function verifyAllocator(home: string, bridgePid: number, desktopPid: number, providerPid: number, expected?: string) {
+// Follow one engine throughout a trial. Never combine a restarted process with earlier readings.
+function sessionEngine(home: string, bridgePid: number, binary: string) {
   const engines = fs.globSync('engine-*/engine.json', { cwd: home });
   assert.equal(engines.length, 1);
   const engine = JSON.parse(fs.readFileSync(path.join(home, engines[0]!), 'utf8'));
@@ -40,10 +41,48 @@ function verifyAllocator(home: string, bridgePid: number, desktopPid: number, pr
   assert.ok(Number.isSafeInteger(engine.pid) && engine.pid > 0);
   assert.equal(fs.realpathSync(`/proc/${engine.pid}/exe`), fs.realpathSync(binary));
   assert.ok(fs.readFileSync(`/proc/${engine.pid}/maps`, 'utf8').includes('/libc.so.6'), 'Expected a glibc engine');
+  return { pid: Number(engine.pid), token: String(engine.token) };
+}
+
+function verifyAllocator(engine: { pid: number }, bridgePid: number, desktopPid: number, providerPid: number, expected?: string) {
   for (const pid of [desktopPid, bridgePid, providerPid, engine.pid]) {
     const entries = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
     assert.deepEqual(entries.filter(entry => entry.startsWith('GLIBC_TUNABLES=')),
       expected ? [`GLIBC_TUNABLES=${expected}`] : []);
+  }
+}
+
+const observedTrim = new Set<string>();
+const ticksPerSecond = Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }));
+assert.ok(Number.isSafeInteger(ticksPerSecond) && ticksPerSecond > 0);
+function startTicks(dir: string) {
+  const stat = fs.readFileSync(path.join(dir, 'stat'), 'utf8');
+  const ticks = Number(stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19]);
+  assert.ok(Number.isSafeInteger(ticks) && ticks > 0);
+  return ticks;
+}
+
+// Observe the existing glibc worker's first scheduled wakeup, without triggering a trim.
+// Keep these diagnostics out of the matched totals and timed workload.
+async function observeTrim(pid: number, token: string, binary: string) {
+  const root = `/proc/${pid}`;
+  const worker = fs.readdirSync(root + '/task').map(id => root + '/task/' + id).find(dir => {
+    try { return fs.readFileSync(dir + '/comm', 'utf8').trim() === 'malloc-trim'; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  });
+  assert.ok(worker, 'No engine malloc-trim worker');
+  const born = startTicks(worker) / ticksPerSecond;
+  const age = () => Number(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0]) - born;
+  for (const target of [58, 62]) {
+    await pause(Math.max(0, (target - age()) * 1000));
+    const seconds = age();
+    assert.ok(target === 58 ? seconds < 60 : seconds >= 60, 'Missed first engine trim window');
+    assert.equal(String(startTicks(root)), token);
+    const status = fs.readFileSync(worker + '/status', 'utf8');
+    const switches = Number(/^voluntary_ctxt_switches:\s+(\d+)/m.exec(status)?.[1]);
+    assert.ok(Number.isSafeInteger(switches));
+    const pssKiB = enginePssKiB(fs.readFileSync(root + '/smaps_rollup', 'utf8'));
+    console.log('engine-trim', JSON.stringify({ binary, seconds, switches, pssKiB }));
   }
 }
 
@@ -53,7 +92,7 @@ for (const mode of modes) {
   const home = fs.mkdtempSync('/tmp/elpis-mem-');
   const socket = path.join(home, 'bridge.sock');
   const env = {
-    ...(mode === experiment ? { GLIBC_TUNABLES: tuning } : {}),
+    ...(!reference && mode === experiment ? { GLIBC_TUNABLES: tuning } : {}),
     PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY: process.env.XAUTHORITY!, HOME: home, LANG: 'C.UTF-8',
     ELPIS_HOME: home, CODEX_HOME: home, ELPIS_ENGINE_BIN: binary, ELPIS_NODE_BIN: process.execPath,
     XDG_RUNTIME_DIR: home, XDG_CONFIG_HOME: path.join(home, 'cfg'), TMPDIR: home };
@@ -64,7 +103,8 @@ for (const mode of modes) {
     `saved-${i}`, { turns: [{ items: [{ type: 'agentMessage', text: `${i}:` + 'history '.repeat(12500) }] }] },
   ]))));
   const started = performance.now();
-  const service = spawn(process.execPath, ['--optimize-for-size', bridge], { cwd: home, stdio: 'inherit', env: {
+  const entry = reference && mode !== experiment ? reference : bridge;
+  const service = spawn(process.execPath, ['--optimize-for-size', entry], { cwd: home, stdio: 'inherit', env: {
     ...env, ACP_BRIDGE_STORE: store, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
   } });
   const credit = spawn(process.execPath, ['--input-type=module', '-e', provider], {
@@ -83,8 +123,16 @@ for (const mode of modes) {
     await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor({timeout: 15000});
     await page.locator('.startup-splash').waitFor({state:'detached'});
     const readyMs = performance.now() - started;
+    await pause(2000);
+    const engine = sessionEngine(home, service.pid!, binary);
     const sample = (phase: string) => {
-      const desktop = measure(app!.process().pid!), backend = measure(service.pid!);
+      assert.equal(String(startTicks(`/proc/${engine.pid}`)), engine.token);
+      let pssKiB: ReturnType<typeof enginePssKiB> | undefined;
+      const desktop = measure(app!.process().pid!), backend = measure(service.pid!, '/proc', (pid, rollup) => {
+        if (pid === engine.pid) pssKiB = enginePssKiB(rollup);
+      });
+      assert.ok(pssKiB, 'Selected engine missing from bridge tree');
+      console.log('engine-memory', mode, phase, JSON.stringify({ binary, pssKiB }));
       assert.ok(backend.count >= 2 && desktop.count >= 3);
       if (phase === 'five-chats') {
         const executable = path.basename(mode === 'node' ? process.execPath : native);
@@ -101,7 +149,6 @@ for (const mode of modes) {
       results.set(key, [...(results.get(key) ?? []), total]);
       console.log('memory', mode, phase, JSON.stringify({ total, desktop, backend, tools }));
     };
-    await pause(2000);
     sample('startup');
     const threadIds = new Set<string>();
     let commandsMs = 0;
@@ -129,7 +176,7 @@ for (const mode of modes) {
     }
     assert.equal(threadIds.size, chats);
     sample('five-chats');
-    verifyAllocator(home, service.pid!, app.process().pid!, credit.pid!, env.GLIBC_TUNABLES);
+    verifyAllocator(engine, service.pid!, app.process().pid!, credit.pid!, env.GLIBC_TUNABLES);
     console.log('workload', mode, JSON.stringify({ readyMs, commandsMs, chats: threadIds.size, glibc: env.GLIBC_TUNABLES }));
     await pause(18000);
     sample('settled');
@@ -138,6 +185,10 @@ for (const mode of modes) {
     await closed;
     await pause(3000);
     sample('idle');
+    if (mode === 'rust' && !observedTrim.has(binary)) {
+      await observeTrim(engine.pid, engine.token, binary);
+      observedTrim.add(binary);
+    }
   } finally {
     if (mode === 'node') fs.renameSync(native + '.disabled', native);
     if (credit.connected) credit.send('close');

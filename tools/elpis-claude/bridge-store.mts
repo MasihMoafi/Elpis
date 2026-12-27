@@ -1,11 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { statSync } from "node:fs";
+import { setImmediate as yieldToClients } from "node:timers/promises";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { withFileLock } from "./file-lock.mts";
 import { writeJson } from "./bridge-json.mts";
 import { wireObject } from "./bridge-wire.mts";
 import { isTranscriptItem,isTranscriptTurn } from "./bridge-transcript.mts";
 import { isEngineThread } from "./bridge-engine-protocol.mts";
-import type { Store,StoreUpdate,SavedSession,SavedHelper } from "./bridge-types.mts";
+import type { Store,StoreUpdate,SavedSession,SavedHelper,TranscriptItem } from "./bridge-types.mts";
 
 const string = (v: unknown): v is string => typeof v === "string";
 const number = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -43,6 +45,47 @@ const isStore = (v: unknown): v is Store => wireObject(v) && Object.entries(v).e
   key === "_default" ? wireObject(value) && string(value.model) && optional(value.effort, x => nullable(x, string))
     : key === "_delegations" ? record(value, isHelper) : isSession(value));
 
+// A list, ownership check or usage lookup needs the turn structure, but not every
+// old reply and command output. Only compact the validated, read-only snapshot.
+// A first content read promotes that field back to an ordinary string.
+type Body = "text" | "aggregatedOutput";
+function coldBody(key: Body, bytes: Buffer) {
+  return {
+    configurable: true, enumerable: true,
+    get(this: TranscriptItem) {
+      const value = inflateRawSync(bytes).toString("utf16le");
+      Object.defineProperty(this, key, { value, writable: true, configurable: true, enumerable: true });
+      return value;
+    },
+  };
+}
+
+async function compactHistory(store: Store) {
+  let processed = 0;
+  for (const [id, session] of Object.entries(store)) {
+    if (id === "_default" || id === "_delegations") continue;
+    for (const turn of (session as SavedSession).turns ?? []) {
+      for (const item of turn.items) {
+        for (const key of ["text", "aggregatedOutput"] as const) {
+          const text = item[key];
+          if (typeof text !== "string" || text.length < 16_384 || text.length > 1_048_576) continue;
+          // UTF-16 preserves lone surrogates from JSON. Copy small outputs out of
+          // zlib's larger backing buffers and skip incompressible data.
+          const compressed = deflateRawSync(Buffer.from(text, "utf16le"), { level: 1 });
+          if (compressed.length < text.length / 2) {
+            Object.defineProperty(item, key, coldBody(key, Buffer.from(compressed)));
+          }
+          processed += text.length;
+          if (processed >= 512 * 1024) {
+            processed = 0;
+            await yieldToClients();
+          }
+        }
+      }
+    }
+  }
+}
+
 /** Read and atomically update the shared provider session store. */
 export function createBridgeStore(STORE: string, deletedThreads: Set<string>, log: (message: string) => void) {
 const saveStore = (store: Store) => writeJson(STORE, store);
@@ -69,7 +112,13 @@ async function loadStoreSnapshot() {
   try { const s = statSync(STORE); sig = `${s.ino}:${s.size}:${s.mtimeMs}`; } catch {}
   if (sig && storeSnapshot?.sig === sig) return storeSnapshot.store;
   if (sig && storeRead?.sig === sig) return storeRead.promise;
-  const promise = readStore().then(store => { if (sig) storeSnapshot = { sig, store }; return store; });
+  const promise: Promise<Store> = readStore().then(async store => {
+    if (sig) {
+      await compactHistory(store);
+      if (storeRead?.promise === promise) storeSnapshot = { sig, store };
+    }
+    return store;
+  });
   storeRead = { sig, promise };
   try { return await promise; }
   finally { if (storeRead?.promise === promise) storeRead = null; }
@@ -92,6 +141,8 @@ function updateStore(fn: (store: Store) => void) {
         // Late plan/tool notifications cannot recreate a deleted transcript.
         for (const tid of deletedThreads) { delete st[tid]; if (st._delegations) delete st._delegations[tid]; }
         await saveStore(st);
+        storeSnapshot = null;
+        storeRead = null;
       });
       success = true;
     } catch (e) { if (!wireObject(e) || !e.storeLoadError) log(`store: ${e instanceof Error ? e.message : String(e)}`); }

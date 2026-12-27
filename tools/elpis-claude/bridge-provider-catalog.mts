@@ -3,7 +3,7 @@ import type { ClaudeWindow, AgyBucket, AgyGroup, RateLimit, ProviderAgent, Catal
 import { isSignedOut, SIGNED_OUT_MESSAGE } from "./anthropic-signout.mts";
 import { ClaudeAccounts } from "./claude-accounts.mts";
 import { execFile } from "node:child_process";
-import { hasCreditKey } from "./openai-credits.mts";
+import { hasCreditKey } from "./openai-credits-key.mts";
 import { existsSync } from "node:fs";
 import { redactSecrets } from "./log-redaction.mts";
 export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claudeAccounts, log }: {
