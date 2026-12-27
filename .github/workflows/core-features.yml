@@ -40,7 +40,8 @@ jobs:
         if: always()
         run: |
           ffmpeg=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')
-          for item in trajectory; do
+          for item in release-ledger team-map board; do
+            test -f "$item/0000.png" || continue
             case "$item" in
               workflows) input=(-i ../../website/assets/technical/plan-tour.webm);;
               map) input=(-i ../../website/assets/technical/map-guide.webm);;
@@ -53,6 +54,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: trajectory-loop
+          name: release-guide-loops
           path: apps/elpis-desktop/preview
           retention-days: 1

@@ -1,5 +1,6 @@
 const { fixture, THREADS } = require('../tests/parity-fixture.cts');
 const { report } = require('../tests/codebase-report-fixture.cts');
+const {openCanvas} = require('../tests/canvas-fixture.cts');
 const fs = require('node:fs/promises');
 const project = { root: '/work/Atlas', name: 'Atlas', usedAt: 1, hasLedger: true, committedAt: 1 };
 const task = (id, title, status, priority, needs, note, area = 'Release guide') =>
@@ -44,10 +45,39 @@ async function sampleTrajectory() {
   });
   return projectRollout(log.join('\n'));
 }
+async function mapFixture() {
+  const root={...THREADS[0],name:'Release guide',preview:'Release guide',cwd:project.root};
+  const teams=[
+    ['Documentation','Check links','Run examples','Read the draft','Review the guide'],
+    ['Packaging','Build Linux','Check versions','Verify bundles'],
+    ['Design','Export icons','Capture screens','Review contrast'],
+    ['Testing','Run smoke tests','Check upgrades','Verify install'],
+  ];
+  const family=teams.flatMap(([lead,...workers],i)=>[lead,...workers].map((name,j)=>{
+    const parent=j?'lead-'+i:root.id;
+    const id=j?'worker-'+i+'-'+j:'lead-'+i;
+    return {...root,id,name,preview:name,parentThreadId:parent,reasoningEffort:'high',
+      status:{type:(i+j)%3===1?'active':'idle'},
+      source:{subAgent:{thread_spawn:{parent_thread_id:parent,agent_path:'/root/'+(j?parent+'/':'')+id}}}};
+  }));
+  const worker=family.find(t=>t.name==='Run examples');
+  const results=[
+    {turnId:'examples',item:{id:'result',type:'agentMessage',text:'The first example passed. The second stopped before it could read its input.\n\n```text\n$ atlas run examples/chart.json\nError: sample.csv was not found\n```\n\nRestore `sample.csv` in the examples folder and rerun the command.'}},
+    {turnId:'examples',item:{id:'question',type:'userMessage',content:[{type:'text',text:'Run both examples from the release guide.'}]}}
+  ];
+  return fixture({width:1210,height:800,colorScheme:'dark',cwd:project.root,threads:[root,...family],
+    storage:{'elpis-workflows-view-v1':'map'},routes:{
+      '/api/workflows/workspace':()=>({cwd:project.root}),
+      '/api/threads':(_,url)=>({data:url.searchParams.get('archived')==='true'?[]:
+        url.searchParams.has('ancestorThreadId')?(url.searchParams.get('ancestorThreadId')===root.id?family:[]):[root],nextCursor:null}),
+      ['/api/threads/'+worker.id]:()=>({thread:worker,data:results,nextCursor:null}),
+    }});
+}
 async function capture(name) {
+  const map=name==='team-map',board=name==='board',ledger=name==='release-ledger';
   const trajectory = name === 'trajectory';
   const chat = await sampleTrajectory();
-  const f = await fixture({width:1210,height:800,colorScheme:'dark', cwd:project.root,
+  const f = map?await mapFixture():board?await openCanvas({tools:false,width:1210,height:800,desktop:true}):await fixture({width:1210,height:800,colorScheme:'dark', cwd:project.root,
     threads:THREADS.map((t,i)=>i?t:{...t,name:'Release guide',preview:'Release guide'}), routes:{
     '/api/trajectory':()=>chat,
     '/api/codebase/projects':()=>({projects:[project], current:project.root}),
@@ -57,21 +87,37 @@ async function capture(name) {
   const p=f.page;
   try {
     p.setDefaultTimeout(7500);
-    const ledger=name==='ledger';
+    const jump=p.getByRole('button',{name:'Jump to team member',exact:true});
+    const search=p.getByRole('searchbox',{name:'Search team'});
+    const draw=p.getByRole('button',{name:'Draw from Ledger'});
+    if(board) {
+      await p.emulateMedia({colorScheme:'dark'});
+      const plan=tasks.slice(0,4).map(t=>({...t,status:t.id==='draft'?'Open':t.status}));
+      await p.route('**/api/codebase/ledger?**',r=>r.fulfill({json:{tasks:plan}}));
+      await draw.waitFor();
+    }
+    if(map){
+      await f.open('chat-a');
+      await p.getByRole('complementary',{name:'Agents in this chat'}).getByText(/17 total/).waitFor();
+      await p.locator('.nav-list').getByRole('button',{name:'Workflows',exact:true}).click();
+      await jump.waitFor();
+      await p.locator('.react-flow__edge').first().waitFor({state:'attached'});
+    }
     if (trajectory) await f.open('chat-a');
-    await p.locator('.nav-list').getByRole('button',{name:ledger?'Ledger':'Observability',exact:true}).click();
+    if(!map&&!board) await p.locator('.nav-list').getByRole('button',{name:ledger?'Ledger':'Observability',exact:true}).click();
     const timeline=p.frameLocator('iframe[title="Trajectory"]');
     const request=timeline.getByRole('button',{name:'Request #3',exact:true}).first();
     const frame=p.frameLocator('iframe[title="Codebase"]');
     const weeks=frame.locator('.source-weeks button');
-    if(ledger) await p.locator('.ledger-rows [data-pick="links"]').waitFor();
+    if(map||board) await p.waitForTimeout(300);
+    else if(ledger) await p.locator('.ledger-rows [data-pick="review"]').click();
     else if(trajectory) await request.waitFor();
     else {
       await p.getByRole('radio',{name:'Codebase',exact:true}).click();
       await weeks.first().waitFor();
     }
     await p.waitForTimeout(600);
-    const panel=await p.locator('.observability').boundingBox();
+    const panel=await p.locator(map||board?'.workspace':'.observability').first().boundingBox();
     console.log(name,panel);
     await fs.mkdir(name);
     let count=0,x=panel.x+panel.width*0.58,y=panel.y+panel.height*0.45;
@@ -102,11 +148,30 @@ async function capture(name) {
       }
       await shot(2,true);
       await loc.click();
-      for(let i=0;i<4;i++) await shot();
+      for(let i=0;i<7;i++) await shot();
       await shot(hold);
     }
     await shot(14);
-    if(ledger){
+    if(map){
+      if(!await search.isVisible())await choose(jump,5);
+      await search.click();
+      for(const letter of 'examples'){await p.keyboard.type(letter);await shot(2)}
+      await shot(8);
+      await choose(p.locator('[aria-label="Team branches"] [aria-label="Run examples"]'),15);
+      await choose(p.locator('.react-flow__node').filter({hasText:'Run examples'}).first(),5);
+      await p.getByText('The first example passed.',{exact:false}).first().waitFor();
+      await shot(36);
+    } else if(board) {
+      await choose(draw,19);
+      await f.agentCount(4,'Four tasks');
+      await choose(f.node('Check links'),14);
+      const field=f.canvas.getByRole('complementary',{name:'Selected agent'}).getByRole('textbox',{name:'Name',exact:true});
+      await choose(field,3);
+      await field.selectText();
+      for(const letter of 'Verify links'){await p.keyboard.type(letter);await shot(2)}
+      await f.node('Verify links').waitFor();
+      await shot(23);
+    } else if(ledger){
       await choose(p.locator('.ledger-rows [data-pick="links"]'));
       await choose(p.getByRole('button',{name:'Trace this path'}),20);
       await choose(p.locator('.ledger-dependencies [data-pick="review"]'),22);
@@ -129,4 +194,4 @@ async function capture(name) {
     throw e;
   } finally { await f.close(); }
 }
-(async()=>{for(const name of ['trajectory'])try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();
+(async()=>{for(const name of ['release-ledger','team-map','board'])try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();
