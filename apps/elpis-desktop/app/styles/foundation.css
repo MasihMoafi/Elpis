@@ -335,9 +335,9 @@ button:disabled { cursor:not-allowed; }
 .workspace-body { display:flex; flex:1; min-width:0; min-height:0; }
 .workspace-notices { display:flex; flex-direction:column; flex-shrink:0; min-width:0; max-height:32vh; overflow:auto; }
 .chat-content > .workspace-notices { max-height:none; overflow:visible; }
-/* A recovery notice opens in the transcript. Reserve the same clear area for the
-   fixed fold handle and the fade as when jumping to the newest message. */
-.chat-content > .workspace-notices:has(> .draft-recovery) {
+/* Reserve the fold handle and fade clearance for every in-chat notice, including
+   a reminder or connection error. An empty stack needs no extra space. */
+.chat-content > .workspace-notices:not(:empty) {
   padding-block-end:var(--thread-edge-fade);
   & .draft-recovery details { scroll-margin-block-end:var(--thread-edge-fade); }
 }

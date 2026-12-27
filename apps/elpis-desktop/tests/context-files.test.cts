@@ -513,6 +513,12 @@ for (const hidden of [false, true]) test(`context reminder warns once, without s
   assert(await focused(composer));
   assert.equal(await composer.inputValue(), 'Draft متن');
   assert.deepEqual(await send.boundingBox(), edge, 'the notice stays out of the composer');
+  const gap = await dismiss.evaluate(button => {
+    const row = button.closest('.error-banner')!, fold = document.querySelector('.composer-toggle')!;
+    return fold.getBoundingClientRect().top - row.getBoundingClientRect().bottom;
+  });
+  assert.ok(gap >= 8, `Fold handle needs 8px clear of the reminder, got ${gap}`);
+  console.log('Reminder clearance', hidden ? 'narrow' : 'laptop', gap);
   await captureReview(page, hidden ? 'context-alert-narrow' : 'context-alert');
   await dismiss.click();
   measure('chat-a', 260000);
