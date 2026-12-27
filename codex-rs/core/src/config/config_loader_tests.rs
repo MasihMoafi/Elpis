@@ -893,7 +893,8 @@ http_headers = { "X-Fixture" = "value" }
 env_http_headers = { "X-Fixture-Env" = "FIXTURE_HEADER" }
 "#;
     fixture.write_user_config(contents)?;
-    let parsed: ConfigToml = toml::from_str(contents).expect("parse");
+    let raw = toml::from_str(contents).expect("valid provider settings");
+    let parsed = deserialize_config_toml_with_base(raw, &fixture.codex_home)?;
     let direct = &parsed.model_providers["fixture-anthropic"];
     assert_eq!(direct.env_key, None);
 

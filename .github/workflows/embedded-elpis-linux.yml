@@ -17,7 +17,7 @@ on:
         default: distribution
         options: [distribution, fast]
       runtime_run:
-        description: 'Successful Linux verification run to reuse for terminal checks'
+        description: 'Prior run for terminal checks or a full retest of unchanged runtime sources'
         type: string
         required: false
       compiler_cache:
@@ -392,13 +392,18 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.verification == 'full' || inputs.verification == 'ui' || inputs.verification == 'build'
     runs-on: ubuntu-24.04
     timeout-minutes: 330
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      compiled_at: ${{ steps.runtime_build.outputs.compiled_at }}
       runtime_id: ${{ steps.diagnostic.outputs.artifact-id }}
       version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         shell: bash
     env:
+      REUSE_RUN: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.verification == 'full' && inputs.runtime_run || '' }}
       RUST_CACHE_SCOPE: release
       REGISTRY_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.verification == 'build' && inputs.compiler_cache }}
       CODEX_SKIP_BWRAP_BUILD: '1'
@@ -520,22 +525,62 @@ jobs:
           gha-version: elpis-${{ env.RUST_CACHE_SCOPE == 'release' && env.ELPIS_BUILD_PROFILE || 'tests' }}-v2-${{ steps.rust_cache_inputs.outputs.tree }}
           version: '0.21.0'
           token: ''
+      - name: Verify the original build and limit reuse to unchanged engine inputs
+        if: env.REUSE_RUN != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$REUSE_RUN" =~ ^[0-9]+$ ]]
+          info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE_RUN")
+          origin=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" '
+            select(.event == "workflow_dispatch" and .status == "completed" and
+              .head_repository.full_name == $repo and .head_branch == $branch and
+              .path == ".github/workflows/embedded-elpis-linux.yml") | .head_sha' <<< "$info")
+          git merge-base --is-ancestor "$origin" HEAD
+          # Never reuse a build across Rust production, bridge, toolchain or packaging source edits.
+          git diff --exit-code "$origin" HEAD -- . ':!.github/workflows/embedded-elpis-linux.yml' \
+            ':!codex-rs/core/src/config/config_loader_tests.rs' ':!apps/elpis-desktop/components/' ':!apps/elpis-desktop/tests/'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE_RUN/jobs" \
+            --jq '.jobs[] | select(.name == "build") | .conclusion' | grep -Fxq success
+          echo "BUILD_ORIGIN=$origin" >> "$GITHUB_ENV"
+      - name: Fetch the original binaries for the full check
+        if: env.REUSE_RUN != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.REUSE_RUN }}
+          name: unverified-diagnostic-runtime
+          path: original-runtime
       - name: Build the runtime, Code Mode host, and sandbox
         id: runtime_build
         if: ${{ !cancelled() && inputs.verification != 'ui' }}
         working-directory: codex-rs
         run: |
-          # Distribution inherits Cargo's release optimization and the workspace's thin LTO and four codegen units.
-          if [[ "$ELPIS_BUILD_PROFILE" == fast ]]; then
-            export CARGO_BUILD_JOBS=4 CARGO_PROFILE_RELEASE_LTO=false \
-              CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
+          if [[ -n "$REUSE_RUN" ]]; then
+            : "${BUILD_ORIGIN:?source validation did not complete}"
+            cd ../original-runtime
+            test "$(cat runtime-source.txt)" = "$BUILD_ORIGIN"
+            test "$(cat runtime-profile.txt)" = "$ELPIS_BUILD_PROFILE"
+            sha256sum --strict --check runtime-SHA256SUMS
+            cd ../codex-rs
+            mkdir -p target/release
+            install -m 0755 ../original-runtime/{elpis,codex-code-mode-host,bwrap} target/release/
+            echo "Rechecking binaries built at $BUILD_ORIGIN"
+          else
+            # Distribution inherits Cargo's release optimization and the workspace's thin LTO and four codegen units.
+            if [[ "$ELPIS_BUILD_PROFILE" == fast ]]; then
+              export CARGO_BUILD_JOBS=4 CARGO_PROFILE_RELEASE_LTO=false \
+                CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
+            fi
+            echo "Building $ELPIS_BUILD_PROFILE runtime with $CARGO_BUILD_JOBS Cargo jobs"
+            # Discard protocol variants inherited from caches with rewritten source times.
+            cargo clean -p codex-app-server-protocol
+            cargo build --release --locked -p codex-cli --bin codex -p codex-code-mode-host --bin codex-code-mode-host
+            env -u CODEX_SKIP_BWRAP_BUILD cargo build --release --locked -p codex-bwrap --bin bwrap
+            cp target/release/codex target/release/elpis
           fi
-          echo "Building $ELPIS_BUILD_PROFILE runtime with $CARGO_BUILD_JOBS Cargo jobs"
-          # Discard protocol variants inherited from caches with rewritten source times.
-          cargo clean -p codex-app-server-protocol
-          cargo build --release --locked -p codex-cli --bin codex -p codex-code-mode-host --bin codex-code-mode-host
-          env -u CODEX_SKIP_BWRAP_BUILD cargo build --release --locked -p codex-bwrap --bin bwrap
-          cp target/release/codex target/release/elpis
+          echo "compiled_at=${BUILD_ORIGIN:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           mkdir -p target/release/codex-resources
           install -m 0755 target/release/bwrap target/release/codex-resources/bwrap
           # Test harness binaries also need the pinned sandbox on PATH.
@@ -545,7 +590,7 @@ jobs:
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
         working-directory: codex-rs/target/release
         run: |
-          printf '%s\n' "$GITHUB_SHA" > runtime-source.txt
+          printf '%s\n' "${BUILD_ORIGIN:-$GITHUB_SHA}" > runtime-source.txt
           printf '%s\n' "$ELPIS_BUILD_PROFILE" > runtime-profile.txt
           sha256sum elpis codex-code-mode-host bwrap runtime-profile.txt > runtime-SHA256SUMS
       - name: Preserve unverified runtime for parallel terminal checks
@@ -714,7 +759,7 @@ jobs:
           du -sh . || true
       - name: Retain compiled outputs after checks
         # UI-only runs do not rebuild release outputs, so must not label that cache with their source SHA.
-        if: success() && inputs.verification != 'ui' && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
+        if: success() && env.REUSE_RUN == '' && inputs.verification != 'ui' && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -798,6 +843,10 @@ jobs:
           env -u CODEX_SKIP_BWRAP_BUILD cargo build --release --locked -p codex-bwrap --bin bwrap
           mkdir -p target/release/codex-resources
           install -m 0755 target/release/bwrap target/release/codex-resources/bwrap
+          # The test executable lives under dev-small/deps and resolves the
+          # bundled helper relative to itself before checking PATH.
+          install -Dm755 target/release/bwrap target/dev-small/codex-resources/bwrap
+          target/dev-small/codex-resources/bwrap --version
           echo "$PWD/target/release/codex-resources" >> "$GITHUB_PATH"
       - *rust_cache_inputs
       - *rust_library_cache
@@ -983,7 +1032,7 @@ jobs:
       - name: Verify the runtime from this build before packaging
         working-directory: codex-rs/target/release
         run: |
-          test "$(cat runtime-source.txt)" = "$GITHUB_SHA"
+          test "$(cat runtime-source.txt)" = "${{ needs.build.outputs.compiled_at }}"
           test "$(cat runtime-profile.txt)" = "$ELPIS_BUILD_PROFILE"
           sha256sum --check runtime-SHA256SUMS
       - name: Package Linux binaries and Debian installer
