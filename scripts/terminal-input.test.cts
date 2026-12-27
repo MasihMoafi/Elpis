@@ -76,6 +76,9 @@ async function screenWhen(predicate: (screen: string) => unknown, label: string,
     await pause(100);
   }
   fs.writeFileSync(path.join(root, `${label}.txt`), screen);
+  if (/^(idle|while-running|during-tool)-/.test(label)) {
+    console.error(screen.split('\n').filter(line => line.trim()).join('\n'), 'provider requests', provider.requests.length);
+  }
   throw Error(`Timed out: ${label}; evidence ${root}`);
 }
 const type = (text: string, target = 'test') => tmux('send-keys', '-t', target, '-l', text);
@@ -94,17 +97,19 @@ async function checkLedgerShortcuts(draft: string, label: string, queueBinding?:
     key('?');
     await screenWhen(s => !s.includes('Keyboard shortcuts'), 'queue-help-closed');
   }
-  type(draft); await pause(250);
+  type(draft);
+  await screenWhen(s => composer(s).includes(draft), `${label}-draft-ready`);
   if (queueBinding) {
     await screenWhen(s => s.includes('CONTEXT LEDGER') && s.toLowerCase().includes(queueBinding + ' to queue'), 'queue-with-ledger');
   }
-  for (const [open, close] of [['C-x', 'M-c'], ['M-c', 'C-x'], ['Tab', 'Tab']] as const) {
+  for (const [open, close] of [['C-x', 'C-x'], ['C-x', 'M-c'], ['M-c', 'C-x'], ['Tab', 'Tab']] as const) {
     key(open);
-    await screenWhen(s => s.includes('CONTEXT LEDGER') && s.includes('Space/Enter'), `${label}-${open}-focused`);
+    await screenWhen(s => s.includes('CONTEXT LEDGER') && s.includes('Space/Enter'), `${label}-${open}-${close}-focused`);
     key(close);
-    await screenWhen(s => !s.includes('CONTEXT LEDGER') && s.includes(draft), `${label}-${close}-closed`);
+    const closed = await screenWhen(s => !s.includes('CONTEXT LEDGER') && composer(s).includes(draft), `${label}-${open}-${close}-closed`);
+    assert.equal(composer(closed).trimStart().split('\n')[0], `› ${draft}`, 'Ledger preserves the exact draft');
+    assert.equal(provider.requests.length, requests, `${open} must not submit the draft`);
   }
-  assert.equal(provider.requests.length, requests, 'Ledger shortcuts must not submit the draft');
   tmux('resize-window', '-t', 'test', '-x', '80', '-y', '32');
   pass(`Tab, Ctrl+X and Alt+C open and close the Ledger ${label}, preserving the draft`);
 }

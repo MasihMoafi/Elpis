@@ -758,7 +758,10 @@ async fn cached_stdio_first_use(subagent: bool) -> anyhow::Result<Vec<Value>> {
     let NewThread {
         thread: required_thread,
         ..
-    } = fixture.thread_manager.start_thread(required_options).await?;
+    } = fixture
+        .thread_manager
+        .start_thread(required_options)
+        .await?;
     let required_pid = wait_for_new_pid(fs.as_ref(), &pid_file, Some(&control_pid)).await?;
     wait_for_mcp_server(&required_thread, SERVER_NAME).await?;
     required_thread.shutdown_and_wait().await?;

@@ -10,7 +10,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, compile, follow-check, goals, continuity, routing, tools, compaction, terminal, ui, full, build]
+        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, compaction, terminal, ui, full, build]
       build_profile:
         description: 'Runtime for build and full runs. Version tags always use distribution.'
         type: choice
@@ -390,7 +390,8 @@ jobs:
       - name: Install locked desktop bridge dependencies
         working-directory: apps/elpis-desktop
         run: npm ci --ignore-scripts
-      - name: Provider history and message retention checks
+      - &provider_history
+        name: Provider history and message retention checks
         run: |
           node apps/elpis-desktop/bridge/build-resources.mts --bridge-only
           node --test --test-concurrency=1 scripts/bridge-envelope.test.mts scripts/acp-boundary.test.mts scripts/shared-provider-agy.test.cts
@@ -830,6 +831,23 @@ jobs:
             ~/.cargo/git
             codex-rs/target${{ inputs.verification == 'build' && '/dev-small' || '' }}
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
+
+  # Replay the same offline checks independently of a long native compilation.
+  providers:
+    if: github.event_name == 'workflow_dispatch' && inputs.verification == 'providers'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: |
+          npm ci --prefix tools/elpis-claude --ignore-scripts
+          npm ci --prefix apps/elpis-desktop --ignore-scripts
+      - *provider_history
 
   package:
     needs: [build, rust-tests]

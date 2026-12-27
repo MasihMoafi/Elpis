@@ -296,7 +296,9 @@ fn before_follow_up(
     let mut found = None;
     while cursor.end_ordinal_exclusive < end.end_ordinal_exclusive {
         if is_cancelled() {
-            return Err(read_error(std::io::Error::other("follow-up scan cancelled")));
+            return Err(read_error(std::io::Error::other(
+                "follow-up scan cancelled",
+            )));
         }
         bytes.clear();
         let size = reader.read_until(b'\n', &mut bytes).map_err(read_error)?;
@@ -319,7 +321,8 @@ fn before_follow_up(
             }
             _ if !started => return Err(invalid()),
             RolloutItem::EventMsg {
-                event: EventMsg::TurnStarted(_) | EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
+                event:
+                    EventMsg::TurnStarted(_) | EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
                 ..
             } => break,
             RolloutItem::ResponseItem(response) if matches!(&response.item, ResponseItem::Message {role, ..} if role == "user") => {

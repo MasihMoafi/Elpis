@@ -56,7 +56,7 @@ async function screenWhen(predicate: (screen: string) => unknown, label: string,
     await pause(75);
   }
   fs.writeFileSync(path.join(root, `${label}.txt`), screen);
-  if (target === 'resumed') console.error(screen.split('│').join('|').split('\n').map(line => line.split('|')[0].trimEnd()).filter(Boolean).join('\n').slice(-2600));
+  if (target === 'resumed' || label.startsWith('review-')) console.error(screen.split('│').join('|').split('\n').map(line => line.split('|')[0].trimEnd()).filter(Boolean).join('\n').slice(-2600));
   throw Error(`Timed out: ${label}; evidence ${root}`);
 }
 async function submit(text: string, target = 'test') { type(text, target); await pause(200); key('Enter', target); }
@@ -113,6 +113,7 @@ async function worktreeMenu(label: string) {
   original = threads().find(thread => thread.cwd === cwd);
   assert(original, 'source thread saved');
   const sourceThread = original;
+  const beforeReview = provider.requests.length;
   type('/rev');
   await screenWhen(screen => screen.includes('/review') && screen.includes('review my current changes'), 'review-discoverable');
   key('C-u');
@@ -127,12 +128,18 @@ async function worktreeMenu(label: string) {
   await screenWhen(screen => screen.includes('Select a review preset'), 'review-parent-after-commit');
   key('Down'); key('Enter');
   await screenWhen(screen => screen.includes('Custom review instructions') && screen.includes('Type instructions and press Enter'), 'review-custom');
-  key('Escape'); key('Escape');
+  key('Escape');
+  await screenWhen(screen => screen.includes('Select a review preset') && !screen.includes('Type instructions and press Enter'), 'review-parent-after-custom');
+  key('Escape');
+  await screenWhen(screen => !screen.includes('Select a review preset') && screen.includes('› Ask Elpis to do anything'), 'review-composer');
   pass('review is discoverable with all four inherited presets and native child pickers');
-  await reviewMenu('review-run');
-  const beforeReview = provider.requests.length;
+  const reopened = await reviewMenu('review-run');
+  assert.match(reopened, /›\s*(?:1\. )?Review against a base branch/);
+  assert.equal(provider.requests.length, beforeReview, 'visiting and cancelling pickers must not start a review');
   provider.actions.push(message(JSON.stringify({ findings: [], overall_correctness: 'patch is correct', overall_explanation: 'REVIEW_FIXTURE_COMPLETE', overall_confidence_score: 1 })));
-  key('Down'); key('Enter');
+  key('Down');
+  await screenWhen(screen => /›\s*(?:2\. )?Review uncommitted changes/.test(screen), 'review-uncommitted-selected');
+  key('Enter');
   await screenWhen(screen => provider.requests.length > beforeReview && screen.includes('Code review finished') && !screen.includes('esc to interrupt'), 'review-completed');
   assert.equal(provider.requests.length, beforeReview + 1);
   const reviewRequest = provider.requests.at(-1); assert(reviewRequest);

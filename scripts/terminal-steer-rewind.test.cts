@@ -22,9 +22,9 @@ type SocketServer = {
   close(): void;
 };
 type SocketModule = { new (address: string): Socket; WebSocketServer: new (options: { host: string; port: number }) => SocketServer };
-type Request = { id?: number; method?: string; error?: { message: string }; result?: unknown; params: { threadId: string } };
+type Request = { id?: number; method?: string; error?: { message: string }; result?: unknown; params: { threadId: string; beforeTurnId?: string } };
 type Waiter = { resolve: (result: unknown) => void; reject: (error: Error) => void };
-type Turn = { status: string; items: { type: string; content: { type: string; text: string }[] }[] };
+type Turn = { id: string; status: string; items: { type: string; content: { type: string; text: string }[] }[] };
 type TurnPage = { data: Turn[] };
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const fs: typeof import('node:fs') = require('node:fs');
@@ -51,6 +51,7 @@ const composer = (screen: string) => screen.slice(screen.lastIndexOf('\n› ')).
 async function waitFor<T>(check: () => T | Promise<T>, label: string, timeout = 20000): Promise<Exclude<Awaited<T>, false | null | undefined>> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) { const value = await check(); if (value) return value as Exclude<Awaited<T>, false | null | undefined>; await pause(50); }
+  if (label !== 'native server address') console.error(shot('timeout'), requests.map(req => req.method));
   throw new Error(`Timed out: ${label}`);
 }
 const provider = new Provider();
@@ -114,20 +115,34 @@ async function main() {
     assert(screen.includes('Rewind this entire turn?'), 'explicit whole-turn choice required');
   };
   const beforeDraft = composer(shot('before-rewind'));
-  const beforeReverts = requests.filter(req => req.method === 'thread/revert').length;
-  const beforeStarts = requests.filter(req => req.method === 'turn/start' && req.params?.threadId === tid).length;
+  assert(beforeDraft.includes('› Ask Elpis to do anything'), 'rewind starts with an empty composer');
+  const reverts = () => requests.filter(req => req.method === 'thread/revert');
+  const submissions = () => requests.filter(req => req.method === 'turn/start' || req.method === 'turn/steer').length;
+  const beforeSubmissions = submissions();
   const beforeProviderRequests = provider.requests.length;
-  await openChoice(); key('Escape'); await pause(400);
-  assert.equal(requests.filter(req => req.method === 'thread/revert').length, beforeReverts, 'cancel issues no revert RPC');
+  await openChoice(); key('Escape');
+  await waitFor(() => {
+    const screen = capture();
+    return !screen.includes('Rewind this entire turn?') && composer(screen).includes('› Ask Elpis to do anything');
+  }, 'Escape returns from the rewind choice to the composer');
+  assert.equal(reverts().length, 0, 'cancel issues no revert RPC');
+  assert.equal(submissions(), beforeSubmissions, 'cancel does not submit input');
+  assert.equal(provider.requests.length, beforeProviderRequests, 'cancel does not contact the provider');
   assert.equal(composer(shot('cancelled-rewind')), beforeDraft, 'cancel preserves the composer');
   const afterCancel = await rpc('thread/turns/list', { threadId: tid, limit: 10, sortDirection: 'desc', itemsView: 'full' });
   assert.deepEqual(afterCancel, page, 'cancel preserves persisted history');
   pass('cancel leaves history and draft unchanged and issues no revert RPC');
-  await openChoice(); key('Down'); await pause(150); key('Enter');
+  await openChoice(); key('Down');
+  await waitFor(() => /›\s*(?:2\. )?Rewind turn and edit all its user messages/.test(capture()), 'rewind selected');
+  key('Enter');
   await waitFor(() => { const text = composer(capture()); return text.includes(initial) && text.includes(steer); }, 'merged whole-turn editable draft');
   shot('accepted-rewind');
-  assert.equal(requests.filter(req => req.method === 'thread/revert').length, beforeReverts + 1, 'accept uses one native revert RPC');
-  assert.equal(requests.filter(req => req.method === 'turn/start' && req.params?.threadId === tid).length, beforeStarts, 'accepted rewind does not start a new conversation turn');
+  const afterAccept = await rpc('thread/turns/list', { threadId: tid, limit: 10, sortDirection: 'desc', itemsView: 'full' }) as TurnPage;
+  assert(!afterAccept.data.some(turn => turn.id === owning.id), 'the accepted turn is removed from persisted history');
+  assert.equal(reverts().length, 1, 'accept uses one native revert RPC');
+  assert.equal(reverts()[0]!.params.threadId, tid);
+  assert.equal(reverts()[0]!.params.beforeTurnId, owning.id);
+  assert.equal(submissions(), beforeSubmissions, 'accepted rewind does not start or steer a turn');
   assert.equal(provider.requests.length, beforeProviderRequests, 'accepted rewind does not send the restored draft');
   pass('accepted whole-turn rewind restores both user instructions as an editable draft without sending');
 }

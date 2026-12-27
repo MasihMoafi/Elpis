@@ -4077,7 +4077,9 @@ impl ThreadRequestProcessor {
             // so merge that in-memory snapshot before paginating.
             let thread_state = self.thread_state_manager.thread_state(thread_uuid).await;
             let state = thread_state.lock().await;
-            state.live_thread_projection().current_turn_snapshot(items_view)
+            state
+                .live_thread_projection()
+                .current_turn_snapshot(items_view)
         } else {
             None
         };

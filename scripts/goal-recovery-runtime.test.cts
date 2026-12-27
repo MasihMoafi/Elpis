@@ -16,7 +16,7 @@ const { Provider, message, call }: ProviderApi = require('./lib/mock-provider.ct
 const provider = new Provider();
 const completed = new Map<string, Turn[]>();
 const capacityFailures = new Set<string>();
-const finish = (id: string) => call(id, 'update_goal', { status: 'complete' });
+const finish = (id: string) => ({ ...call(id, 'update_goal', { status: 'complete' }), namespace: 'goals' });
 
 async function run(binary: string, home: string) {
   const cwd = path.join(home, 'workspace');
@@ -59,7 +59,15 @@ trust_level="trusted"
     env: { PATH: process.env.PATH, HOME: home, ELPIS_HOME: home, CODEX_HOME: home, CODEX_AUTH_HOME: home, TMPDIR: home, LANG: 'C.UTF-8' },
   });
   const closed = new Promise<void>(resolve => server.child.once('close', () => resolve()));
+  const completedGoals = new Set<string>();
   server.on('notification', ({ method, params }) => {
+    if (method === 'thread/goal/updated') {
+      console.log(method, params.threadId, params.turnId, params.goal.status);
+      if (params.goal.status === 'complete') completedGoals.add(params.threadId);
+    }
+    if (method === 'turn/started' || method === 'turn/completed') {
+      console.log(method, params.threadId, params.turn.id, params.turn.status);
+    }
     if (method === 'turn/completed') completed.get(params.threadId)?.push(params.turn);
   });
   async function waitFor(label: string, ready: () => boolean) {
@@ -98,7 +106,17 @@ trust_level="trusted"
     response.end(JSON.stringify({ error: { code: 'server_is_overloaded' } }));
   }
   async function checkGoal(threadId: string, objective: string, status: string) {
-    const { goal } = await server.request('thread/goal/get', { threadId }) as { goal: Goal };
+    const read = async () => {
+      const { goal } = await server.request('thread/goal/get', { threadId }) as { goal: Goal };
+      console.log('thread/goal/get', threadId, goal.status);
+      return goal;
+    };
+    const waitingForEvent = status === 'complete' && !completedGoals.has(threadId);
+    let goal = await read();
+    if (waitingForEvent) {
+      await waitFor('goal completion event', () => completedGoals.has(threadId));
+      goal = await read();
+    }
     assert.equal(goal.objective, objective);
     assert.equal(goal.status, status);
   }
@@ -113,6 +131,7 @@ trust_level="trusted"
     }, message('Both ledger entries verified.'));
     const first = await start(objective);
     await waitFor('automatic continuation and completion', () => first.turns.length >= 2);
+    assert.equal(first.turns.length, 2);
     assert.equal(new Set(first.turns.map(turn => turn.id)).size, 2);
     await checkGoal(first.threadId, objective, 'complete');
     assert.equal(provider.requests.length, 3);
@@ -200,6 +219,10 @@ trust_level="trusted"
     await checkGoal(interrupted.threadId, planned, 'complete');
     assert.equal(interrupted.turns.length, 2);
     assert.equal(provider.requests.length, 14);
+    for (const turns of completed.values()) {
+      assert.equal(turns.length, 2);
+      assert.notEqual(turns[0]!.id, turns[1]!.id);
+    }
     if (provider.error) throw provider.error;
     console.log('PASS unfinished work continues, stale completion is rejected, and only clean capacity failures retry automatically');
   } finally {
