@@ -3,14 +3,14 @@ import type WebSocket from "ws";
 import type { Acp } from "./bridge-acp.mts";
 import type { ThreadElpisInstructionsReadResponse } from "../../codex-rs/app-server-protocol/schema/typescript/v2/ThreadElpisInstructionsReadResponse.ts";
 
-export type BridgeError = { message?: string; code?: string | number; signedOut?: boolean; data?: { errorKind?: unknown } | null; errorKind?: unknown };
+export type BridgeError = { message?: string; code?: string | number; signedOut?: boolean; data?: { errorKind?: unknown; details?: unknown } | null; errorKind?: unknown };
 export type RequestId = string | number;
 export type BridgeClient = WebSocket & { pending: Set<RequestId>; sendWire: (line: Parameters<WebSocket["send"]>[0]) => void; drainShadow?: boolean };
 export type BridgeMessage = { id?: RequestId; method?: string; params?: { threadId?: string; turnId?: string; [key: string]: unknown }; result?: unknown; error?: unknown; [key: string]: unknown };
 export type NoticeParams = { threadId?: string; thread?: { id?: string; [key: string]: unknown }; [key: string]: unknown };
 export type ResumeResult = { thread: EngineThread; model?: string | undefined; [key: string]: unknown };
 export type HelperScope = SavedHelper & { requested: string; ceiling: Ceiling; owners: Set<(id: string) => Promise<boolean>>; activeOwner?: ((id: string) => Promise<boolean>) | null; lastTurn?: TranscriptTurn };
-export type ProviderOwner = { ws: BridgeClient; nativeHelper?: boolean; model: () => string | null | undefined; effort: () => string | null; status: () => { type: string; activeFlags?: string[] }; decorate: (thread: EngineThread) => void; lastTurn?: () => TranscriptTurn | undefined; dispatch: (message: BridgeMessage & { id: RequestId }, client: BridgeClient) => void };
+export type ProviderOwner = { ws: BridgeClient; viewerLeft?: () => void; nativeHelper?: boolean; model: () => string | null | undefined; effort: () => string | null; status: () => { type: string; activeFlags?: string[] }; decorate: (thread: EngineThread) => void; lastTurn?: () => TranscriptTurn | undefined; dispatch: (message: BridgeMessage & { id: RequestId }, client: BridgeClient) => void };
 export type StartPick = { model?: string | undefined; effort?: string | null; forkOf?: ForkLink; forkTurns?: TranscriptTurn[] };
 export type LiveSession = { id: string; mode: string; sandbox?: Ceiling; subagents: boolean; agent: string; accountId: string | null; prune: boolean; instructions: string; mcp: string; environment: string };
 export type RelayReply = { result?: unknown; error?: unknown };
@@ -26,7 +26,7 @@ export type McpConfig = Record<string, { command?: string; args?: unknown[]; env
 export type PatchHunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 export type ToolState = {
   name: string | null | undefined; title: string | null; raw: { file_path?: string; notebook_path?: string; content?: string; command?: string; pattern?: string; path?: string; description?: string };
-  response: { filePath?: string; type?: string; structuredPatch?: PatchHunk[]; content?: string; stdout?: string; stderr?: string } | null;
+  response: { filePath?: string; type?: string; structuredPatch?: PatchHunk[]; content?: string; stdout?: string; stderr?: string; exitCode?: number | null } | null;
   text: string | null; diffs: { path: string; oldText?: string | null; newText?: string | null }[];
   status: string; declined: boolean; shown: boolean; start: number; end: number | null;
 };
@@ -37,7 +37,11 @@ export type ContextFile = { name: string; path: string; estimatedTokens?: number
 export type Goal = { threadId: string; objective: string; status: string; tokenBudget: number | null; tokensUsed: number; timeUsedSeconds: number; createdAt: number; updatedAt: number };
 export type ActiveRecord = { turnId: string; startedAt: number; startedAtMs?: number; pid: number; cwd?: string; userItems?: TranscriptItem[]; items?: TranscriptItem[]; preview?: string; transcriptOffset?: number; inputs?: string[] | undefined };
 export type ForkLink = { threadId: string; at?: number; beforeTurnId?: string | null; lastTurnId?: string | null; copied?: boolean };
-export type SavedSession = { model?: string | null | undefined; nativeModel?: string; effort?: string | null; agent?: string; mode?: string; session?: string; sessions?: Record<string, string>; claudeAccountId?: string | null; turns?: TranscriptTurn[]; active?: ActiveRecord; parentThreadId?: string; rootThreadId?: string; thread?: EngineThread; cwd?: string; contextFiles?: ContextFile[]; contextSessionId?: string | undefined; forkOf?: ForkLink; goal?: Goal | null; plan?: { turnId: string; explanation: string | null; plan: { step: string; status: string }[] }; providerHistory?: boolean };
+export type CreditSnapshot = {
+  sessionId: string; turnId: string; model: string;
+  usage: { total: Record<string, number>; last: Record<string, number>; modelContextWindow: number | null; contextAttribution: Record<string, number> };
+};
+export type SavedSession = { creditSnapshot?: CreditSnapshot; model?: string | null | undefined; nativeModel?: string; effort?: string | null; serviceTier?: string | null; agent?: string; mode?: string; session?: string; sessions?: Record<string, string>; claudeAccountId?: string | null; turns?: TranscriptTurn[]; active?: ActiveRecord; parentThreadId?: string; rootThreadId?: string; thread?: EngineThread; cwd?: string; contextFiles?: ContextFile[]; contextSessionId?: string | undefined; forkOf?: ForkLink; goal?: Goal | null; plan?: { turnId: string; explanation: string | null; plan: { step: string; status: string }[] }; providerHistory?: boolean };
 export type SavedHelper = { parentThreadId: string; model?: string | null | undefined; requested?: string; ceiling?: Ceiling; startedAt?: number; workflowRunId?: string; workflowAgentId?: string | null };
 export type Store = Record<string, SavedSession> & { _default?: { model: string; effort?: string | null }; _delegations?: Record<string, SavedHelper> };
 export type StoreUpdate = { fn: (store: Store) => void; resolve: (success: boolean) => void };
@@ -51,7 +55,7 @@ export type LimitWindow = { usedPercent: number; windowDurationMins: number; res
 export type RateLimit = { limitId: string; limitName: string; normalModelSlug: null; primary: LimitWindow | null; secondary: LimitWindow | null; credits: null; individualLimit: null; spendControlReached: null; planType: null; rateLimitReachedType: null };
 export type ProviderAgent = { key: string; speaker: string; prefix: string; label: string; description: string; adapter: string; env: NodeJS.ProcessEnv; catalogFile: string; available?: () => boolean; signedOut?: () => boolean; limits: () => Promise<RateLimit[]> };
 
-export type EngineThread = { id: string; model?: string | null | undefined; parentThreadId?: string | null; status?: { type?: string; activeFlags?: string[] }; source?: string | { subAgent?: unknown; custom?: string }; turns?: TranscriptTurn[]; cwd?: string; ephemeral?: boolean; name?: string | null; preview?: string; path?: string | null; modelProvider?: string; createdAt?: number; updatedAt?: number; recencyAt?: number | null; reasoningEffort?: string | null; workflowRunId?: string; workflowAgentId?: string | null; [key: string]: unknown };
+export type EngineThread = { id: string; model?: string | null | undefined; parentThreadId?: string | null; status?: { type?: string; activeFlags?: string[] }; source?: string | { subAgent?: unknown; custom?: string }; turns?: TranscriptTurn[]; cwd?: string; ephemeral?: boolean; name?: string | null; preview?: string; path?: string | null; modelProvider?: string; createdAt?: number; updatedAt?: number; recencyAt?: number | null; reasoningEffort?: string | null; serviceTier?: string | null; workflowRunId?: string; workflowAgentId?: string | null; [key: string]: unknown };
 export type AccessSettings = { approvalPolicy?: AskForApproval; approvalsReviewer?: string; permissions?: string; activePermissionProfile?: { id?: string } | null; sandboxPolicy?: { type?: string } | null; sandbox?: { type?: string } | null; [key: string]: unknown };
 export type EngineConfig = { model?: string | null; features?: { multi_agent?: boolean | null } | null; [key: string]: unknown };
 export type TurnPage = { data?: TranscriptTurn[]; nextCursor?: string | null; backwardsCursor?: string | null };
@@ -74,7 +78,7 @@ export type BridgeResponses = {
 export type EngineCall = { <K extends keyof BridgeResponses>(method: K, params: object, timeoutMs?: number): Promise<BridgeResponses[K]>; (method: string, params: object, timeoutMs?: number): Promise<unknown> };
 export type EffortLevels = { levels: { reasoningEffort: string; description: string }[]; current: string | null | undefined };
 export type Catalog = { at?: number; models?: { value: string; name: string }[]; efforts?: Record<string, EffortLevels>; fallback?: EffortLevels; modes?: string[] | null };
-export type CatalogResult = { models: { value: string; name: string; description?: string }[]; efforts: Record<string, EffortLevels>; fallback: EffortLevels; modes: string[] | null };
+export type CatalogResult = { models: { value: string; name: string; description?: string; serviceTiers?: unknown[]; additionalSpeedTiers?: unknown[]; defaultServiceTier?: unknown }[]; efforts: Record<string, EffortLevels>; fallback: EffortLevels; modes: string[] | null };
 export type AcpOption = { id: string; currentValue?: unknown; options?: unknown; [key: string]: unknown };
 export type AcpSession = {
   sessionId: string;
@@ -119,18 +123,22 @@ export type Lane = {
   turn: () => TranscriptTurn; update: (event: AcpEvent) => void; end: () => void; depth?: number; startedAt?: number;
 };
 export type SubLane = Lane & { depth: number; name: string; parent: Lane; startedAt: number };
-export type ChildThread = { thread: EngineThread; lane: SubLane; rootThreadId: string; cancel: (() => void) | null };
+export type ChildThread = { thread: EngineThread; rootThreadId: string } & (
+  | { lane: SubLane; cancel: (() => void) | null }
+  | { lane: null; cancel: null; unsaved?: TranscriptTurn }
+);
 export type Steer = { cancelled: boolean; phase: string; turnId: string };
 export type TurnOutcome = { status: string; turnId: string; seconds: number; tokens: number };
 export type QueueEntry = { id: string; input: PromptInput[]; clientUserMessageId?: string | null | undefined; goal?: boolean; steer?: Steer; after?: (result: TurnOutcome) => void };
 export type HistoryRequest = { threadId: string; limit?: number | null; sortDirection?: string | null; itemsView?: string | null; cursor?: string; turnId?: string };
 export type HistoryOptions = Omit<HistoryRequest, "threadId">;
-export type GlobalParams = { threadId?: string; excludeTurns?: boolean; initialTurnsPage?: HistoryOptions; approvalPolicy?: AskForApproval; approvalsReviewer?: string; permissions?: string; model?: string | null; effort?: string | null; sandbox?: Ceiling; sandboxPolicy?: string | { type?: string }; config?: Record<string, unknown>; rootThreadId?: string; signedOut?: unknown; action?: string; id?: string; code?: string; script?: string | null | undefined; scriptPath?: string | undefined; args?: unknown; resumeFromRunId?: string | undefined; cwd?: string | string[]; budget?: number | null; limit?: number; sortDirection?: string; itemsView?: string; cursor?: string; turnId?: string; beforeTurnId?: string; lastTurnId?: string; target?: { type?: string; branch?: string; sha?: string; title?: string; instructions?: string }; input?: PromptInput[]; clientUserMessageId?: string | null; queuedSubmissionId?: string; queuedSubmissionIds?: string[]; objective?: string; status?: string; tokenBudget?: number | null; clientUserMessageIds?: string[]; includeTurns?: boolean; instructions?: string; collaborationMode?: { mode?: string; settings?: { model?: string | null; developer_instructions?: string | null } }; clientInfo?: { name?: string }; edits?: { keyPath: string; value?: unknown }[]; ancestorThreadId?: string; archived?: boolean; sortKey?: string; sourceKinds?: string[]; modelProviders?: string[]; searchTerm?: string; elpisParentThreadId?: string; elpisRequestedScope?: string; elpisWorkflow?: { runId?: string; agentId?: string | null }; parentThreadId?: string; [key: string]: unknown };
+export type GlobalParams = { threadId?: string; excludeTurns?: boolean; initialTurnsPage?: HistoryOptions; approvalPolicy?: AskForApproval; approvalsReviewer?: string; permissions?: string; model?: string | null; effort?: string | null; serviceTier?: string | null; sandbox?: Ceiling; sandboxPolicy?: string | { type?: string }; config?: Record<string, unknown>; rootThreadId?: string; signedOut?: unknown; action?: string; id?: string; code?: string; script?: string | null | undefined; scriptPath?: string | undefined; args?: unknown; resumeFromRunId?: string | undefined; cwd?: string | string[]; budget?: number | null; limit?: number; sortDirection?: string; itemsView?: string; cursor?: string; turnId?: string; beforeTurnId?: string; lastTurnId?: string; target?: { type?: string; branch?: string; sha?: string; title?: string; instructions?: string }; input?: PromptInput[]; clientUserMessageId?: string | null; queuedSubmissionId?: string; queuedSubmissionIds?: string[]; objective?: string; status?: string; tokenBudget?: number | null; clientUserMessageIds?: string[]; includeTurns?: boolean; instructions?: string; collaborationMode?: { mode?: string; settings?: { model?: string | null; developer_instructions?: string | null } }; clientInfo?: { name?: string }; edits?: { keyPath: string; value?: unknown }[]; ancestorThreadId?: string; archived?: boolean; sortKey?: string; sourceKinds?: string[]; modelProviders?: string[]; searchTerm?: string; elpisParentThreadId?: string; elpisRequestedScope?: string; elpisWorkflow?: { runId?: string; agentId?: string | null }; parentThreadId?: string; [key: string]: unknown };
 export type ThreadParams = GlobalParams & { threadId: string; cwd?: string };
 export type GlobalRequest = { id: RequestId; method: string; params: GlobalParams };
 export type ThreadRequest = { id: RequestId; method: string; params: ThreadParams };
 export type ClaudeTurnRequest = { id?: RequestId; kind?: string; params: { threadId: string; input?: PromptInput[]; clientUserMessageId?: string | null | undefined; collaborationMode?: GlobalParams["collaborationMode"] }; reviewHint?: string; acp?: Acp; sessionId?: string };
 export type ProviderTurn = {
+  creditSnapshot?: CreditSnapshot;
   threadId: string; turnId: string; done: Promise<unknown>; sessionId: string | null; items: TranscriptItem[]; closeMessage: () => void;
   cancelled: boolean; ready: Promise<string | null>; toolsIdle: (() => void)[]; steers: Promise<void>; promptEnded: boolean; bufferedUpdates: AcpUpdate[] | null;
   toolsBusy: () => boolean; whenToolsIdle: () => Promise<void>; snapshot: (view?: string) => TranscriptTurn;

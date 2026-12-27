@@ -4,6 +4,9 @@ import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
 import { createHash } from "node:crypto";
 import { readProjectLedger } from "./project-ledger.mts";
+import { isArchivedThread, type ListedThread } from "./client-thread-list.mts";
+import { isAgentRun } from "../lib/agent-runs.mts";
+import { readPins, PINS_KEY } from "../lib/pins.ts";
 import { readProjects } from "../lib/projects.ts";
 import { preferredLedgerRoot } from "../lib/project-checklist.ts";
 export { readProjectLedger };
@@ -203,23 +206,46 @@ export async function handleThreadRoutes(
   }
   if (url.pathname === "/api/threads") {
     if (method === "GET") {
-      const query = pageQuery(url, true);
+      const { includePinned, ...query } = pageQuery(url, true);
       const seen = new Set<string>();
       let page = query;
       for (;;) {
         const listed = await (page.archived && client.listArchivedThreads
           ? client.listArchivedThreads(page)
           : client.listThreads(page));
-        const background = await state.automations?.discoveryThreadIds(listed.data);
+        let background = await state.automations?.discoveryThreadIds(listed.data);
         // Keep a page of private reviews from leaving Recents empty when ordinary chats follow it.
         const next = listed.nextCursor;
-        if (next && listed.data.length && listed.data.every(row => background?.has(row.id))) {
+        if (next && listed.data.every(row => background?.has(row.id))) {
           if (next === page.cursor || seen.has(next)) throw new BridgeError("Conversation paging stalled.", 502);
           seen.add(next);
           page = { ...query, cursor: next };
           continue;
         }
-        const data = await state.mother.list(listed.data, query, id => trash.has(id) || !!background?.has(id));
+        const visible: ListedThread[] = [...listed.data];
+        // Restore pins outside the first page without consuming its slots or moving the history cursor.
+        if (includePinned && next && !query.cursor && !query.searchTerm && !query.archived &&
+            !query.ancestorThreadId && !query.includeAgentRuns) {
+          const values = options.workspaceStore?.snapshot().values;
+          const pins = values ? readPins(PINS_KEY, { getItem: key => values[key] ?? null }) : [];
+          const known = new Set(listed.data.map(row => row.id));
+          const missing = [...new Set(pins)].filter(id => !known.has(id) && !trash.has(id));
+          const restored: Awaited<ReturnType<typeof client.readThreadMetadata>>[] = [];
+          for (let start = 0; start < missing.length; start += 4) {
+            const rows = await Promise.all(missing.slice(start, start + 4).map(id =>
+              client.readThreadMetadata(id).catch(() => undefined),
+            ));
+            for (const row of rows) if (row) restored.push(row);
+          }
+          // A review descendant can precede its parent on the page or in another metadata batch.
+          if (restored.length)
+            background = await state.automations?.discoveryThreadIds([...listed.data, ...restored]);
+          for (const row of restored)
+            if (!isArchivedThread(row) && !row.ephemeral && !isAgentRun(row) &&
+                (row.desktopAccess.mode !== "unavailable" || row.status?.type === "active"))
+              visible.push(row);
+        }
+        const data = await state.mother.list(visible, query, id => trash.has(id) || !!background?.has(id));
         json(response, 200, { ...listed, data });
         return true;
       }
@@ -355,9 +381,10 @@ export async function handleThreadRoutes(
       if (query.cursor) query.cursor = historyCursors.resolve(id, query.cursor);
       const page = await client.readThread(id, query);
       await checkChat(page.thread);
+      const effort = await loveSpot.linkedEffort(id);
       json(response, 200, {
         ...page,
-        thread: state.mother.decorate(page.thread),
+        thread: state.mother.decorate(effort ? { ...page.thread, reasoningEffort: effort } : page.thread),
         nextCursor: historyCursors.expose(id, page.nextCursor),
       });
       return true;
@@ -414,7 +441,18 @@ export async function handleThreadRoutes(
       }
       await prepareLoveSpotTurn(loveSpot, id, operation, input);
       const result = await state.mother.mutate(id, operation, () => client[operation](id, input));
-      if (operation === "resume") await checkChat((result as { thread?: { id: string } }).thread);
+      if (operation === "setEffort") {
+        // Only a successful engine write can update the preference shared with the pin.
+        await loveSpot.linkedEffort(id, { saved: input.effort });
+      }
+      if (operation === "resume") {
+        const resumed = result as { thread?: { id: string; reasoningEffort?: string } };
+        await checkChat(resumed.thread);
+        if (resumed.thread?.id === id) {
+          const effort = await loveSpot.linkedEffort(id, { resumed: resumed.thread.reasoningEffort });
+          if (effort) resumed.thread = { ...resumed.thread, reasoningEffort: effort };
+        }
+      }
       json(
         response,
         200,

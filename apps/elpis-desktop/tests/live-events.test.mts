@@ -22,6 +22,21 @@ import type { Entry } from '../lib/api.ts';
 
 function at<T>(items: T[], index: number): T { const item = items[index]; assert.ok(item); return item; }
 
+test('late command output updates its own turn while a newer reply is streaming', () => {
+  const original: Entry[] = [
+    { turnId: 'old', item: { id: 'cmd', type: 'commandExecution', aggregatedOutput: 'before' } },
+    { turnId: 'new', item: { id: 'cmd', type: 'commandExecution', aggregatedOutput: 'new' } },
+    { turnId: 'new', item: { id: 'answer', type: 'agentMessage', text: 'hello' } },
+  ];
+  const next = mergeLiveItem(original, 'item/commandExecution/outputDelta', {
+    threadId: 'chat', turnId: 'old', itemId: 'cmd', delta: ' after',
+  }, 'chat');
+  assert.equal(at(next, 0).item.aggregatedOutput, 'before after');
+  assert.equal(at(original, 0).item.aggregatedOutput, 'before');
+  assert.equal(next[1], original[1]);
+  assert.equal(next[2], original[2]);
+});
+
 test('compaction start and completion carry distinct lifecycle evidence', () => {
   const params = { threadId: 'chat', turnId: 'turn', item: { id: 'compact', type: 'contextCompaction' } };
   const started = mergeLiveItem([], 'item/started', params, 'chat');
@@ -221,6 +236,26 @@ test('history keeps snapshot order, appends new live items in order and deduplic
   const snapshot = [entry('a', 'Earlier snapshot A'), a, entry('b', 'Snapshot B')];
   const current = [entry('b', 'Earlier live B'), b, entry('c', 'Earlier live C'), c, d];
   assert.deepEqual(mergeHistoryWithLive(current, snapshot, new Set(['turn:b', 'turn:c', 'turn:d'])), [a, b, c, d]);
+});
+
+test('earlier live router notices paged out of a fresh snapshot never jump to the bottom of the chat', () => {
+  const notice: Entry = { turnId: 'router-morning', item: { id: 'notice-bbf773', type: 'agentMessage', text: 'Good morning, love.' }, startedAtMs: 100, completedAtMs: 100 };
+  const older: Entry = { turnId: 't-older', item: { id: 'm1', type: 'agentMessage', text: 'Earlier reply' }, startedAtMs: 200, completedAtMs: 200 };
+  const recentA: Entry = { turnId: 't-recent', item: { id: 'u2', type: 'userMessage', content: [{ type: 'text', text: 'Latest question' }] }, startedAtMs: 300 };
+  const recentB: Entry = { turnId: 't-recent', item: { id: 'a2', type: 'agentMessage', text: 'Stopped reply' }, startedAtMs: 310, completedAtMs: 320 };
+  const current = [notice, older, recentA, recentB];
+  const snapshot = [recentA, recentB];
+  assert.deepEqual(
+    mergeHistoryWithLive(current, snapshot, new Set(), new Set(['router-morning:notice-bbf773'])),
+    snapshot,
+    'an old live notice before the snapshot window must not be appended after the latest turn',
+  );
+  // Even when a fresh snapshot has no overlap with current, old previouslyLive entries must not teleport to the end.
+  const newerOnly: Entry = { turnId: 't-brand-new', item: { id: 'a3', type: 'agentMessage', text: 'Brand new page' } };
+  assert.deepEqual(
+    mergeHistoryWithLive([notice, older], [newerOnly], new Set(), new Set(['router-morning:notice-bbf773'])),
+    [newerOnly],
+  );
 });
 
 test('event item keys match supported item updates and reject malformed or unrelated events', () => {

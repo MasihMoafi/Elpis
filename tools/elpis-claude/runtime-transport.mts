@@ -27,6 +27,22 @@ export function probe(sock: string, timeoutMs = 1000) {
         socket.once("error", (e) => done({ ok: false, code: (e as NodeJS.ErrnoException).code ?? String(e) }));
     });
 }
+// Only the private shared listener can approve an idle shutdown. Older bridges
+// answer 426 and keep their existing handover and idle timers.
+const retirePath = "/retire-if-idle";
+export function requestIdleRetirement(sock: string, pid: number, token: string) {
+    return new Promise<boolean>((resolve) => {
+        const request = http.request({
+            socketPath: sock, path: retirePath, method: "POST", agent: false,
+            headers: { "x-elpis-owner": `${pid}:${token}` }, signal: AbortSignal.timeout(2000),
+        }, response => {
+            response.resume();
+            resolve(response.statusCode === 204);
+        });
+        request.on("error", () => resolve(false));
+        request.end();
+    });
+}
 // Removes a socket file nothing listens on. Never touches a living socket or a non-socket.
 export async function removeStaleSocket(sock: string) {
     if (!exists(sock))
@@ -87,14 +103,24 @@ export let listener: Listener | null = null;
 // { server, sock, id, stopped, closed }
 export let stopped = false;
 // a listener was stopped: no engine starts until the next createBridgeServer
-export function createBridgeServer() {
+export function createBridgeServer(retireIfIdle: () => boolean) {
     stopped = false;
     if (!shared())
         return new WebSocketServer({ host: "127.0.0.1", port: Number(process.env.PORT ?? 47820) });
     const sock = process.env.ELPIS_BRIDGE_SOCKET;
     if (!sock || !path.isAbsolute(sock))
         throw new Error("ELPIS_SHARED_BRIDGE needs an absolute ELPIS_BRIDGE_SOCKET");
-    const server = http.createServer((req, res) => { res.statusCode = 426; res.end("WebSocket upgrade required\n"); });
+    const server = http.createServer((req, res) => {
+        if (req.method === "POST" && req.url === retirePath) {
+            const owner = req.headers["x-elpis-owner"];
+            const matches = owner === `${process.pid}:${startToken(process.pid)}`;
+            res.statusCode = matches && !entry.stopped && retireIfIdle() ? 204 : 409;
+            res.end();
+            return;
+        }
+        res.statusCode = 426;
+        res.end("WebSocket upgrade required\n");
+    });
     const entry: Listener = listener = { server, sock, id: null, stopped: false, closed: null };
     // An upgrade that was accepted just before the listener stopped is refused too.
     const wss = new WebSocketServer({ server, verifyClient: () => !entry.stopped });
@@ -217,6 +243,11 @@ export const spawnEngine = (args: string[], options: SpawnOptions) => {
     // credits engines continue to connect directly.
     const sharedChat = args.includes("--listen") && parentEnv.ELPIS_OPENAI_CREDITS_ONLY !== "1";
     const direct = { ...options, env: sharedChat ? { ...parentEnv } : directEnv(parentEnv) };
+    // glibc otherwise keeps up to eight independent heaps per logical CPU in
+    // every engine, even after the thread that allocated them has gone away.
+    if (process.platform === "linux" && !direct.env.GLIBC_TUNABLES?.includes("glibc.malloc.arena_max=")) {
+        direct.env.MALLOC_ARENA_MAX ??= "4";
+    }
     if (direct.env.ELPIS_OPENAI_CREDITS_ONLY === "1") {
         // The native engine stores thread metadata. The credit client owns inference.
         delete direct.env.OPENAI_CREDITS_API_KEY;
@@ -260,7 +291,7 @@ export function startSharedEngine() {
             if (sharedEngine === entry)
                 sharedEngine = null;
             for (const p of [...proxies])
-                p.engineGone();
+                p.engineGone(entry);
             cleanEngineDir(entry.dir);
         });
         const failed = new Promise((resolve) => child.once("error", (e) => resolve(`failed to start: ${e.message}`)));
@@ -344,6 +375,7 @@ export class EngineProxy {
     declare inflight: Map<string, unknown>;
     declare scan: string;
     declare socket: WebSocket | null;
+    declare engine: EngineEntry | undefined;
     declare child: PrivateChild | null;
     declare gone: boolean;
     declare closing: boolean;
@@ -363,7 +395,7 @@ export class EngineProxy {
         this.closing = false;
         proxies.add(this);
     }
-    #error(id: unknown, why: string) { this.stdout.emit("data", `${JSON.stringify({ id, error: { code: -32603, message: why } })}\n`); }
+    #error(id: unknown, why: string) { this.stdout.emit("data", `${JSON.stringify({ id, error: { code: -32603, message: why, connectionClosed: true } })}\n`); }
     #answered(text: string) {
         for (const line of text.split("\n")) {
             if (!line.includes('"id"'))
@@ -450,7 +482,7 @@ export class EngineProxy {
     // then never opens. It waits for that engine to exit and joins a fresh one, once (2 Nov: about one
     // run in four of shared-provider-sessions refused a client right after the engine was killed).
     #connect(retried: boolean) {
-        const entry = sharedEngine ?? startSharedEngine();
+        const entry = this.engine = sharedEngine ?? startSharedEngine();
         const ready = entry.promise as Promise<EngineEntry>;
         ready.then((engine) => {
             if (this.gone)
@@ -508,11 +540,14 @@ export class EngineProxy {
         this.stdout.emit("exit", why);
     }
     // The shared engine's process ended. Its connection reports it after the last message arrived.
-    engineGone() {
-        if (this.mode !== "shared" || this.gone)
+    engineGone(entry: EngineEntry) {
+        if (this.mode !== "shared" || this.gone || this.engine !== entry)
             return;
-        if (this.socket)
-            setTimeout(() => (this.socket as WebSocket).terminate(), 1000).unref();
+        const socket = this.socket;
+        if (socket)
+            setTimeout(() => {
+                if (!this.gone && this.engine === entry && this.socket === socket) socket.terminate();
+            }, 1000).unref();
         else
             this.#end("the shared native engine exited");
     }

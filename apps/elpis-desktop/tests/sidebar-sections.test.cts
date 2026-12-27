@@ -487,3 +487,34 @@ test('command ink aligns with the reply and the sidebar keeps its centered arrow
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('section order survives hiding, restoring and reloading without moving chats', async () => {
+  const f = await fixture({ height: 920, storage: { 'elpis-pinned-chats-v1': JSON.stringify(['chat-b']) } });
+  try {
+    const page: import('playwright-core').Page = f.page;
+    const sidebar = page.locator('aside.sidebar');
+    const pinned = sidebar.locator('[data-section="pinned"]');
+    const recent = sidebar.locator('[data-section="recents"]');
+    const order = () => sidebar.locator('.section-toggle[data-section]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-section')));
+    await pinned.waitFor();
+    await pinned.press('Alt+ArrowDown');
+    assert.deepEqual(await order(), ['recents', 'pinned']);
+    await recent.click({ button: 'right' });
+    const check = page.getByRole('menuitemcheckbox', { name: 'Pinned', exact: true });
+    await check.waitFor();
+    if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'section-menu.png') });
+    await check.click();
+    await pinned.waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await sidebar.getByRole('button', { name: 'Sidebar sections', exact: true }).click();
+    await check.click();
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await pinned.waitFor();
+    assert.deepEqual(await order(), ['recents', 'pinned']);
+    await pinned.dragTo(recent, { targetPosition: { x: 8, y: 2 } });
+    assert.deepEqual(await order(), ['pinned', 'recents']);
+    await sidebar.locator('section[aria-label="Pinned"] [data-thread-id="chat-b"]').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

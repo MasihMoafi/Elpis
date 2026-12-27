@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 test("the desktop follows the shared design rules", () => {
@@ -48,6 +48,36 @@ test("the shared rules run in a clean checkout and catch a new violation", t => 
   assert.equal(invalid.status, 1);
   assert.match(invalid.stdout, /R4 .*note\.css/);
   assert.match(invalid.stdout, /R1 .*note\.css/);
+
+  // Theme sheets also contain screen styles. Only token definitions own literal values.
+  writeFileSync(join(root, "ui-check.json"), JSON.stringify({ src: ["components"], themeFiles: ["components/theme.css"] }));
+  const theme = join(root, "components", "theme.css");
+  writeFileSync(theme, ":root { --ink: #123456; --text-sm: .8125rem; }\n.note { color: #123456; }");
+  writeFileSync(file, ".local-audio-bar { font-size: 13px; }\n.local-audio-time { font-size:\n  .75rem; }");
+  const fixed = check();
+  assert.equal(fixed.status, 1, fixed.stdout + fixed.stderr);
+  assert.match(fixed.stdout, /R4 .*theme\.css:2/);
+  assert.match(fixed.stdout, /font-size .*note\.css:1/);
+  assert.match(fixed.stdout, /font-size .*note\.css:2/);
+  writeFileSync(theme, ":root { --ink: #123456; --text-sm: .8125rem; }\n.note { color: var(--ink); }");
+  // Past regression: a custom label split the row and removed the group's alignment box.
+  writeFileSync(file, `.composer-controls:is([data-labeled-controls], :not(:has(.composer-plus))) {
+    flex-wrap:wrap;
+    & .composer-actions { display: contents; }
+  }
+  @container composer (max-width:330px) { .composer-controls { flex-flow:row wrap-reverse } }`);
+  const split = check();
+  assert.equal(split.status, 1, split.stdout + split.stderr);
+  assert.match(split.stdout, /composer-row .*note\.css:1/);
+  assert.match(split.stdout, /composer-actions .*note\.css:3/);
+  assert.match(split.stdout, /composer-row .*note\.css:5/);
+  writeFileSync(file, `.composer-controls { flex-wrap:nowrap; }
+    .composer-actions { display:flex; margin-inline-start:auto; }
+    .attachment-list { flex-flow:row wrap; }
+    /* .composer-actions { display:contents; } .old { font-size: 13px; } */
+    .note { font-size:var(--text-sm); } .icon { font-size:0; }`);
+  const themed = check();
+  assert.equal(themed.status, 0, themed.stdout + themed.stderr);
 });
 
 test("checker sync follows the owner commit through a link and rejects damaged offline copies", t => {
@@ -82,16 +112,22 @@ test("checker sync follows the owner commit through a link and rejects damaged o
   assert.equal(run("--check"), 1);
 });
 
-test("the icon check catches the old queue Send icon and lets the shared one replace it", t => {
-  const root = mkdtempSync(join(tmpdir(), "elpis-icons-"));
+function importFixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "elpis-imports-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   for (const dir of ["app", "components", "scripts", "lib"]) mkdirSync(join(root, dir));
   const baseline = join(root, "scripts/legacy-lucide.txt");
-  writeFileSync(baseline, "components/queued-follow-ups.tsx LoaderCircle\n");
-  const queue = join(root, "components/queued-follow-ups.tsx");
+  writeFileSync(baseline, "");
   const check = () => spawnSync(process.execPath, [
     fileURLToPath(new URL("../scripts/check-icon-imports.mts", import.meta.url)),
   ], { cwd: root, encoding: "utf8" });
+  return { root, baseline, check };
+}
+
+test("the icon check catches the old queue Send icon and lets the shared one replace it", t => {
+  const { root, baseline, check } = importFixture(t);
+  writeFileSync(baseline, "components/queued-follow-ups.tsx LoaderCircle\n");
+  const queue = join(root, "components/queued-follow-ups.tsx");
   writeFileSync(queue, 'import { LoaderCircle, SendHorizontal as Send } from "lucide-react";');
   const old = check();
   assert.equal(old.status, 1);
@@ -106,4 +142,30 @@ test("the icon check catches the old queue Send icon and lets the shared one rep
   writeFileSync(queue, 'import { SendIcon } from "@/components/elpis-icons";');
   writeFileSync(join(root, "lib", "escape.ts"), "");
   assert.match(check().stderr, /retired import.*LoaderCircle/);
+});
+
+test("screens use the shared controls while their wrappers can import Base UI", t => {
+  const { root, check } = importFixture(t);
+  const kit = join(root, "components", "ui");
+  mkdirSync(kit);
+  writeFileSync(join(kit, "button.tsx"), 'import { Button as Primitive } from "@base-ui/react/button";');
+  const page = join(root, "components", "review.tsx");
+  writeFileSync(page, [
+    'import { Button as BareButton } from "@base-ui/react/button";',
+    'export { Switch as BareSwitch } from "@base-ui/react/switch";',
+    'const input = import("@base-ui/react/input");',
+  ].join("\n"));
+  const primitives = check();
+  assert.equal(primitives.status, 1);
+  assert.match(primitives.stderr, /review\.tsx:1 .*components\/ui\/button/);
+  assert.match(primitives.stderr, /review\.tsx:2 .*components\/ui\/switch/);
+  assert.match(primitives.stderr, /review\.tsx:3 .*components\/ui\/input/);
+  writeFileSync(page, [
+    'import { Button } from "@/components/ui/button";',
+    'import type { Switch } from "@base-ui/react/switch";',
+    'export { type Input } from "@base-ui/react/input";',
+    'import { Tabs } from "@base-ui/react/tabs";',
+  ].join("\n"));
+  const shared = check();
+  assert.equal(shared.status, 0, shared.stderr);
 });

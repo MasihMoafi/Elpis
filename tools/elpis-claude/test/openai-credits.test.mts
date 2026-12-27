@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import OpenAI from "openai";
-import { buildCreditRequestParams, creditEffortsForModel, creditModels, parseCreditEffort, promptContent, streamCreditResponse } from "../openai-credits.mts";
+import { buildCreditRequestParams, creditEffortsForModel, creditModels, parseCreditEffort, parseCreditServiceTier, promptContent, streamCreditResponse } from "../openai-credits.mts";
 import { CreditTools } from "../openai-credits-tools.mts";
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 
@@ -35,6 +35,25 @@ test("credit effort metadata excludes sign-in-only ultra and builds validated re
   assert.deepEqual(supported.reasoning, { effort: "xhigh" });
   const unsupported = buildCreditRequestParams({ model: "gpt-6.2-astra", effort: "ultra", input: [], tools: [] });
   assert.equal(unsupported.reasoning, undefined);
+});
+
+test("credit service tiers validate values and forward service_tier to Responses requests", () => {
+  assert.deepEqual(parseCreditServiceTier("fast"), { ok: true, serviceTier: "priority" });
+  assert.deepEqual(parseCreditServiceTier("priority"), { ok: true, serviceTier: "priority" });
+  assert.deepEqual(parseCreditServiceTier("ultrafast"), { ok: true, serviceTier: "ultrafast" });
+  assert.deepEqual(parseCreditServiceTier("default"), { ok: true, serviceTier: undefined });
+  assert.deepEqual(parseCreditServiceTier("auto"), { ok: true, serviceTier: undefined });
+  assert.deepEqual(parseCreditServiceTier(null), { ok: true, serviceTier: undefined });
+  assert.deepEqual(parseCreditServiceTier("not valid!"), { ok: false });
+
+  const fastReq = buildCreditRequestParams({ model: "gpt-6.2-sol", serviceTier: "fast", input: [], tools: [] });
+  assert.equal(fastReq.service_tier, "priority");
+  const ultraReq = buildCreditRequestParams({ model: "gpt-6.2-sol", serviceTier: "ultrafast", input: [], tools: [] });
+  assert.equal(ultraReq.service_tier, "ultrafast");
+  const defaultReq = buildCreditRequestParams({ model: "gpt-6.2-sol", serviceTier: "default", input: [], tools: [] });
+  assert.equal(defaultReq.service_tier, undefined);
+  const invalidReq = buildCreditRequestParams({ model: "gpt-6.2-astra", serviceTier: "not valid!", input: [], tools: [] });
+  assert.equal(invalidReq.service_tier, undefined);
 });
 
 test("the API receives the attached image and the accompanying text", () => {
@@ -171,4 +190,46 @@ test("workspace tools run bash and file edits inside cwd and enforce sandbox and
   const emptyTools = new CreditTools();
   emptyTools.registerWorkspace({ cwd, sandbox: "danger-full-access", readOnly: false, disabled: true });
   assert.equal(emptyTools.definitions.length, 0);
+});
+
+test("desktop tools sleep after discovery and only forward approved calls to the owning chat", { skip: process.platform !== "linux" }, async t => {
+  const { createServer } = await import("node:net");
+  const root = createTestTempDir(path.join(os.tmpdir(), "credit-desktop-"));
+  const socket = path.join(root, "desktop.sock");
+  const calls: unknown[] = [];
+  const desktop = createServer(peer => {
+    let data = "";
+    peer.setEncoding("utf8").on("data", chunk => {
+      data += chunk;
+      if (!data.includes("\n")) return;
+      calls.push(JSON.parse(data));
+      peer.end('{"result":{"ok":true}}\n');
+    });
+  });
+  const tools = new CreditTools();
+  t.after(async () => {
+    await tools.close();
+    desktop.close();
+    removeTestTempDir(root);
+  });
+  await new Promise<void>(resolve => desktop.listen(socket, resolve));
+  const signal = AbortSignal.timeout(15000);
+  const children = () => readFileSync(`/proc/self/task/${process.pid}/children`, "utf8").trim();
+  const before = children();
+  await tools.connect([["elpis_browser", "browser"], ["elpis_automations", "schedule"]].map(([name, file]) => ({
+    name: name!, command: process.execPath,
+    args: [new URL(`../../../apps/elpis-desktop/bridge/${file}-mcp.mts`, import.meta.url).pathname],
+    env: [{ name: "ELPIS_BROWSER_SOCKET", value: socket }, { name: "ELPIS_BROWSER_CAPABILITY", value: "private" }, { name: "ELPIS_THREAD_ID", value: "owner" }],
+  })), root, signal);
+  assert.equal(children(), before);
+  for (const name of ["browser_tabs", "automation_list"]) {
+    const tool = tools.definitions.find(d => d.name.endsWith(`_${name}`))!;
+    const count = calls.length;
+    assert.equal((await tools.run(tool.name, "{}", async () => false, signal)).failed, true);
+    assert.equal(calls.length, count);
+    assert.equal((await tools.run(tool.name, "{}", async () => true, signal)).failed, false);
+    assert.equal(calls.length, count + 1);
+    assert.deepEqual(calls.at(-1), { name, arguments: {}, capability: "private", sessionId: "owner" });
+    assert.equal(children(), before);
+  }
 });

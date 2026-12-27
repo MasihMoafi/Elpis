@@ -275,7 +275,12 @@ test("real DesktopClient append and read keep one assistant reply after a restar
     first.close();
     const reopened = client();
     await reopened.initialize();
+    const emittedOnRetry: unknown[] = [];
+    reopened.on("event", (event: { type: string; data: { method: string } }) => {
+      if (event.type === "message" && event.data.method === "item/completed") emittedOnRetry.push(event.data);
+    });
     await reopened.appendAssistant(CHAT, { id: "r1", text: "retry" });
+    assert.deepEqual(emittedOnRetry, [], "re-appending an already recorded notice ID must not re-emit item/completed at the bottom");
     const page = await reopened.readThread(CHAT);
     assert.deepEqual(
       page.data.map(item => [item.item.type, item.item.id]),

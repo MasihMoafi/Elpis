@@ -23,6 +23,11 @@ export async function internal_mutate<T>(
       next = waiting?.shift();
     if (!waiting?.length) clientState.mutationWaiters.delete(id);
     if (next) next();
-    else clientState.mutating.delete(id);
+    else {
+      clientState.mutating.delete(id);
+      const release = clientState.releaseAfterMutation.get(id);
+      clientState.releaseAfterMutation.delete(id);
+      release?.();
+    }
   }
 }

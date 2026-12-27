@@ -61,7 +61,7 @@ html { font-size:var(--interface-size, 16px); }
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
   --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px;
-  --workspace-inset:var(--space-4); --page-row-pad:var(--space-3) var(--space-4);
+  --workspace-inset:var(--space-4); --page-row-inset:var(--space-4); --page-row-pad:var(--space-3) var(--page-row-inset);
   --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:var(--space-5); --page-section-gap:var(--space-6);
   --draft-attachment-gap:calc(var(--chat-action-gap) + var(--spacing));
   --chat-content-inset:13px; --chat-content-block:11px; --chat-control-gap:8px;
@@ -145,7 +145,7 @@ html { font-size:var(--interface-size, 16px); }
   .canvas-inspector-actions kbd, .settings-badge, .choice-key:not([data-radio]), .change-status, .browser-zoom, .annotation-hint kbd) { border-radius:var(--corner-radius-sm, var(--cut-sm) 0); corner-shape:var(--corner-shape, bevel); }
 /* Panels (edge --border) and the accented ones: floating surfaces and the composer (edge --hud-edge, set by each): --cut-lg. */
 :where(.view-error, .customize-list, .file-card, .provider-key-form, .plan-card, .task-list, .canvas-notice, .agent-node,
-  .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card,
+  .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card, .error-banner,
   .thread-row, .task-tab.chat-tab, .message.user, .follow-up-tray, [data-slot="bubble"], .matilda-float-controls,
   .hud-menu, .hud-popover, .hud-dialog, .side-chat, .pending-input-panel, .full-view > .workspace-content, .composer, .composer-meta) { border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel); }
 @layer base { * { box-sizing:border-box; border-color:var(--border); } [hidden] { display:none!important; } }
@@ -335,6 +335,12 @@ button:disabled { cursor:not-allowed; }
 .workspace-body { display:flex; flex:1; min-width:0; min-height:0; }
 .workspace-notices { display:flex; flex-direction:column; flex-shrink:0; min-width:0; max-height:32vh; overflow:auto; }
 .chat-content > .workspace-notices { max-height:none; overflow:visible; }
+/* A recovery notice opens in the transcript. Reserve the same clear area for the
+   fixed fold handle and the fade as when jumping to the newest message. */
+.chat-content > .workspace-notices:has(> .draft-recovery) {
+  padding-block-end:var(--thread-edge-fade);
+  & .draft-recovery details { scroll-margin-block-end:var(--thread-edge-fade); }
+}
 /* With the side panel beside the chat (not full view, not a narrow window) the work area is one grid: the panel runs the full
  * height at the right and its header shares a row with the chat's header, so the two line up whatever the chat's header holds.
  * The panel follows its dragged width, while the chat keeps the 320px needed by its compact controls. */
@@ -390,7 +396,7 @@ button:disabled { cursor:not-allowed; }
 /* The chat-action notices (Deleted with its Undo, Undone, a kept worktree) as a small stack at the sidebar's foot, the window's
    bottom left corner or the title bar; components/workspace-notices.tsx ActionNotices places it, never over the chat. */
 .action-notices { position:fixed; z-index:40; display:flex; flex-direction:column; gap:4px; app-region:no-drag; -webkit-app-region:no-drag; }
-.action-notices > .error-banner { border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel); padding:4px 4px 4px 10px; gap:6px; border:1px solid var(--border); background:var(--card); box-shadow:var(--shadow); font-size:var(--text-xs); animation:quiet-notice-in .2s ease-out; }
+.action-notices > .error-banner { padding:4px 4px 4px 10px; gap:6px; border:1px solid var(--border); background:var(--card); box-shadow:var(--shadow); font-size:var(--text-xs); animation:quiet-notice-in .2s ease-out; }
 .action-notices[data-place="title"] > .error-banner { padding-block:1px; box-shadow:none; }
 .action-notices[data-place="title"] > :not(:first-child) { display:none; }
 /* An error is a quiet line under the chat, not a red band across the window (6 Nov): muted text with a small accent dot,
@@ -404,6 +410,7 @@ button:disabled { cursor:not-allowed; }
 .chat-view { --reply-tail:16px; --chat-foot:12px; --composer-top:6px; }
 :root[data-corners="rounded"] .chat-view { --frame-inset:6px; }
 @media(max-width:760px) { .chat-view { --chat-foot:20px; } }
+.chat-scroll[data-follow-end] { overflow-anchor:none; }
 .chat-scroll { scrollbar-gutter:stable; --chat-top-inset:var(--thread-inset); flex:1; min-height:0;
   overflow-x:hidden; overflow-y:auto; padding:var(--chat-top-inset) 32px var(--chat-foot); scroll-timeline:--chat-scroll y; }
 /* One chat font role for main/side transcripts, messages in panels and both composers. */
@@ -411,11 +418,11 @@ button:disabled { cursor:not-allowed; }
 /* Settings → Appearance sets the transcript text size and the columns' width (lib/reading.ts); these are the defaults. */
 .chat-content { max-width:var(--transcript-width, 740px); min-width:0; margin:auto; line-height:1.625;
   font-size:var(--transcript-size, 14px); overflow-wrap:anywhere; }
-/* The newest sent turn fills the available chat height. Once it outgrows that
-   space, normal bottom following takes over. Older turns keep their natural size. */
+/* Keep a newly sent prompt near the top while the reply grows. Release the
+   reserved space when the final answer appears, just as in a reopened chat. */
 .chat-scroll:has(> .chat-content > .turn[data-submitted]:last-of-type) { container-type:size; }
 /* An error, approval or other notice must sit directly below the reply. */
-.chat-content > .turn[data-submitted]:nth-last-child(1 of :not(.workspace-notices:empty)) {
+.chat-content > .turn[data-submitted]:not(:has(> [data-reply-end])):nth-last-child(1 of :not(.workspace-notices:empty)) {
   min-height:calc(100cqh - var(--chat-step-gap)); margin-bottom:0;
 }
 /* A page of collapsed work can be shorter than the viewport. Fill the space above
@@ -438,6 +445,15 @@ button:disabled { cursor:not-allowed; }
 .empty-state h2 { font-family:var(--ui-font); font-size:var(--text-title); line-height:1.2; letter-spacing:-.02em; font-weight:500; margin:0; }
 .empty-state .empty-mark { width:147px; height:72px; margin-bottom:12px; }
 .empty-state p { margin:0; color:var(--muted-foreground); max-width:440px; font-size:var(--text-base); }
+/* The surrounding label or bubble owns the dimensions and type of an in-place edit. */
+.inline-field {
+  display:block; width:100%; min-width:0; min-height:0;
+  margin:0; border:0; border-radius:0; padding:0; background:transparent;
+  font:inherit; letter-spacing:inherit; text-align:inherit; color:inherit;
+}
+input.inline-field { height:1lh; }
+textarea.inline-field { height:auto; resize:none; }
+.inline-field:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 .message { margin-bottom:22px; min-width:0; overflow-wrap:anywhere; }
 .message.user { background:var(--card); border:1px solid var(--hairline); margin-left:auto; width:fit-content; max-width:70%; white-space:pre-wrap; }
 .message.agent .speaker { font-size:var(--text-xs); font-weight:600; color:var(--muted-foreground); margin-bottom:6px; }
@@ -505,8 +521,8 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .chat-scroll-wrap::after { bottom:0; background:linear-gradient(to top, var(--background), transparent); animation-name:thread-edge-out; animation-range:calc(100% - var(--thread-edge-fade)) 100%; }
 @keyframes thread-edge-in { from { opacity:0; } to { opacity:1; } }
 @keyframes thread-edge-out { from { opacity:1; } to { opacity:0; } }
-/* Centred on the message column, which leaves the transcript's scrollbar gutter on the right (.composer-wrap). */
-.scroll-to-bottom { position:absolute; left:calc(50% - var(--scrollbar-size) / 2); bottom:24px; transform:translateX(-50%); z-index:5; background:var(--background); }
+/* Keep the arrow above the Working row and fold handle, even while the status appears or disappears. */
+.scroll-to-bottom { position:absolute; left:calc(50% - var(--scrollbar-size) / 2); bottom:calc(2 * var(--space-6)); transform:translateX(-50%); z-index:5; background:var(--background); }
 .scroll-to-bottom { width:32px; height:32px; min-width:32px; corner-shape:round; border-radius:9999px; border-color:var(--border); box-shadow:0 2px 8px rgb(0 0 0 / .12); }
 /* The prompt rail sits just left of the transcript column (in the 32 px gutter when the pane is narrow), centred vertically, with one 10 px slot per prompt, a 2 px dash
  * 6 px long in the tertiary ink at 40%; dashes in view at 60% of the ink; the hovered one 26 px in full ink, its neighbours

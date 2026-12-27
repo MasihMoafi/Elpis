@@ -10,7 +10,7 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const fs: typeof import('node:fs') = require('node:fs');
 const path: typeof import('node:path') = require('node:path');
 const { createRequire }: typeof import('node:module') = require('node:module');
-const ts: typeof import('typescript') = require('typescript');
+const ts: typeof import('@typescript/typescript6') = require('@typescript/typescript6');
 const React: typeof import('react') = require('react');
 
 // Exercise source and hook lifecycles without a renderer build, as in model-picker-configure.test.mts.

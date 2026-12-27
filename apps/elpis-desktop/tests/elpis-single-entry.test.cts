@@ -99,7 +99,9 @@ test('in the Elpis chat Edit sends the message again, and what cannot work there
     await page.getByText('Sending puts this to Elpis as a new message; the messages above stay.', { exact: true }).waitFor();
     const box = page.getByRole('textbox', { name: 'Edited message', exact: true });
     await box.fill('send the note chat this');
-    await page.locator('main form').filter({ has: box }).getByRole('button', { name: 'Send', exact: true }).click();
+    const form = page.getByRole('form', { name: 'Edit message', exact: true });
+    assert.equal(await box.evaluate((field: HTMLTextAreaElement) => field.form?.id), await form.getAttribute('id'));
+    await form.getByRole('button', { name: 'Send', exact: true }).click();
     await box.waitFor({ state: 'detached' });
     assert.deepEqual(sent, [{ beforeTurnId: 'router-1', text: 'send the note chat this' }]);
     await page.locator('main .message.user').filter({ hasText: 'thanks' }).waitFor();

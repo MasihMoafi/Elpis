@@ -1,5 +1,5 @@
 import { ComposerRow, composerVisibility, useComposerDisplay } from "@/components/composer-visibility";
-import { AsyncQuestions } from "@/components/async-questions";
+import { AsyncQuestions, type usePendingQuestions } from "@/components/async-questions";
 import type React from "react";
 import { BackgroundProcesses } from "@/components/background-processes";
 import { BranchChip } from "@/components/branch-chip";
@@ -18,6 +18,7 @@ import type { createCommandActions } from "@/lib/command-actions";
 import type { createConversationActions } from "@/lib/conversation-actions";
 import type { createProjectActions } from "@/lib/project-actions";
 import type { createReplyActions } from "@/lib/reply-actions";
+import type { useComposerState } from "@/lib/use-composer-state";
 import type { useConversationSession } from "@/lib/use-conversation-session";
 import type { useProjectState } from "@/lib/use-project-state";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -26,6 +27,7 @@ import type { ComposerPanel, SideChatState } from "@/lib/use-composer-panels";
 type Props = {
   clearing: boolean;
   entries: Entry[];
+  pending: ReturnType<typeof usePendingQuestions>;
   session: ReturnType<typeof useConversationSession>;
   runtime: ReturnType<typeof useRuntimeState>;
   projectState: ReturnType<typeof useProjectState>;
@@ -58,12 +60,14 @@ type Props = {
   addProject: ReturnType<typeof createProjectActions>["addProject"];
   moveChat: ReturnType<typeof createProjectActions>["moveChat"];
   moveChatToFolder: ReturnType<typeof createProjectActions>["moveChatToFolder"];
+  composer: Pick<ReturnType<typeof useComposerState>, "shellMode" | "occupied" | "setShellMode">;
   children: React.ReactNode;
 };
 
 export function WorkspaceComposer({
   clearing,
   entries,
+  pending,
   session,
   runtime,
   projectState,
@@ -96,9 +100,16 @@ export function WorkspaceComposer({
   addProject,
   moveChat,
   moveChatToFolder,
+  composer,
   children,
 }: Props) {
   const visible = composerVisibility(useComposerDisplay());
+  const { shellMode, occupied, setShellMode } = composer;
+  // The tray takes the row before calling onEdit. Keep it queued while Bash has a draft.
+  const editInChat: Props["editQueued"] = item => {
+    if (shellMode) setShellMode(false);
+    editQueued(item);
+  };
   const { selected, busy, loading } = session;
   const { ready, connected, plans, activeTurns, historyOnly } = runtime;
   const { projects, project } = projectState;
@@ -199,8 +210,7 @@ export function WorkspaceComposer({
         </div>
       )}
       <AsyncQuestions
-        entries={entries}
-        threadId={!readOnlyRun && selected && selected.id === session.displayedThreadId ? selected.id : null}
+        pending={pending}
         busy={!ready || !connected || loading || busy || clearing}
         send={send}
       />
@@ -214,7 +224,7 @@ export function WorkspaceComposer({
         onComplete={origin => {
           if (session.selectedRef.current?.id === selected?.id) restoreComposerFocus(origin);
         }}
-        onEdit={editQueued}
+        {...(shellMode && occupied ? {} : { onEdit: editInChat })}
       />
       <ComposerRow className="composer-frame">
         {readOnlyRun ? (

@@ -4,18 +4,15 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 const asking = { 'elpis-preferences-v1': JSON.stringify({ profileAsked: false }) };
-type ProfileLocator = {
-  boundingBox: () => Promise<{width:number;height:number}|null>;
-  locator: (selector: string) => ProfileLocator;
-  getByRole: (role: string, options: { name: string; exact: boolean }) => ProfileLocator;
-  waitFor: (options?: { state: 'detached' }) => Promise<void>;
-  isDisabled: () => Promise<boolean>;
-  fill: (value: string) => Promise<void>;
-  click: () => Promise<void>;
-  innerText: () => Promise<string>;
-  count: () => Promise<number>;
-};
-type ProfilePage = { locator: (selector: string) => ProfileLocator; getByRole: (role: string, options: { name: string }) => ProfileLocator };
+type ProfilePage = import('playwright-core').Page;
+
+async function reloadProfile(page: ProfilePage) {
+  await page.reload();
+  // The dialog can only appear once connected. The splash can be absent even before hydration.
+  await page.locator('.status-dot.connected').waitFor({ state: 'attached' });
+  await page.locator('.startup-splash').waitFor({ state: 'detached' });
+}
+
 const row = (page: ProfilePage) => page.locator('aside.sidebar .account-row');
 const dialog = (page: ProfilePage) => page.getByRole('alertdialog', { name: 'What should Elpis call you?' });
 
@@ -32,7 +29,7 @@ test('the first launch asks for a name, shows it in the sidebar and never asks a
     assert.equal(await row(f.page).locator('.account-avatar').innerText(), 'M', 'the first letter shows in the circle');
     const avatar = await row(f.page).locator('.account-avatar').boundingBox();
     assert.ok(avatar && avatar.width === avatar.height && avatar.height <= 24, 'compact initial in the account row');
-    await f.page.reload(); await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
+    await reloadProfile(f.page);
     assert.equal(await dialog(f.page).count(), 0, 'it asks once');
     assert.equal(await row(f.page).locator('.account-name').innerText(), 'Masih');
     assert.deepEqual(f.errors, []);
@@ -46,7 +43,7 @@ test('Not now keeps the account name and does not ask again', async () => {
     await dialog(f.page).getByRole('button', { name: 'Not now', exact: true }).click();
     await dialog(f.page).waitFor({ state: 'detached' });
     assert.notEqual(await row(f.page).locator('.account-name').innerText(), 'Masih');
-    await f.page.reload(); await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
+    await reloadProfile(f.page);
     assert.equal(await dialog(f.page).count(), 0);
   } finally { await f.close(); }
 });

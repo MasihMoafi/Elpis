@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { EDIT_TOOLS,toolItem } from "./bridge-transcript.mts";
 import type { ContextChars,Lane,NoticeParams,ToolState,UsageTotals } from "./bridge-types.mts";
+import { readCreditParts } from "./credit-context.mts";
+import type { LastContext } from "./bridge-usage.mts";
 import { wireObject } from "./bridge-wire.mts";
 
-type Dependencies = { notify: (method: string, params: NoticeParams) => void; addChars: (threadId: string, part: keyof ContextChars, n: number) => void; lastContext: Map<string, { used?: number; size?: number | null }>; sendUsage: (threadId: string, turnId: string, last: UsageTotals | null) => void; now: () => number };
+type Dependencies = { notify: (method: string, params: NoticeParams) => void; addChars: (threadId: string, part: keyof ContextChars, n: number) => void; lastContext: Map<string, LastContext>; sendUsage: (threadId: string, turnId: string, last: UsageTotals | null) => void; now: () => number };
 
 /** Draw one provider or subagent transcript lane from ACP updates. */
 export function createLaneBuilder({ notify, addChars, lastContext, sendUsage, now }: Dependencies) {
@@ -75,7 +77,17 @@ export function createLaneBuilder({ notify, addChars, lastContext, sendUsage, no
         const window = u._meta?.["elpis/contextWindow"];
         const actual = u.cost || (wireObject(window) && window.actual === true);
         const size = actual && typeof u.size === "number" ? u.size : known;
-        lastContext.set(threadId, { used: u.used, size });
+        const parts = readCreditParts(u._meta?.["elpis/creditParts"]);
+        const latest = u._meta?.["elpis/creditRequest"];
+        let request: UsageTotals | undefined;
+        if (parts && wireObject(latest)) {
+          const { output, cached } = latest;
+          if (typeof output === "number" && Number.isSafeInteger(output) && output >= 0
+            && typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0 && output + cached <= u.used) {
+            request = { input: u.used - output - cached, output, cachedRead: cached, cachedWrite: 0, total: u.used };
+          }
+        }
+        lastContext.set(threadId, { used: u.used, size, parts, request });
         sendUsage(threadId, turnId, null);
       } else if (u.sessionUpdate === "plan" && Array.isArray(u.entries)) {
         const step: Record<string, string> = { pending: "pending", in_progress: "inProgress", completed: "completed" };
@@ -111,7 +123,7 @@ export function createLaneBuilder({ notify, addChars, lastContext, sendUsage, no
           notify("item/completed", { item, threadId, turnId, completedAtMs: now() });
           lane.items.push(item);
           chars("toolCalls", JSON.stringify(t.raw).length);
-          chars("toolResults", (item.aggregatedOutput ?? item.changes?.map((c) => c.diff).join("") ?? "").length);
+          chars("toolResults", (item.type === "mcpToolCall" ? t.text ?? "" : item.aggregatedOutput ?? item.changes?.map((c) => c.diff).join("") ?? "").length);
         }
       }
     };

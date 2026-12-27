@@ -1,3 +1,4 @@
+import { recordedPicture } from "./generated-picture.mts";
 import { BridgeError, object, text, threadId } from "./validate.mts";
 import { interviewTurns } from "./love-interview.mts";
 import { recordedMedia } from "./attachments.mts";
@@ -96,16 +97,34 @@ export function internal_forgetSubscription(this: DesktopClient, clientState: Cl
     }
 }
 
+export function canReleaseStatus(status: unknown) {
+  return status !== null && typeof status === "object" && "type" in status &&
+    (status.type === "idle" || status.type === "systemError");
+}
+
 /** Once background work is idle, release this client's subscription so the engine's
  * existing idle-unload path can discard its history and tool servers. */
 export async function internal_releaseIdle(this: DesktopClient, clientState: ClientState, id: unknown) {
+  // The engine subscribes before replying. Only the latest completion or idle
+  // notice needs to recheck after attachment, and a newer turn wins during the read.
+  const revision = clientState.turnRevisions.get(id);
+  const attaching = clientState.attaching.get(id);
+  if (attaching && !(await attaching.catch(() => null))) return;
+  // A stop can deliver its final idle notice before the reply. Keep just one
+  // recheck behind the last queued mutation, not a timer or an idle snapshot.
+  const busy = () => {
+    if (!clientState.mutating.has(id)) return false;
+    clientState.releaseAfterMutation.set(id, () => void internal_releaseIdle.call(this, clientState, id));
+    return true;
+  };
   const retained = () =>
     clientState.closed ||
     clientState.disposed ||
+    clientState.turnRevisions.get(id) !== revision ||
     id === clientState.opened ||
     !clientState.owned.has(id) ||
+    busy() ||
     clientState.attaching.has(id) ||
-    clientState.mutating.has(id) ||
     clientState.side.has(id) ||
     clientState.interviewThreads.has(id) ||
     [...clientState.approvals.values()].some(
@@ -115,7 +134,14 @@ export async function internal_releaseIdle(this: DesktopClient, clientState: Cli
   const { thread } = await internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false }).catch(
     () => ({ thread: undefined }),
   );
-  if (!thread || thread.status?.type !== "idle" || retained()) return;
+  if (!thread || thread.id !== id || !canReleaseStatus(thread.status) || retained()) return;
+  // A system error can also arrive mid-turn. Require a fresh, successful turn check.
+  if (thread.status?.type === "systemError") {
+    const page = await internal_rpc(this, clientState, "thread/turns/list", {
+      threadId: id, limit: 1, sortDirection: "desc", itemsView: "notLoaded",
+    }).catch(() => null);
+    if (!page || page.data.some(turn => !["completed", "failed", "interrupted"].includes(turn.status ?? "")) || retained()) return;
+  }
   // Forget before sending: a simultaneous reopen must attach again, in order after this unsubscribe.
   internal_forgetSubscription.call(this, clientState, id);
   try {
@@ -348,7 +374,8 @@ export async function impl_media(
   threadId(id);
   text(turn, "turn ID", 200);
   text(itemId, "item ID", 200);
-  if (typeof inputIndex !== "number" || !Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex > 100)
+  if (inputIndex !== "generated" &&
+      (typeof inputIndex !== "number" || !Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex > 100))
     throw new BridgeError("Invalid media index");
   const cursors = new Set();
   let cursor: string | undefined;
@@ -360,6 +387,7 @@ export async function impl_media(
       throw new BridgeError("Could not verify recorded media", 502);
     const entry = page.data.find((entry: { item?: { id?: unknown } }) => entry.item?.id === itemId);
     if (entry) {
+      if (inputIndex === "generated") return recordedPicture(id, entry.item);
       // An image the agent viewed is its one picture.
       if (entry.item.type === "imageView" && inputIndex === 0 && typeof entry.item.path === "string")
         return recordedMedia({ type: "localImage", path: entry.item.path });

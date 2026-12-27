@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { layoutSessions, SESSION_ROW } from "../lib/sessions-map.ts";
+import { layoutSessions, SESSION_ROW, teamBranches } from "../lib/sessions-map.ts";
 import { buildSessionsMap } from "./sessions-map.mts";
 
 const thread = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, ...extra });
@@ -17,7 +17,8 @@ test("maps the router and its ticket chats using their ticket titles", () => {
     ["thread:worker2", "worker", "Second ticket"],
   ]);
   assert.deepEqual(graph.edges, [
-    { source: "thread:router", target: "thread:worker1" }, { source: "thread:router", target: "thread:worker2" },
+    { source: "thread:router", target: "thread:worker1", relation: "ticket" },
+    { source: "thread:router", target: "thread:worker2", relation: "ticket" },
   ]);
   assert.deepEqual(buildSessionsMap({ threads: [thread("router")], router: { enabled: false, threadId: "router" } }).nodes, []);
 });
@@ -103,7 +104,19 @@ test("includes workflow runs with their agents and real states", () => {
     { id: "workflow:run", kind: "workflow", title: "Review", state: "failed", threadId: "root", model: "m1" },
     { id: "thread:agent", kind: "agent", title: "Check", taskTitle: "Check", state: "working", threadId: "agent", model: "m2" },
   ]);
-  assert.deepEqual(graph.edges, [{ source: "workflow:run", target: "thread:agent" }]);
+  assert.deepEqual(graph.edges, [{ source: "workflow:run", target: "thread:agent", relation: "workflow" }]);
+});
+
+test("second-stage attempts share membership without sharing the latest model or state", () => {
+  const graph = buildSessionsMap({
+    threads: [thread("root"), thread("old", { model: "first", status: { type: "idle" } }), thread("latest")],
+    workflows: [{ id: "run", rootThreadId: "root", status: "running", next: { tasks: [
+      { title: "Check", threads: ["old", "latest"], assignedThreadId: "latest", status: "running", model: "second" },
+    ] } }],
+  });
+  assert.deepEqual(graph.nodes.slice(1).map(node => [node.threadId, node.state, node.model]),
+    [["old", "idle", "first"], ["latest", "working", "second"]]);
+  assert.deepEqual(graph.edges.map(edge => edge.relation), ["workflow", "workflow"]);
 });
 
 test("adds at most thirty recent independent chats when requested", () => {
@@ -145,4 +158,84 @@ test("agents outside the loaded chat list use recorded titles without returning 
   assert.equal(graph.nodes.find(node => node.threadId === "nickname")?.title, "Ada");
   assert.equal(graph.nodes.find(node => node.threadId === "unnamed")?.taskTitle, undefined);
   assert.doesNotMatch(JSON.stringify(graph), /PRIVATE_KICKOFF/);
+});
+
+test("a truncated setup prompt never becomes the agent assignment", () => {
+  const preview = "Read /tmp/example/AGENTS.md and follow the setup instructions before working. Private task body.";
+  const name = preview.slice(0, 63) + "…";
+  const graph = buildSessionsMap({ threads: [
+    thread("root"),
+    thread("auto", { name, preview, source: "vscode", parentThreadId: "root" }),
+    thread("renamed", { name: "Check setup", preview, source: "vscode", parentThreadId: "root" }),
+    thread("explicit", { name, preview: "A different task", parentThreadId: "root" }),
+  ] });
+  const title = (id: string) => graph.nodes.find(row => row.threadId === id)?.title;
+  assert.equal(title("auto"), "Untitled agent");
+  assert.equal(title("renamed"), "Check setup");
+  assert.equal(title("explicit"), name);
+});
+
+test("a fork keeps its recorded parent, independently of its source chat and workflow assignments", () => {
+  const graph = buildSessionsMap({
+    threads: [
+      thread("owner"), thread("sibling", { parentThreadId: "owner" }),
+      thread("fork", { forkedFromId: "sibling", parentThreadId: "owner",
+        source: { subAgent: { threadSpawn: { parentThreadId: "owner" } } } }),
+      thread("check", { parentThreadId: "fork" }),
+    ],
+    workflows: [
+      { id: "other", rootThreadId: "owner", status: "running" },
+      { id: "run", rootThreadId: "owner", status: "running", tasks: [{ assignedThreadId: "check" }] },
+    ],
+  });
+  assert.deepEqual(graph.edges, [
+    { source: "workflow:run", target: "thread:check", relation: "workflow" },
+    { source: "thread:owner", target: "thread:sibling" },
+    { source: "thread:owner", target: "thread:fork" },
+    { source: "thread:fork", target: "thread:check" },
+  ]);
+  assert.deepEqual(teamBranches(graph, "workflow:run"), { teams: [], solo: [] });
+  const cards = layoutSessions(graph);
+  const x = (id: string) => cards.find(card => card.id === "thread:" + id)!.position.x;
+  assert.ok(x("owner") < x("fork") && x("fork") < x("check"), "a workflow cannot move a child above its lead");
+});
+
+test("contradictory records, self-links and cycles cannot supply a parent", () => {
+  const rows = [
+    thread("a"), thread("b"),
+    thread("conflict", { parentThreadId: "a", source: { subagent: { thread_spawn: { parent_thread_id: "b" } } } }),
+    thread("duplicate", { parentThreadId: "a" }), thread("duplicate", { parentThreadId: "b" }),
+    thread("under-conflict", { parentThreadId: "duplicate" }), thread("self", { parentThreadId: "self" }),
+    thread("x", { parentThreadId: "y" }), thread("y", { parentThreadId: "x" }),
+    thread("valid", { parentThreadId: "a" }),
+  ];
+  for (const threads of [rows, rows.toReversed()]) {
+    const graph = buildSessionsMap({ threads, showAllChats: true });
+    assert.deepEqual(graph.edges, [{ source: "thread:a", target: "thread:valid" }]);
+  }
+});
+
+test("the chat limit never hides working or waiting agents with no visible parent", () => {
+  const graph = buildSessionsMap({ showAllChats: true, threads: [
+    ...Array.from({ length: 35 }, (_, updatedAt) => thread("chat" + updatedAt, { updatedAt })),
+    thread("working", { parentThreadId: "gone", status: { type: "active" } }),
+    thread("waiting", { source: { subAgent: "review" }, status: { type: "active", activeFlags: ["waitingOnApproval"] } }),
+  ] });
+  assert.equal(graph.nodes.filter(node => node.kind === "chat").length, 30);
+  assert.deepEqual(graph.nodes.filter(node => node.kind === "agent").map(node => [node.threadId, node.state]),
+    [["working", "working"], ["waiting", "needs you"]]);
+  assert.deepEqual(graph.edges, []);
+});
+
+test("a router ticket cannot reverse a parent link or duplicate it", () => {
+  const graph = buildSessionsMap({
+    threads: [thread("lead"), thread("router", { parentThreadId: "lead" }), thread("worker", { parentThreadId: "router" })],
+    router: { enabled: true, threadId: "router", tickets: [
+      { title: "Back link", threadId: "lead" }, { title: "Direct ticket", threadId: "worker" },
+    ] },
+  });
+  assert.deepEqual(graph.edges, [
+    { source: "thread:lead", target: "thread:router" },
+    { source: "thread:router", target: "thread:worker" },
+  ]);
 });

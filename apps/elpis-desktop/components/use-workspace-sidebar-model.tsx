@@ -167,7 +167,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     recentChats,
     ordered,
   } = sidebarModel;
-  const zen = useZenSession(previous, sidebarThreads, workflowRoots);
+  const zen = useZenSession(previous);
   const chatExpanded = useWorkspaceShortcuts({
     zen: zen.active,
     shortcutAction,
@@ -281,6 +281,11 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     sidebarState: orderState,
     setError,
   });
+  const openActions = {
+    ...(hasTerminal ? { onOpenInTui: openInTui } : {}),
+    ...(!split.pane ? { onOpenSplit: openSplit, onOpenZen: zen.enter } : {}),
+    ...(windowAvailable ? { onOpenWindow: openSessionWindow } : {}),
+  };
   const threadRow = createSidebarThreadRow({
     model: sidebarModel,
     runtime,
@@ -302,18 +307,13 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     loadChildren,
     chatReorder,
     desktop,
-    hasTerminal,
-    pane: split.pane,
-    windowAvailable,
     find,
     deleteChats,
     renameDisplayedThread,
     archiveChats,
     togglePin,
     toggleBookmark,
-    openInTui,
-    openSplit,
-    openSessionWindow,
+    openActions,
     organizationActions,
     attentionFor,
     chatsOf,
@@ -332,9 +332,6 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     pins,
     bookmarks,
     renameRequest,
-    pane: split.pane,
-    hasTerminal,
-    windowAvailable,
     find,
     chatsOf,
     attentionFor,
@@ -343,9 +340,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     archiveChats,
     togglePin,
     toggleBookmark,
-    openInTui,
-    openSplit,
-    openSessionWindow,
+    openActions,
     setRenameRequest,
     showTab,
     closeChatTab,

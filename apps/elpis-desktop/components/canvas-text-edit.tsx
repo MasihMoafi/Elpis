@@ -5,12 +5,14 @@ import { Input } from "@/components/ui/input";
 
 /** One inline edit: Enter or blur commits once; Escape closes without changing the graph. */
 export function CanvasTextEdit({
+  inline,
   value,
   label,
   maxLength,
   onSave,
   onCancel,
 }: {
+  inline?: boolean;
   value: string;
   label: string;
   maxLength: number;
@@ -32,6 +34,7 @@ export function CanvasTextEdit({
   return (
     <Input
       ref={field}
+      variant={inline ? "inline" : undefined}
       className="canvas-text-edit nodrag nowheel"
       aria-label={label}
       value={text}
@@ -43,6 +46,7 @@ export function CanvasTextEdit({
       onBlur={save}
       onKeyDown={event => {
         event.stopPropagation();
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === "Enter") {
           event.preventDefault();
           save();

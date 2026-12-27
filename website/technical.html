@@ -1,22 +1,22 @@
-<!-- README/article/template SHA256: 1fd7ed3645dabd99db19df14d26c1a8e8154f562837007a1892d1e7d5f28e839 -->
+<!-- README/article/template SHA256: 502dbabd966cecabb1d2fc584d5cd43c623274915e5673d61f7d5fedd8d7c963 -->
 <!doctype html>
 <html lang="en" data-theme="elpis">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="The current Elpis README: installation, admitted context, memory, continuity, providers, experimental pruning and work graphs, with verification limits and linked contracts.">
+  <meta name="description" content="How Elpis runs coding agents on Linux. Explore the Rust engine, Electron desktop app, Context Ledger, retrieval and multi-agent workflows.">
   <meta name="robots" content="index,follow">
   <meta name="theme-color" content="#0b0e0c">
   <title>Elpis Technical Guide — Architecture, Context, and Evidence</title>
   <link rel="canonical" href="https://elpis.masihmoafi.com/technical">
   <meta property="og:title" content="Elpis Technical Guide — Architecture, Context, and Evidence">
-  <meta property="og:description" content="Read how the Elpis open-source agent harness handles context, continuity, providers, work graphs, and auditable evidence.">
+  <meta property="og:description" content="How Elpis runs coding agents on Linux. Explore the Rust engine, Electron desktop app, Context Ledger, retrieval and multi-agent workflows.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://elpis.masihmoafi.com/technical">
   <meta property="og:image" content="https://elpis.masihmoafi.com/assets/technical/elpis-ui-20260909.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Elpis Technical Guide — Architecture, Context, and Evidence">
-  <meta name="twitter:description" content="Read how the Elpis open-source agent harness handles context, continuity, providers, work graphs, and auditable evidence.">
+  <meta name="twitter:description" content="How Elpis runs coding agents on Linux. Explore the Rust engine, Electron desktop app, Context Ledger, retrieval and multi-agent workflows.">
   <link rel="icon" href="./assets/branding/favicon-amber.svg">
   <link rel="stylesheet" href="./styles.css?v=amber-20261020">
   <link rel="stylesheet" href="./assets/branding/brand.css?v=amber-20261020">
@@ -188,20 +188,20 @@ Auditability</a></li>
 </ul>
 <h2 id="quickstart">Quickstart</h2>
 <p>Linux x86_64. Download from the <a
-href="https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5">v0.5.5
+href="https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4">v0.5.4
 release</a>:</p>
 <ul>
 <li><strong>Ubuntu 24.04 or Debian 13 and later</strong> —
-<code>sudo apt install ./elpis_0.5.5_amd64.deb ./elpis-desktop_0.5.5_amd64.deb</code>,
+<code>sudo apt install ./elpis_0.5.4_amd64.deb ./elpis-desktop_0.5.4_amd64.deb</code>,
 then <code>elpis-app</code>.</li>
 <li><strong>Fedora, Arch and Omarchy</strong> — Run
-<code>chmod +x Elpis-0.5.5-x86_64.AppImage</code>, then
-<code>./Elpis-0.5.5-x86_64.AppImage</code>. Add <code>elpis</code> to
+<code>chmod +x Elpis-0.5.4-x86_64.AppImage</code>, then
+<code>./Elpis-0.5.4-x86_64.AppImage</code>. Add <code>elpis</code> to
 open the terminal app.</li>
 <li><strong>Arch, Omarchy (native package):</strong>
 <code>git clone https://github.com/MasihMoafi/Elpis &amp;&amp; cd Elpis/packaging/aur/elpis-bin &amp;&amp; makepkg -si</code>.</li>
 <li><strong>Terminal app only:</strong>
-<code>curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.5/scripts/install-elpis.sh | bash</code>
+<code>curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.4/scripts/install-elpis.sh | bash</code>
 (read it first).</li>
 </ul>
 <p>Both apps share one engine and one state folder. Sign in with ChatGPT
@@ -308,13 +308,13 @@ Because that prefix never changes, provider prompt caching stays
 intact.</li>
 </ol>
 <h2 id="the-desktop-app">The desktop app</h2>
-<p>The desktop app runs the same engine as the terminal app and shares
-its state folder, <code>~/.elpis-next</code>.</p>
+<p>The Electron desktop app and the terminal share a Rust engine and a
+state folder, <code>~/.elpis-next</code>.</p>
 <p>Chat with GPT, Claude and Gemini models; use your ChatGPT or Claude
 subscription or an API key, and switch models without losing the thread.
 Use Context to inspect the files and instructions included with a
 message. The project Ledger lives in the sidebar. Import chats from
-Claude Code and Codex.</p>
+Claude Code, Codex and fx (saved text only).</p>
 <p>Choose a light or dark palette in Settings → Appearance.</p>
 <p><img src="./assets/technical/themes.gif"
 alt="One Elpis desktop chat in six themes: Elpis dark and light, Midnight dark, Paper light, Plum dark and Midnight light" /></p>

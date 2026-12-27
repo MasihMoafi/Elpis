@@ -354,6 +354,17 @@ test('Matilda keeps one local blocker per source and opens the owner without sen
   assert.equal(await inbox.getByRole('button').count(), 2);
   assert.doesNotMatch(await mini.innerText(), /private/);
   if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'matilda-blockers.png') });
+  await inbox.getByRole('button', { name: /Release.*Goal blocked/ }).click();
+  await mini.waitFor({ state: 'hidden' });
+  goal('blocked');
+  await page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda' }).click();
+  await inbox.getByText('Blocked work · 2').waitFor();
+  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'matilda-seen.png') });
+  assert.equal(await inbox.getByText(/Needs your attention/).count(), 0);
+  goal('active');
+  await inbox.getByText('Goal blocked', { exact: true }).waitFor({ state: 'hidden' });
+  goal('blocked');
+  await inbox.getByText('Needs your attention · 1').waitFor();
   goal('active');
   await inbox.getByText('Goal blocked', { exact: true }).waitFor({ state: 'hidden' });
   await owner.click();

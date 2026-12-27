@@ -208,7 +208,10 @@ function createBrowserImpl({
     if (!tab) return;
     const order = [...tabs.keys()],
       index = order.indexOf(id as string);
-    tabs.delete(id as string);
+    // A native close can detach webContents before destroyed. Publish only after
+    // both the tab and the agent's reference to it are gone.
+    tabs.delete(tab.id);
+    agent.forget(tab.id);
     liveCaptures.delete(tab.id);
     if (!host.isDestroyed()) host.contentView.removeChildView(tab.view);
     const webContents = tab.view.webContents;

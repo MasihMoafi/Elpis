@@ -185,6 +185,7 @@ function WhisperTypeSettings({
         }
       >
         <OptionSelect
+          name="transcriptionModel"
           aria-label="OpenRouter transcription model"
           aria-describedby="openrouter-transcription-status"
           className="settings-choice"
@@ -317,6 +318,19 @@ function WhisperTypeSettings({
 type Speaking = { available: boolean; voices?: string[]; voice?: string };
 const named = (voice: string) => voice.charAt(0).toUpperCase() + voice.slice(1);
 
+function useActiveSettings(active: boolean, refreshKey: number, load: () => Promise<void>, request: { current: number }) {
+  const showing = useRef(active);
+  useEffect(() => {
+    showing.current = active;
+    if (active) void load();
+    return () => {
+      showing.current = false;
+      request.current++;
+    };
+  }, [active, refreshKey, load, request]);
+  return showing;
+}
+
 function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: number }) {
   const reader = useReadAloudSource(active);
   const [speaking, setSpeaking] = useState<Speaking | null>(null);
@@ -324,8 +338,7 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
-  const request = useRef(0),
-    showing = useRef(active);
+  const request = useRef(0);
   const load = useCallback(async () => {
     const read = ++request.current;
     try {
@@ -339,14 +352,8 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
       if (read === request.current) setError(message(e));
     }
   }, []);
-  useEffect(() => {
-    showing.current = active;
-    if (active) void load();
-    return () => {
-      showing.current = false;
-      request.current++;
-    };
-  }, [active, refreshKey, load]);
+  const showing = useActiveSettings(active, refreshKey, load, request);
+  const separate = !!reader.hasChatGPTReader || reader.voice === "af_ChatGPT";
   async function choose(voice: string) {
     const write = ++request.current;
     setPendingVoice(voice);
@@ -354,10 +361,10 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
     setError("");
     setSaved(false);
     try {
-      if (voice === "installed" || voice === "af_jessica") {
+      if (voice === "installed" || voice === "af_jessica" || voice === "af_ChatGPT") {
         await api("/read-aloud/settings", { source: "local", model: null, voice: voice === "installed" ? null : voice });
       } else {
-        const value = await api<Speaking>("/voice/choice", { voice });
+        const value = await api<Speaking>("/voice/choice", separate ? { voice, callsOnly: true } : { voice });
         if (write === request.current) setSpeaking(value);
         else if (showing.current) await load();
       }
@@ -376,34 +383,51 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
   const selected = local ? reader.voice ?? "installed"
     : reader.source && reader.source !== "chatgpt" ? "provider"
     : reader.source === "chatgpt" ? reader.voice ?? "" : speaking?.voice ?? "";
-  const visible = !!(voices.length || installed || reader.hasJessica);
+  const voiceOptions = voices.map(voice => <option key={voice} value={voice}>{named(voice)}</option>);
+  const changingCall = separate && !!pendingVoice && voices.includes(pendingVoice);
+  const readingLabel = separate ? "Read Aloud" : "Voice for calls and reading";
+  const visible = !!(voices.length || installed || reader.hasJessica || separate);
   const other = selected && !voices.includes(selected) && selected !== "installed" && selected !== "af_jessica";
   return (
     <SettingsGroup title="Voice">
+      {separate && voices.length > 0 && (
+        <SettingRow title="Voice calls">
+          <OptionSelect aria-label="Voice calls" className="settings-choice" disabled={busy}
+            value={changingCall ? pendingVoice ?? "" : speaking?.voice ?? ""}
+            onChange={e => void choose(e.target.value)}>
+            {voiceOptions}
+          </OptionSelect>
+        </SettingRow>
+      )}
       <SettingRow
-        title="Voice for calls and reading"
-        description={local || selected === "provider"
-          ? `This reader works in every chat, Matilda and Love Spot. Calls use ${speaking?.voice ? named(speaking.voice) : "ChatGPT"}.`
-          : speaking && !speaking.available
-            ? "Connect ChatGPT under Models & accounts to choose a voice."
-            : "ChatGPT streams this voice for calls and Read Aloud in every chat, Matilda and Love Spot."}
+        title={readingLabel}
+        description={separate
+          ? selected === "af_ChatGPT" ? "ChatGPT chooses the reading voice. No voice call is started."
+            : "Choose ChatGPT to read text with your subscription without starting a call."
+          : local || selected === "provider"
+            ? `This reader works in every chat, Matilda and Love Spot. Calls use ${speaking?.voice ? named(speaking.voice) : "ChatGPT"}.`
+            : speaking && !speaking.available
+              ? "Connect ChatGPT under Models & accounts to choose a voice."
+              : "ChatGPT streams this voice for calls and Read Aloud in every chat, Matilda and Love Spot."}
       >
         <OptionSelect
-          aria-label="Voice for calls and reading"
+          aria-label={readingLabel}
           className="settings-choice"
-          value={pendingVoice ?? (visible ? selected : "")}
+          value={pendingVoice && !changingCall ? pendingVoice : visible ? selected : ""}
           aria-busy={busy}
           disabled={busy || !visible}
           onChange={e => void choose(e.target.value)}
         >
-          {voices.map(voice => (
-            <option key={voice} value={voice}>{named(voice)}</option>
-          ))}
+          {separate && <option value="af_ChatGPT" disabled={!reader.hasChatGPTReader}>ChatGPT</option>}
+          {separate && reader.source === "chatgpt" && selected && <option value={selected} disabled>Live Voice</option>}
+          {!separate && voiceOptions}
           {(reader.hasJessica || selected === "af_jessica") && (
-            <option value="af_jessica" data-hint="Read Aloud only">Jessica</option>
+            <option value="af_jessica" data-hint={separate ? undefined : "Read Aloud only"}>Jessica</option>
           )}
-          {(installed || local) && <option value="installed" data-hint="Read Aloud only">Installed reader</option>}
-          {other && <option value={selected} disabled>{reader.voice || reader.source}</option>}
+          {(!separate || selected === "installed") && (installed || local) &&
+            <option value="installed" data-hint="Read Aloud only">Installed reader</option>}
+          {other && selected !== "af_ChatGPT" && !(separate && reader.source === "chatgpt") &&
+            <option value={selected} disabled>{reader.voice || reader.source}</option>}
           {(!visible || !selected) && <option value="" disabled>{speaking ? "Unavailable" : "Reading…"}</option>}
         </OptionSelect>
       </SettingRow>
@@ -437,8 +461,7 @@ export function VoiceSettings({
   const [route, setRoute] = useState<Route | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const request = useRef(0),
-    showing = useRef(active);
+  const request = useRef(0);
   const load = useCallback(async () => {
     const read = ++request.current;
     setError("");
@@ -456,14 +479,7 @@ export function VoiceSettings({
       if (read === request.current) setLoading(false);
     }
   }, []);
-  useEffect(() => {
-    showing.current = active;
-    if (active) void load();
-    return () => {
-      showing.current = false;
-      request.current++;
-    };
-  }, [active, refreshKey, load]);
+  const showing = useActiveSettings(active, refreshKey, load, request);
   const server = config?.servers.find(item => item.name === "whispertype");
   async function save(body: Record<string, unknown>) {
     const write = ++request.current;

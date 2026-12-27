@@ -79,13 +79,15 @@ test("shared subscription chat preserves the launcher proxy while private and cr
     const executable = path.join(root, "engine.mts"), trace = path.join(root, "env.jsonl");
     fs.writeFileSync(executable, `#!${process.execPath}
 import fs from "node:fs";
-const names = ${JSON.stringify([...Object.keys(proxy), "NATIVE_PROXY_TRACE", "OPENAI_CREDITS_API_KEY"])};
+const names = ${JSON.stringify([...Object.keys(proxy), "NATIVE_PROXY_TRACE", "OPENAI_CREDITS_API_KEY", "MALLOC_ARENA_MAX"])};
 const env = Object.fromEntries(names.filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
 fs.appendFileSync(process.env.NATIVE_PROXY_TRACE, JSON.stringify({ pid: process.pid, env }) + "\\n");
 await import(${JSON.stringify(new URL("./fake-app-server.mts", import.meta.url).href)});
 `, { mode: 0o755 });
     const values = { ...proxy, ELPIS_ENGINE_BIN: executable, ELPIS_BRIDGE_SOCKET: path.join(root, "bridge.sock"), NATIVE_PROXY_TRACE: trace, ELPIS_OPENAI_CREDITS_ONLY: "0", OPENAI_CREDITS_API_KEY: "test-only-credit-key" };
-    const before = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
+    const before = Object.fromEntries([...Object.keys(values), "MALLOC_ARENA_MAX", "GLIBC_TUNABLES"].map(name => [name, process.env[name]]));
+    delete process.env.MALLOC_ARENA_MAX;
+    delete process.env.GLIBC_TUNABLES;
     Object.assign(process.env, values);
     t.after(async () => {
         await shutdownRuntime();
@@ -113,7 +115,11 @@ await import(${JSON.stringify(new URL("./fake-app-server.mts", import.meta.url).
     };
     await t.test("shared subscription chat engine inherits launcher proxy", async () => {
         const entry = await startSharedEngine().promise;
-        try { await checkEnv(entry?.child?.pid, true); } finally { await shutdownRuntime(); }
+        try {
+            const env = await checkEnv(entry?.child?.pid, true);
+            assert.equal(env.MALLOC_ARENA_MAX, process.platform === "linux" ? "4" : undefined);
+            assert.equal(process.env.MALLOC_ARENA_MAX, undefined);
+        } finally { await shutdownRuntime(); }
     });
     await t.test("shared credits engine remains direct", async () => {
         process.env.ELPIS_OPENAI_CREDITS_ONLY = "1";
@@ -129,6 +135,21 @@ await import(${JSON.stringify(new URL("./fake-app-server.mts", import.meta.url).
     await t.test("private helper engine", async () => {
         const child = spawnPrivate();
         try { await checkEnv(child.pid); } finally { const exited = once(child, "exit"); child.kill(); await exited; }
+    });
+    await t.test("private helpers honor explicit allocator settings", async () => {
+        for (const [key, value] of [["MALLOC_ARENA_MAX", "8"], ["GLIBC_TUNABLES", "glibc.malloc.arena_max=6"]] as const) {
+            process.env[key] = value;
+            const child = spawnPrivate();
+            try {
+                const env = await checkEnv(child.pid);
+                assert.equal(env.MALLOC_ARENA_MAX, key === "MALLOC_ARENA_MAX" ? value : undefined);
+            } finally {
+                delete process.env[key];
+                const exited = once(child, "exit");
+                child.kill();
+                await exited;
+            }
+        }
     });
     await t.test("standalone app-server connection", async () => {
         fs.writeFileSync(trace, "");

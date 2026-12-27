@@ -24,13 +24,13 @@ test('the draft has space above and beside its first line, including inline math
         const target = document.elementFromPoint(rect.left + 20, rect.bottom - 4) === input;
         const lines = Math.floor((ink.height - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight) + 0.01);
         // Compare both rectangles to the preceding installed field, including its bottom padding.
-        form.style.setProperty('--draft-min', 'calc(2lh + 16px)');
+        form.style.setProperty('--draft-min', 'calc(2lh + 20px)');
         const added = [box.height - form.getBoundingClientRect().height, rect.height - input.getBoundingClientRect().height];
         form.style.removeProperty('--draft-min');
         return { gaps, lines, toolbarGap, added, target };
       });
       assert.deepEqual(gaps, [22, 22, 20]);
-      if (lines === 2) assert.deepEqual(added, [4, 4], 'the box and editable area each gain four pixels over the last release');
+      if (lines === 2) assert.deepEqual(added, [-8, -8], 'short drafts keep two lines in eight fewer pixels');
       assert.ok(target, 'the extra space belongs to the text input');
       assert.equal(Math.round(toolbarGap), 12, 'the toolbar keeps its original gap');
       if (text.endsWith('Third line')) assert.equal(lines, 3);
@@ -143,7 +143,7 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
   } finally { await f.close(); }
 });
 
-test('New chat joins the project bar to the frame without cutting the editor corners', async () => {
+test('New chat joins the project bar to the frame and keeps its hide control aligned', async () => {
   const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle: 'rounded' }) } });
   try {
     await f.open('chat-a');
@@ -169,7 +169,32 @@ test('New chat joins the project bar to the frame without cutting the editor cor
         };
       });
       assert.deepEqual(shape, { aligned: true, joined: true, rounded: true });
+      const alignment = await tray.evaluate((bar: HTMLElement) => {
+        const centre = (element: Element) => {
+          const rect = element.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        };
+        const toggle = document.querySelector('.composer-toggle'), composer = document.querySelector('.composer'),
+          environment = bar.querySelector('[data-composer-control="environment"]'), project = bar.querySelector('[data-composer-control="project"]');
+        if (!toggle || !composer || !environment || !project) throw Error('Missing composer control');
+        return { toggle: centre(toggle), environment: centre(environment), project: centre(project), composer: centre(composer) };
+      });
+      assert.ok(Math.abs(alignment.toggle.y - alignment.environment.y) < 0.6,
+        `Hide chat box shares Local's centre line: ${JSON.stringify(alignment)}`);
+      assert.ok(Math.abs(alignment.toggle.y - alignment.project.y) < 0.6,
+        `Hide chat box shares the project chip's centre line: ${JSON.stringify(alignment)}`);
+      assert.ok(Math.abs(alignment.toggle.x - alignment.composer.x) < 0.6,
+        `Hide chat box stays horizontally centred: ${JSON.stringify(alignment)}`);
     }
+    await f.page.getByRole('button', { name: 'Hide chat box', exact: true }).click();
+    assert.equal(await f.composer.isVisible(), false);
+    const folded = await f.page.locator('.composer').evaluate((form: HTMLElement) => {
+      const strip = form.getBoundingClientRect(), toggle = form.querySelector('.composer-toggle')!.getBoundingClientRect();
+      return { strip: (strip.top + strip.bottom) / 2, toggle: (toggle.top + toggle.bottom) / 2 };
+    });
+    assert.ok(Math.abs(folded.toggle - folded.strip) < 0.6, `folded Hide chat box stays centred: ${JSON.stringify(folded)}`);
+    await f.page.getByRole('button', { name: 'Show chat box', exact: true }).press('Enter');
+    await f.composer.and(f.page.locator(':focus')).waitFor();
     assert.equal(await f.composer.inputValue(), 'Draft · پیش نویس');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
@@ -281,6 +306,59 @@ for (const colorScheme of ['light']) for (const running of [false, true]) test(`
   }
   });
 
+test('showing Fast from the right-click menu keeps a running chat’s confirmed speed even when speed changes are unavailable', async (t: import('node:test').TestContext) => {
+  const f = await fixture({ width: 1200, height: 800, running: true, colorScheme: 'dark',
+    storage: { 'elpis-preferences-v1': JSON.stringify({ hiddenComposerControls: 'fast,voice' }) },
+    threads: [{ id: 'chat-a', name: 'Fix the parser', preview: 'Fix the parser', cwd: '/tmp/chat',
+      model: 'sol', modelProvider: 'openai', serviceTier: 'priority', status: { type: 'active' },
+      desktopAccess: { writable: true, mode: 'direct' } }],
+  });
+  t.after(f.close);
+  const { page, composer } = f;
+  await f.open('chat-a');
+  await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+  await composer.fill('Keep this draft — ادامه بده');
+  const add = page.getByRole('button', { name: 'Add files and more', exact: true });
+  const fast = page.getByRole('button', { name: 'Fast mode', exact: true });
+  assert.equal(await fast.count(), 0);
+  await add.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+  await menu.getByText('Show buttons in chat', { exact: true }).waitFor();
+  await menu.getByRole('menuitemcheckbox', { name: 'Fast mode', checked: false, exact: true }).click();
+  await menu.getByRole('menuitemcheckbox', { name: 'Voice chat', checked: false, exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await fast.hover();
+  assert.equal(await fast.isDisabled(), true);
+  assert.equal(await fast.getAttribute('aria-pressed'), 'true');
+  await page.getByRole('tooltip').filter({ hasText: 'Fast is on. Speed changes are unavailable for this model.' }).waitFor();
+  assert.equal(await fast.evaluate((button: HTMLElement) => getComputedStyle(button).opacity), '1');
+  assert.equal(await composer.inputValue(), 'Keep this draft — ادامه بده');
+  assert.deepEqual(f.posts.filter(({ path }: { path: string }) => /\/(service-tier|turns|steer|settings)$/.test(path)), []);
+  assert.deepEqual(f.errors, []);
+});
+
+test('choosing the current speed again sends no request, including after switching to Fast', async (t: import('node:test').TestContext) => {
+  const f = await fixture({ routes: {
+    '/api/models': () => ({ data: [{ id: 'sol', model: 'sol', displayName: 'Sol',
+      serviceTiers: [{ id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }] }] }),
+    '/api/threads/chat-a/service-tier': () => ({ serviceTier: 'fast' }),
+  } });
+  t.after(f.close);
+  await f.open('chat-a');
+  const fast = f.page.getByRole('button', { name: 'Fast mode', exact: true });
+  const speedChanges = () => f.posts.filter(({ path }: { path: string }) => path.endsWith('/service-tier'));
+  await fast.click();
+  await f.page.getByRole('menuitem', { name: /Standard/ }).click();
+  assert.deepEqual(speedChanges(), []);
+  await fast.click();
+  await f.page.getByRole('menuitem', { name: 'Fast', exact: true }).click();
+  await f.page.getByRole('button', { name: 'Fast mode', exact: true, pressed: true }).waitFor();
+  await fast.click();
+  await f.page.getByRole('menuitem', { name: 'Fast', exact: true }).click();
+  assert.deepEqual(speedChanges(), [{ path: '/api/threads/chat-a/service-tier', body: { serviceTier: 'priority' } }]);
+  assert.deepEqual(f.errors, []);
+});
+
 test('Fast stays on screen, switched off with its reason, when the chat model offers no Fast tier', async (t: import('node:test').TestContext) => {
   const f = await fixture({ width: 1100, height: 700, colorScheme: 'light', routes: {
     '/api/models': () => ({ data: [{ id: 'sol', model: 'sol', displayName: 'Sol', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], serviceTiers: [] }], nextCursor: null }),
@@ -292,7 +370,8 @@ test('Fast stays on screen, switched off with its reason, when the chat model of
   await fast.waitFor();
   assert.equal(await fast.isDisabled(), true, 'a model without a Fast tier cannot switch Fast on');
   assert.equal(await fast.getAttribute('aria-pressed'), 'false');
-  assert.match(await fast.getAttribute('title'), /not offered for this model/);
+  await fast.hover();
+  await f.page.getByRole('tooltip').filter({ hasText: 'Fast is not offered for this model.' }).waitFor();
   await f.page.locator('.composer').evaluate((element: HTMLElement) => { element.style.width = '520px'; });
   await fast.waitFor({ state: 'hidden' });
   await f.page.getByRole('button', { name: 'Add files and more' }).click();

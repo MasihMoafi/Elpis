@@ -39,7 +39,7 @@ export async function loadConversationPage(
   cursor?: string | null,
 ): Promise<ThreadPage> {
   const [chats, runs] = await Promise.all([
-    request(`/threads?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`),
+    request(`/threads?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : "&includePinned=true"}`),
     cursor ? null : request("/threads?limit=100&includeAgentRuns=true"),
   ]);
   if (!Array.isArray(chats.data) || (runs && !Array.isArray(runs.data)))

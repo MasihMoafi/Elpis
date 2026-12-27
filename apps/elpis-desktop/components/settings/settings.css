@@ -13,8 +13,12 @@
 .settings-mode .settings-page-heading { flex:1 1 16rem; overflow-wrap:anywhere; }
 .settings-mode .settings-page .settings-page-header h2, .automations .settings-page-header h2 { font-size:var(--page-title-size); font-weight:600; overflow-wrap:anywhere; }
 .settings-mode .settings-page .settings-page-header > :not(.settings-page-heading) { margin-top:0; max-width:100%; }
-.settings-mode .settings-page .settings-group-heading { margin-bottom:4px; gap:8px; }
-.settings-mode .settings-page .settings-group-description { margin:0 0 4px; overflow-wrap:anywhere; }
+/* The accent occupies the gutter, not a separate text column. Match the rows' border and inset. */
+.settings-mode .settings-page .settings-group { --group-inset:calc(1px + var(--page-row-inset)); }
+.settings-mode .settings-page .settings-group-heading { margin-bottom:var(--space-2); gap:var(--space-2); }
+.settings-mode .settings-page .settings-group-heading:has(> h3) { position:relative; padding-inline-start:var(--group-inset); }
+.settings-mode .settings-page .settings-group-heading:has(> h3)::before { position:absolute; inset-inline-start:0; }
+.settings-mode .settings-page .settings-group-description { margin:0 0 var(--space-2); padding-inline:var(--group-inset); overflow-wrap:anywhere; }
 /* Every row draws a top hairline; the first is clipped, so rows wrapped in forms still get dividers. */
 .settings-rows { border:1px solid var(--border); background:var(--card); min-width:0; overflow:hidden; }
 /* Anything in a card that is not a row (action buttons, an alert) keeps the rows' inset, never touching the card's edge
@@ -53,6 +57,13 @@
 .middle-path-head { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .middle-path-tail { flex:none; white-space:nowrap; }
 .settings-row-control .settings-path.unset { font:inherit; font-size:var(--text-sm); direction:ltr; }
+/* The saved label sizes the editor. Both action sets share a track so changing buttons cannot move it. */
+.settings-folder { display:contents; }
+.settings-folder .settings-path:has(input) { position:relative; overflow:visible; }
+.settings-folder .settings-path:has(input) > bdi { visibility:hidden; }
+.settings-folder .settings-path input { position:absolute; inset:0; }
+.settings-folder-actions { display:grid; min-width:0; }
+.settings-folder-actions > div { grid-area:1 / 1; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--settings-field-gap); }
 .settings-notice { margin:8px 2px 0; font-size:var(--text-sm); color:var(--muted-foreground); }
 .settings-notice.alert { color:var(--destructive); }
 .settings-badge { display:inline-flex; align-items:center; height:20px; padding:0 7px; border:1px solid var(--border); font-size:var(--text-small); font-weight:500; color:var(--muted-foreground); white-space:nowrap; }
@@ -154,7 +165,7 @@
 .settings-model-forms .settings-model-controls { grid-template-columns:minmax(0,1fr) auto; }
 .settings-page .field { gap:var(--settings-field-gap); }
 .settings-page details:not(.settings-disclosure) > :not(summary) { margin-top:var(--settings-field-gap); }
-.settings-page :is([data-slot="input"], [data-slot="select-trigger"], .model-picker-trigger, .search-field) { height:var(--settings-control-h); min-height:var(--settings-control-h); font-size:var(--text-sm); }
+.settings-page :is([data-slot="input"]:not(:where([data-variant="inline"])), [data-slot="select-trigger"], .model-picker-trigger, .search-field) { height:var(--settings-control-h); min-height:var(--settings-control-h); font-size:var(--text-sm); }
 .settings-page [data-slot="textarea"] { font-size:var(--text-sm); }
 .settings-page [data-settings-file] { font-size:var(--code-size, 13px); white-space:pre-wrap; overflow-wrap:anywhere; }
 .settings-page .field { font-size:var(--text-sm); }

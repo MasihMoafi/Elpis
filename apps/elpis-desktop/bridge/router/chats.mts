@@ -212,9 +212,13 @@ export function createChats(client: ChatsClient, workspace?: ChatWorkspace): Cha
       try {
         await client.send(id, { text, ...(effort ? { effort } : {}), ...attached(pictures) });
       } catch (error) {
-        // A chat whose first message was refused would stay in his sidebar empty: it goes to the archive.
-        await client.archiveThread(id, {}).catch(() => {});
-        throw error;
+        // Only a definitive refusal leaves a known-empty chat. A timeout can follow dispatch.
+        const failure = error as { status?: number; code?: number; connectionClosed?: boolean } | null;
+        if (!failure?.connectionClosed && (failure?.status === 400 || failure?.code === -32602)) {
+          await client.archiveThread(id, {}).catch(() => {});
+          throw error;
+        }
+        throw new Error(`Chat ${id} was created. First message unconfirmed. Check its history before retrying.`, { cause: error });
       }
       // The chat exists and runs: nothing read after this may fail the start, or a retry would open a second one.
       const first = text.trim().split("\n")[0] ?? "";

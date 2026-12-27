@@ -363,6 +363,24 @@ if (process.argv.includes("app-server")) {
     assert.deepEqual(resultOf(await fixture.call("thread/list", { ...params, archived: true })).data, []);
   });
 
+  test("ancestor recovery preserves the workflow and skips contradictory or archived helpers", async t => {
+    const ids = ["valid", "moved", "archived", "conflict"];
+    const store = { _delegations: Object.fromEntries(ids.map(id => [id, {
+      parentThreadId: "chat", workflowRunId: "run", workflowAgentId: id,
+    }])) };
+    const fixture = await setup(t, { pages: { first: { data: [], nextCursor: null } }, threads: {
+      valid: { thread: thread("valid", 1) },
+      moved: { thread: thread("moved", 1, { parentThreadId: "other" }) },
+      archived: { thread: thread("archived", 1, { archived: true }) },
+      conflict: { thread: thread("conflict", 1, { source: { subAgent: { thread_spawn: { parent_thread_id: "other" } } } }) },
+    } }, store);
+    const rows = resultOf(await fixture.call("thread/list", { ancestorThreadId: "chat", archived: false })).data;
+    assert.deepEqual(rows.map(row => row.id), ["valid"]);
+    assert.equal(rows[0]?.parentThreadId, "chat");
+    assert.equal(Reflect.get(rows[0]!, "workflowRunId"), "run");
+    assert.equal(Reflect.get(rows[0]!, "workflowAgentId"), "valid");
+  });
+
   test("81 saved roots are discovered concurrently with a bounded read window", async t => {
     const store: Record<string, SavedRow> = {}, threads: Record<string, { thread: ReturnType<typeof thread> }> = {};
     for (let i = 0; i < 81; i++) {

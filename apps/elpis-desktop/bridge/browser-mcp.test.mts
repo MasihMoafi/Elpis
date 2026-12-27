@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -6,10 +6,10 @@ import { createInterface } from "node:readline";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { browserMcpConfig, handleMcp, callBrowser } from "./browser-mcp.mts";
+import { browserMcpConfig, desktopTransport, handleMcp, callBrowser } from "./browser-mcp.mts";
 type Result = { page: string; session: string };
 type Response = {
-  result: { protocolVersion: string; tools: { name: string }[]; content: { text: string }[]; isError: boolean };
+  result: { protocolVersion: string; tools: { name: string; description?: string }[]; content: { text: string }[]; isError: boolean };
   error: { code: number };
 };
 const browserResult = async (value: Promise<unknown>) => (await value) as Result;
@@ -113,7 +113,7 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
   endpoint.setResolver(() => ({ call: async (name: string, args: unknown) => ({ name, args }) }));
   const capability = endpoint.scope("fixture");
   const config = browserMcpConfig(endpoint.path, process.execPath, capability)["mcp_servers.elpis_browser"];
-  assert.equal(config.command, process.execPath);
+  if (process.env.ELPIS_TEST_NATIVE_TOOLS) assert.equal(path.basename(config.command), "elpis-desktop-tool");
   assert.equal(config.env.ELPIS_BROWSER_SOCKET, endpoint.path);
   const child = spawn(config.command, config.args, {
     env: { ...process.env, ...config.env },
@@ -136,7 +136,11 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
   try {
     const init = await rpc("initialize", { protocolVersion: "2024-11-05" });
     assert.equal(init.result.protocolVersion, "2024-11-05");
-    assert.ok((await rpc("tools/list")).result.tools.some(tool => tool.name === "document_read"));
+    const tools = (await rpc("tools/list")).result.tools;
+    assert.deepEqual(tools, (await import("./browser-mcp.mts")).tools);
+    assert.ok(tools.some(tool => tool.name === "document_read"));
+    assert.match(tools.find(tool => tool.name === "session_start")?.description ?? "", /desktop.*sibling/i);
+    assert.match(tools.find(tool => tool.name === "session_message")?.description ?? "", /session_status.*sibling.*peer.*child/);
     const call = await rpc("tools/call", {
       name: "browser_open",
       arguments: { url: "https://example.com" },
@@ -196,12 +200,99 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
   await assert.rejects(callBrowser(endpoint.path, "browser_tabs", {}));
 });
 
+async function browserStdio(t: TestContext, command: string) {
+  const endpoint = await startBrowserAgentSocket();
+  t.after(() => endpoint.close());
+  const config = browserMcpConfig(endpoint.path, process.execPath, endpoint.scope("owner"))["mcp_servers.elpis_browser"];
+  // Keep the host's ELPIS_THREAD_ID and connection record out of both transports.
+  const child = spawn(command, config.args, { env: config.env, stdio: ["pipe", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout });
+  const replies = lines[Symbol.asyncIterator]();
+  t.after(() => {
+    lines.close();
+    child.stdin.end();
+    child.kill();
+  });
+  const send = (line: string) => child.stdin.write(line + "\n");
+  const call = (id: string | number, params: object) =>
+    send(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "browser_tabs", ...params } }));
+  const read = async () => {
+    const line = await replies.next();
+    assert.ok(!line.done, "browser transport exited before replying");
+    return JSON.parse(line.value) as Response & { id: unknown; jsonrpc: string };
+  };
+  return { endpoint, send, call, read };
+}
+
+// The packaged Linux run exercises the same contract against both executables.
+for (const command of new Set([process.execPath, desktopTransport(process.execPath)])) {
+  const transport = path.basename(command);
+  test(`${transport} returns overlapping browser calls in completion order with their own ids and sessions`, { timeout: 10000 }, async t => {
+    const { endpoint, call, read } = await browserStdio(t, command);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    t.after(() => release.resolve());
+    endpoint.setResolver((session: string) => ({
+      call: async () => {
+        if (session === "slow") {
+          started.resolve();
+          await release.promise;
+        }
+        return { session };
+      },
+    }));
+    call("1", { _meta: { threadId: "slow" } });
+    await started.promise;
+    call(1, { _meta: { threadId: "fast" } });
+    const fast = await read();
+    assert.equal(fast.id, 1);
+    assert.deepEqual(JSON.parse(fast.result.content[0]!.text), { session: "fast" });
+    release.resolve();
+    const slow = await read();
+    assert.equal(slow.id, "1");
+    assert.deepEqual(JSON.parse(slow.result.content[0]!.text), { session: "slow" });
+  });
+
+  test(`${transport} rejects malformed input and missing host metadata, then accepts a valid call`, { timeout: 10000 }, async t => {
+    const { endpoint, send, call, read } = await browserStdio(t, command);
+    const sessions: string[] = [];
+    endpoint.setResolver((session: string) => {
+      sessions.push(session);
+      return { call: async () => ({ session }) };
+    });
+    const oversized = JSON.stringify({ id: 0, method: "ping", pad: "x".repeat(70000) });
+    for (const [line, code] of [
+      ["{", -32700],
+      ["null", -32600],
+      [oversized, -32700],
+    ] as const) {
+      send(line);
+      const reply = await read();
+      assert.equal(reply.jsonrpc, "2.0");
+      assert.equal(reply.id, null);
+      assert.equal(reply.error.code, code);
+    }
+    call(2, { arguments: { sessionId: "owner", threadId: "owner" } });
+    const denied = await read();
+    assert.equal(denied.id, 2);
+    assert.equal(denied.result.isError, true);
+    assert.match(denied.result.content[0]!.text, /host-owned session metadata/i);
+    assert.deepEqual(sessions, []);
+    call(3, { _meta: { threadId: "child" } });
+    const accepted = await read();
+    assert.equal(accepted.id, 3);
+    assert.deepEqual(JSON.parse(accepted.result.content[0]!.text), { session: "child" });
+    assert.deepEqual(sessions, ["child"]);
+  });
+}
+
 test("the same schedule tool follows a desktop restart and rejects a different chat or revoked scope", { timeout: 10000 }, async () => {
-  const { scheduleMcpConfig } = await import("./schedule-mcp.mts");
+  const { scheduleMcpConfig, tools } = await import("./schedule-mcp.mts");
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "schedule-reconnect-"));
   const connectionFile = path.join(home, "connection.json");
   let endpoint = await startBrowserAgentSocket({ connectionFile });
   const config = scheduleMcpConfig(connectionFile, endpoint.scope("chat"), process.execPath)["mcp_servers.elpis_automations"];
+  if (process.env.ELPIS_TEST_NATIVE_TOOLS) assert.equal(path.basename(config.command), "elpis-desktop-tool");
   const child = spawn(config.command, config.args, { env: config.env, stdio: ["pipe", "pipe", "pipe"] });
   const lines = createInterface({ input: child.stdout });
   const replies = lines[Symbol.asyncIterator]();
@@ -212,6 +303,11 @@ test("the same schedule tool follows a desktop restart and rejects a different c
     return reply.result;
   };
   try {
+    if (process.env.ELPIS_TEST_NATIVE_TOOLS) {
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/list" }) + "\n");
+      const listed = JSON.parse((await replies.next()).value as string) as Response;
+      assert.deepEqual(listed.result.tools, tools);
+    }
     endpoint.setSchedules(() => ({ automations: ["first"] }));
     assert.deepEqual(JSON.parse((await call()).content[0]!.text), { automations: ["first"] });
     await endpoint.close();
@@ -378,4 +474,78 @@ test("only Matilda can write short sidebar summaries for ordinary chats across d
   await call({ id, summary: "اصلاح پیمایش" });
   assert.deepEqual(changes, [summaryKey, summaryKey]);
   assert.deepEqual(JSON.parse(createStateStore(file).snapshot().values![summaryKey]!), { [id]: "اصلاح پیمایش" });
+});
+
+test("desktop peer starts only after consent, keeps credits and never resends on a lost reply", async t => {
+  const { sessionMail } = await import("./session-mail.mts");
+  const endpoint = await startBrowserAgentSocket();
+  t.after(() => endpoint.close());
+  const from = "12345678-0000-7000-8000-0123456789ab", peer = "12345678-0000-7000-8000-0123456789ac";
+  const model = "openai-credits/gpt-6.3-astra", cwd = "/project", text = "Measure build time";
+  let consent = false, routed = model, count = 0, sends = 0, child = false;
+  endpoint.setMail(sessionMail({
+    contextSwitches: async () => ({ subagents: true }),
+    readThreadMetadata: async id => ({ id, cwd, parentThreadId: child ? peer : null, desktopAccess: { writable: true } }),
+    notifyActiveInbox: async () => assert.fail(), requestInboxReply: async () => assert.fail(),
+    createThread: async body => {
+      assert.deepEqual(body, { model, cwd, permissions: "ask" });
+      count++;
+      return { thread: { id: peer, model: routed } };
+    },
+    send: async (id, body) => {
+      assert.equal(id, peer);
+      assert.deepEqual(body, { model, text, permissions: "ask" });
+      if (++sends === 2) throw Error("lost reply");
+      return { turn: { id: "turn" } };
+    },
+  }, os.tmpdir(), async request => { assert.deepEqual(request, { model, text, cwd }); return consent; }));
+  const cap = endpoint.scope(from);
+  const start = (id = from) => callBrowser(endpoint.path, "session_start", { model, text }, cap, id);
+  await assert.rejects(start(peer), /own mailbox/);
+  assert.deepEqual(await start(), { status: "cancelled", startedTurn: false });
+  consent = true;
+  child = true;
+  await assert.rejects(start(), /writable desktop/);
+  child = false;
+  assert.equal(count, 0);
+  const receipt = { id: peer, relationship: "peer", model };
+  assert.deepEqual(await start(), { ...receipt, startedTurn: true, turnId: "turn" });
+  assert.equal((await start() as { startedTurn: unknown }).startedTurn, null);
+  routed = "gpt-6.3-astra";
+  assert.equal((await start() as { startedTurn: unknown }).startedTurn, false);
+  assert.equal(sends, 2);
+});
+
+test("an unusable native desktop tool falls back before any call and a repaired binary is rechecked", {
+  skip: process.platform !== "linux" || process.arch !== "x64",
+}, async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "desktop-probe-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const file = path.join(home, "tool");
+  const script = path.join(home, "bridge/browser-mcp.mts");
+  const catalog = [{ name: "fixture" }];
+  const select = () => desktopTransport(process.execPath, script, catalog, undefined, file);
+  const write = async (body: string) => {
+    await fs.writeFile(file + ".new", "#!/bin/sh\n" + body, { mode: 0o755 });
+    await fs.rename(file + ".new", file);
+  };
+  assert.equal(select(), process.execPath, "absent");
+  await write("exit 3");
+  assert.equal(select(), process.execPath, "incompatible");
+  await write("echo invalid");
+  assert.equal(select(), process.execPath, "invalid response");
+  const serve = (name: string) => [
+    'test -z "$ELPIS_BROWSER_CAPABILITY$ELPIS_BROWSER_SOCKET$ELPIS_BROWSER_CONNECTION" || exit 4',
+    'read -r init && read -r list || exit 5',
+    'case "$init$list" in *tools/call*) exit 6 ;; esac',
+    'echo \'{"id":1,"result":{"protocolVersion":"2024-11-05"}}\'',
+    `echo '{"id":2,"result":{"tools":[{"name":"${name}"}]}}'`,
+    'echo checked >> "$0.count"',
+  ].join("\n");
+  await write(serve("wrong"));
+  assert.equal(select(), process.execPath, "wrong tool catalog");
+  await write(serve("fixture"));
+  assert.equal(select(), file);
+  assert.equal(select(), file);
+  assert.equal(await fs.readFile(file + ".count", "utf8"), "checked\nchecked\n", "one probe for each version");
 });

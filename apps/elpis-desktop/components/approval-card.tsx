@@ -398,30 +398,31 @@ export function QuestionCard({
     }
     return -1;
   };
-  const [active, setActive] = useState(() =>
-    Math.max(
-      0,
-      states.findIndex(state => !state.answered),
-    ),
-  );
+  // Replies can remove an earlier row. Keep the chosen question when it is still open.
+  const first = states.findIndex(state => !state.answered);
+  const [targetId, setTargetId] = useState(() => questions[Math.max(first, 0)]?.id);
+  const target = questions.findIndex(question => question.id === targetId);
+  const active = target < 0 || (first >= 0 && states[target]?.answered) ? Math.max(first, 0) : target;
+  const current = questions[active];
   const complete = !images?.reading && states.every(state => state.answered);
-  const groups = useRef<(HTMLDivElement | null)[]>([]);
+  const groups = useRef(new Map<string, HTMLDivElement>());
   const submit = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!images || !card.error || card.busy || document.activeElement !== document.body) return;
-    focusAnswer(groups.current[active]?.querySelector("input") ?? submit.current);
-  }, [active, card.busy, card.error, images]);
+    const group = current && groups.current.get(current.id);
+    focusAnswer(group?.querySelector("input") ?? submit.current);
+  }, [current, card.busy, card.error, images]);
   function advance(at: number, keyboard: boolean) {
-    const next = firstOpen(at);
-    setActive(next < 0 ? at : next);
+    const next = questions[firstOpen(at)];
+    setTargetId((next ?? questions[at])?.id);
     if (!keyboard) return;
     // Keyboard answers follow the active question without scrolling the chat.
     requestAnimationFrame(() => {
-      if (next < 0) {
+      if (!next) {
         submit.current?.focus({ preventScroll: true });
         return;
       }
-      const group = groups.current[next];
+      const group = groups.current.get(next.id);
       const control = group?.querySelector<HTMLButtonElement>('[role="radio"]') ?? group?.querySelector("input");
       focusAnswer(control);
     });
@@ -444,12 +445,11 @@ export function QuestionCard({
       advance(at, keyboard);
     } else {
       onChange(question.id, [OTHER_ANSWER, `user_note: ${state.other}`]);
-      setActive(at);
-      requestAnimationFrame(() => focusAnswer(groups.current[at]?.querySelector("input")));
+      setTargetId(question.id);
+      requestAnimationFrame(() => focusAnswer(groups.current.get(question.id)?.querySelector("input")));
     }
   }
-  const current = questions[active],
-    count = current ? (current.options?.length ?? 0) + (states[active]?.otherOffered ? 1 : 0) : 0;
+  const count = current ? (current.options?.length ?? 0) + (states[active]?.otherOffered ? 1 : 0) : 0;
   return (
     <DecisionCard
       {...card}
@@ -476,7 +476,8 @@ export function QuestionCard({
           numbered = at === active;
         if (!state) return null;
         const groupRef = (element: HTMLDivElement | null) => {
-          groups.current[at] = element;
+          if (element === null) groups.current.delete(question.id);
+          else groups.current.set(question.id, element);
         };
         const paste = (event: React.ClipboardEvent<HTMLInputElement>) => {
           if (!images || card.busy) return;
@@ -531,31 +532,29 @@ export function QuestionCard({
                 />
               ))}
               {state.otherOffered && (
-                <ChoiceRow
-                  {...(numbered ? { index: question.options.length } : {})}
-                  label="Other"
-                  checked={state.choice === "other"}
-                  disabled={card.busy}
-                  onClick={() => pick(at, question.options!.length)}
-                />
+                <div className="decision-other">
+                  <ChoiceRow
+                    {...(numbered ? { index: question.options.length } : {})}
+                    label="Other"
+                    checked={state.choice === "other"}
+                    disabled={card.busy}
+                    onClick={() => pick(at, question.options!.length)}
+                  />
+                  <Input
+                    aria-label={`Other answer: ${question.question}`}
+                    placeholder="Your answer"
+                    title=""
+                    onFocus={event => revealAnswer(event.currentTarget)}
+                    type={question.isSecret ? "password" : "text"}
+                    disabled={card.busy}
+                    value={state.other}
+                    onChange={event => onChange(question.id, [OTHER_ANSWER, `user_note: ${event.target.value}`])}
+                    onPaste={paste}
+                    onKeyDown={event => answerKey(event, at)}
+                  />
+                </div>
               )}
             </div>
-            {state.otherOffered && (
-              <div className="decision-other">
-                <Input
-                  aria-label={`Other answer: ${question.question}`}
-                  placeholder="Your answer"
-                  title=""
-                  onFocus={event => revealAnswer(event.currentTarget)}
-                  type={question.isSecret ? "password" : "text"}
-                  disabled={card.busy}
-                  value={state.other}
-                  onChange={event => onChange(question.id, [OTHER_ANSWER, `user_note: ${event.target.value}`])}
-                  onPaste={paste}
-                  onKeyDown={event => answerKey(event, at)}
-                />
-              </div>
-            )}
             {previews}
           </div>
         );

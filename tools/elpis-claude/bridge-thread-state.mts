@@ -22,7 +22,8 @@ export function createThreadState() {
     const claudeModel = new Map<string, string>();
     const pendingSteers = new Map<string, Map<string, Steer>>();
     const claudeEffort = new Map<string, string>();
+    const claudeServiceTier = new Map<string, string>();
     const resumeResults = new Map<string, ResumeResult>();
     const materializedProviders = new Set<string>();
-    return { threadCwd, threadSeen, childThreads, childIds, threadPolicy, smartPrune, threadSandbox, pendingDelegation, pendingHelperTurns, sessions, threadMcp, threadEnvironment, acps, claudeModel, pendingSteers, claudeEffort, resumeResults, materializedProviders };
+    return { threadCwd, threadSeen, childThreads, childIds, threadPolicy, smartPrune, threadSandbox, pendingDelegation, pendingHelperTurns, sessions, threadMcp, threadEnvironment, acps, claudeModel, pendingSteers, claudeEffort, claudeServiceTier, resumeResults, materializedProviders };
 }

@@ -143,7 +143,7 @@ test("conversation pages keep a full page of chats when recent agent runs outnum
       f.threads.set(run.id, run);
     }
   }
-  const { transpileModule, ModuleKind } = await import("typescript");
+  const { transpileModule, ModuleKind } = (await import("@typescript/typescript6")).default;
   const source = await fs.readFile(new URL("../lib/conversation-page.ts", import.meta.url), "utf8");
   const compiled = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS } }).outputText;
   const loaded = {} as typeof import("../lib/conversation-page.ts");
@@ -151,7 +151,17 @@ test("conversation pages keep a full page of chats when recent agent runs outnum
     assert.equal(id, "./api");
     return { isAgentRun };
   });
-  const server = await startDesktopServer({ client: f.client });
+  const olderPin = required(chats.at(-1)).id;
+  const archived = randomUUID();
+  f.threads.set(archived, { ...required(chats[0]), id: archived, archived: true });
+  const pins = [required(chats[0]).id, olderPin, olderPin, archived, randomUUID()];
+  const server = await startDesktopServer({
+    client: f.client,
+    workspaceStore: {
+      snapshot: () => ({ values: { "elpis-pinned-chats-v1": JSON.stringify(pins) }, revision: 1 }),
+      patch: async () => { throw Error("Listing must not change pins"); },
+    },
+  });
   try {
     const url = new URL(server.url),
       origin = url.origin;
@@ -171,19 +181,26 @@ test("conversation pages keep a full page of chats when recent agent runs outnum
       return response.json();
     };
     const first = await loaded.loadConversationPage(request);
-    assert.equal(first.data.filter(thread => !isAgentRun(thread)).length, 100);
     assert.deepEqual(
       first.data.filter(thread => !isAgentRun(thread)).map(thread => thread.id),
-      chats.slice(0, 100).map(thread => thread.id),
+      [...chats.slice(0, 100).map(thread => thread.id), olderPin],
+      "restore an older pin once without displacing recent chats or reviving archived or missing pins",
     );
     assert.ok(first.data.some(isAgentRun), "recent background runs remain available in their own section");
     assert.equal(first.nextCursor, "100");
+    const plain = await request("/threads?limit=1");
+    assert.deepEqual(plain.data.map((row: { id: string }) => row.id), [required(chats[0]).id]);
     const second = await loaded.loadConversationPage(request, first.nextCursor);
     assert.deepEqual(
       second.data.map(thread => thread.id),
       chats.slice(100).map(thread => thread.id),
     );
     assert.equal(second.nextCursor, null);
+    required(f.threads.get(required(chats[0]).id)).ephemeral = true;
+    const afterHidden = await request("/threads?limit=1");
+    assert.deepEqual(afterHidden.data.map((row: { id: string }) => row.id), [required(chats[1]).id],
+      "a filtered-out page must not strand older chats");
+    assert.equal(afterHidden.nextCursor, "2");
     const queries = f.socket.sent.filter(request => request.method === "thread/list");
     assert.equal(
       queries.filter(
@@ -208,6 +225,9 @@ test("inbox replies refresh a previously disabled chat without steering or forki
     configRead.config.features.multi_agent = false;
     await assert.rejects(client.requestInboxReply(ROOT, from, item), /Subagents are off/);
     configRead.config.features.multi_agent = true;
+    Object.assign(configRead.config, { agents: { enabled: false } });
+    await assert.rejects(client.requestInboxReply(ROOT, from, item), /Subagents are off/);
+    Reflect.deleteProperty(configRead.config, "agents");
     assert.equal(await client.requestInboxReply(ROOT, from, item), "new-turn");
     const params = required(required(socket.sent.findLast(row => row.method === "turn/start")).params);
     assert.equal(params.elpisPermissionSource, "automatic");
@@ -241,6 +261,8 @@ test("follow-ups refresh Subagents in both directions without restarting the act
     await client.initialize();
     await client.resume(ROOT, {});
     await client.send(ROOT, { text: "Keep going" });
+    const initial = required(required(socket.sent.findLast(row => row.method === "turn/start")).params);
+    assert.match(required(initial.additionalContext?.["elpis.subagents"]).value, /session_status.*child.*sibling.*peer/i);
     for (const enabled of [false, true, false]) {
       configRead.config.features.multi_agent = enabled;
       await client.steer(ROOT, { expectedTurnId: "new-turn", text: "Follow-up" });
@@ -248,6 +270,8 @@ test("follow-ups refresh Subagents in both directions without restarting the act
       const policy = required(params.additionalContext?.["elpis.subagents"]);
       assert.equal(policy.kind, "application");
       assert.match(policy.value, enabled ? /Subagents are enabled/ : /Subagents are disabled/);
+      assert.match(policy.value, /session_status.*child.*sibling.*peer/i);
+      assert.match(policy.value, /permission/i);
       assert.equal(required(required(params.input)[0]).text, "Follow-up");
     }
     assert.equal(socket.sent.filter(row => row.method === "turn/start").length, 1);

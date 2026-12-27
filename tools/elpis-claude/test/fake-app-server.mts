@@ -25,7 +25,7 @@ type Thread = {
   historyMode: string; turns: Turn[]; name?: string | undefined; archived?: boolean;
 };
 type Params = {
-  itemsView?: string; limit?: number; cursor?: string;
+  ephemeral?: boolean; itemsView?: string; limit?: number; cursor?: string;
   protocolVersion?: string | number; threadId?: string; cwd?: string; model?: string; modelProvider?: string;
   config?: Record<string, McpConfig>; edits?: { keyPath: string; value: unknown }[]; lastTurnId?: string;
   name?: string; archived?: boolean; includeTurns?: boolean; expectedTurnId?: string; turnId?: string;
@@ -221,7 +221,12 @@ function handle(msg: Wire, socket?: WebSocket) {
     }
     case "config/read": return reply(process.env.FAKE_ENGINE_CONFIG ? JSON.parse(fs.readFileSync(process.env.FAKE_ENGINE_CONFIG, "utf8")) : homeConfig());
     case 'configRequirements/read': return reply({ requirements: null });
-    case 'thread/loaded/list': return reply({ data: [...threads].filter(([, thread]) => thread.status?.type !== 'notLoaded').map(([id]) => id) });
+    case 'thread/loaded/list': {
+      const inventory = () => reply({ data: [...threads].filter(([, thread]) => thread.status?.type !== 'notLoaded').map(([id]) => id) });
+      const delay = process.env.FAKE_INVENTORY_DELAY;
+      if (delay && fs.existsSync(delay)) { setTimeout(inventory, Number(fs.readFileSync(delay, "utf8"))); return; }
+      return inventory();
+    }
     case "config/batchWrite": {
       if (!process.env.FAKE_ENGINE_CONFIG) return reply({});
       const read = JSON.parse(fs.readFileSync(process.env.FAKE_ENGINE_CONFIG, "utf8"));
@@ -254,7 +259,7 @@ function handle(msg: Wire, socket?: WebSocket) {
       const cut = p.lastTurnId ? source.turns.findIndex(turn => turn.id === p.lastTurnId) : -1;
       if (p.lastTurnId && cut < 0) return send({ id: msg.id, error: { code: -32600, message: `lastTurnId ${p.lastTurnId} was not found` } }, socket);
       const id = randomUUID();
-      const thread = { ...structuredClone(source), id, name: undefined, status: { type: "idle" }, model: p.model ?? source.model, turns: structuredClone(cut < 0 ? source.turns : source.turns.slice(0, cut + 1)) };
+      const thread = { ...structuredClone(source), id, ...(p.ephemeral && { ephemeral: true }), name: undefined, status: { type: "idle" }, model: p.model ?? source.model, turns: structuredClone(cut < 0 ? source.turns : source.turns.slice(0, cut + 1)) };
       threads.set(id, thread);
       takeWriter(id);
       follow(id, socket);

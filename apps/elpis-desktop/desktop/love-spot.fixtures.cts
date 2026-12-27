@@ -35,6 +35,7 @@ async function launch(
   flushText?: () => Promise<boolean>,
   flushBrowsers?: () => Promise<void>,
   canRestart = async () => true,
+  closeServer?: () => Promise<void>,
 ) {
   const app = new EventEmitter();
   let ready!: () => void, lock!: { loveSpot: boolean };
@@ -102,7 +103,10 @@ async function launch(
     sessions,
     openers,
     testStore: { get: () => null, flush: async () => calls.push("workspace-flush") },
-    testServer: { restartBlocker: async () => await canRestart() ? null : "End the voice call to restart.", close: async () => calls.push("board-close") },
+    testServer: {
+      restartBlocker: async () => await canRestart() ? null : "End the voice call to restart.",
+      close: async () => { calls.push("board-close"); await closeServer?.(); },
+    },
     require: (name: string) =>
       name === "./app-updates.cts"
         ? { executableLauncher: (file: string) => file, createAppUpdates: () => ({ setRunningEngine() {} }) }

@@ -1,3 +1,4 @@
+import { generatedPicture } from "./generated-picture.mts";
 import { createLiveConversation } from "./love-spot-talk-live.mts";
 import {
   findModel,
@@ -105,6 +106,7 @@ function createSession({
   let matilda: Awaited<ReturnType<Store["matildaSettings"]>> = {
     revision: 0,
     modelChosen: false,
+    effortChosen: false,
     effort: LOVE_SPOT_EFFORT,
     replies: true,
     model: null,
@@ -130,6 +132,7 @@ function createSession({
     const selected = !preferAstra && purpose === "send" ? await findModel(client, provider, model) : automatic;
     return { model, provider, connection: provider ?? main.provider, selected };
   }
+  const olderPages: string[] = [];
   const finished = new Set<string>();
   const voiceListeners = new Set<() => void>();
   const listeners = new Set<(value: ReturnType<typeof snapshot> & { heartReaction?: HeartReaction }) => void>(),
@@ -153,7 +156,11 @@ function createSession({
         item: { ...entry.item, content: entry.item.content.filter((_, index) => !context.has(index)) },
       };
     }
-    if (entry.item.type !== "agentMessage") return entry;
+    if (entry.item.type === "imageGeneration") {
+      const item = bb && generatedPicture(threadId, entry.item);
+      return item ? { turnId: entry.turnId, item: item as Item } : null;
+    }
+    if (entry.item.type !== "agentMessage") return entry.item.type === "userMessage" ? entry : null;
     if (!bb) return entry.item.id.startsWith("notice-") ? null : entry;
     const writing = writer.now();
     const buffer = writing?.id === entry.turnId && writing.items.get(entry.item.id)?.buffer;
@@ -175,6 +182,7 @@ function createSession({
   const snapshot = () => ({
     thread: thread && (receipts()?.project(thread) ?? thread),
     entries: entries.map(shown).filter(entry => entry !== null),
+    ...(olderPages.length ? { hasEarlier: true } : {}),
     busy: !!sending || !!activeTurnId,
     activeTurnId,
     error,
@@ -226,6 +234,7 @@ function createSession({
       if (bb) await talkVoice.refresh();
       matilda = await store.matildaSettings();
       if (bb) noticeLookup = await store.noticeLookup();
+      olderPages.length = 0;
       threadId = await chat();
       // A chat deleted from the sidebar is gone for good once Elpis quits; the next message starts a new one.
       const result =
@@ -241,6 +250,7 @@ function createSession({
         if (result.thread.id !== threadId) throw new BridgeError("Love Spot returned another conversation.", 409);
         thread = result.thread;
         entries = [...result.data].reverse() as Entry[];
+        if (bb && result.nextCursor) olderPages.push(result.nextCursor);
         if (scene) await store.repairPaintings(
           await paintingsToRepair(client, threadId!, scene, {
             entries,
@@ -248,6 +258,10 @@ function createSession({
           }),
         );
         const resumed = await client.resume(threadId, {});
+        if (bb && !matilda.effortChosen) {
+          await store.linkedEffort(threadId, { resumed: resumed.thread?.reasoningEffort ?? result.thread.reasoningEffort });
+          matilda = await store.matildaSettings();
+        }
         activeTurnId = resumed.activeTurnId ?? null;
       } else {
         entries = [];
@@ -273,6 +287,8 @@ function createSession({
         else writing.id ??= params.turn.id;
       }
     }
+    if (method === "item/completed" && bb && params.item && generatedPicture(threadId, params.item))
+      upsert(params.turnId, params.item);
     if (method === "item/started" && params.item?.type === "agentMessage") upsert(params.turnId, params.item);
     if (method === "item/completed" && ["userMessage", "agentMessage"].includes(params.item?.type as string)) {
       // An internal input cannot acknowledge a pending message from the pin.
@@ -308,6 +324,8 @@ function createSession({
       activeTurnId = null;
       const completed = turn.status === "completed" && !turn.error;
       const recorded = [...(parts.get(turn.id)?.values() ?? [])];
+      if (bb) for (const item of turn.items ?? [])
+        if (generatedPicture(threadId, item)) upsert(turn.id, item);
       const messages = turnMessages(turn, recorded, entries);
       for (const item of messages) {
         upsert(turn.id, item);
@@ -407,6 +425,8 @@ function createSession({
     for (const id of new Set([currentId, sourceId].filter(Boolean))) {
       if (id === stale || id === missingId) continue;
       const live = await client.resume(id, {});
+      if (id && id === currentId && live.thread?.reasoningEffort)
+        await store.linkedEffort(id, { resumed: live.thread.reasoningEffort });
       if (live.activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
     }
 
@@ -433,8 +453,9 @@ function createSession({
 
     talkVoice.emit({ type: "stop" });
     writer.cancel();
+    olderPages.length = 0;
     threadId = nextId;
-    thread = created.thread;
+    thread = matilda.effortChosen ? { ...created.thread, reasoningEffort: matilda.effort } : created.thread;
     entries = notices;
     activeTurnId = null;
     finishedTurnId = null;
@@ -489,6 +510,22 @@ function createSession({
       await load();
       return snapshot();
     },
+    // Tool activity can fill a whole page. Keep old pages out of live snapshots
+    // and speech, and accept only cursors obtained from this pinned chat.
+    async earlier(id: string, index: number) {
+      await load();
+      const cursor = olderPages[index];
+      if (!bb || !Number.isSafeInteger(index) || !cursor || threadId !== id || await chat() !== id)
+        throw new BridgeError("Reopen the pinned conversation to see earlier messages.", 409);
+      const page = await client.readThread(id, { cursor, limit: 100 });
+      if (page.thread.id !== id || threadId !== id || olderPages[index] !== cursor)
+        throw new BridgeError("The pinned conversation changed.", 409);
+      if (page.nextCursor && !olderPages.includes(page.nextCursor)) olderPages[index + 1] = page.nextCursor;
+      return {
+        entries: ([...page.data].reverse() as Entry[]).map(shown).filter(entry => entry !== null),
+        hasEarlier: !!olderPages[index + 1],
+      };
+    },
     async voice() {
       await load();
       return talkVoice.refresh();
@@ -535,7 +572,6 @@ function createSession({
         throw new BridgeError("Matilda is off. Turn her on to talk to her.", 409);
       const { pinned, attachments: images = [], drawingOnly, pageSession, ...rest } = body;
       body = rest;
-      const preferences = matilda;
       while (sending) {
         if (!pinned) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
         await sending;
@@ -549,8 +585,11 @@ function createSession({
         await load();
         await work;
         if (bb) await talkVoice.refresh();
+        const pinnedEffort = pinned && bb && threadId && activeTurnId ? await store.linkedEffort(threadId) : undefined;
         if (pinned && threadId && activeTurnId) {
+          const effort = body.effort ?? pinnedEffort;
           const result = await client.steer(threadId, {
+            ...(effort ? { effort } : {}),
             expectedTurnId: activeTurnId,
             text: body.text,
             attachments: bb && body.appPage ? [pageAttachment(body.appPage), ...images] : images,
@@ -562,13 +601,16 @@ function createSession({
           return { ...snapshot(), busy: !!activeTurnId };
         }
         if (activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
-        const { model, provider, connection, selected } = await resolveModel(body, preferences, "send");
-        const effort = loveSpotEffort(body.effort ?? preferences.effort, selected);
+        // Loading a legacy chat can restore its preference. A queued pin can also outlive a settings change.
+        const { model, provider, connection, selected } = await resolveModel(body, await store.matildaSettings(), "send");
+        matilda = await store.matildaSettings();
+        const effort = loveSpotEffort(body.effort ?? matilda.effort, selected);
         // A chat keeps its provider. Switching connections starts a new Love Spot chat
         // while preserving the board.
         const board = bb ? await store.read() : undefined;
         if (threadId && thread && connection && thread.modelProvider && connection !== thread.modelProvider) {
           stale = threadId;
+          olderPages.length = 0;
           threadId = null;
           thread = null;
           entries = board ? boardNotices(board.scene) : [];

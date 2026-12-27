@@ -206,7 +206,22 @@ for (const scheme of ['light']) for (const input of ['pointer', 'keyboard']) {
         `collapse header remains within the chat viewport after scrolling: ${JSON.stringify({ bounds, viewport: box })}`);
       assert.ok(Math.abs(bounds.y - box.y) <= 1, 'the pinned header meets the top edge, without stray tool text above it');
       assert.ok(bounds.x >= box.x && bounds.x + bounds.width <= box.x + box.width + 1, 'the header fits the chat column');
-      if (input === 'keyboard') { await head.focus(); await head.press(scheme === 'dark' ? 'Space' : 'Enter'); } else await head.click();
+      const body = await group.locator('> .activity-group-body').boundingBox();
+      assert.ok(bounds.x <= body.x && bounds.x + bounds.width >= body.x + body.width - 1,
+        'the pinned header covers the full width of the scrolling cards');
+      if (input === 'pointer') await head.hover();
+      else await head.focus();
+      const opacity = await head.evaluate(async (node: HTMLElement) => {
+        await Promise.all(node.getAnimations().map(animation => animation.finished));
+        // Resolve theme colors (including OKLab) to a pixel without depending on their CSS serialization.
+        const pixel = document.createElement('canvas').getContext('2d')!;
+        pixel.fillStyle = getComputedStyle(node).backgroundColor;
+        pixel.fillRect(0, 0, 1, 1);
+        return pixel.getImageData(0, 0, 1, 1).data[3];
+      });
+      assert.equal(opacity, 255, 'scrolling output cannot show through the pinned summary');
+      if (input === 'keyboard') await head.press(scheme === 'dark' ? 'Space' : 'Enter');
+      else await head.click();
       await group.locator('> summary[aria-expanded="false"]').waitFor();
       const closed = await head.boundingBox();
       assert.ok(closed.y >= box.y - 1 && closed.y + closed.height <= box.y + box.height + 1, 'closing keeps the same summary reachable');
@@ -246,6 +261,38 @@ test('closing the newest work returns to the end without pulling a reader out of
     await folds.first().click();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.ok(await gap() > 200, 'an earlier turn remains in view');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('opening tool work while already at the bottom stays pinned to the bottom without extra downward scroll', async () => {
+  const filler = Array.from({ length: 12 }, (_, i) => ['fill-' + i, `Question ${i}`, `Answer ${i}.`, []]);
+  const work = [
+    command('c1', { description: 'Inspect tool output', aggregatedOutput: Array.from({ length: 18 }, (_, i) => `line ${i + 1}`).join('\n') }),
+    command('c2', { description: 'Check second output', aggregatedOutput: 'second output' }),
+  ];
+  const f = await fixture({ height: 640, chat: [...filler, ['last', 'Check the latest run.', 'All clear.', work]] });
+  try {
+    await f.open('chat-a');
+    const page: import('playwright-core').Page = f.page;
+    const gap = () => page.locator('.chat-scroll').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+    const atEnd = () => page.waitForFunction(() => {
+      const el = document.querySelector('.chat-scroll')!;
+      return el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+    });
+    await atEnd();
+    const fold = page.locator('.worked-for > summary').last();
+    await fold.click();
+    await atEnd();
+    assert.ok((await gap()) <= 2, 'opening Worked for while at the bottom leaves no extra downward scroll');
+    const groupHead = page.locator('.activity-group > summary').last();
+    await groupHead.click();
+    await atEnd();
+    assert.ok((await gap()) <= 2, 'opening an activity group while at the bottom leaves no extra downward scroll');
+    const stepHead = page.locator('.step > summary').last();
+    await stepHead.click();
+    await atEnd();
+    assert.ok((await gap()) <= 2, 'opening a step card while at the bottom leaves no extra downward scroll');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

@@ -5,7 +5,7 @@ export { message } from "./delete-chats-dialog";
 import { DeleteChatsDialog } from "./delete-chats-dialog";
 export { DeleteChatsDialog } from "./delete-chats-dialog";
 import { cloneElement, useEffect, useState, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
-import { ArchiveIcon, PinIcon, TerminalIcon } from "@/components/elpis-icons";
+import { ArchiveIcon, PinIcon, TerminalIcon, ZenLeaf } from "@/components/elpis-icons";
 import { Bookmark, BookmarkMinus, CircleCheck, Columns2, Eye, EyeOff, FolderInput, FolderPlus, Palette, Pencil, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -50,9 +50,12 @@ type Props = {
   onOpenInTui?: (thread: Thread) => void;
   /** Mark as read or unread (U), as in Claude's sidebar; a plan waiting for review is marked completed instead. */
   onOpenSplit?: (thread: Thread) => void;
+  onOpenZen?: (thread: Thread) => void;
   onOpenWindow?: (thread: Thread) => void;
   attention?: { unread: boolean; planReady: boolean; onToggleRead: () => void; onComplete: () => void };
 };
+
+export type ThreadOpenActions = Pick<Props, "onOpenInTui" | "onOpenSplit" | "onOpenZen" | "onOpenWindow">;
 
 /** A chat's menu: Archive, Rename, Pin and Delete, each through Elpis. One list drawn by the "…" button and by right-click.
  * Failures are shown as Elpis reported them. */
@@ -76,6 +79,7 @@ export function ThreadActions({
   selection,
   onOpenInTui,
   onOpenSplit,
+  onOpenZen,
   onOpenWindow,
   attention,
   projectDestinations,
@@ -170,7 +174,7 @@ export function ThreadActions({
           items: () => parentDestinations(many ?? [thread]),
         }
       : undefined,
-    onTakeOut ? { id: "take-out", label: "Take out", run: () => onTakeOut(many ?? [thread]) } : undefined,
+    onTakeOut ? { id: "take-out", label: "Unnest chat", run: () => onTakeOut(many ?? [thread]) } : undefined,
     projectDestinations
       ? {
           id: "project",
@@ -199,6 +203,9 @@ export function ThreadActions({
   const openIn: (MenuAction | undefined)[] = [
     onOpenInTui && !thread.motherAgent
       ? { id: "tui", label: "Elpis TUI", icon: <TerminalIcon size={14} />, run: () => onOpenInTui(thread) }
+      : undefined,
+    onOpenZen
+      ? { id: "zen", label: "Zen", icon: <ZenLeaf enabled={false} />, run: () => onOpenZen(thread) }
       : undefined,
     onOpenSplit
       ? {

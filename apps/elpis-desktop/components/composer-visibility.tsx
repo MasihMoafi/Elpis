@@ -45,7 +45,16 @@ const rowControls = {
 function fitChatControls(row: HTMLElement) {
   const fit = () => {
     delete row.dataset.fit;
-    if (!row.clientWidth || getComputedStyle(row).flexWrap !== "nowrap") return;
+    for (const control of row.querySelectorAll("[data-fit-icon]")) control.removeAttribute("data-fit-icon");
+    if (!row.clientWidth) return;
+    // Keep the model and effort readable longest. Restore labels from the user's choices on every resize.
+    const labeled = row.dataset.labeledControls?.split(" ");
+    if (labeled) {
+      for (const key of ["send", "stop", "dictation", "voice", "add", "context", "plan", "fast", "permissions"]) {
+        if (row.scrollWidth <= row.clientWidth) return;
+        if (labeled.includes(key)) row.querySelector(`[data-composer-control="${key}"]`)?.setAttribute("data-fit-icon", "");
+      }
+    }
     for (const mode of ["compact", "short", "symbol", "icons"]) {
       if (row.scrollWidth <= row.clientWidth) break;
       row.dataset.fit = mode;
@@ -96,6 +105,27 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
     }
   }
 
+  function choices(menu: "visibility" | "labels") {
+    const labels = menu === "labels";
+    return controls.map(([key, label]) => {
+      const checked = labels ? (composerLabel(preferences, key) ?? defaultComposerLabel(key)) : visible(key);
+      return (
+        <DropdownMenuCheckboxItem
+          key={key}
+          checked={checked}
+          title={`${checked ? "Hide" : "Show"} the ${label} ${labels ? "label" : "button"}`}
+          closeOnClick={false}
+          onCheckedChange={next => {
+            const change = labels ? setComposerLabel : setComposerVisible;
+            save(change(current(), key, next), menu);
+          }}
+        >
+          {label}
+        </DropdownMenuCheckboxItem>
+      );
+    });
+  }
+
   if (frame && !zen) return <div className={className}>{children}</div>;
   return (
     <ContextMenu onOpenChange={() => setError(null)}>
@@ -118,19 +148,11 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
       </ContextMenuTrigger>
       <ContextMenuContent aria-label="Chat controls" className="w-56">
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Show in chat</DropdownMenuLabel>
-          {controls.map(([key, label]) => (
-            <DropdownMenuCheckboxItem
-              key={key}
-              checked={visible(key)}
-              closeOnClick={false}
-              onCheckedChange={checked => {
-                save(setComposerVisible(current(), key, checked));
-              }}
-            >
-              {label}
-            </DropdownMenuCheckboxItem>
-          ))}
+          <DropdownMenuLabel>Show buttons in chat</DropdownMenuLabel>
+          {/* Scroll only the choices so the label and restore actions stay within reach. */}
+          <div className="-mx-1.5 max-h-[min(45dvh,20rem)] scroll-py-1.5 overflow-y-auto overscroll-contain p-1.5">
+            {choices("visibility")}
+          </div>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem
@@ -152,22 +174,15 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
         </DropdownMenuItem>
         <DropdownMenuSub onOpenChange={() => setError(null)}>
           <DropdownMenuSubTrigger>Show labels</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-56">
-            {controls.map(([key, label]) => (
-              <DropdownMenuCheckboxItem
-                key={key}
-                checked={composerLabel(preferences, key) ?? defaultComposerLabel(key)}
-                closeOnClick={false}
-                onCheckedChange={checked => {
-                  save(setComposerLabel(current(), key, checked), "labels");
-                }}
-              >
-                {label}
-              </DropdownMenuCheckboxItem>
-            ))}
+          <DropdownMenuSubContent className="max-h-[min(var(--available-height),22rem)] w-56">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Button labels</DropdownMenuLabel>
+              {choices("labels")}
+            </DropdownMenuGroup>
             {error === "labels" && failure}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={event => {
             if (!save({ hiddenComposerControls: "", showContextUsage: true })) event.preventDefault();

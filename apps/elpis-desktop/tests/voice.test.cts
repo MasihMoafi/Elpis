@@ -91,6 +91,46 @@ test('one Settings choice follows the active reader through two voice changes an
   } finally { await f.close(); }
 });
 
+test('ChatGPT text reading stays selected when a different call voice is saved', async () => {
+  let call = 'juniper', reading = 'af_jessica';
+  const status = () => ({ available: true, voices: ['sol', 'juniper'], voice: call });
+  const f = await fixture({ routes: {
+    '/api/voice': status,
+    '/api/voice/choice': body => {
+      assert.deepEqual(body, { voice: 'sol', callsOnly: true });
+      call = body.voice;
+      return status();
+    },
+    '/api/read-aloud': () => ({
+      source: 'local', voice: reading, available: true, localAvailable: true, hasJessica: true, hasChatGPTReader: true,
+    }),
+    '/api/read-aloud/settings': body => {
+      assert.deepEqual(body, { source: 'local', model: null, voice: 'af_ChatGPT' });
+      reading = body.voice;
+      return body;
+    },
+    '/api/mcp': () => ({ version: '1', write: { available: true }, servers: [] }),
+    '/api/tools/transcription': () => ({ available: false }),
+  } });
+  try {
+    await openSettings(f.page, 'Voice');
+    const picker = (name: string) => f.page.getByRole('combobox', { name, exact: true });
+    const read = picker('Read Aloud'), calls = picker('Voice calls');
+    await calls.waitFor();
+    await chooseOption(read, 'af_ChatGPT');
+    await eventually(async () => assert.equal(reading, 'af_ChatGPT'));
+    assert.equal(call, 'juniper');
+    await chooseOption(calls, 'sol');
+    await eventually(async () => assert.equal(call, 'sol'));
+    await f.page.reload();
+    await openSettings(f.page, 'Voice');
+    await calls.waitFor();
+    assert.equal(await controlValue(calls), 'sol');
+    assert.equal(await controlValue(read), 'af_ChatGPT');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Dictate with changes the open composer without recording, sending or switching chats', async () => {
   let version = 0, catalogs = 0;
   let voice: { backend: string | null; model: string | null; everyChat: boolean } = { backend: null, model: null, everyChat: false };
@@ -414,8 +454,11 @@ test('Voice refreshes account and MCP setup while preserving unsaved transcripti
     await panel.getByText('Transcription settings saved.', { exact: true }).waitFor();
     const latestSave = f.posts.filter(post => post.path === '/api/mcp').at(-1); assert.ok(latestSave); assert.equal(latestSave.body.version, currentVersion, 'the next save uses the newer config version');
     await model.evaluate(input => {
-      const form = (input as HTMLInputElement).form; if (!form) throw Error('Input form is missing'); const autofill = form.querySelector('input[aria-hidden="true"]'); if (!autofill) throw Error('Autofill field is missing');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set; if (!setter) throw Error('Input setter is missing'); setter.call(autofill, 'catalog/whisper');
+      const autofill = input.closest('form')?.elements.namedItem('transcriptionModel');
+      if (!(autofill instanceof HTMLInputElement) || autofill.type === 'hidden') throw Error('Transcription model cannot receive autofill');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setter) throw Error('Input setter is missing');
+      setter.call(autofill, 'catalog/whisper');
       autofill.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await eventually(async () => assert.equal(await model.inputValue(), 'catalog/whisper', 'native autofill still edits the shared select'));
@@ -456,11 +499,24 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     });
     await page.reload(); await f.open('chat-a');
     const start = page.getByRole('button', { name: 'Start voice chat', exact: true });
+    const box = page.locator('form.composer');
+    const dictation = page.getByRole('button', { name: 'Dictate message', exact: true });
+    await dictation.waitFor();
+    await f.composer.fill('Unsent draft — سلام');
+    const height = await box.evaluate(el => el.offsetHeight);
+    const stable = async () => {
+      assert.equal(await box.evaluate(el => el.offsetHeight), height, 'voice keeps the writing area steady');
+      assert.equal(await dictation.count(), 0, 'only the call owns the microphone');
+      assert.equal(await page.getByRole('button', { name: 'Hide chat box' }).count(), 0);
+    };
     await start.click(); await page.getByRole('alert').filter({ hasText: 'Microphone access was denied' }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'End voice chat' }).count(), 0);
     assert.equal(f.posts.filter(row => row.path === '/api/voice').length, 0, 'permission denial must not create a call');
     await page.evaluate(() => { window.voiceTest.mode = 'pending'; });
-    await start.click(); await page.getByRole('button', { name: 'End voice chat' }).click();
+    await start.click();
+    await page.getByRole('status').filter({ hasText: 'Connecting' }).waitFor();
+    await stable();
+    await page.getByRole('button', { name: 'End voice chat' }).click();
     await page.evaluate(() => { const resolve = window.voiceTest.resolve; if (!resolve) throw Error('Microphone release is unavailable'); resolve(); });
     await page.waitForFunction(() => window.voiceTest.tracks.length === 1 && window.voiceTest.tracks[0]?.readyState === 'ended');
     assert.equal(f.posts.filter(row => row.path === '/api/voice').length, 0, 'late microphone access must not create a call');
@@ -470,9 +526,25 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     await status.filter({ hasText: 'Listening' }).waitFor();
     await assertCollectionIcon(page.getByRole('button', { name: 'Mute microphone', exact: true }).locator('svg'), 'mic', 'Voice call unmuted control');
     const said = (type: string) => page.evaluate(type => { const channel = window.voiceTest.channel; if (!channel) throw Error('Voice channel is unavailable'); channel.onmessage({ data: JSON.stringify({ type }) }); }, type);
-    await said('input_transcript.added'); await status.filter({ hasText: 'Hearing you' }).waitFor();
+    await stable();
+    const speak = (body: object) => page.evaluate(event => {
+      window.voiceTest.channel?.onmessage({ data: JSON.stringify(event) });
+    }, body);
+    const chat = page.locator('.chat-content');
+    await speak({ type: 'input_transcript.added', item: { text: 'Can you hear me' } });
+    await status.filter({ hasText: 'Hearing you' }).waitFor();
+    await chat.getByText('Can you hear me', { exact: true }).waitFor();
     await said('delegation.created'); await status.filter({ hasText: 'Working on it' }).waitFor();
-    await said('output_transcript.added'); await status.filter({ hasText: 'Speaking' }).waitFor();
+    await speak({ type: 'output_transcript.added', item: { text: 'بله' } });
+    await status.filter({ hasText: 'Speaking' }).waitFor();
+    await chat.getByText('بله', { exact: true }).waitFor();
+    const final = { type: 'turn.done', turn: { id: 'one', role: 'user', transcript: 'Can you hear me?' } };
+    await speak(final);
+    await speak(final);
+    await speak({ type: 'turn.done', turn: { id: 'two', role: 'assistant', transcript: 'بله، می‌شنوم.' } });
+    await chat.getByText('Can you hear me?', { exact: true }).waitFor();
+    assert.equal(await chat.getByText('Can you hear me', { exact: true }).count(), 0);
+    await stable();
     await status.filter({ hasText: 'Listening' }).waitFor({ timeout: 4000 });
     // An error the call itself reports is read out to the person, not swallowed behind "Listening".
     await page.evaluate(() => { const channel = window.voiceTest.channel; if (!channel) throw Error('Voice channel is unavailable'); channel.onmessage({ data: JSON.stringify({ type: 'error', error: { message: 'Voice limit reached for now.' } }) }); });
@@ -486,6 +558,15 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     assert.equal(await page.evaluate(() => { const track = window.voiceTest.tracks.at(-1); if (!track) throw Error('Audio track is missing'); return track.enabled; }), true);
     await page.getByRole('button', { name: 'End voice chat' }).click();
     await page.waitForFunction(() => window.voiceTest.tracks.every(track => track.readyState === 'ended') && window.voiceTest.peers.every(peer => peer.connectionState === 'closed'));
+    await dictation.waitFor();
+    await chat.getByText('بله، می‌شنوم.', { exact: true }).waitFor();
+    assert.equal(await f.composer.inputValue(), 'Unsent draft — سلام');
+    assert.equal(await box.evaluate(el => el.offsetHeight), height);
+    await f.composer.press('Enter');
+    await chat.getByText('Unsent draft — سلام', { exact: true }).waitFor();
+    const sequence = await chat.innerText();
+    assert.ok(sequence.includes('بله، می‌شنوم.') && sequence.indexOf('بله، می‌شنوم.') < sequence.indexOf('Unsent draft'),
+      'a newly typed message follows the voice exchange even before it has a timestamp');
     // Ending leaves one report of what the call heard and sent, with kinds and counts only.
     await eventually(() => { const sent = f.posts.filter(row => row.path === '/api/voice/report'); assert.ok(sent.length >= 1, 'the call reported itself'); const last = sent.at(-1); assert.ok(last); assert.equal(last.body.listened, true); assert.equal(last.body.events['input_transcript.added'], 1); assert.equal(last.body.events['output_transcript.added'], 1); assert.deepEqual(Object.keys(last.body).sort(), ['error', 'events', 'inboundBytes', 'inboundEnergy', 'inboundPackets', 'listened', 'micEnergy', 'seconds']); });
     const connection = (state: RTCPeerConnectionState) => page.evaluate(state => {
@@ -526,11 +607,56 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     await start.click(); await status.filter({ hasText: 'Listening' }).waitFor();
     await connection('failed'); await disconnected.waitFor(); await released();
     await start.click(); await page.getByRole('button', { name: 'Mute microphone', exact: true }).waitFor();
+    // A saved Plan icon alone selects the custom layout even when the pill is hidden.
+    // Exercise it with the connected call's two buttons in place of Voice and Dictate.
+    await status.filter({ hasText: 'Listening' }).waitFor();
+    const bar = page.getByRole('group', { name: 'Chat controls', exact: true });
+    const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+    await bar.getByRole('button', { name: 'Add files and more' }).click();
+    await page.getByRole('menuitem', { name: /Plan mode/ }).click();
+    const plan = bar.getByRole('button', { name: 'Turn plan mode off', exact: true });
+    await plan.waitFor();
+    await bar.press('Shift+F10');
+    await menu.getByRole('menuitem', { name: 'Show labels', exact: true }).click();
+    const labels = page.getByRole('menu', { name: 'Show labels', exact: true });
+    await labels.getByRole('menuitemcheckbox', { name: 'Plan mode', checked: true, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await labels.waitFor({ state: 'hidden' });
+    await menu.getByRole('menuitemcheckbox', { name: 'Plan mode', checked: true, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+    await plan.waitFor({ state: 'detached' });
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    for (const width of [viewport.width, 390, viewport.width]) {
+      await page.setViewportSize({ ...viewport, width });
+      const names = ['Mute microphone', 'End voice chat'];
+      if (await bar.getByRole('button', { name: 'Stop response' }).isVisible()) names.push('Stop response');
+      const buttons = names.map(name => bar.getByRole('button', { name, exact: true }));
+      buttons.push(bar.getByRole('button', { name: /^Send (message|follow-up)$/ }));
+      const frame = await box.boundingBox();
+      assert.ok(frame);
+      const row = await bar.boundingBox();
+      assert.ok(row);
+      let previous;
+      for (const button of buttons) {
+        const rect = await button.boundingBox();
+        assert.ok(rect);
+        assert.ok(Math.abs(rect.y + rect.height / 2 - row.y - row.height / 2) <= 0.5, `one row during call at ${width}px`);
+        if (previous) {
+          const gap = rect.x - previous.x - previous.width;
+          assert.ok(Math.abs(rect.y - previous.y) < 1 && gap >= -0.5 && gap <= 14.5, `call actions together at ${width}px`);
+        }
+        previous = rect;
+      }
+      assert.ok(previous && Math.abs(frame.x + frame.width - previous.x - previous.width - 9) <= 1, `Send at right edge at ${width}px`);
+      assert.equal(await dictation.count(), 0);
+    }
     await f.open('chat-b');
     await page.waitForFunction(() => window.voiceTest.tracks.every(track => track.readyState === 'ended') && window.voiceTest.peers.every(peer => peer.connectionState === 'closed'));
     const deadline = Date.now() + 1500;
     while (streams.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(streams.size, 0, 'the native owner stream must close on End and navigation');
+    assert.equal(await chat.getByText('Can you hear me?', { exact: true }).count(), 0, 'speech stays with its chat');
     assert.deepEqual(f.errors, []);
   } finally { for (const stream of streams) stream.end(); await f.close(); }
 });

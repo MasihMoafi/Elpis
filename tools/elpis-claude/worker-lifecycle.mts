@@ -39,9 +39,9 @@ export function endGroup(pgid: number) {
   if (!groups.get(pgid)) {
     const ending = new Promise<void>(resolve => {
       if (!toGroup(pgid, 'SIGTERM')) return resolve();
-      const started = Date.now();
+      const started = performance.now();
       const timer = setInterval(() => {
-        if (toGroup(pgid, 0) && Date.now() - started < GRACE_MS) return;
+        if (toGroup(pgid, 0) && performance.now() - started < GRACE_MS) return;
         clearInterval(timer);
         toGroup(pgid, 'SIGKILL');
         resolve();

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -98,10 +99,7 @@ process.stdin.on("data", chunk => {
     proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
   });
 
-  const calls = () => {
-    if (!fs.existsSync(logFile)) return [];
-    return fs.readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; argv: string[] });
-  };
+  const calls = () => fixtureLog<{ kind: string; argv: string[] }>(logFile);
 
   t.after(() => {
     proc.kill("SIGTERM");

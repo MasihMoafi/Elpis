@@ -10,7 +10,7 @@ export function createConnectionRequests(BusyMap: BridgeEnvironment['BusyMap']) 
         excludeTurns?: boolean;
         initialTurnsPage?: HistoryOptions;
     }>();
-    const pendingNativeRoutes = new Map<RequestId, {
+    const pendingNativeRoutes = new BusyMap<RequestId, {
         threadId: string;
         model: string;
         effort?: string | null;
@@ -26,7 +26,7 @@ export function createConnectionRequests(BusyMap: BridgeEnvironment['BusyMap']) 
     const pendingArchive = new Map<RequestId, string | undefined>();
     const pendingHelperMark = new Set<RequestId>();
     const pendingLimitsRead = new Set<RequestId>();
-    const permissionWrites = new Map<RequestId, {
+    const permissionWrites = new BusyMap<RequestId, {
         threadId?: string;
         settings: {
             permissions?: string;
@@ -38,7 +38,7 @@ export function createConnectionRequests(BusyMap: BridgeEnvironment['BusyMap']) 
     const permissionRefreshes = new Set<RequestId>();
     const forkParent = new Map<string, ForkLink>();
     const reconnects = new Map<string, NodeJS.Timeout>();
-    const pendingMirrors = new Map<string, Promise<void>>();
+    const pendingMirrors = new BusyMap<string, Promise<void>>();
     const pendingAdopt = new Map<RequestId, SavedHelper & {
         ceiling: Ceiling;
         stored: Ceiling | undefined;

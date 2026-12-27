@@ -13,6 +13,33 @@ test("each tab page gets the annotation preload in a sandbox with context isolat
   assert.equal(preferences.nodeIntegration, false);
 });
 
+test("losing the agent page keeps the selected tab and its saved audio setting", async () => {
+  const f = fixture();
+  try {
+    const mine = f.browser.open("https://example.com/mine");
+    await f.command("mute", { id: mine, value: true });
+    await f.browser.agent.call("browser_open", { url: "https://example.com/agent" });
+    await settle();
+    assert.equal(f.browser.snapshot().agent.tabId, f.state().tabs[1]!.id);
+
+    // Electron detaches the page from its view before delivering destroyed.
+    Reflect.deleteProperty(f.views[1]!, "webContents");
+    f.pages[1]!.emit("destroyed");
+    assert.equal(f.browser.snapshot().agent.tabId, null);
+    assert.equal(f.browser.snapshot().activeId, mine);
+    assert.deepEqual(f.state().tabs.map(tab => tab.id), [mine]);
+    assert.deepEqual(f.browser.saved().tabs.map(tab => [tab.id, tab.muted]), [[mine, true]]);
+
+    await f.browser.agent.call("browser_open", { url: "https://example.com/next" });
+    const next = f.state().tabs[1]!.id;
+    await f.command("close", { id: next });
+    assert.equal(f.browser.snapshot().agent.tabId, null, "closing in the app releases control immediately");
+    assert.equal(f.browser.snapshot().activeId, mine);
+  } finally {
+    f.browser.dispose();
+  }
+});
+
 test("theme: every tab page takes the app background when it opens and again on each theme change, so a blank tab is never white", async () => {
   const dark = "rgb(10, 11, 13)",
     light = "rgb(251, 251, 250)";

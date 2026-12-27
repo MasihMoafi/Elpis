@@ -31,6 +31,7 @@ export function WorkspaceOrganizationDialogs({
       <ProjectDialog
         projects={projects}
         editing={projectEdit}
+        previewName={projectState.previewName}
         folders={projectEdit !== undefined ? [cwd, ...ordinaryThreads.map(thread => thread.cwd ?? "")] : []}
         {...(newProjectFor
           ? {

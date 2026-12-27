@@ -89,7 +89,22 @@ test('sidebar: projects, toggle, D to delete, arrows, Ctrl/Shift selection, hove
     await aside.locator('.project-row').filter({ hasText: 'second-project' }).waitFor();
     assert.match(await page.getByRole('button', { name: 'Choose project', exact: true }).innerText(), /second-project/);
     await page.getByRole('button', { name: 'Project actions for second-project', exact: true }).click(); await page.getByRole('menuitem', { name: 'Edit…', exact: true }).click();
+    const folderCheck = Promise.withResolvers<void>();
+    await page.exposeFunction('holdFolderCheck', () => folderCheck.promise);
+    await page.evaluate(() => {
+      const desktop = window.elpisDesktop;
+      if (!desktop) throw Error('Desktop missing');
+      desktop.projectFolder = async folder => {
+        await (window as typeof window & { holdFolderCheck(): Promise<void> }).holdFolderCheck();
+        return folder;
+      };
+    });
     await page.getByLabel('Project name').fill('Renamed project'); await page.getByRole('button', { name: 'Save project', exact: true }).click();
+    try {
+      await page.locator('aside.sidebar .project-row').filter({ hasText: 'Renamed project' }).waitFor();
+      assert.ok(await page.getByLabel('Project name').isVisible(), 'the name appears before the folder check finishes');
+    } finally { folderCheck.resolve(); }
+    await page.getByLabel('Project name').waitFor({ state: 'hidden' });
     await aside.locator('.project-row').filter({ hasText: 'Renamed project' }).waitFor();
 
     // 2. The sidebar closes to the right of its brand and reopens from the title bar; Ctrl+B does the same.

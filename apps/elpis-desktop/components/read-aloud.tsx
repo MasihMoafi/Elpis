@@ -471,6 +471,7 @@ export function ReadAloud({
     };
     let requests = 0, accepted = 0, speaking = 0, prompted = 0;
     let prompt: ReturnType<typeof setTimeout> | undefined;
+    let promptAt = 0;
     const cancelPrompt = () => {
       if (prompt) clearTimeout(prompt);
       prompt = undefined;
@@ -565,16 +566,25 @@ export function ReadAloud({
             const trigger = silence.createBufferSource();
             trigger.buffer = buffer;
             trigger.connect(sink);
-            trigger.start();
+            // The recording pauses after “Please read”. The service waits for
+            // the end of our input, so omit the rest of the 2.4-second request.
+            trigger.start(0, 0, 0.56);
           })
           .catch(cause => fail(errorText(cause, "The voice playback cue could not load.")));
       const promptIfQuiet = () => {
-        if (current.complete || requests <= speaking || requests <= prompted || accepted < requests || prompt) return;
+        if (current.complete || requests <= speaking || requests <= prompted) return;
+        // The bridge confirms delivery on its own stream. A separate data-channel
+        // acknowledgement can shorten the wait, but its absence must not silence playback.
         const sequence = requests;
+        const delay = !current.audible && accepted >= sequence ? 400 : 1100;
+        const deadline = performance.now() + delay;
+        if (prompt && promptAt <= deadline) return;
+        cancelPrompt();
+        promptAt = deadline;
         prompt = setTimeout(() => {
           prompt = undefined;
           cue(sequence);
-        }, current.audible ? 1100 : 400);
+        }, delay);
       };
       const track = sink.stream.getAudioTracks()[0];
       if (!track) throw new Error("Read aloud could not create its audio track.");
@@ -583,9 +593,10 @@ export function ReadAloud({
       events.onmessage = message => {
         if (call.current !== current) return;
         try {
-          const event = JSON.parse(String(message.data)) as { type?: string };
+          const event = JSON.parse(String(message.data)) as { type?: string; item?: { text?: string } };
           if (current.tempo?.receive(event)) return;
-          if (event.type === "session.started") {
+          // Both events confirm an active session, even if the data channel opened late.
+          if (event.type === "session.started" || event.type === "session.updated") {
             sessionStarted = true;
             ready();
           }
@@ -593,11 +604,10 @@ export function ReadAloud({
             accepted++;
             promptIfQuiet();
           }
-          if (event.type === "output_transcript.added") heard();
-          // A live voice can request a handoff while audio is already arriving. A reader
-          // never executes it. Only a transport error or missing audio ends the reading.
+          if (event.type === "output_transcript.added" && event.item?.text?.trim()) heard();
+          // A handoff is neither speech nor a reason to suppress the one playback cue.
+          // Keep the timeout for a later passage that stalls after sound has already begun.
           if (event.type === "delegation.created" && !current.complete && !handoffTimeout) {
-            cancelPrompt();
             handoffTimeout = setTimeout(() => {
               if (!detectSpeech()) fail("The voice stopped reading. Elpis did not resend the passage.");
             }, 15000);

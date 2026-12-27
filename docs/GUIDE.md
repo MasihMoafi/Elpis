@@ -2,6 +2,8 @@
 
 This guide holds the architecture of Elpis and the contracts its parts keep. The [README](../readme.md) introduces the product; [ES.md](../ES.md) holds the current state and acceptance, and [REQUESTS.md](../REQUESTS.md) the open requests. A behaviour is accepted through the user-visible checks of its feature.
 
+See the [engineering principles](../AGENTS.md#engineering-principles) for design and verification rules, including [optimistic UI](../AGENTS.md#optimistic-ui).
+
 ## Requirements
 
 These are the confirmed product requirements. Implementation state belongs in [ES.md](../ES.md). Requirements per feature: [terminal](TUI_SPEC.md) and [desktop](../apps/elpis-desktop/SPEC.md).

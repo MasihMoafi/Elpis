@@ -4,6 +4,7 @@ import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summar
 import { Children, useRef, useState, type ReactNode } from "react";
 import { ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { finishToolOpen } from "@/lib/scroll-intent";
 import "@/components/step.css";
 
 /** Reveal only the opened result. A history refresh must never move a reader to the end of the chat. */
@@ -11,6 +12,7 @@ export function revealToolEnd(body: HTMLElement | null) {
   if (!body) return;
   const scroll = body.closest<HTMLElement>(".chat-scroll");
   if (!scroll) return;
+  if (finishToolOpen(scroll, body)) return;
   const end = body.getBoundingClientRect().bottom;
   const viewportEnd = scroll.getBoundingClientRect().bottom - parseFloat(getComputedStyle(scroll).paddingBottom);
   if (end > viewportEnd) scroll.scrollTop += end - viewportEnd;

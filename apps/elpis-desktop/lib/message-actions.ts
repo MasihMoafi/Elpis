@@ -2,11 +2,12 @@ import { announceScrollIntent } from "@/lib/scroll-intent";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { RestoreMode } from "@/components/rewind-dialog";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
-import { replacementPendingKey, type replacementEligibility, type MessageVersion } from "@/lib/turn-replacement";
+import { replacementPendingKey, type replacementEligibility, type MessageVersion, type RewindTarget } from "@/lib/turn-replacement";
 import { entryKey, type SubmittedMessage } from "@/lib/submitted-messages";
 import type { useComposerState } from "@/lib/use-composer-state";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useDraftStore, useSubmitOnce } from "@/lib/use-drafts";
+import type { useOpenConversation } from "@/lib/use-open-conversation";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
 import { without } from "@/lib/utils";
@@ -36,7 +37,7 @@ type Inputs = {
   setRewindBusy: Setter<boolean>;
   setRewindActions: Setter<Record<string, "undo" | "redo" | undefined>>;
   setMessageVersions: Setter<Record<string, MessageVersion[]>>;
-  loadThread: (thread: Thread) => Promise<void>;
+  loadThread: ReturnType<typeof useOpenConversation>["loadThread"];
   editDraft: (value: string) => void;
   focusComposer: () => void;
   restoreComposerFocus: (origin: Element | null) => void;
@@ -76,9 +77,19 @@ export function createMessageActions({
   const { transcripts } = history;
   const { markTurnStarted } = runtime;
   /** Edit-and-resend and regenerate: Elpis replaces the turn and every later one, then runs the new text. */
-  async function replaceFrom(turnId: string, replacement: string, editKey?: string, retryModel?: string) {
+  async function replaceFrom(
+    turnId: string, replacement: string, editKey?: string, retryModel?: string, beforeUserMessageId?: string,
+  ) {
     const thread = selectedRef.current;
     if (!thread) return;
+    const option = replacementOptions.get(turnId);
+    const target = beforeUserMessageId ?? (option?.allowed && option.partial ? option.messageId : undefined);
+    const replace = () => replaceMessage(thread, turnId, replacement, editKey, retryModel, target);
+    return target ? withArchiveGuard(thread, replace) : replace();
+  }
+  async function replaceMessage(
+    thread: Thread, turnId: string, replacement: string, editKey?: string, retryModel?: string, beforeUserMessageId?: string,
+  ) {
     const originalFocus = document.activeElement,
       originalRequest = request.current;
     if (savedDraft(`recovery-${thread.id}`) || savedAttachments(`recovery-${thread.id}`).length)
@@ -92,11 +103,16 @@ export function createMessageActions({
     const stale = new Set(entries.slice(Math.max(index, 0)).map(entry => entry.turnId));
     const overrides = retryModel ? { ...nextTurn[thread.id], model: retryModel } : nextTurn[thread.id];
     const sendReplacement = () =>
-      api<{ turn?: { id: string }; rewound?: boolean; sendError?: string; undo?: "undo"; kept?: boolean }>(
+      api<{ thread?: Thread; turn?: { id: string }; rewound?: boolean; sendError?: string; undo?: "undo"; kept?: boolean }>(
         `/threads/${encodeURIComponent(thread.id)}/revert`,
-        { beforeTurnId: turnId, text: replacement, ...(overrides?.model ? { model: overrides.model } : {}) },
+        {
+          beforeTurnId: turnId, text: replacement,
+          ...(beforeUserMessageId ? { beforeUserMessageId } : {}),
+          ...(overrides?.model ? { model: overrides.model } : {}),
+        },
       );
-    const key = editKey ? crypto.randomUUID() : undefined;
+    // Follow-ups switch to a new native branch. Keep the current transcript intact until it is ready.
+    const key = editKey && !beforeUserMessageId ? crypto.randomUUID() : undefined;
     const result = await submitDraft(editKey ?? replacementPendingKey(thread.id, turnId), async () => {
       if (!key) return sendReplacement();
       stickToBottom.current = true;
@@ -119,14 +135,14 @@ export function createMessageActions({
         if (!acknowledged) setSubmissions(previous => previous.filter(sent => sent.key !== key));
       }
     });
+    const destination = result.thread ?? thread;
     if (result.rewound && result.sendError) {
-      saveDraft(`recovery-${thread.id}`, replacement);
-      transcripts.current.delete(thread.id);
-      if (selectedRef.current?.id === thread.id) await loadThread(thread);
-      setRewindActions(prev => ({ ...prev, [thread.id]: result.undo }));
+      saveDraft(`recovery-${destination.id}`, replacement);
+      if (selectedRef.current?.id === thread.id) await replaceShownChat(thread, destination);
+      setRewindActions(prev => ({ ...prev, [destination.id]: result.undo }));
       setRuntimeNotices(prev => ({
         ...prev,
-        [thread.id]: `${result.sendError} Your edited message is saved separately below; your composer draft is unchanged.`,
+        [destination.id]: `${result.sendError} Your edited message is saved separately below; your composer draft is unchanged.`,
       }));
       return;
     }
@@ -150,23 +166,27 @@ export function createMessageActions({
       stickToBottom.current = true;
       announceScrollIntent();
       // The Elpis chat sends an edit as a new message and keeps what is above it.
-      if (!result.kept) setEntries(prev => prev.filter(entry => !stale.has(entry.turnId)));
+      if (destination.id !== thread.id) {
+        const draft = textRef.current;
+        await replaceShownChat(thread, destination, true);
+        if (selectedRef.current?.id === destination.id && draft.trim() && !textRef.current.trim()) editDraft(draft);
+      } else if (!result.kept) setEntries(prev => prev.filter(entry => !stale.has(entry.turnId)));
     }
-    markTurnStarted(thread.id, startedTurn.id);
-    loadVersions(thread.id);
+    if (destination.id === thread.id) markTurnStarted(thread.id, startedTurn.id);
+    loadVersions(destination.id);
     if (request.current === originalRequest && selectedRef.current?.id === thread.id)
       restoreComposerFocus(originalFocus);
   }
   /** "Rewind to here": Elpis drops the turn and every later one (thread/revert, as edit-and-resend does) without sending anything;
    * the turn's prompt returns to an empty message box when it can be resent as text. */
-  async function rewindFrom(turnId: string, mode: RestoreMode, version?: string) {
+  async function rewindFrom({ turnId, beforeUserMessageId, prompt }: RewindTarget, mode: RestoreMode, version?: string) {
     const thread = selectedRef.current;
     if (!thread) return;
-    const prompt = replacementOptions.get(turnId);
     const restored = await switchRewind(
       {
         action: "restore",
         beforeTurnId: turnId,
+        ...(beforeUserMessageId ? { beforeUserMessageId } : {}),
         mode,
         ...(mode !== "code" ? { keepVersion: true } : {}),
         ...(version ? { version } : {}),
@@ -174,14 +194,19 @@ export function createMessageActions({
       mode === "code",
     );
     if (!restored) return;
-    if (prompt?.allowed && !textRef.current.trim()) editDraft(prompt.prompt);
+    if (prompt && !textRef.current.trim()) editDraft(prompt);
     focusComposer();
   }
   // 3 Nov, Masih: "delete should be available too - to delete messages". The conversation goes back to before this
   // message (the engine can only cut a conversation at a point); files stay; Undo brings it back until the next send.
-  async function deleteFrom(turnId: string) {
+  async function deleteFrom(turnId: string, beforeUserMessageId?: string) {
     const thread = selectedRef.current;
     if (!thread) return;
+    if (beforeUserMessageId) {
+      await switchRewind({ action: "restore", beforeTurnId: turnId, beforeUserMessageId, mode: "conversation" });
+      focusComposer();
+      return;
+    }
     const index = entries.findIndex(entry => entry.turnId === turnId);
     if (index < 0) throw new Error("This message is no longer in the conversation.");
     const stale = new Set(entries.slice(index).map(entry => entry.turnId));
@@ -198,7 +223,7 @@ export function createMessageActions({
     focusComposer();
   }
   /** The chat on screen gives way to `next` (a rewound copy or another version): read afresh, and the old one leaves the list. */
-  async function replaceShownChat(previous: Thread, next: Thread) {
+  async function replaceShownChat(previous: Thread, next: Thread, afterReplacement = false) {
     transcripts.current.delete(next.id);
     hidden.current.delete(next.id);
     upsertThread(next);
@@ -207,10 +232,10 @@ export function createMessageActions({
       setThreads(prev => prev.filter(item => item.id !== previous.id));
     }
     setEntries([]);
-    await loadThread(next);
+    await loadThread(next, { afterReplacement });
   }
   async function switchRewind(
-    body: { action: string; beforeTurnId?: string; mode?: RestoreMode; version?: string; keepVersion?: boolean },
+    body: { action: string; beforeTurnId?: string; beforeUserMessageId?: string; mode?: RestoreMode; version?: string; keepVersion?: boolean },
     filesOnly = false,
   ) {
     const thread = selectedRef.current;
@@ -252,13 +277,20 @@ export function createMessageActions({
       })
       .catch(() => {});
   }
+  // The old chat can be archived before the replacement arrives. Keep it selected until the switch completes.
+  async function withArchiveGuard<T>(thread: Thread, switchChat: () => Promise<T>) {
+    rewindSwitch.current = thread.id;
+    try {
+      return await switchChat();
+    } finally {
+      if (rewindSwitch.current === thread.id) rewindSwitch.current = null;
+    }
+  }
   /** ‹ / ›: the chat shows another version of an edited message; that version's chat takes this one's place. */
   async function showVersion(target: string) {
     const thread = selectedRef.current;
     if (!thread) return;
-    // The switch archives this chat; its archive notice must not close the chat that replaces it (as for Rewind).
-    rewindSwitch.current = thread.id;
-    try {
+    return withArchiveGuard(thread, async () => {
       const result = await api<{ thread: Thread }>(`/threads/${encodeURIComponent(thread.id)}/versions`, {
         action: "switch",
         threadId: target,
@@ -266,9 +298,7 @@ export function createMessageActions({
       if (!result.thread || typeof result.thread.id !== "string") throw unreadable("version");
       if (selectedRef.current?.id !== thread.id) return;
       await replaceShownChat(thread, result.thread);
-    } finally {
-      rewindSwitch.current = null;
-    }
+    });
   }
   return { replaceFrom, rewindFrom, deleteFrom, switchRewind, loadVersions, showVersion };
 }

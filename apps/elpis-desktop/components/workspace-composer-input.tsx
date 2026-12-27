@@ -49,6 +49,7 @@ type Props = {
   activeTurn: string | undefined;
   readOnlyRun: boolean;
   continues: boolean;
+  hasPendingQuestions: boolean;
   sendBlocked: boolean;
   imageBlocked: boolean;
   selectedLoveChat: boolean;
@@ -86,6 +87,7 @@ export function WorkspaceComposerInput({
   activeTurn,
   readOnlyRun,
   continues,
+  hasPendingQuestions,
   sendBlocked,
   imageBlocked,
   selectedLoveChat,
@@ -153,6 +155,7 @@ export function WorkspaceComposerInput({
     mention,
     slash,
     turnEfforts,
+    hasPendingQuestions,
     sendBlocked,
     activeTurn,
     continues,

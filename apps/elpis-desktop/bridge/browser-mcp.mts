@@ -1,10 +1,55 @@
 import net from "node:net";
+import { spawnSync } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
 import fs from "node:fs/promises";
+import { accessSync, constants, lstatSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import browserAgent from "../desktop/browser-agent.cts";
 export const tools = browserAgent.tools;
+
+const nativeTool = fileURLToPath(new URL("./resources/elpis-desktop-tool", import.meta.url));
+const verified = new Map<string, { identity: string; usable: boolean }>();
+
+// A packaged helper can be executable yet fail on this host. Probe once per script and
+// file revision without a socket, credentials or side effects. Never retry a tools/call.
+export function desktopTransport(
+  node: string,
+  script = fileURLToPath(import.meta.url),
+  catalog: readonly unknown[] = tools,
+  ruleHelp?: string,
+  native = nativeTool,
+) {
+  if (process.platform !== "linux" || process.arch !== "x64") return node;
+  try {
+    const stat = lstatSync(native, { bigint: true });
+    if (!stat.isFile() || !stat.size) return node;
+    accessSync(native, constants.X_OK);
+    const identity = [stat.dev, stat.ino, stat.ctimeNs, stat.size].join(":");
+    const prior = verified.get(script);
+    if (prior?.identity === identity) return prior.usable ? native : node;
+    const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } };
+    const list = { jsonrpc: "2.0", id: 2, method: "tools/list" };
+    const probe = spawnSync(native, [script], {
+      encoding: "utf8", input: JSON.stringify(init) + "\n" + JSON.stringify(list) + "\n",
+      env: ruleHelp ? { ELPIS_SCHEDULE_RULE_HELP: ruleHelp } : {},
+      timeout: 500, killSignal: "SIGKILL", maxBuffer: 512 * 1024,
+    });
+    let usable = false;
+    if (!probe.error && probe.status === 0) {
+      try {
+        const [hello, page, extra] = probe.stdout.trim().split("\n").map(line => JSON.parse(line));
+        usable = !extra && hello?.id === 1 && hello.result?.protocolVersion === init.params.protocolVersion &&
+          page?.id === 2 && isDeepStrictEqual(page.result?.tools, catalog);
+      } catch { /* Partial or malformed catalog. Use the script before any tool has been sent. */ }
+    }
+    verified.set(script, { identity, usable });
+    return usable ? native : node;
+  } catch {
+    return node;
+  }
+}
 
 // Thread-local override only: never writes the user's MCP configuration.
 export function browserMcpConfig(
@@ -15,7 +60,7 @@ export function browserMcpConfig(
 ) {
   return {
     "mcp_servers.elpis_browser": {
-      command: node,
+      command: desktopTransport(node),
       args: [fileURLToPath(import.meta.url)],
       env: {
         ELPIS_BROWSER_SOCKET: socketPath,

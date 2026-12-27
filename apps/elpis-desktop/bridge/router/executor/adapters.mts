@@ -11,13 +11,14 @@ import type { McpRuntime } from "./tool-runtime.mts";
 export class AppServerAdapter implements RuntimeAdapter {
   readonly runtime: Runtime;
   private readonly connections = new Map<string, Connection>();
+  private readonly pending = new Map<string, Promise<Connection>>();
   private readonly owned = new Set<Connection>();
   private closed = false;
-  private readonly disposers = new Set<() => void>();
+  private readonly disposers = new Map<Connection, () => void>();
   private readonly watchers = new Map<string, Set<(message: unknown) => void>>();
   private readonly connect: () => Connection;
   private readonly bindings = new Map<string, ToolBinding>();
-  private readonly toolCalls = new Set<Promise<void>>();
+  private readonly pendingWork = new Map<Promise<unknown>, string>();
   constructor(runtime: Runtime, connect: () => Connection) {
     this.runtime = runtime;
     this.connect = connect;
@@ -31,14 +32,25 @@ export class AppServerAdapter implements RuntimeAdapter {
   private attaching(conn: Connection): void {
     if (this.closed || conn.closed) throw new Error("The runtime adapter stopped while attaching the session");
   }
-  async connection(threadId: string): Promise<Connection> {
+  async connection(threadId: string, config?: object): Promise<Connection> {
     const old = this.connections.get(threadId);
     if (old && !old.closed) return old;
+    const pending = this.pending.get(threadId);
+    if (pending) return pending;
+    const attached = this.resume(threadId, config);
+    this.pending.set(threadId, attached);
+    try {
+      return await attached;
+    } finally {
+      this.pending.delete(threadId);
+    }
+  }
+  private async resume(threadId: string, config?: object): Promise<Connection> {
     const conn = this.createConnection();
     try {
       await conn.ready;
       this.attaching(conn);
-      await conn.call("thread/resume", { threadId });
+      await conn.call("thread/resume", { threadId, excludeTurns: true, ...(config ? { config } : {}) });
       this.attaching(conn);
       this.connections.set(threadId, conn);
       this.watch(conn, threadId);
@@ -143,17 +155,53 @@ export class AppServerAdapter implements RuntimeAdapter {
       });
     }
   }
+  release(threadId: string): void {
+    this.bindings.delete(threadId);
+    this.watchers.delete(threadId);
+    const conn = this.connections.get(threadId);
+    if (conn) this.detach(threadId, conn);
+  }
   async archive(threadId: string): Promise<void> {
     const conn = await this.connection(threadId);
     await conn.call("thread/archive", { threadId });
-    this.connections.delete(threadId);
+    this.detach(threadId, conn);
   }
-  async reload(threadId: string): Promise<void> {
-    await this.archive(threadId);
-    await (await this.connection(threadId)).call("thread/unarchive", { threadId });
+  private detach(threadId: string, conn: Connection): void {
+    // A router connection owns a private engine. Detach before closing so a
+    // deliberate reload never reports a disconnect to the replacement chat.
+    if (this.connections.get(threadId) === conn) this.connections.delete(threadId);
+    this.disposers.get(conn)?.();
+    this.owned.delete(conn);
+    conn.close();
+  }
+  async reload(threadId: string, mcp?: McpRuntime, environment?: Record<string, string | undefined>): Promise<void> {
+    // The helper gets a private engine. Its first resume must carry the new tool server.
+    // Archiving here would also archive descendants and prevent the next resume.
+    const attaching = this.pending.get(threadId);
+    if (attaching) await attaching;
+    const old = this.connections.get(threadId);
+    if (old) this.detach(threadId, old);
+    await this.connection(threadId, mcp ? this.toolConfig(mcp, environment) : undefined);
   }
   async read(threadId: string): Promise<WorkerSession> {
-    return runRead.call(this, threadId);
+    const work = this.connection(threadId).then(conn => runRead(conn, threadId));
+    this.pendingWork.set(work, threadId);
+    try {
+      return await work;
+    } finally {
+      this.pendingWork.delete(work);
+    }
+  }
+  async readSaved(threadId: string): Promise<WorkerSession> {
+    const conn = this.createConnection();
+    try {
+      await conn.ready;
+      this.attaching(conn);
+      return await runRead(conn, threadId);
+    } finally {
+      this.owned.delete(conn);
+      conn.close();
+    }
   }
   async send(
     threadId: string,
@@ -222,11 +270,14 @@ export class AppServerAdapter implements RuntimeAdapter {
     await conn.call("thread/resume", {
       threadId,
       excludeTurns: true,
-      config: {
-        "mcp_servers.elpis_mother": this.toolServer(mcp),
-        ...shellConfig({ ...environment, ELPIS_MOTHER_ROLE: mcp.env.ELPIS_MOTHER_ROLE ?? "worker" }),
-      },
+      config: this.toolConfig(mcp, environment),
     });
+  }
+  private toolConfig(mcp: McpRuntime, environment?: Record<string, string | undefined>) {
+    return {
+      "mcp_servers.elpis_mother": this.toolServer(mcp),
+      ...shellConfig({ ...environment, ELPIS_MOTHER_ROLE: mcp.env.ELPIS_MOTHER_ROLE ?? "worker" }),
+    };
   }
   async background(threadId: string): Promise<{ jobs: { id: string; label: string }[]; children: { id: string }[] }> {
     const conn = await this.connection(threadId);
@@ -307,8 +358,8 @@ export class AppServerAdapter implements RuntimeAdapter {
         }
         if (!conn.closed) conn.respond?.(id, result);
       };
-      const work = run().finally(() => this.toolCalls.delete(work));
-      this.toolCalls.add(work);
+      const work = run().finally(() => this.pendingWork.delete(work));
+      this.pendingWork.set(work, threadId);
       return true;
     };
     conn.requests?.add(request);
@@ -329,9 +380,9 @@ export class AppServerAdapter implements RuntimeAdapter {
       live = false;
       conn.listeners.delete(receive);
       conn.requests?.delete(request);
-      this.disposers.delete(dispose);
+      this.disposers.delete(conn);
     };
-    this.disposers.add(dispose);
+    this.disposers.set(conn, dispose);
   }
   subscribe(threadId: string, listener: (message: unknown) => void): () => void {
     if (!this.connections.has(threadId)) throw new Error("Attach the session before subscribing");
@@ -350,15 +401,15 @@ export class AppServerAdapter implements RuntimeAdapter {
   }
   close(): void {
     this.closed = true;
-    for (const dispose of this.disposers) dispose();
+    for (const dispose of this.disposers.values()) dispose();
     this.bindings.clear();
     this.watchers.clear();
     for (const conn of this.owned) conn.close();
     this.owned.clear();
     this.connections.clear();
   }
-  async drain(): Promise<void> {
-    await Promise.allSettled([...this.toolCalls]);
+  async drain(threadId?: string): Promise<void> {
+    await Promise.allSettled([...this.pendingWork].flatMap(([work, id]) => !threadId || id === threadId ? [work] : []));
   }
 }
 export class ElpisAdapter extends AppServerAdapter {

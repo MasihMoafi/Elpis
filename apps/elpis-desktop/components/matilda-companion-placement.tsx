@@ -263,12 +263,12 @@ export function useCompanionPlacement(previous: CompanionState) {
     const capture = window.elpisDesktop?.screenCapture;
     if (!capture) return;
     void capture
-      .setSession(state?.pinned ? (state.threadId ?? null) : null)
+      .setSession(previous.captureThread ?? null)
       .catch(cause => setError(errorText(cause, "Page capture could not connect.")));
     return () => {
       void capture.setSession(null).catch(() => {});
     };
-  }, [state?.pinned, state?.threadId]);
+  }, [previous.captureThread]);
   useEffect(() => () => document.documentElement.classList.remove("matilda-dragging"), []);
   const track = state?.music;
   const size = place.size,

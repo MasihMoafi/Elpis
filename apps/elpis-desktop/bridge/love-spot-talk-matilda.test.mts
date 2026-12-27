@@ -518,8 +518,9 @@ test("pinned images start a conversation and follow-ups steer it while board sen
   assert.ok(f.sent[0]!.attachments.some(part => part.dataUrl === image.dataUrl));
   assert.match(f.sent[0]!.attachments[0]!.text ?? "", /The user is messaging you in your pinned chat/);
   await assert.rejects(f.talk.send({ text: "board" }), /already replying/);
+  await f.talk.setMatilda({ effort: "high" });
   await f.talk.send({ pinned: true, text: "Change direction", attachments: [image] });
-  assert.deepEqual(calls, [["chat", { expectedTurnId: "turn-1", text: "Change direction", attachments: [image] }]]);
+  assert.deepEqual(calls, [["chat", { expectedTurnId: "turn-1", text: "Change direction", effort: "high", attachments: [image] }]]);
   assert.equal(f.sent.length, 1);
   await assert.rejects(f.talk.send({ pinned: true, text: "bad", attachments: [{ ...image, dataUrl: "file:///bad" }] }));
   assert.equal(calls.length, 1);
@@ -891,4 +892,103 @@ test("an Astra listing on another provider never opts a new board into that mode
   await f.talk.send({ text: "Stay on my connection", pinned: true });
   assert.equal(f.created[0]!.provider ?? "openrouter", "openrouter");
   assert.equal(f.sent[0]!.model, "luna");
+});
+
+test("Matilda shared effort follows a confirmed full-chat pick through the pin, resume and new chats", async t => {
+  const { startDesktopServer } = await import("./server.mts");
+  const f = await fixture(t);
+  const id = "00000000-0000-4000-8000-0000000000a1";
+  const other = "00000000-0000-4000-8000-0000000000a2";
+  await f.store.chat(async () => id);
+  const client = Object.assign(f.client, {
+    connected: true, pendingApprovals: [], close() {}, ragEnvironment: async () => ({}),
+    listThreads: async () => ({ data: [], nextCursor: null }),
+    models: matildaCatalog,
+    readThread: async (id: string) => ({ thread: { id, model: astra, reasoningEffort: "medium" }, data: [], nextCursor: null }),
+    resume: async (id: string) => ({ thread: { id, model: astra, reasoningEffort: "medium" }, activeTurnId: null }),
+    setEffort: async (_id: string, { effort }: { effort: string }) => {
+      if (effort === "low") throw Error("Rejected change");
+      return { reasoningEffort: effort };
+    },
+  });
+  const app = await startDesktopServer({ client, staticDir: f.directory, elpisHome: f.directory, loveSpot: { directory: f.directory } });
+  t.after(() => app.close());
+  const { origin, hash } = new URL(app.url);
+  const headers = { origin, "content-type": "application/json" };
+  const session = await fetch(origin + "/api/session", {
+    method: "POST", headers, body: JSON.stringify({ token: new URLSearchParams(hash.slice(1)).get("token") }),
+  });
+  const cookie = session.headers.get("set-cookie")!.split(";")[0]!;
+  const request = async (route: string, body?: object) => {
+    const response = await fetch(origin + "/api/" + route, {
+      headers: { ...headers, cookie }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    });
+    if (!response.ok) throw Error(await response.text());
+    return response.json();
+  };
+  await request(`threads/${id}/effort`, { effort: "high" });
+  await request(`threads/${other}/effort`, { effort: "medium" });
+  await assert.rejects(request(`threads/${id}/effort`, { effort: "low" }));
+  assert.equal((await request("love-spot/matilda")).effort, "high");
+  assert.equal((await request(`threads/${id}/resume`, {})).thread.reasoningEffort, "high");
+  assert.equal((await request(`threads/${other}/resume`, {})).thread.reasoningEffort, "medium");
+  await f.talk.send({ text: "Sample", pinned: true });
+  assert.equal(f.sent[0]!.effort, "high");
+  f.finish("turn-1", "completed", "Done", id);
+  await f.talk.idle();
+  await request(`threads/${id}/turns`, { text: "Continue" });
+  assert.equal(f.sent[1]!.effort, "high");
+  await request("love-spot/matilda", { effort: "medium" });
+  assert.equal((await request(`threads/${id}/resume`, {})).thread.reasoningEffort, "medium");
+  await request("love-spot/matilda", { effort: "high" });
+  const fresh = await f.talk.startFresh({ threadId: id });
+  assert.equal(fresh.thread.reasoningEffort, "high");
+  assert.equal((await f.store.matildaSettings()).effort, "high");
+  await request(`threads/${id}/effort`, { effort: "medium" });
+  assert.equal((await f.store.matildaSettings()).effort, "high", "the previous chat no longer owns the pin");
+});
+
+test("Matilda thread with no saved board effort inherits the resumed choice on the first pinned turn", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  f.client.models = matildaCatalog;
+  Object.assign(f.client, { resume: async () => ({ activeTurnId: null, thread: { id: "chat", reasoningEffort: "high" } }) });
+  await f.talk.send({ text: "Sample", pinned: true });
+  assert.equal(f.sent[0]!.effort, "high");
+  assert.equal((await f.store.matildaSettings()).effort, "high");
+});
+
+test("Matilda shared effort wins over a delayed resume and an earlier model-list request", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  Object.assign(f.client, {
+    resume: async () => {
+      started.resolve();
+      await resume.promise;
+      return { activeTurnId: null, thread: { id: "chat", reasoningEffort: "medium" } };
+    },
+  });
+  const opening = f.talk.read();
+  await started.promise;
+  await f.talk.setMatilda({ effort: "high" });
+  resume.resolve();
+  await opening;
+  assert.equal((await f.store.matildaSettings()).effort, "high");
+
+  const lookup = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.client.models = async () => {
+    lookup.resolve();
+    await release.promise;
+    return matildaCatalog();
+  };
+  const sending = f.talk.send({ text: "Sample", pinned: true });
+  await lookup.promise;
+  await f.talk.setMatilda({ effort: "medium" });
+  release.resolve();
+  await sending;
+  assert.equal(f.sent[0]!.effort, "medium", "a deliberate change in either direction wins before dispatch");
+  assert.equal((await f.store.matildaSettings()).effort, "medium");
 });

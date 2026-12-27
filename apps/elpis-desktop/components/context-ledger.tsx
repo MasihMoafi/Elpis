@@ -107,6 +107,7 @@ export function LedgerView({
         )}
       </Button>
       {measured && <LedgerBar ledger={ledger} />}
+      {loading && <p className="context-ledger-note" role="status">Loading context usage…</p>}
       {!measured && !loading && (
         <p className="context-ledger-note" role={unavailable ? "status" : undefined}>
           {unavailable ? "Context usage unavailable. Retrying…" : "Send a message to see context usage."}

@@ -158,7 +158,7 @@
 .task-tab:not(.chat-tab.active) + .task-tab:not(.active):not(:hover)::before { content:""; position:absolute; left:-2px; top:9px; bottom:9px; width:1px; background:var(--hairline); }
 .task-tab-new { flex-shrink:0; color:var(--muted-foreground); }
 .workspace-body { position:relative; }
-.composer .model-controls { flex-shrink:0; max-width:100%; }
+.composer .model-controls { display:contents; }
 .header-action[aria-pressed="true"], .side-action[aria-pressed="true"] { color:var(--primary); background:var(--selected); }
 /* Slash commands: the menu a leading "/" opens above the composer, as in the ChatGPT app's Codex composer. */
 .slash-menu { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:20; max-height:min(320px, 50vh); overflow-y:auto; }
@@ -198,8 +198,28 @@
 .followup-send-icon { display:none; }
 .composer-pill, .composer .model-select { flex:none; max-width:100%; }
 .composer .model-select [data-slot="select-value"] { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.composer-right :is(.dictation-control, .send-button, .context-ring) { flex-shrink:0; }
-/* Audio feedback has its own line. Empty live regions stay mounted without adding height. */
+.composer-controls :is(.dictation-control, .send-button, .context-ring) { flex-shrink:0; }
+/* Live status takes the place of the unavailable fold handle, outside the writing area. */
+.live-call-status {
+  position:absolute; top:0; left:50%; transform:translate(-50%, -50%);
+  display:flex; align-items:center; gap:var(--space-2); height:24px;
+  padding-inline:var(--space-3); white-space:nowrap; font-size:var(--text-small);
+  background:var(--composer); color:var(--foreground); border:1px solid var(--hairline);
+  border-radius:var(--radius-lg);
+}
+.live-call-status::before {
+  content:""; width:6px; height:6px; border-radius:50%; background:var(--accent-text);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .live-call-status:is([data-activity="hearing"], [data-activity="speaking"])::before {
+    animation:voice-activity 800ms ease-in-out alternate infinite;
+  }
+  @keyframes voice-activity { to { transform:scale(1.45); } }
+}
+/* The call takes both audio slots. Keep dictation mounted so the route and focus order survive hanging up. */
+.composer-actions > [data-voice-active] .dictation-buttons { gap:var(--composer-control-gap); }
+.composer-actions > [data-voice-active] + .dictation-control { position:absolute; visibility:hidden; }
+/* Dictation progress and recoverable errors can wrap below the controls. */
 .composer-audio-status > .dictation-status { display:block; white-space:normal; }
 .composer-audio-status > .dictation-status:not(:empty) { padding-top:var(--chat-control-gap); }
 .pill-short { display:none; }
@@ -244,8 +264,7 @@
 }
 @container composer (max-width:380px) {
   .composer-right > .fast-toggle { display:none; }
-  .composer-actions:has([aria-label="End voice chat"]) > .dictation-control:has([aria-label="Dictate message"]):not(:has([aria-label="Cancel dictation"])),
-  .composer-actions:has([aria-label="Cancel dictation"]) > .dictation-control:has([aria-label="Start voice chat"]) { display:none; }
+  .board-prompt .board-run-label { display:none; }
 }
 /* Fit the actual controls in order of importance. Keep the route visible even at icon size. */
 .composer-controls[data-fit] {
@@ -272,10 +291,11 @@
 .composer-controls[data-fit="icons"] {
   --composer-control-gap:0px;
   & .model-select { padding-inline:0; }
+  & .plan-pill { gap:0; padding-inline:0; }
   & [data-composer-control="effort"] {
     width:var(--control-h);
     & [data-control-label] { display:none; }
-    & [data-control-glyph] { display:block; margin-inline:auto; }
+    & [data-control-glyph] { display:block; }
   }
 }
 @container composer (max-width:330px) {
@@ -288,14 +308,8 @@
     & .model-trigger-credits { padding-inline-start:0; border:0; }
   }
 }
-/* Custom labels must never push a control out of the composer. Let complete controls
-   wrap in the same order as keyboard navigation, keeping each recording group intact. */
-.composer-controls:is([data-labeled-controls], [data-icon-controls~="plan"], [data-icon-controls~="fast"], :not(:has(.composer-plus))) {
-  flex-wrap:wrap;
-  & .composer-actions { display:contents; }
-  & .model-picker-trigger { max-width:min(100%, 260px); }
-  & .dictation-buttons { gap:var(--composer-control-gap); }
-}
+.composer-controls .model-picker-trigger { max-width:260px; }
+.composer-controls .dictation-buttons { gap:var(--composer-control-gap); }
 .composer-controls[data-labeled-controls~="context"] .context-ring,
 .composer-controls[data-labeled-controls~="fast"] .fast-toggle,
 .composer-controls[data-labeled-controls~="dictation"] [data-composer-control="dictation"],
@@ -317,6 +331,16 @@
 .composer-controls[data-icon-controls~="stop"] .stop-button,
 .composer-controls[data-icon-controls~="send"] .send-button {
   width:var(--control-h); padding-inline:0; gap:0;
+}
+/* Temporary fits never change saved labels. Plan has a separate remove button. */
+.composer-controls [data-composer-control][data-fit-icon] {
+  &:not(.plan-pill) { width:var(--control-h); padding-inline:0; gap:0; justify-content:center; }
+  & :is([data-control-label], [data-control-chevron]) { display:none; }
+}
+/* When even the icons cannot fit, Tab scrolls the focused option into view. */
+.composer-controls[data-fit="icons"] .composer-right, .board-prompt .composer-right {
+  flex-shrink:1; overflow-x:auto; scrollbar-width:none;
+  & :focus-visible { outline-offset:-2px; }
 }
 /* The @ picker names the file or chat, and says which it is at the right edge. */
 .option-list-kind .slash-description { margin-left:auto; flex-shrink:0; }
@@ -427,6 +451,10 @@ button.context-file-name { text-decoration:underline; text-underline-offset:2px;
 .observability > iframe { flex:1; width:100%; min-height:0; border:0; }
 /* Its empty-state line starts on the title's edge, as the bar's controls do (11 Nov: it sat 14 px left of them). */
 .observability > .settings-notice { margin-inline:16px; }
+.observability[data-observation="codebase"] > .observability-bar { align-items:center; }
+.observability[data-observation="codebase"] .observability-repositories > button {
+  height:var(--project-control-h); font-size:var(--text-sm);
+}
 .observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; align-items:center; font-size:var(--text-sm); }
 .observability[data-view="ledger"] .observability-chat { font-size:inherit; }
 /* Keep the active chat or project beside the switch wherever the remaining width permits. */

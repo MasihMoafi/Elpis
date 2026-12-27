@@ -26,12 +26,13 @@ interface Entry {
 }
 export class ToolRuntime {
   private readonly entries = new Map<string, Entry>();
-  private readonly tasks = new Set<Promise<void>>();
+  private readonly tasks = new Map<Promise<void>, string | undefined>();
   private readonly directory: string;
   private readonly socket: string;
   private readonly server = createServer((req, res) => {
     const task = this.respond(req, res).finally(() => this.tasks.delete(task));
-    this.tasks.add(task);
+    const id = req.headers["x-mother-session"];
+    this.tasks.set(task, typeof id === "string" ? id : undefined);
   });
   private starting: Promise<void> | undefined;
   private ownsSocket = false;
@@ -81,6 +82,12 @@ export class ToolRuntime {
       args: [fileURLToPath(new URL("./tool-stdio.mts", import.meta.url)), this.socket, id],
       env: { ELPIS_MOTHER_CAPABILITY: token, ELPIS_MOTHER_ROLE: role },
     };
+  }
+  async drain(id: string): Promise<void> {
+    await Promise.allSettled([...this.tasks].flatMap(([task, owner]) => owner === id ? [task] : []));
+  }
+  release(id: string): void {
+    this.entries.delete(id);
   }
   bind(id: string, binding: ToolBinding): void {
     const entry = this.entries.get(id);
@@ -142,7 +149,7 @@ export class ToolRuntime {
     this.stopping = true;
     if (!this.starting) return;
     await this.starting.catch(() => {});
-    await Promise.allSettled([...this.tasks]);
+    await Promise.allSettled(this.tasks.keys());
     this.server.closeAllConnections();
     if (this.server.listening) await new Promise<void>(resolve => this.server.close(() => resolve()));
     if (this.ownsSocket) await unlink(this.socket).catch(() => {});

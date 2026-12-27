@@ -6,8 +6,10 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { transpileModule, ModuleKind, JsxEmit, ScriptTarget } from 'typescript';
+import ts from '@typescript/typescript6';
 import type { ReactElement, ReactNode } from 'react';
+
+const { transpileModule, ModuleKind, JsxEmit, ScriptTarget } = ts;
 
 type ElementProps = { children: ReactNode; disabled: boolean; value: string; placeholder: string; onChange(event: { target: { value: string } }): void; onClick(): void; 'aria-label': string };
 type Element = ReactElement<ElementProps>;

@@ -21,6 +21,7 @@ test("local-chat workers receive isolated git settings and blocked-command shims
     const env = { ...process.env, ...environment };
     await assert.rejects(exec("private-cli", [], { env }), /blocked in this installation/);
     await assert.rejects(exec("gh", ["api", "user"], { env }), /GitHub.*not configured/);
+    await h.app.workers.sessions.prompt(h.app.masterId, "check-shell", "Check the environment", "steer");
     const call = h.server.calls.find(call => call.method === "thread/start")!;
     assert.equal(
       (call.params.config as Record<string, unknown>)["shell_environment_policy.set"] && environment.PATH,
@@ -69,6 +70,7 @@ test("prepare children and native shells exclude the host repository, git config
     for (const name of removed) assert.equal(Reflect.get(child, name), undefined, name);
     assert.equal(Reflect.get(child, "GIT_CEILING_DIRECTORIES"), h.home);
     assert.equal(Reflect.get(child, "GIT_CONFIG_GLOBAL"), env.GIT_CONFIG_GLOBAL);
+    await h.app.workers.sessions.prompt(h.app.masterId, "check-shell", "Check the environment", "steer");
     const config = h.server.calls.find(call => call.method === "thread/start")!.params.config as Record<
       string,
       unknown

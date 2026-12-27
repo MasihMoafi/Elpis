@@ -1,6 +1,7 @@
 import type { Entry, Item, PendingImages } from "./api";
 import type { Attachment } from "./attachments";
 import { isPortraitInstruction } from "../bridge/matilda-face.cts";
+import { loveSpotContextIndices } from "./love-spot-context.mts";
 
 /** Renderer-only identity, kept across the bridge's acknowledgement and recorded user item. */
 export type SubmittedMessage = {
@@ -10,6 +11,7 @@ export type SubmittedMessage = {
   previousKeys: string[];
   turnId?: string;
   newTurn: boolean;
+  accepted?: boolean;
   // Hide only the old branch while an inline edit is in flight. Its entries remain intact for refusal.
   replaces?: ReadonlySet<string>;
   failed?: boolean;
@@ -17,6 +19,13 @@ export type SubmittedMessage = {
   recorded?: string | undefined;
 };
 export const entryKey = (entry: Entry) => JSON.stringify([entry.turnId, entry.item.id]);
+// A local draft must follow its submission even when both the turn and message IDs change.
+export const pendingEditKey = (thread: string, key: string) => JSON.stringify([thread, "", key]);
+export const messageEditKey = (thread: string, entry: Entry) =>
+  entry.clientPending && entry.clientKey
+    ? pendingEditKey(thread, entry.clientKey)
+    : JSON.stringify([thread, entry.turnId, entry.item.id]);
+
 export function submittedContent(text: string, files: Attachment[]): NonNullable<Item["content"]> {
   return [
     ...(text.trim() ? [{ type: "text", text }] : []),
@@ -37,10 +46,11 @@ export function submittedContent(text: string, files: Attachment[]): NonNullable
   ];
 }
 // The bridge adds this exact internal note after submission. It is guidance, not another user message.
-const textParts = (content: Item["content"]) =>
-  JSON.stringify(
-    content?.filter(part => part.type === "text" && !isPortraitInstruction(part)).map(part => part.text) ?? [],
-  );
+function textParts(content: Item["content"]) {
+  const context = content && loveSpotContextIndices(content);
+  return JSON.stringify(content?.filter((part, index) =>
+    part.type === "text" && !context?.has(index) && !isPortraitInstruction(part)).map(part => part.text) ?? []);
+}
 // The bridge forwards the already resized image unchanged. A saved localImage
 // has no comparable bytes, so it can only be matched by position and count.
 const imageSources = (content: Item["content"]) =>
@@ -52,6 +62,14 @@ function sameImages(recorded: Item["content"], submitted: Item["content"]) {
   return actual.length === expected.length &&
     actual.every((url, index) => !url || !expected[index] || url === expected[index]);
 }
+/** A page fetched backwards predates all waiting submissions, even if its text is identical. */
+export function excludeEarlierPrompts(submissions: SubmittedMessage[], scope: string, page: Entry[]) {
+  const keys = page.filter(entry => entry.item.type === "userMessage").map(entryKey);
+  if (!keys.length || !submissions.some(sent => sent.scope === scope && !sent.recorded)) return submissions;
+  return submissions.map(sent => sent.scope === scope && !sent.recorded
+    ? { ...sent, previousKeys: [...keys, ...sent.previousKeys] } : sent);
+}
+
 function matchingEntry(entries: Entry[], sent: SubmittedMessage, used: Set<string>) {
   // A paste still being read has not reached the server. Its caption alone must
   // never claim another message. A failed send, however, may already be recorded.
@@ -131,6 +149,7 @@ export function withSubmittedMessages(entries: Entry[], submissions: SubmittedMe
           clientKey: sent.key,
           ...(sent.newTurn ? { clientTurnKey: sent.key } : {}),
           clientPending: true,
+          canDraftPending: !sent.replaces && !sent.failed && !sent.pendingImages,
           ...(sent.pendingImages ? { pendingImages: sent.pendingImages } : {}),
           item: { id: sent.key, type: "userMessage", content: sent.content },
         };

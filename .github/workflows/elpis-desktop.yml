@@ -173,6 +173,8 @@ jobs:
       # The package also ships bridge/resources, copies of tracked files; writing them is not a build.
       - name: Write the generated bridge files the install copies
         run: node bridge/build-resources.mts --bridge-only
+      - name: Build and verify the Linux browser and scheduling transport
+        run: bash scripts/build-desktop-tool.sh
       # Installs download this (about 20 MB) within days of the push; an expired one is re-run on GitHub.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

@@ -7,6 +7,7 @@ const { fixture } = require('./parity-fixture.cts');
 type Locator = {
   waitFor(options?: object): Promise<void>;
   click(): Promise<void>;
+  last(): Locator;
   count(): Promise<number>;
   evaluate(fn: (element: HTMLElement) => void): Promise<void>;
 };
@@ -37,14 +38,38 @@ test('opening live command output reveals its final command and reselecting the 
     await f.open('chat-a');
     const header = page.locator('.activity-group > summary');
     await header.waitFor();
+    // Deliver the native toggle late, as on a busy renderer. The empty disclosure
+    // has already settled by the time the command cards mount.
+    await header.evaluate(element => {
+      const group = element.closest('details')!;
+      const defer = (event: Event) => {
+        if (event.target !== group || !group.open) return;
+        event.stopImmediatePropagation();
+        document.removeEventListener('toggle', defer, true);
+        setTimeout(() => group.dispatchEvent(new Event('toggle')), 100);
+      };
+      document.addEventListener('toggle', defer, true);
+    });
     await header.click();
     await page.locator('.activity-group-body').waitFor();
     await page.waitForTimeout(160);
+    // Browser zoom rounds scrollHeight and clientHeight independently. Measure
+    // actual remaining movement rather than tolerating a small numerical gap.
+    const remainingTravel = () => page.evaluate(() => {
+      const scroll = document.querySelector('.chat-scroll')!;
+      const before = scroll.scrollTop;
+      scroll.scrollTop = scroll.scrollHeight;
+      return scroll.scrollTop - before;
+    });
+    assert.equal(await remainingTravel(), 0, 'opening delayed tool output leaves no downward travel');
     assert.ok(await page.evaluate(() => {
       const viewport = document.querySelector('.chat-scroll')!.getBoundingClientRect();
       const last = document.querySelector('.activity-group-body > .tool-collapse')!.getBoundingClientRect();
       return last.top >= viewport.top && last.bottom <= viewport.bottom + 1;
     }), 'the end of the expanded group is visible');
+    await page.locator('.step-input > summary').last().click();
+    await page.locator('.step-input[open] .step-output').waitFor();
+    assert.equal(await remainingTravel(), 0, 'opening the full result keeps the transcript at its actual end');
     await page.locator('.chat-scroll').evaluate(element => { element.scrollTop -= 300; });
     await page.waitForTimeout(140);
     assert.ok((await view(page)).gap > 150);

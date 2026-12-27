@@ -120,13 +120,6 @@ function createBrowserAgentImpl({
         if (messages.length > 200) messages.shift();
       },
     );
-    tab.view.webContents.once("destroyed", () => {
-      logs.delete(tab.id);
-      if (tabId === tab.id) {
-        tabId = null;
-        emit();
-      }
-    });
   };
   async function run(name: string, args: Args, generation: number) {
     guard(generation);
@@ -368,6 +361,10 @@ function createBrowserAgentImpl({
     stop,
     allow,
     observe,
+    forget(id: string) {
+      logs.delete(id);
+      if (tabId === id) tabId = null;
+    },
     dispose() {
       disposed = true;
       epoch++;
@@ -451,7 +448,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
           if (request.name === "matilda_chat_summaries") {
             if (!summaries || id !== owner) throw Error("Chat summaries are unavailable for this session.");
             result = await summaries(owner, request.name, request.arguments);
-          } else if (request.name === "session_message" || request.name === "session_inbox") {
+          } else if (request.name === "session_start" || request.name === "session_message" || request.name === "session_inbox") {
             if (!mail || id !== owner) throw Error("A chat can only use its own mailbox.");
             result = await mail(owner, request.name, request.arguments);
           } else if (typeof request.name === "string" && request.name.startsWith("automation_")) {

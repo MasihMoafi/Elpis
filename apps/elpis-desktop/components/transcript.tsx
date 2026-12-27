@@ -1,5 +1,6 @@
 "use client";
 
+import { useVoiceLines } from "@/components/live-voice";
 import { isReply, isCompaction } from "./transcript-activity";
 export { isReply, isCompaction } from "./transcript-activity";
 import { Flow, LiveStep } from "./transcript-activity";
@@ -132,8 +133,30 @@ export function Transcript({
       draw.wrapItem ? draw.wrapItem(entry, draw.renderItem(entry)) : draw.renderItem(entry),
   };
   const turns = turnsOf(entries);
+  const voice = useVoiceLines(threadId, turns.at(-1)?.id);
+  const lines = voice ? Map.groupBy(voice, line => line.after) : null;
+  function spokenAfter(turnId: string | null) {
+    const group = lines?.get(turnId);
+    if (!group) return null;
+    return (
+      <div role="group" aria-label="Voice transcript">
+        {group.map((line, index) => (
+          <div
+            key={index}
+            className={line.role === "user" ? "message user" : "message agent"}
+            aria-label={line.role === "user" ? "You" : "Elpis"}
+            role="article"
+            dir="auto"
+          >
+            {line.text}
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <>
+      {spokenAfter(null)}
       {turns.map((turn, index) => {
         const start = turn.entries[0]?.startedAtMs,
           before = turns[index - 1]?.entries.at(-1),
@@ -156,6 +179,8 @@ export function Transcript({
               {...(onViewChanges ? { onViewChanges } : {})}
               {...wrapped}
             />
+            {spokenAfter(turn.id)}
+            {turn.clientKey && turn.clientKey !== turn.id && spokenAfter(turn.clientKey)}
           </Fragment>
         );
       })}
@@ -168,7 +193,7 @@ export function Transcript({
 
 type TurnEntries = { id: string; clientKey?: string; entries: Entry[] };
 
-function turnsOf(entries: Entry[]): TurnEntries[] {
+export function turnsOf(entries: Entry[]): TurnEntries[] {
   const turns: TurnEntries[] = [];
   const byId = new Map<string, TurnEntries>();
   for (const entry of entries) {

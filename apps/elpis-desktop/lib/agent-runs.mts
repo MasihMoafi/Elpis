@@ -25,7 +25,13 @@ export function recordedAgentName(thread: {
   desktopAccess?: { mode?: string } | undefined;
 }) {
   const name = thread.name?.trim();
-  if (!name || name !== thread.preview?.trim()) return name || undefined;
+  if (!name) return;
+  const preview = thread.preview?.trim();
+  // Older delegates saved a 63-character prefix of the setup prompt with an ellipsis.
+  // Ignore only a matching generated prefix. Keep explicit names, including shortened titles.
+  if (name.endsWith("…") && Array.from(name).length === 64 && preview?.startsWith(name.slice(0, -1)) &&
+      /^(?:read|open)\s+(?:~?\/|\.\.?\/)|\b(?:AGENTS|SKILL)\.md\b/i.test(name)) return;
+  if (name !== preview) return name;
   return thread.desktopAccess?.mode === "direct" && !isAgentRun(thread) ? name : undefined;
 }
 

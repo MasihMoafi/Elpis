@@ -67,6 +67,16 @@ function setup(t: TestContext) {
 const enabled = (snapshot: { skills: { data: Array<{ name: string; enabled: boolean }> } }) =>
   Object.fromEntries(snapshot.skills.data.map(skill => [skill.name, skill.enabled]));
 
+test("skill suggestions use the project list without a forced reload or connector discovery", async t => {
+  const { client, socket } = setup(t);
+  const start = socket.sent.length;
+  const skills = await client.skillMentions("/project");
+  assert.deepEqual(enabled({ skills }), { mine: true, other: false });
+  assert.deepEqual(socket.sent.slice(start).map(({ method, params }) => [method, params]), [
+    ["skills/list", { cwds: ["/project"], forceReload: false }],
+  ]);
+});
+
 // 22 Oct: "I can't turn skills on or off!": the engine's own skills/config/write answered and saved nothing.
 test("a skill is switched through the config, keeping the other entries, and the list shows the result", async t => {
   const f = setup(t);

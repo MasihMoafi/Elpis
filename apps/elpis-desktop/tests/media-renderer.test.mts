@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 const require=createRequire(import.meta.url), root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const ts=require('typescript'),React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
+const ts=require('@typescript/typescript6'),React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
 const modules = new Map<string, { exports: unknown }>();
 function load(file: string): unknown {
  const cached = modules.get(file);

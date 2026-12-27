@@ -108,7 +108,15 @@ export function createClientPermissions({ automaticThreads, blockedAutomaticThre
         if ((method === 'thread/resume' || method === 'turn/start') && tid !== undefined) {
           if (method === 'thread/resume' && !loaded) {
             const ids = (await engineCall('thread/loaded/list', {})).data ?? [];
-            if (!ids.includes(tid)) await engineCall('thread/resume', { threadId: tid, excludeTurns: true });
+            if (!ids.includes(tid)) {
+              // Native engines keep an existing tool server on subsequent resumes. Install
+              // the router's endpoint on this first load, after applying managed restrictions.
+              const config = helperConns.has(ws) && wireObject(p.config) && wireObject(p.config['mcp_servers.elpis_mother'])
+                ? Object.fromEntries(Object.entries(p.config).filter(([key]) =>
+                    key === 'mcp_servers.elpis_mother' || key.startsWith('shell_environment_policy.')))
+                : undefined;
+              await engineCall('thread/resume', { threadId: tid, excludeTurns: true, ...(config ? { config } : {}) });
+            }
           }
           await engineCall('thread/settings/update', { threadId: tid, ...chosen });
           blockedAutomaticThreads.delete(tid);

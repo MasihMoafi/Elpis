@@ -61,11 +61,17 @@ test('blocked goals survive reading and duplicate events, then clear independent
   assert.equal(saved.includes('private objective'), false);
   assert.equal(apply(saved, block), saved);
   saved = apply(saved, { kind: 'read', id: 'a', manual: true });
+  assert.deepEqual(view(apply(saved, block)).seenGoals, ['a']);
   saved = apply(saved, { ...block, id: 'b' });
   assert.deepEqual(view(saved).blocked, ['a', 'b']);
   saved = apply(saved, { kind: 'unread', id: 'a' });
   saved = apply(saved, { ...block, blocked: false });
   assert.deepEqual(view(saved).blocked, ['b']);
+  assert.deepEqual(view(saved).seenGoals, []);
+  saved = apply(saved, block);
+  assert.deepEqual(view(saved).seenGoals, [], 'a new blocker alerts again');
+  saved = apply(saved, { kind: 'seeGoal', id: 'a' });
+  assert.deepEqual(view(saved).seenGoals, ['a']);
   assert.deepEqual(view(saved).unread, ['a']);
   assert.throws(() => apply(saved, { ...block, blocked: 'false' }));
 });

@@ -246,6 +246,7 @@ const thread = z.looseObject({
     ])
     .optional(),
   archived: z.boolean().optional(),
+  ephemeral: z.boolean().optional(),
   workflowTaskTitle: text.optional(),
   canAcceptDirectInput: z.boolean().nullish(),
   extra: z.looseObject({ missingSourceRollout: z.boolean().nullish() }).nullish(),

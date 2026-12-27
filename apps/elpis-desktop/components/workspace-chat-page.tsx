@@ -1,5 +1,6 @@
 "use client";
 
+import { usePendingQuestions } from "@/components/async-questions";
 import { ElpisBand } from "@/components/elpis-band";
 import { useConversationColour } from "@/components/conversation-colour";
 import type { ReactNode } from "react";
@@ -110,6 +111,10 @@ export function WorkspaceChatPage({
     workingHost,
     workingTeam,
   } = workspace;
+  const pending = usePendingQuestions(
+    !readOnlyRun && selected && selected.id === session.displayedThreadId ? selected.id : null,
+    shownEntries,
+  );
   const clearing = !!selected && workspace.clearingChatId === selected.id;
   const { colour } = useConversationColour(selected?.id ?? "");
   return (
@@ -167,8 +172,10 @@ export function WorkspaceChatPage({
             {transcriptAlerts}
           </WorkspaceTranscript>
           <WorkspaceComposer
+            composer={composer}
             clearing={clearing}
             entries={shownEntries}
+            pending={pending}
             session={session}
             runtime={runtime}
             projectState={projectState}
@@ -203,6 +210,7 @@ export function WorkspaceChatPage({
             moveChatToFolder={moveChatToFolder}
           >
             <WorkspaceComposerInput
+              hasPendingQuestions={!!pending}
               session={session}
               options={options}
               composer={composer}

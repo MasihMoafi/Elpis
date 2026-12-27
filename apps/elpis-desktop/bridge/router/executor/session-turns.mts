@@ -54,27 +54,43 @@ export async function runOpen(
   // made before Full access keeps its sandbox.
   if (record.runtime === "elpis" && record.threadId && !record.creating && record.tools !== "full" && this.options.tools)
     await resetSession.call(this, record);
-  // A session from an earlier app run is unloaded first. After a restart the shared bridge loads the chat before the router
-  // opens it, and the engine ignores a new tool server sent to a loaded chat; the old one died with the old app (10 Nov: the
-  // router said "orchestrator_route is unavailable" to every message). Archiving unloads it and keeps its history.
+  const tools = this.options.tools?.(id);
+  const transport = () => (tools ? this.toolRuntime?.transport(id, tools, role) : undefined);
+  let configured = false;
+  // Reconnect through a fresh private engine with the current tools on its first resume.
   if (record.runtime === "elpis" && record.threadId && !record.creating && this.options.tools) {
     const threadId = record.threadId;
-    if (!this.startedThreads.has(threadId))
-      await this.adapter(record.runtime)
-        .reload?.(threadId)
-        .catch(() => resetSession.call(this, record));
-    if (record.threadId) this.startedThreads.add(record.threadId);
+    if (!this.startedThreads.has(threadId)) {
+      const adapter = this.adapter(record.runtime);
+      const current = await transport();
+      this.lifetime.signal.throwIfAborted();
+      try {
+        await adapter.reload?.(threadId, current, this.options.environment?.(id));
+        configured = !!adapter.reload && !!current;
+        this.startedThreads.add(threadId);
+      } catch (error) {
+        // Confirm a missing session separately before replacing it.
+        const missing = (failure: unknown) => {
+          const { code, message, connectionClosed } = object(failure);
+          return (
+            code === -32600 &&
+            !connectionClosed &&
+            (message === `thread not found: ${threadId}` || message === `no rollout found for thread id ${threadId}`)
+          );
+        };
+        if (!missing(error) || !(await adapter.read(threadId).then(() => false, missing))) throw error;
+        clearBinding(record);
+      }
+    }
   }
   if (!record.threadId && !record.creating) {
     record.model = model;
     record.runtime = runtimeOf(model);
   }
   const adapter = this.adapter(record.runtime);
-  const tools = this.options.tools?.(id);
-  const mcp =
-    tools && (record.runtime === "claude" || record.runtime === "gemini" || record.runtime === "elpis")
-      ? await this.toolRuntime?.transport(id, tools, role)
-      : undefined;
+  const mcp = !configured && record.runtime !== "codex" ? await transport() : undefined;
+  // Preparing the tool socket can outlive shutdown. No creation was attempted yet.
+  this.lifetime.signal.throwIfAborted();
   let remote: WorkerSession;
   if (record.threadId) {
     if (mcp) await adapter.configure?.(record.threadId, mcp, this.options.environment?.(id));
@@ -83,8 +99,6 @@ export async function runOpen(
     // A start with an unknown outcome may have created a paid worker. Never start another automatically.
     if (record.creating)
       throw new Error("Session creation outcome is unknown; bind the existing runtime session before retrying");
-    record.creating = true;
-    this.options.store.saveSession(id, record);
     const instructions = this.options.instructions?.(id);
     const options: OpenOptions = {
       cwd,
@@ -97,6 +111,8 @@ export async function runOpen(
       ...(instructions ? { instructions } : {}),
       ...(tools ? { tools } : {}),
     };
+    record.creating = true;
+    this.options.store.saveSession(id, record);
     try {
       remote = await initializeRoleModel(adapter, options, record.model);
     } catch (error) {
@@ -239,7 +255,7 @@ export async function runFlush(
           this.reconcile(agent, await adapter.read(threadId));
         } catch (error) {
           // A protocol rejection is safe to retry. Transport loss leaves 'sending' until history resolves it.
-          if (typeof object(error).code === "number" && !object(error).connectionClosed) {
+          if (message.state === "sending" && typeof object(error).code === "number" && !object(error).connectionClosed) {
             message.state = "queued";
             this.save(agent);
           }
@@ -348,11 +364,15 @@ export const MessageSchema = z.object({
 
 /** A new session on the next open: the old one is archived, and the ticket store keeps what matters. */
 async function resetSession(this: Sessions, record: SessionRecord): Promise<void> {
-  await this.adapter(record.runtime)
-    .archive?.(record.threadId!)
-    .catch(() => {});
+  // An unconfirmed archive cannot authorize another session to repeat the work.
+  await this.adapter(record.runtime).archive?.(record.threadId!);
+  clearBinding(record);
+}
+
+function clearBinding(record: SessionRecord): void {
   record.threadId = null;
-  record.messages = [];
+  // A replacement has no history to resolve an unacknowledged send. Keep the delivery guard.
+  record.messages = record.messages.filter(message => message.state === "sending");
   delete record.tools;
 }
 
@@ -363,6 +383,7 @@ export const RecordSchema = z.object({
   model: RoleModelSchema.nullable(),
   messages: z.array(MessageSchema).default([]),
   resultId: z.string().optional(),
+  running: z.boolean().optional(),
   /** "full": the session reaches Elpis tools through the tool server and runs with Full access. "mcp" (sandboxed) and absent
    * (dynamic tools) are older sessions, replaced on the next open. */
   tools: z.enum(["mcp", "full"]).optional(),
@@ -404,6 +425,10 @@ export class WorkerAgent implements Agent {
     const old = this.status;
     this.activeTurn = turn;
     this.status = turn ? "running" : "idle";
+    if (this.id === this.owner.options.mainSessionId && !!this.record.running !== !!turn) {
+      this.record.running = !!turn;
+      this.owner.save(this);
+    }
     if (!turn) {
       for (const resolve of this.idle) resolve();
       this.idle.clear();

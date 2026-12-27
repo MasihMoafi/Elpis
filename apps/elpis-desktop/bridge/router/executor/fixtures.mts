@@ -24,6 +24,7 @@ export class FakeServer {
       label: string;
     }[]
   >();
+  readonly archived = new Set<string>();
   readonly parents = new Map<string, string>();
   failure: ((method: string, params: Record<string, unknown>) => Error | undefined) | undefined;
   hold: ((method: string, params: Record<string, unknown>) => Promise<void>) | undefined;
@@ -108,7 +109,17 @@ export class FakeServer {
         const threadId = String(params.threadId),
           thread = this.threads.get(threadId);
         if (!thread) throw Object.assign(new Error("Thread not found"), { code: -32600 });
-        if (method === "thread/archive" || method === "thread/unarchive") return {};
+        if (method === "thread/archive") {
+          this.archived.add(threadId);
+          for (const [child, parent] of this.parents) if (parent === threadId) this.archived.add(child);
+          return {};
+        }
+        if (method === "thread/unarchive") {
+          this.archived.delete(threadId);
+          return {};
+        }
+        if (method === "thread/resume" && this.archived.has(threadId))
+          throw Object.assign(new Error(`Thread ${threadId} is archived`), { code: -32600 });
         if (method === "thread/resume" || method === "thread/read")
           return { thread: { id: threadId, model: thread.model, turns: thread.turns } };
         if (method === "thread/turns/list") return { data: [...thread.turns].reverse(), nextCursor: null };

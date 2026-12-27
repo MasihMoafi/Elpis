@@ -249,6 +249,9 @@ export class DesktopClient extends EventEmitter {
   appDirectory(input?: unknown) {
     return clientSettings.impl_appDirectory.call(this, this.#state, input);
   }
+  skillMentions(cwd?: string) {
+    return this.#state.customize.listSkills(cwd);
+  }
   appMentions(thread: unknown) {
     return clientSettings.impl_appMentions.call(this, this.#state, thread);
   }

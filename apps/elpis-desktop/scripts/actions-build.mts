@@ -69,7 +69,15 @@ export async function downloadBuild(commit: string, { cwd = root } = {}) {
 
 /** Copies the generated bridge files of a downloaded build into the checkout, which the package then ships. */
 export function placeResources(resources: string, app = root) {
-  fs.cpSync(resources, path.join(app, 'bridge/resources'), { recursive: true, force: true });
+  const destination = path.join(app, 'bridge/resources');
+  const tool = 'elpis-desktop-tool';
+  const source = fs.lstatSync(path.join(resources, tool), { throwIfNoEntry: false });
+  if (source && !source.isFile()) throw new Error('Invalid desktop tool in the downloaded build.');
+  const target = path.join(destination, tool);
+  if (!source && fs.existsSync(target)) execFileSync('gio', ['trash', target]);
+  fs.cpSync(resources, destination, { recursive: true, force: true });
+  // The downloaded artifact does not preserve executable permissions.
+  if (source) fs.chmodSync(target, 0o755);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) try {

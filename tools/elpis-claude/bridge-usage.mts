@@ -1,17 +1,23 @@
-import type { NoticeParams,LiveSession,ContextChars,UsageTotals } from "./bridge-types.mts";
+import type { CreditSnapshot,NoticeParams,LiveSession,ContextChars,UsageTotals } from "./bridge-types.mts";
 import { splitContext,splitTokens,transcriptReader } from "./context-split.mts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BridgeEnvironment } from "./bridge-server.mts";
 
-type Dependencies = Pick<BridgeEnvironment, "claudeAccounts"> & {
+import type { CreditParts } from "./credit-context.mts";
+
+export type LastContext = { used?: number; size?: number | null; parts?: CreditParts | undefined; request?: UsageTotals | undefined };
+
+type Dependencies = {
+  rememberCredit?: (threadId: string, turnId: string, usage: CreditSnapshot["usage"]) => void;
+  claudeAccounts: Pick<BridgeEnvironment["claudeAccounts"], "configDir">;
   sessions: Map<string, LiveSession>;
   threadCwd: Map<string, string>;
   notify: (method: string, params: NoticeParams) => void;
 };
 
 /** Track per-chat token usage and attribute context to transcript parts. */
-export function createUsageTracker({ sessions, threadCwd, claudeAccounts, notify }: Dependencies) {
+export function createUsageTracker({ rememberCredit, sessions, threadCwd, claudeAccounts, notify }: Dependencies) {
   const tokenSums = new Map<string, UsageTotals>();
   const ctxChars = new Map<string, ContextChars>();
   const devChars = new Map<string, number>();
@@ -30,11 +36,12 @@ export function createUsageTracker({ sessions, threadCwd, claudeAccounts, notify
     const file = transcriptOf(threadId);
     if (file && existsSync(file)) {
       const t = readTranscript(file);
-      return splitTokens({ developerMessages: Math.round((devChars.get(threadId) ?? 0) / 4), userMessages: t.user, agentMessages: t.agent, reasoning: t.reasoning, toolCalls: t.toolCalls, toolResults: t.toolResults }, used);
+      const developerMessages = Math.round((devChars.get(threadId) ?? 0) / 4);
+      return splitTokens({ systemInstructions: Math.max(0, t.system - developerMessages), developerMessages, userMessages: t.user, agentMessages: t.agent, reasoning: t.reasoning, toolCalls: t.toolCalls, toolResults: t.toolResults }, used);
     }
     return splitContext(ctxChars.get(threadId), devChars.get(threadId), used);
   };
-  const lastContext = new Map<string, { used?: number; size?: number | null }>();
+  const lastContext = new Map<string, LastContext>();
   const lastTurnUsage = new Map<string, UsageTotals>(); // thread id -> its latest finished turn's usage
   // Anthropic reports cache reads and writes apart from input; Elpis (like OpenAI) counts them as input.
   const usageBreakdown = (u: Partial<UsageTotals>) => {
@@ -46,7 +53,8 @@ export function createUsageTracker({ sessions, threadCwd, claudeAccounts, notify
     const ctx = lastContext.get(threadId) ?? {};
     // Elpis reads `last` as the latest request, whose total is the context now. Claude reports
     // a whole turn (or nothing yet): its output stays, the rest of the context is input.
-    const lastB = usageBreakdown(last ?? lastTurnUsage.get(threadId) ?? {});
+    // A credits turn can span many requests. Use only its final request for the live window.
+    const lastB = usageBreakdown(ctx.request ?? last ?? lastTurnUsage.get(threadId) ?? {});
     if (typeof ctx.used === "number") {
       const output = Math.min(lastB.outputTokens, ctx.used);
       const input = ctx.used - output;
@@ -54,8 +62,11 @@ export function createUsageTracker({ sessions, threadCwd, claudeAccounts, notify
       Object.assign(lastB, { totalTokens: ctx.used, inputTokens: input, outputTokens: output, cachedInputTokens: cached, cacheWriteInputTokens: Math.min(lastB.cacheWriteInputTokens, input - cached) });
     }
     if (last) lastTurnUsage.set(threadId, last);
-    const contextAttribution = typeof ctx.used === "number" ? attribution(threadId, ctx.used) : undefined;
-    notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: usageBreakdown(sum), last: lastB, modelContextWindow: ctx.size ?? null, ...(contextAttribution && { contextAttribution }) } });
+    const contextAttribution = typeof ctx.used !== "number" ? undefined
+      : ctx.parts ? splitTokens(ctx.parts, ctx.used) : attribution(threadId, ctx.used);
+    const usage = { total: usageBreakdown(sum), last: lastB, modelContextWindow: ctx.size ?? null };
+    if (ctx.parts && contextAttribution) rememberCredit?.(threadId, turnId, { ...usage, contextAttribution });
+    notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { ...usage, ...(contextAttribution && { contextAttribution }) } });
   };
   return { tokenSums, ctxChars, devChars, addChars, transcriptOf, lastContext, lastTurnUsage, sendUsage };
 }

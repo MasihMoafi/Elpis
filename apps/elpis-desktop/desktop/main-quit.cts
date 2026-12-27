@@ -83,10 +83,14 @@ function createMainQuitImpl({
         state.setSleepBlocker(undefined);
         // The server purges queued deletions, which revoke individual session tools.
         // Finish that work before retiring the desktop connection record.
-        try {
-          await server?.close();
-        } finally {
-          await state.getBrowserAgentSocket()?.close();
+        // The server can already be closed when its last cleanup reports a failure.
+        // Never re-enable editing against that closed connection. All saves succeeded above.
+        for (const service of [server, state.getBrowserAgentSocket()]) {
+          try {
+            await service?.close();
+          } catch (error) {
+            console.warn("Elpis shutdown cleanup failed", error);
+          }
         }
         quickEntry?.dispose?.();
         state.getScreenshotPopup()?.dispose?.();

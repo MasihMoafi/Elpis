@@ -150,6 +150,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
         client,
         file: automationsFile,
         boardDirectory: loveSpot.directory,
+        linkedEffort: loveSpot.linkedEffort,
         queueNotice: loveSpot.queueNotice,
         // The local service respects Study Mode and writes important previews to Matilda's inbox.
         // Never execute the task's prompt or use its fields as command arguments.
@@ -192,9 +193,10 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     definition: () => client.transcriptionDefinition(),
     environment: () => client.transcriptionEnvironment(),
   });
-  const kokoro = options.kokoro ?? createLocalSpeech();
+  const readerHome = options.elpisHome ?? elpisHome();
+  const kokoro = options.kokoro ?? createLocalSpeech({ ...process.env, READ_ALOUD_ELPIS_HOME: readerHome });
   const readAloud = createReadAloudProvider({
-    home: options.elpisHome ?? elpisHome(),
+    home: readerHome,
     kokoro,
     provider: (id: unknown) => client.readAloudProvider(id),
     subscription: () => client.voiceStatus(),
@@ -263,7 +265,8 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
         throw new BridgeError("Local application origin required", 403);
       const url = new URL(request.url ?? "/", origin);
       const cancelReading = request.method === "DELETE" && readingAudioPath.test(url.pathname);
-      if (!request.method || (!cancelReading && !["GET", "POST", "PUT"].includes(request.method)))
+      const audioHead = request.method === "HEAD" && url.pathname === "/api/audio/file";
+      if (!request.method || (!cancelReading && !audioHead && !["GET", "POST", "PUT"].includes(request.method)))
         throw new BridgeError("Method is not allowed", 405);
       const requestedArea = url.pathname.split("/")[2] ?? "";
       if (ERROR_AREAS.has(requestedArea)) area = requestedArea;
@@ -272,7 +275,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
       const key = request.headers["x-elpis-automations"];
       const automationTool =
         typeof key === "string" && same(key, automationKey) && /^\/api\/automations(?:\/|$)/.test(url.pathname);
-      if (request.method !== "GET" && !automationTool && request.headers.origin !== origin)
+      if (request.method !== "GET" && !audioHead && !automationTool && request.headers.origin !== origin)
         throw new BridgeError("Same-origin request required", 403);
       // Elpis and a separate Love Spot window can share a browser profile. Cookies span ports.
       const sessionCookie = `${COOKIE}_${url.port}=${session}`;

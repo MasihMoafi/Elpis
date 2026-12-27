@@ -86,16 +86,23 @@ test("restart guard follows real router sessions and delivery", async () => {
     await h.client.initialize();
     await mother.save({ version: mother.snapshot().version, enabled: true });
     const app = (mother as unknown as { app: import("./app.mts").MotherApp }).app;
-    const sessions = app.workers.sessions, agent = sessions.agents.get(app.masterId)!;
+    const sessions = app.workers.sessions;
     assert.equal(mother.busy(), false);
-    agent.state("held-turn");
+    assert.equal(h.workers.connections.size, 0);
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    h.workers.hold = async method => { if (method === "thread/start") await held; };
+    const delivery = sessions.prompt(app.masterId, "held", "Inspect", "steer");
+    try {
+      await waitFor(() => assert.ok(h.workers.calls.some(call => call.method === "thread/start")));
+      assert.equal(mother.busy(), true, "attaching the first session prevents restart");
+    } finally {
+      release();
+      await delivery;
+    }
     assert.equal(mother.busy(), true, "an active router session prevents restart");
-    agent.state(null);
-    assert.equal(mother.busy(), false, "a completed turn permits restart");
-    sessions.sending.set(app.masterId, Promise.resolve());
-    assert.equal(mother.busy(), true, "an in-flight delivery prevents restart");
-    sessions.sending.delete(app.masterId);
-    assert.equal(mother.busy(), false);
+    h.workers.finish(sessions.nativeId(app.masterId)!);
+    await waitFor(() => assert.equal(mother.busy(), false, "a completed turn permits restart"));
   } finally {
     await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
   }
@@ -214,6 +221,8 @@ test("Elpis starts with the native default when no model or provider was configu
     });
     assert.equal(h.calls.find(call => call.method === "thread/start")?.params.model, "chosen-background");
     assert.equal(h.calls.find(call => call.method === "thread/start")?.params.modelProvider, undefined);
+    await mother.send(CHAT, { text: "Check the selected model" });
+    await waitFor(() => assert.ok([...h.workers.threads.values()][0]?.turns.length));
     assert.equal(h.workers.calls.find(call => call.method === "thread/start")?.params.model, "chosen-background");
     assert.equal(state.paused, false);
   } finally {
@@ -326,6 +335,9 @@ test("the router joins this profile’s explicit bridge socket and ignores anoth
     await h.client.initialize();
     await mother.start();
     assert.equal(mother.snapshot().error, undefined);
+    assert.equal(h.workers.connections.size, 0);
+    await mother.send(CHAT, { text: "Check the bridge" });
+    await waitFor(() => assert.ok([...h.workers.threads.values()][0]?.turns.length));
     assert.equal(h.workers.calls.filter(call => call.method === "thread/start").length, 1);
     await mother.close();
     process.env.ELPIS_HOME = join(h.home, "other-profile");
@@ -382,6 +394,8 @@ test("changing the router model replaces its session and the sidebar never lists
   try {
     await client.initialize();
     await elpis.start();
+    await elpis.send(CHAT, { text: "Keep this request through a model change" });
+    await waitFor(() => assert.ok([...workers.threads.values()][0]?.turns.length));
     const first = workers.calls.filter(call => call.method === "thread/start").length;
     await elpis.save({ version: elpis.snapshot().version, roles: roles("router-saved") });
     const starts = workers.calls.filter(call => call.method === "thread/start");
@@ -409,8 +423,8 @@ test("Tidy goes to the configured Elpis chat and can be retried after enabling i
     assert.equal(h.adapterStarts, 0);
     await mother.save({ version: mother.snapshot().version, enabled: true });
     assert.equal((await mother.tidy()).routed, true);
+    await waitFor(() => assert.ok([...h.workers.threads.values()][0]?.turns.length));
     const main = [...h.workers.threads.keys()][0]!;
-    await waitFor(() => assert.ok(h.workers.threads.get(main)?.turns.length));
     const input = h.workers.threads.get(main)!.turns[0]!.items[0] as { content: { text: string }[] };
     const request = input.content[0]!.text;
     assert.match(request, /Tidy my chats/);
@@ -435,6 +449,7 @@ test("Tidy during startup waits for the enabled Elpis router and delivers once",
     const [, result] = await Promise.all([mother.start(), mother.tidy()]);
     assert.equal(result.routed, true);
     assert.equal(h.calls.filter(call => call.method === "thread/start").length, 1);
+    await waitFor(() => assert.ok([...h.workers.threads.values()][0]?.turns.length));
     const main = [...h.workers.threads.keys()][0]!;
     await waitFor(() => assert.equal(h.workers.threads.get(main)?.turns.length, 1));
   } finally {
@@ -471,8 +486,8 @@ test("real bridge chat storage stays offline until enabled, then routes persiste
     await assert.rejects(mother.save({ version: off.version, enabled: false }), /changed elsewhere/);
     const sent = await mother.send(CHAT, { text: "Inspect this project" });
     assert.equal(sent.routed, true);
+    await waitFor(() => assert.ok([...workers.threads.values()][0]?.turns.length));
     const main = [...workers.threads.keys()][0]!;
-    await waitFor(() => assert.ok(workers.threads.get(main)?.turns.length));
     const input = workers.threads.get(main)!.turns[0]!.items[0] as { content: { text: string }[] };
     const message = input.content[0]!.text;
     const candidate = JSON.parse(message.slice(message.indexOf("\n") + 1)) as { trigger_id: string };
@@ -559,6 +574,8 @@ test("persisted explicit role models start a fresh Elpis without global defaults
     const on = await mother.save({ version: mother.snapshot().version, enabled: true });
     assert.equal(on.error, undefined);
     assert.equal(h.calls.find(call => call.method === "thread/start")?.params.model, "router-saved");
+    await mother.send(CHAT, { text: "Check the selected model" });
+    await waitFor(() => assert.ok([...h.workers.threads.values()][0]?.turns.length));
     assert.equal(h.workers.calls.find(call => call.method === "thread/start")?.params.model, "router-saved");
   } finally {
     await mother.close();
@@ -595,13 +612,13 @@ test("the bound Elpis chat respects archive, trash exclusions, undo and permanen
   try {
     await h.client.initialize();
     await mother.save({ version: mother.snapshot().version, enabled: true });
-    assert.ok(h.workers.connections.size > 0);
+    assert.equal(mother.snapshot().health?.runtime?.state, "ready");
     h.archiveExternally();
     assert.deepEqual(await mother.list([], {}), [], "Native archive paths exclude a chat archived by another client");
     await mother.close();
     mother = h.create();
     await mother.start();
-    assert.equal(h.workers.connections.size, 0, "An externally archived Elpis must stay stopped after restart");
+    assert.equal(mother.snapshot().health?.runtime?.state, "paused", "An externally archived Elpis must stay stopped after restart");
     await mother.mutate(CHAT, "unarchiveThread", () => h.client.unarchiveThread(CHAT, {}));
     assert.equal((await mother.list([], {}))[0]?.id, CHAT);
     await assert.rejects(
@@ -610,12 +627,12 @@ test("the bound Elpis chat respects archive, trash exclusions, undo and permanen
       }),
       /Archive unavailable/,
     );
-    assert.ok(h.workers.connections.size > 0, "A failed archive must leave Elpis running");
+    assert.equal(mother.snapshot().health?.runtime?.state, "ready", "A failed archive must leave Elpis running");
     await mother.mutate(CHAT, "archiveThread", () => h.client.archiveThread(CHAT, {}));
-    assert.equal(h.workers.connections.size, 0);
+    assert.equal(mother.snapshot().health?.runtime?.state, "paused");
     assert.deepEqual(await mother.list([], {}), []);
     await mother.mutate(CHAT, "unarchiveThread", () => h.client.unarchiveThread(CHAT, {}));
-    assert.ok(h.workers.connections.size > 0);
+    assert.equal(mother.snapshot().health?.runtime?.state, "ready");
     assert.equal((await mother.list([], {}))[0]?.id, CHAT);
     assert.deepEqual(await mother.list([], {}, id => id === CHAT), []);
     const started = () => h.calls.filter(call => call.method === "thread/start").length;
@@ -627,11 +644,11 @@ test("the bound Elpis chat respects archive, trash exclusions, undo and permanen
     });
     assert.equal(mother.snapshot().error, undefined);
     assert.equal(started(), before + 1, "Delete in the sidebar clears the Elpis chat: a fresh one starts at once");
-    assert.ok(h.workers.connections.size > 0, "The router carries on in the fresh chat without an app restart");
+    assert.equal(mother.snapshot().health?.runtime?.state, "ready", "The router carries on in the fresh chat without an app restart");
     await mother.mutate(CHAT, "deleteThread", () => h.client.deleteThread(CHAT, {}));
     assert.equal(mother.snapshot().error, undefined);
     assert.equal(mother.snapshot().threadId, CHAT, "Deleting it for good also leaves a fresh chat");
-    assert.ok(h.workers.connections.size > 0);
+    assert.equal(mother.snapshot().health?.runtime?.state, "ready");
     assert.equal(started(), before + 2);
   } finally {
     await mother.close();

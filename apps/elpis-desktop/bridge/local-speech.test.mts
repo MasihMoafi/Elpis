@@ -120,18 +120,43 @@ test("a missing Qwen installation rejects before starting a subprocess", async (
   reader.close();
 });
 
+test("a linked reader resolves and validates the voice once per start, then notices a switch", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-linked-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  let voice = "juniper", lookups = 0;
+  const reader = createReadAloudProvider({
+    home,
+    kokoro: { available: () => false, speak: async () => { throw Error("Unexpected local speech"); } },
+    provider: async () => { throw Error("Unexpected provider"); },
+    selectVoice: async selected => ({ available: true, voice: selected }),
+    subscription: async () => {
+      lookups++;
+      return { available: true, voice, voices: ["juniper", "sol"] };
+    },
+  });
+  await reader.save({ source: "chatgpt", model: null, voice });
+  const { revision } = await reader.status();
+  assert.equal(lookups, 1);
+  assert.equal(await reader.readingVoice(revision), voice);
+  assert.equal(lookups, 2);
+  voice = "sol";
+  await assert.rejects(reader.readingVoice(revision), /voice changed/);
+  assert.equal(await reader.readingVoice(), voice);
+});
+
 test("the selected reader owns every reply, including Matilda, and a switch invalidates old tickets", async t => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-shared-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const spoken: (string | null)[] = [];
   const reader = createReadAloudProvider({ home, kokoro: {
-    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: true,
+    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: true, hasChatGPTReader: true,
     voices: async () => ["af_ChatGPT", "af_jessica", "qwen_aiden"], canStream: () => true,
     stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
     speak: async (_text, voice) => { spoken.push(voice); return Buffer.from("audio"); },
   }, subscription: async () => ({ available: true, voices: ["sol", "juniper"] }),
   provider: async () => { throw Error("No key-based provider expected"); } });
-  for (const voice of ["qwen_aiden", "af_jessica"]) {
+  assert.equal((await reader.status()).hasChatGPTReader, true);
+  for (const voice of ["qwen_aiden", "af_jessica", "af_ChatGPT"]) {
     await reader.save({ source: "local", model: null, voice });
     const reply = { text: "Hello.", speaker: "matilda", revision: (await reader.status()).revision };
     const ticket = await reader.prepare(reply);

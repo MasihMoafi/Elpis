@@ -1,5 +1,5 @@
 import { FollowReply } from "@/components/streaming-reply";
-import { announceScrollIntent, followEnd, stillAtEnd } from "@/lib/scroll-intent";
+import { announceScrollIntent, cancelToolOpen, followEnd, followToolOpen, stillAtEnd } from "@/lib/scroll-intent";
 import { useCallback, useMemo } from "react";
 import type React from "react";
 import { useChatPageKeys } from "@/lib/use-chat-page-keys";
@@ -117,7 +117,7 @@ export function WorkspaceTranscript({
   const { ready, connected, stoppedTurns, failedTurns, approvals } = runtime;
   const stopping = !!selected && runtime.stopping(selected.id);
   const placement = useMemo(() => ({ host: workingHost, stopping }), [workingHost, stopping]);
-  const { itemCursor, heldCount, historyGaps } = history;
+  const { hasEarlier, historyGaps } = history;
   const { project, projects } = projectState;
   const { setRecordedWorkflow, setWorkflowTab } = pages;
   const { workflowCatalog, selectedWorkflow } = sidebarModel;
@@ -141,8 +141,7 @@ export function WorkspaceTranscript({
   };
   const { selectedChoice } = selectedModel;
   const { replaceable, replacementOptions } = replacement;
-  const { earlierHeld, older } = earlier;
-  const hasEarlier = !!itemCursor || (heldCount >= 0 && earlierHeld(selected?.id));
+  const { older } = earlier;
   // The last page may still fit. Keep the same alignment when its loader disappears.
   const paged = hasEarlier || (!!displayedThreadId && history.heldEarlier.current.has(displayedThreadId));
   const workflowIdentity = selectedWorkflow ? workflowCatalog.identities[selectedWorkflow.id] : undefined;
@@ -196,7 +195,8 @@ export function WorkspaceTranscript({
           const scroller = event.currentTarget;
           const trigger = event.target instanceof Element ? event.target.closest("summary, .tool-collapse") : null;
           const detail = trigger?.closest("details");
-          if (detail?.open && detail.matches(".activity-group, .worked-for, .step")) {
+          const tool = detail?.matches(".activity-group, .worked-for, .step, .step-input");
+          if (detail?.open && tool) {
             const turn = detail.closest(".turn");
             if (turn && !turn.matches(".turn:has(~ .turn)")) {
               const thread = scroller.dataset.thread;
@@ -209,22 +209,41 @@ export function WorkspaceTranscript({
             }
           }
           // A person opening work wants to read from its heading. Release auto-follow
-          // before the native disclosure and its lazily drawn children resize the chat.
+          // before the native disclosure and its lazily drawn children resize the chat,
+          // unless they are already at the bottom opening tool work in the newest turn.
           if (event.target instanceof Element && event.target.closest("details:not([open]) > summary, [data-preserve-scroll]")) {
+            const openingNewestWork =
+              !!detail &&
+              !detail.open &&
+              tool &&
+              !detail.closest(".turn")?.matches(".turn:has(~ .turn)") &&
+              stillAtEnd(scroller, stickToBottom.current);
             followingBottom.current = false;
-            stickToBottom.current = false;
-            announceScrollIntent();
+            if (openingNewestWork) {
+              stickToBottom.current = true;
+              // The transcript resize observer follows ordinary layout changes. Lazy tool
+              // results also reveal themselves on mount, before that observer can run.
+              if (detail.matches(".activity-group, .step, .step-input:has(> summary:only-child)")) followToolOpen(scroller, detail);
+            } else {
+              cancelToolOpen(scroller);
+              stickToBottom.current = false;
+              announceScrollIntent();
+            }
           }
         }}
-        onWheel={() => {
+        onWheel={event => {
+          cancelToolOpen(event.currentTarget);
           followingBottom.current = false;
         }}
-        onPointerDown={() => {
+        onPointerDown={event => {
+          cancelToolOpen(event.currentTarget);
           followingBottom.current = false;
         }}
         onKeyDown={event => {
-          if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key))
+          if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key)) {
+            cancelToolOpen(event.currentTarget);
             followingBottom.current = false;
+          }
         }}
         onScrollEnd={event => {
           if (followingBottom.current) {
@@ -330,7 +349,7 @@ export function WorkspaceTranscript({
           )}
           {selected && stoppedTurns[selected.id] && !activeTurn && (
             <p className="turn-stopped" role="status">
-              Stopped. The reply above is where it was when the turn was stopped.
+              Stopped.
             </p>
           )}
           {selected && failedTurn && !activeTurn && (

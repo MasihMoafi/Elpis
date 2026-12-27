@@ -6,6 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
+const { pasteImage } = require('./paste-image.cts');
 const { leaveSettings, openSettings } = require('./controls.cts');
 import type { Locator, Page } from 'playwright-core';
 type Fixture = { page: Page; composer: Locator; posts: { path: string; body: { text: string } }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, data: object): void };
@@ -277,6 +278,44 @@ const finishTurn = (f: Fixture, id: string, status = 'completed') =>
   f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id, status, items: [] } } });
 const starts = (f: Fixture) => f.posts.filter(post => post.path === '/api/threads/chat-a/turns').map(post => post.body.text);
 
+test('editing a queued message in empty Bash mode sends it as chat on Enter', () => using({}, async f => {
+  const { page, composer } = f;
+  await queueMany(f, 'pwd');
+  const tray = queueList(page);
+  await tray.getByText('pwd', { exact: true }).waitFor();
+  finishTurn(f, 't4', 'interrupted');
+  await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor({ state: 'detached' });
+  await composer.pressSequentially('!');
+  await page.getByRole('button', { name: 'Run shell command', exact: true }).waitFor();
+  assert.equal(await composer.inputValue(), '');
+  await tray.getByRole('button', { name: 'Edit in composer' }).click();
+  await tray.waitFor({ state: 'detached' });
+  assert.equal(await composer.inputValue(), 'pwd');
+  const sent = page.waitForResponse(/\/api\/threads\/chat-a\/(turns|steer|shell)$/);
+  await composer.press('Enter');
+  await sent;
+  assert.deepEqual(f.posts.filter(post => post.path.endsWith('/shell')), []);
+  assert.deepEqual(starts(f), ['pwd']);
+  assert.deepEqual(steered(f), []);
+}));
+
+test('a Bash draft keeps queued text separate until returning to chat', () => using({}, async f => {
+  const { page, composer } = f;
+  await queueMany(f, 'queued text');
+  const tray = queueList(page);
+  const edit = tray.getByRole('button', { name: 'Edit in composer' });
+  await edit.waitFor();
+  await composer.pressSequentially('!pwd');
+  await page.getByRole('button', { name: 'Run shell command', exact: true }).waitFor();
+  assert.equal(await edit.count(), 0);
+  await tray.getByText('queued text', { exact: true }).waitFor();
+  assert.equal(await composer.inputValue(), 'pwd');
+  await composer.press('Escape');
+  await edit.click();
+  assert.equal(await composer.inputValue(), 'queued text\n\npwd');
+  assert.deepEqual(f.posts.filter(post => post.path.endsWith('/shell')), []);
+}));
+
 test('a late compacting reply catches up once, without consuming the next draft', async () => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -347,3 +386,39 @@ test('Stop during a slow Send all keeps the untouched items queued until the nex
     assert.deepEqual(starts(f), ['later']);
   });
 });
+
+for (const early of [true, false]) test(`a queued image keeps its place when decoding finishes ${early ? 'before' : 'after'} completion`, () =>
+  using({ width: 1130, colorScheme: early ? 'light' : 'dark' }, async f => {
+    const { page, composer } = f;
+    if (!early) await page.setViewportSize({ width: 680, height: 760 });
+    await composer.fill('first picture');
+    const finishReading = await pasteImage(composer, 'diagram.png', true);
+    await composer.press('Alt+Enter');
+    const tray = queueList(page);
+    await tray.getByText(/Preparing.*diagram.png/).waitFor();
+    await type(f, 'later text', 'Alt+Enter');
+    await tray.getByText('later text', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Send all', exact: true }).isDisabled(), true);
+    await composer.press('Control+Enter');
+    assert.deepEqual(steered(f), []);
+    if (process.env.ELPIS_REVIEW_SHOTS)
+      await page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/queued-image-${early ? 'wide' : 'narrow'}.png` });
+    if (!early) {
+      finishTurn(f, 't4');
+      await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor({ state: 'detached' });
+      assert.deepEqual(starts(f), []);
+    }
+    await finishReading();
+    if (early) {
+      await tray.getByText('first picture', { exact: true }).waitFor();
+      assert.deepEqual(starts(f), []);
+      finishTurn(f, 't4');
+    }
+    await tray.getByText('1 message queued', { exact: true }).waitFor();
+    assert.deepEqual(starts(f), ['first picture']);
+    assert.partialDeepStrictEqual(f.posts.find(post => post.path.endsWith('/turns'))?.body, { attachments: [{ type: 'image' }] });
+    f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 't-new' } } });
+    finishTurn(f, 't-new');
+    await tray.waitFor({ state: 'detached' });
+    assert.deepEqual(starts(f), ['first picture', 'later text']);
+  }));

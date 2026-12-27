@@ -312,3 +312,13 @@ test("only the standalone Love Spot app opens its board marked as the app, which
   assert.equal(new URL(app.url).pathname, "/love-spot.html");
   assert.equal(new URL(app.url).searchParams.get("app"), "love-spot");
 });
+
+test("a late cleanup failure completes one restart without enabling a disconnected editor", async () => {
+  const f = await launch([], async () => true, undefined, undefined, async () => { throw Error("leftover socket file"); });
+  const control: Control = { dirty: false, workflowSaved: true };
+  f.sessions.windows.add(editableHost(control, f.calls));
+  assert.equal(await f.restart("/selected/new/launch"), true);
+  assert.equal(control.inert, true);
+  assert.equal(f.calls.filter(call => call === "board-close").length, 1);
+  assert.equal(f.calls.filter(call => Array.isArray(call) && call[0] === "relaunch").length, 1);
+});

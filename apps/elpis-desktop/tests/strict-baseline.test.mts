@@ -82,7 +82,7 @@ test('type counts ignore dependencies outside the desktop while still detecting 
     fs.writeFileSync(path.join(app, 'tsconfig.node.json'), JSON.stringify({ compilerOptions: { strict: true, allowJs: true, checkJs: true, noEmit: true, noUncheckedSideEffectImports: true, skipLibCheck: true, types: [] }, include: ['bridge/*.mjs'] }));
     fs.writeFileSync(path.join(app, 'bridge/check.mjs'), "import '../../../tools/example/check.mjs';\n");
     fs.writeFileSync(path.join(external, 'check.mjs'), "import 'outside-package';\n/** @type {number} */ const value = 'bad';\n");
-    fs.writeFileSync(path.join(app, 'strict-baseline.json'), JSON.stringify({ types: { '../../tools/example/check.mjs:TS2307': 1, '../../tools/example/check.mjs:TS2322': 1 } }));
+    fs.writeFileSync(path.join(app, 'strict-baseline.json'), JSON.stringify({ types: { '../../tools/example/check.mjs:TS2882': 1, '../../tools/example/check.mjs:TS2322': 1 } }));
     const run = () => spawnSync(process.execPath, ['scripts/strict-baseline.mts', 'types'], { cwd: app, encoding: 'utf8' });
     const before = run();
     assert.equal(before.status, 0, before.stderr);

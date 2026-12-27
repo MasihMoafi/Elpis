@@ -19,11 +19,14 @@ import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies, type MatildaProfile } from "@/components/matilda-mini-voice";
-import { AttachIcon, LoveSpotIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
+import { AttachIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
+import { WorkingMark } from "@/components/working-mark";
+import { GeneratedPicture, pictureUrl } from "@/components/matilda-generated-picture";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
-import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
+import { acknowledgeNotices, alignMatildaSignal, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
+import { usePinnedFollowUps } from "@/lib/pinned-follow-ups";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { BOARD_NOTES_HEADER, loveSpotContextIndices, pinnedPages } from "@/lib/love-spot-context.mts";
 import { fileAttachment } from "@/components/chat-message-parts";
@@ -44,7 +47,9 @@ const EARLIER_STEP = 6;
 const notice = (entry: Entry) => entry.item.type === "agentMessage" && entry.item.id.startsWith("notice-");
 
 type Conversation = {
+  activeTurnId?: string | null;
   entries: Entry[];
+  hasEarlier?: boolean;
   busy: boolean;
   error?: string;
   thread?: Partial<Pick<Thread, "id" | "model" | "modelProvider" | "cwd">> | null;
@@ -83,7 +88,7 @@ function currentPage() {
 }
 
 /** Keep the conversation and unsent text in the companion, independent of popup mounting and the main chat. */
-export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb") {
+export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb", pinnedId?: string | null) {
   const talk = pinnedTalk[profile];
   const bb = profile === "bb";
   const draftKey = `elpis-matilda-mini-draft-${profile}`;
@@ -101,6 +106,8 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     } catch { /* The in-memory draft still survives closing the popup. */ }
   }, [draftKey, draft]);
   const [conversation, setConversation] = useState<Conversation>({ entries: [], busy: false });
+  const currentId = (open && conversation.thread?.id) || pinnedId || undefined;
+  const shared = usePinnedFollowUps(bb ? currentId : undefined, open ? conversation.activeTurnId : undefined, conversation.entries);
   const [error, setError] = useState(""),
     [posting, setPosting] = useState(false);
   const mounted = useRef(false),
@@ -271,17 +278,19 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
       key: id, scope: profile, newTurn: true, content: submittedContent(sent, attachments),
       previousKeys: conversation.entries.map(entryKey),
     };
-    setOutgoing(current => [...current, submission]);
+    const linked = shared.submit(submission);
+    if (!linked) setOutgoing(current => [...current, submission]);
     pictures.setImages([]);
     pictures.setNotice("");
     setDraft("");
     // Wait only for the previous submission to acquire its turn, never for the reply.
     const character = bb ? pinnedCharacterId(readPreferences()) : undefined;
     const page = bb ? currentPage() : undefined;
-    submissions.current = submissions.current.then(() => post(id, sent, attachments, character, page));
+    submissions.current = submissions.current.then(() => post(id, sent, attachments, character, page, linked));
   }
 
-  async function post(id: string, sent: string, attachments: typeof pictures.images, character: string | undefined, page: string | undefined) {
+  async function post(id: string, sent: string, attachments: typeof pictures.images,
+    character: string | undefined, page: string | undefined, linked: boolean) {
     sending.current = true;
     streamedWhileSending.current = null;
     setPosting(true);
@@ -298,6 +307,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
         }),
         profile,
       );
+      if (linked) shared.settle(id, true);
       if (!mounted.current) return;
       const responseTurn = response.entries.at(-1)?.turnId;
       const streamed = streamedWhileSending.current as Conversation | null;
@@ -327,6 +337,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
           }
         })();
     } catch (cause) {
+      if (linked) shared.settle(id, false);
       if (mounted.current) {
         setError(errorText(cause, "Message not sent. Try again."));
         setOutgoing(current => current.filter(entry => entry.key !== id));
@@ -346,7 +357,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     voice,
     draft,
     pictures,
-    outgoing,
+    outgoing: [...outgoing, ...shared.pending.map(sent => ({ ...sent, scope: profile }))],
     setDraft,
     conversation,
     error,
@@ -391,14 +402,14 @@ function messageImages(entry: Entry) {
 }
 
 function latestExchange(earlier: Entry[]) {
-  const reply = earlier.findLast(entry =>
-    entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer"),
-  );
-  if (!reply) return earlier.filter(notice).slice(-1);
-  const prompt = earlier.slice(0, earlier.indexOf(reply)).findLast(entry =>
-    entry.turnId === reply.turnId && entry.item.type === "userMessage",
-  );
-  return prompt ? [prompt, reply] : [reply];
+  const latest = earlier.findLast(entry => entry.item.type === "userMessage" || entry.item.type === "imageGeneration" ||
+    (entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer")));
+  if (!latest) return [];
+  const exchange = earlier.filter(entry => entry.turnId === latest.turnId);
+  const prompt = exchange.findLast(entry => entry.item.type === "userMessage");
+  const answer = exchange.findLast(entry => entry.item.type === "agentMessage" && !notice(entry) &&
+    (!entry.item.phase || entry.item.phase === "final_answer"));
+  return exchange.filter(entry => entry === prompt || entry === answer || entry.item.type === "imageGeneration");
 }
 
 export function MatildaMiniChat({ chat, onNavigate }: {
@@ -494,6 +505,27 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       return () => clearTimeout(timer);
     }
   }, [voiceError]);
+  const threadId = bb ? chat.conversation.thread?.id : undefined;
+  const [past, setPast] = useState<{ id: string; page: number; entries: Entry[]; more: boolean }>();
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState("");
+  const saved = past?.id === threadId ? past : undefined;
+  const morePages = !!threadId && (saved?.more ?? !!chat.conversation.hasEarlier);
+  async function readEarlier() {
+    if (!threadId || !morePages || reading) return;
+    setReading(true);
+    setReadError("");
+    try {
+      const index = saved?.page ?? 0;
+      const path = "/love-spot/talk/earlier?thread=" + encodeURIComponent(threadId) + "&page=" + index;
+      const result = received({ ...await api<Conversation>(path), busy: false }, chat.profile);
+      const older = [...result.entries, ...(saved?.entries ?? [])];
+      setPast({ id: threadId, page: index + 1, entries: older, more: !!result.hasEarlier });
+      reveal();
+    } catch (cause) {
+      setReadError(errorText(cause, "Earlier messages could not load."));
+    } finally { setReading(false); }
+  }
   // Revealing earlier messages keeps what he is reading where it is.
   const reveal = () => {
     if (log.current) fromBottom.current = log.current.scrollHeight - log.current.scrollTop;
@@ -504,13 +536,22 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       log.current.scrollTop = log.current.scrollHeight - fromBottom.current;
     fromBottom.current = null;
   }, [chat.shownEarlier]);
-  const said = chat.conversation.entries.filter(entry =>
-    entry.item.type === "agentMessage"
-      ? shownReply(message(entry)).trim()
-      : entry.item.type === "userMessage" && !noticeOf(entry.item) &&
-        (entry.item.content?.some(part => part.type === "text" && part.text?.trim()) || messageImages(entry).length),
-  );
-  const before: Entry[] = [], fresh: Entry[] = [];
+  const visibleMessage = (entry: Entry) => {
+    if (entry.item.type === "imageGeneration") return !!pictureUrl(threadId, entry);
+    if (entry.item.type === "agentMessage") return shownReply(message(entry)).trim();
+    return entry.item.type === "userMessage" && !noticeOf(entry.item) &&
+      (entry.item.content?.some(part => part.type === "text" && part.text?.trim()) || messageImages(entry).length);
+  };
+  const unique = (list: Entry[], seen: Set<string>) => list.filter(entry => {
+    const key = entryKey(entry);
+    if (!visibleMessage(entry) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const seen = new Set<string>();
+  const said = unique(chat.conversation.entries, seen);
+  const before = chat.history && saved ? unique(saved.entries, seen) : [];
+  const fresh: Entry[] = [];
   for (const entry of said) (chat.earlier && !chat.earlier.has(entry.turnId) ? fresh : before).push(entry);
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
   const current = withSubmittedMessages(fresh, chat.outgoing, chat.profile);
@@ -522,7 +563,12 @@ export function MatildaMiniChat({ chat, onNavigate }: {
     ? before.filter((entry, index) => index >= before.length - Math.max(chat.shownEarlier, limit) || restored.includes(entry))
     : limit > restored.length ? recent.slice(-limit) : restored;
   const entries = [...visible, ...current];
-  const threadId = bb ? chat.conversation.thread?.id : undefined;
+  // Keep the bubble mounted through the temporary, accepted and recorded IDs.
+  const bubbleKeys = useRef(new Map<string, string>());
+  const bubbleKey = (entry: Entry) => entry.clientKey ?? bubbleKeys.current.get(entryKey(entry)) ?? entryKey(entry);
+  useLayoutEffect(() => {
+    bubbleKeys.current = new Map(entries.map(entry => [entryKey(entry), bubbleKey(entry)]));
+  });
   const visibleTurns = JSON.stringify(entries.filter(entry =>
     entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer"),
   ).map(entry => entry.turnId));
@@ -533,7 +579,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
     window.dispatchEvent(new CustomEvent(MATILDA_CHAT_SHOWN, { detail }));
     return () => { window.dispatchEvent(new CustomEvent(MATILDA_CHAT_SHOWN, { detail: [] })); };
   }, [threadId, visibleTurns, chat.conversation.busy]);
-  const moreEarlier = chat.history && before.length > visible.length;
+  const moreEarlier = chat.history && (before.length > visible.length || morePages);
   // The newest message is in view whenever one arrives, grows or the earlier ones open (29 Oct: they opened at the oldest,
   // her answers below the fold); asking again while she replies changes nothing, so it never moves what he scrolled to.
   const last = entries.at(-1),
@@ -576,7 +622,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
         >
           {!sharedVoice.muted ? <SoundIcon size={14} /> : <SoundOffIcon size={14} />}
         </Button>
-        {before.length > restored.length && (
+        {(before.length > restored.length || morePages || !!saved?.entries.length || chat.history) && (
           <Button
             variant="ghost"
             size="icon-sm"
@@ -585,6 +631,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
             aria-pressed={chat.history}
             onClick={() => {
               if (chat.history) setFillCount(null);
+              setReadError("");
               chat.setHistory(open => !open);
             }}
           >
@@ -593,7 +640,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
         )}
       </div>
       {bb && onNavigate && <ZenDigest close={onNavigate} />}
-      {hasMessages && (
+      {(hasMessages || moreEarlier) && (
         <div
           ref={log}
           onScroll={event => stillAtEnd(event.currentTarget, true)}
@@ -603,11 +650,12 @@ export function MatildaMiniChat({ chat, onNavigate }: {
           aria-live="polite"
           aria-relevant="additions text"
         >
-          {moreEarlier && <LoadOnScroll label="Loading earlier messages" onLoad={reveal} />}
+          {moreEarlier && <LoadOnScroll key={chat.shownEarlier} label="Loading earlier messages" loading={reading} paused={!!readError}
+            onLoad={before.length > visible.length ? reveal : readEarlier} />}
           {entries.map(entry => (
             <Message
               align={entry.item.type === "userMessage" ? "end" : "start"}
-              key={`${entry.turnId}:${entry.item.id}`}
+              key={bubbleKey(entry)}
               className={entry.item.type === "userMessage" ? "matilda-mini-message" : "matilda-mini-message message agent matilda-message"}
               data-speaker={entry.item.type === "userMessage" ? "you" : "matilda"}
             >
@@ -616,9 +664,14 @@ export function MatildaMiniChat({ chat, onNavigate }: {
                   source={bb && notice(entry) && typeof entry.item.noticeSource === "string" ? entry.item.noticeSource : undefined}
                   close={onNavigate}
                 >
-                  <Bubble variant={entry.item.type === "agentMessage" ? "outline" : "secondary"}>
+                  <Bubble variant={entry.item.type === "userMessage" ? "secondary" : "outline"}>
                     <BubbleContent>
                       <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
+                      {entry.item.type === "imageGeneration" && (
+                        <GeneratedPicture src={pictureUrl(threadId, entry)} onLoad={() => {
+                          if (log.current) stillAtEnd(log.current, true);
+                        }} />
+                      )}
                       {messageImages(entry).map((src, index) => (
                         <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
                       ))}
@@ -643,9 +696,15 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       )}
       {(chat.posting || chat.conversation.busy) && (
         <p className="matilda-mini-status" role="status">
-          {bb && <span className="matilda-signal" aria-hidden="true"><LoveSpotIcon size={20} /></span>}
+          {bb && <span ref={alignMatildaSignal} className="matilda-signal" aria-hidden="true"><WorkingMark threadId={threadId} animatedEdges={false} /></span>}
           <span className={bb ? "sr-only" : undefined}>{name} is replying…</span>
         </p>
+      )}
+      {chat.history && readError && (
+        <div className="matilda-mini-error" role="alert">
+          <span>{readError}</span>
+          <Button variant="ghost" size="xs" onClick={() => void readEarlier()}>Retry</Button>
+        </div>
       )}
       {chat.error && (
         <div className="matilda-mini-error" role="alert">

@@ -2,7 +2,7 @@
 // Like bridge/browser-mcp.mts, this stdio MCP server attaches to each chat. Its key grants access
 // only to /api/automations (bridge/server.mts automationAccess).
 import path from "node:path";
-import { callDesktop, serveDesktop } from "./browser-mcp.mts";
+import { callDesktop, desktopTransport, serveDesktop } from "./browser-mcp.mts";
 import { fileURLToPath } from "node:url";
 
 type Task = {
@@ -46,7 +46,8 @@ const ROUTE = {
     type: "string",
     description:
       'The connection that serves the model, e.g. "openai" for ChatGPT models or a configured API provider; omit for the default ' +
-      "connection and for subscription models (claude/..., agy/...).",
+      "connection and for subscription models (claude/..., agy/...). For OpenAI API credits, give the full " +
+      "openai-credits/... model ID and omit provider, or pair a bare ID with provider openai-credits.",
   },
   effort: { type: "string", description: "Reasoning effort the model offers (e.g. low, medium, high, xhigh); omit for its default." },
 };
@@ -102,11 +103,17 @@ export const tools = [
 ];
 
 export function scheduleMcpConfig(connectionFile: string, capability: string, node = process.env.ELPIS_NODE_BIN || "node") {
+  const command = desktopTransport(node, fileURLToPath(import.meta.url), tools, RULE.description);
   return {
     "mcp_servers.elpis_automations": {
-      command: node,
+      command,
       args: [fileURLToPath(import.meta.url)],
-      env: { ELPIS_BROWSER_CONNECTION: connectionFile, ELPIS_BROWSER_CAPABILITY: capability },
+      env: {
+        ELPIS_BROWSER_CONNECTION: connectionFile,
+        ELPIS_BROWSER_CAPABILITY: capability,
+        // Rule help includes the desktop's local time zone, which the build host cannot supply.
+        ...(command === node ? {} : { ELPIS_SCHEDULE_RULE_HELP: RULE.description }),
+      },
     },
   };
 }

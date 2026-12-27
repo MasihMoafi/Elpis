@@ -27,7 +27,6 @@ import { attach, detach, docKey, isDirty, onOpenPage, openFile, openRef, setFile
 import { resolveRef } from "@/lib/file-refs";
 
 import { api } from "@/lib/api";
-import type { BrowserTab } from "@/lib/desktop";
 import { SidePanelDivider } from "./workspace-layout";
 import { useBrowserPins } from "@/lib/browser-pins";
 
@@ -74,10 +73,11 @@ export function SidePanel({
   const browserPins = useBrowserPins(setPinError);
   const [selection, setSelection] = useState<string[]>([]),
     anchor = useRef<string | null>(null);
-  const [renaming, setRenaming] = useState<BrowserTab | null>(null),
-    [name, setName] = useState(""),
-    [renameError, setRenameError] = useState(""),
-    [savingName, setSavingName] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; sessionId: string; name: string } | null>(null);
+  const draft = renaming?.sessionId === browser.sessionId ? renaming : null;
+  const failedRename = browser.renames.find(
+    edit => edit.status === "failed" && browser.state?.tabs.some(tab => tab.id === edit.id),
+  );
   const pageKeys = panel.items.filter(item => item.kind === "browser").map(item => item.key);
   const selectedKeys = selection.filter(key => pageKeys.includes(key));
   const selected = selectedKeys.length ? selectedKeys : panel.shown?.kind === "browser" ? [panel.shown.key] : [];
@@ -110,15 +110,6 @@ export function SidePanel({
     setSelection(previous => previous.filter(key => !closing.has(key)));
     for (const key of keys) if (!(await browser.command("close", { id: key.slice(2) }))) break;
   };
-  async function saveName() {
-    if (!renaming || savingName) return;
-    setSavingName(true);
-    setRenameError("");
-    const response = await browser.command("rename", { id: renaming.id, text: name });
-    setSavingName(false);
-    if (response) setRenaming(null);
-    else setRenameError("The tab could not be renamed. Try again.");
-  }
   // Tells the Files tab where this chat works and that it can open files (a path clicked in a reply is a file ref only then).
   useEffect(() => {
     attach(cwd);
@@ -309,7 +300,10 @@ export function SidePanel({
                   onClose={close}
                 />
               );
-            const { page } = item,
+            const page = item.page,
+              edit = browser.renames.find(candidate => candidate.id === page.id),
+              saving = edit?.status === "saving",
+              title = (saving && edit.name.trim()) || page.title,
               targets = selected.includes(item.key) ? selected : [item.key];
             const selectedPages = panel.items
               .filter(
@@ -323,11 +317,11 @@ export function SidePanel({
               <Tab
                 key={item.key}
                 icon={page.muted ? <SoundOffIcon size={16} /> : <BrowserIcon size={16} />}
-                label={page.title}
-                title={page.url === "about:blank" ? page.title : `${page.title}\n${page.url}`}
+                label={title}
+                title={page.url === "about:blank" ? title : `${title}\n${page.url}`}
                 active={active}
                 selected={selected.includes(item.key)}
-                closeLabel={`Close ${page.title} tab`}
+                closeLabel={`Close ${title} tab`}
                 actions={browserTabActions(browser, page, {
                   selected: selectedPages,
                   close: () => {
@@ -352,11 +346,8 @@ export function SidePanel({
                     void browserPins.toggle({ url: page.url, title: page.title });
                   },
                   pinned: browserPins.pins.some(pin => pin.url === page.url),
-                  rename: () => {
-                    setName(page.title);
-                    setRenameError("");
-                    setRenaming(page);
-                  },
+                  renaming: saving,
+                  rename: () => setRenaming({ id: page.id, sessionId: browser.sessionId, name: edit?.name ?? page.title }),
                 })}
                 onContextMenu={() => {
                   if (!selected.includes(item.key)) {
@@ -433,6 +424,19 @@ export function SidePanel({
             </Empty>
           )}
         </ViewBoundary>
+        {shown?.kind === "browser" && failedRename && (
+          <div role="alert" className="browser-error flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">
+              Could not rename {browser.state?.tabs.find(tab => tab.id === failedRename.id)?.title}.
+            </span>
+            <Button variant="outline" size="sm" onClick={() => setRenaming(failedRename)}>
+              Retry
+            </Button>
+            <Button variant="ghost" size="icon-sm" aria-label="Dismiss rename error" onClick={() => browser.dismissRename(failedRename)}>
+              <X size={14} />
+            </Button>
+          </div>
+        )}
         {pinError && (
           <p role="alert" className="browser-error">
             {pinError}
@@ -440,9 +444,9 @@ export function SidePanel({
         )}
       </div>
       <AlertDialog
-        open={!!renaming}
+        open={!!draft}
         onOpenChange={value => {
-          if (!value && !savingName) setRenaming(null);
+          if (!value) setRenaming(null);
         }}
       >
         <AlertDialogContent>
@@ -457,28 +461,23 @@ export function SidePanel({
             aria-label="Rename tab"
             onSubmit={event => {
               event.preventDefault();
-              void saveName();
+              if (!draft) return;
+              setRenaming(null);
+              void browser.renameTab(draft.id, draft.name);
             }}
           >
             <Input
               aria-label="Tab name"
               maxLength={200}
-              value={name}
-              onChange={event => setName(event.target.value)}
+              value={draft?.name ?? ""}
+              onChange={event => draft && setRenaming({ ...draft, name: event.target.value })}
               autoFocus
             />
-            {renameError && (
-              <p role="alert" className="text-sm text-destructive">
-                {renameError}
-              </p>
-            )}
             <AlertDialogFooter>
-              <AlertDialogClose render={<Button type="button" variant="outline" disabled={savingName} />}>
+              <AlertDialogClose render={<Button type="button" variant="outline" />}>
                 Cancel
               </AlertDialogClose>
-              <Button type="submit" disabled={savingName}>
-                {savingName ? "Saving…" : "Save"}
-              </Button>
+              <Button type="submit">Save</Button>
             </AlertDialogFooter>
           </form>
         </AlertDialogContent>

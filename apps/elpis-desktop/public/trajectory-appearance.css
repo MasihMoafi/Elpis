@@ -1,0 +1,70 @@
+/* Desktop adapter for the standalone ledger's semantic tokens. Preserve its
+   timeline categories and geometry, including the virtual table row heights. */
+:root { color-scheme:light; }
+:root.dark { color-scheme:dark; }
+:root body {
+  --dsw-alias-bg-base:var(--background);
+  --dsw-alias-bg-layer-1:var(--background);
+  --dsw-alias-bg-layer-2:var(--card);
+  --dsw-alias-bg-module-platform:var(--recessed);
+  --dsw-specific-sidebar-fill:var(--sidebar);
+  --dsw-alias-label-primary:var(--foreground);
+  --dsw-alias-label-secondary:var(--foreground);
+  --dsw-alias-label-tertiary:var(--muted-foreground);
+  --dsw-alias-label-caption:var(--muted-foreground);
+  --dsw-alias-label-dimmed:var(--subtle-foreground);
+  --dsw-alias-border-l1:var(--border);
+  --dsw-alias-border-l2:var(--hairline);
+  --dsw-alias-border-l2-darkmode-thin:var(--hairline);
+  --dsw-alias-border-l3:var(--border);
+  --dsw-alias-border-l4:var(--border);
+  --dsw-alias-interactive-bg-hover:var(--hover);
+  --dsw-alias-interactive-bg-active:var(--selected);
+  --dsw-alias-state-business-primary:var(--primary);
+  --dsw-alias-state-business-tertiary:var(--selected);
+  --dsw-alias-brand-primary-new-colorprimary-new-color:var(--primary);
+  --dsw-static-blue-500:var(--primary);
+  --dsw-focus-ring-color:var(--primary);
+  --dsw-alias-state-error-primary:var(--destructive);
+  --dsw-alias-state-error-secondary:var(--destructive);
+  --dsw-alias-state-success-primary:var(--success);
+  --dsw-alias-state-success-tertiary:color-mix(in srgb, var(--success) 12%, var(--background));
+  --dsw-alias-state-warn-label:var(--warning);
+  --dsw-alias-state-warn-tertiary:color-mix(in srgb, var(--warning) 12%, var(--background));
+  --dsw-alias-markdown-citation:var(--accent-text);
+  --dsw-alias-markdown-code-block:var(--recessed);
+  --dsw-alias-scrollbar-bg-l2:var(--scroll-ink);
+  --dsw-alias-scrollbar-hover-l2:var(--scroll-thumb-hover);
+  --dsw-elevation-panel:var(--shadow-xl);
+  --dsw-font-family:var(--ui-font);
+  --ds-font-family-code:var(--mono);
+  --dsw-font-xs-13:var(--text-sm)/20px var(--ui-font);
+  --dsw-font-xs-strong-13:500 var(--text-sm)/20px var(--ui-font);
+  --dsw-font-xxs-12:var(--text-xs)/18px var(--ui-font);
+  --dsw-font-xxxs-11:var(--text-xs)/14px var(--ui-font);
+  --dsw-radius-xs:var(--corner-radius-sm, var(--cut-sm) 0);
+  --dsw-radius-sm:var(--corner-radius, var(--cut) 0);
+  --dsw-radius-md:var(--corner-radius-lg, var(--cut-lg) 0);
+  --dsw-radius-lg:var(--dsw-radius-md);
+  --ds-ease-in-out:var(--ease);
+  background:var(--background);
+  color:var(--foreground);
+  font:var(--text-sm)/1.5 var(--ui-font);
+}
+:root body header { font-size:var(--text-base); }
+:root body header span + span, :root body footer { font-size:var(--text-sm); }
+:root body [role="toolbar"] :is(button, div:has(> input[type="search"])),
+:root body [data-stat] > button {
+  corner-shape:var(--corner-shape, bevel);
+  border-radius:var(--dsw-radius-sm);
+}
+:root body [role="dialog"] {
+  corner-shape:var(--corner-shape, bevel);
+  border-radius:var(--dsw-radius-md);
+  box-shadow:var(--shadow-xl);
+  font-size:var(--text-xs);
+}
+:root body :is(pre, code) { font-family:var(--mono); font-size:var(--code-size); }
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
+}

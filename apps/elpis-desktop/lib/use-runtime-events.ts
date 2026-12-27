@@ -1,3 +1,4 @@
+import { updateSkillSuggestions } from "@/lib/use-skill-suggestions";
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { PermissionMode } from "@/components/composer-controls";
 import {
@@ -327,6 +328,7 @@ export function useRuntimeEvents({
         events.onerror = disconnected;
         events.addEventListener("message", event => {
           const { method, params } = JSON.parse(event.data);
+          if (method === "skills/changed") updateSkillSuggestions();
           if (method === "thread/goal/updated" || method === "thread/goal/cleared") {
             const id = params.threadId;
             if (typeof id === "string" && (method === "thread/goal/cleared" || typeof params.goal?.status === "string")) {
@@ -499,7 +501,8 @@ export function useRuntimeEvents({
           if (line && threadId) setActivity(prev => (prev[threadId] === line ? prev : { ...prev, [threadId]: line }));
           if (!threadId || threadId !== selectedRef.current?.id) return;
           const itemKey = liveEventItemKey(method, params);
-          if (itemKey) liveVersions.current.set(itemKey, ++liveRevision.current);
+          if (!itemKey) return;
+          liveVersions.current.set(itemKey, ++liveRevision.current);
           if (displayedThreadIdRef.current !== threadId) return;
           setEntries(prev => {
             const merged = mergeLiveItem(prev, method, params, threadId);

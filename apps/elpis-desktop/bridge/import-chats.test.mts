@@ -8,6 +8,7 @@ import { createImportChats } from "./import-chats.mts";
 // Masih, 23 Oct: "we should add the import chats options like cloudroom does."
 const sessions = (count: number) =>
   Array.from({ length: count }, (_, index) => ({ path: `/c/${index}.jsonl`, cwd: "/p", title: `Chat ${index}` }));
+const noFx = async () => ({ kind: "sessions", sessions: [] });
 function fixture(count: number, extra = {}) {
   const calls: unknown[][] = [];
   const client = {
@@ -19,22 +20,23 @@ function fixture(count: number, extra = {}) {
   };
   return {
     calls,
-    imports: createImportChats({ client, codexHome: "/nonexistent-codex", elpisHome: "/nonexistent-elpis", ...extra }),
+    imports: createImportChats({ fxJson: noFx, client, codexHome: "/nonexistent-codex", elpisHome: "/nonexistent-elpis", ...extra }),
   };
 }
 
-test("both apps are always offered, each with how many chats it has (0 when none)", async () => {
+test("all apps are always offered, each with how many chats it has (0 when none)", async () => {
   assert.deepEqual(await fixture(3).imports.list(), {
     days: 30,
     atATime: 50,
     sources: [
       { id: "claude-code", name: "Claude Code", chats: 3 },
       { id: "codex", name: "Codex", chats: 0 },
+      { id: "fx", name: "fx", chats: 0 },
     ],
   });
   assert.deepEqual(
     (await fixture(0).imports.list()).sources.map(source => source.chats),
-    [0, 0],
+    [0, 0, 0],
   );
 });
 
@@ -42,11 +44,132 @@ test("one press imports at most 50 through the engine, and a second press at the
   const f = fixture(55);
   assert.deepEqual(await f.imports.run({ source: "claude-code" }), { imported: 50, skipped: [] });
   assert.equal(f.calls[0]!.length, 50);
-  await assert.rejects(f.imports.run({ source: "cursor" }), /Choose Claude Code or Codex/);
+  await assert.rejects(f.imports.run({ source: "cursor" }), /Choose Claude Code, Codex or fx/);
   const second = fixture(1);
   const first = second.imports.run({ source: "claude-code" });
   await assert.rejects(second.imports.run({ source: "claude-code" }), /already running/);
   await first;
+});
+
+const fxNow = Date.UTC(2026, 11, 22);
+const fxChat = {
+  id: "-chat_123456", title: "A chat", workspace_root: "/work", history_len: 3,
+  created_at_ms: fxNow - 1000, updated_at_ms: fxNow,
+};
+const fxExport = {
+  kind: "session_detail", id: fxChat.id,
+  history: [
+    { kind: "compacted_summary", summary: "private summary" },
+    { kind: "assistant", user: { text: "سلام\nworld", images: ["private image"] }, assistant: "Done",
+      execution: { tool_steps: ["private result"], steering: [{ text: "Wait", assistant_prefix: "Checking" }] } },
+    { kind: "interrupted", user: { text: "Stop" }, assistant: null },
+  ],
+};
+
+test("fx pages across workspaces, imports text in order and never imports the same chat twice", async t => {
+  const elpisHome = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-fx-"));
+  t.after(() => fs.rm(elpisHome, { recursive: true, force: true }));
+  const registered: string[] = [], titles: unknown[] = [];
+  const client = {
+    externalSessions: async () => [],
+    registerRollout: async (file: string) => { registered.push(file); },
+    renameThread: async (id: string, body: unknown) => { titles.push([id, body]); },
+  };
+  const fxJson = async (args: string[]) => {
+    if (args[0] === "session") {
+      assert.deepEqual(args, ["session", "--id", fxChat.id, "--json"]);
+      return fxExport;
+    }
+    assert.ok(args.includes("--all"));
+    if (args.includes("page-2")) return { kind: "sessions", sessions: [fxChat, fxChat] };
+    return { kind: "sessions", has_more: true, next_cursor: "page-2", sessions: [
+      { ...fxChat, id: "old", updated_at_ms: fxNow - 31 * 86400000 },
+      { ...fxChat, id: "empty", history_len: 0 }, { ...fxChat, id: "parent/agent" },
+    ] };
+  };
+  const open = () => createImportChats({ client, elpisHome, codexHome: "/nonexistent", now: () => fxNow, fxJson });
+  assert.deepEqual((await open().list()).sources.at(-1), { id: "fx", name: "fx", chats: 1 });
+  assert.deepEqual(await open().run({ source: "fx" }), { imported: 1, skipped: [] });
+  const file = registered[0]!;
+  const contents = await fs.readFile(file, "utf8");
+  assert.doesNotMatch(contents, /private/);
+  const rows = contents.trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(rows[0].payload.cwd, "/work");
+  assert.deepEqual(titles, [[rows[0].payload.id, { name: fxChat.title }]]);
+  assert.deepEqual(rows.filter(row => row.type === "response_item").map(row => [row.payload.role, row.payload.content[0].text]), [
+    ["user", "سلام\nworld"], ["assistant", "Checking"], ["user", "Wait"], ["assistant", "Done"], ["user", "Stop"],
+  ]);
+  assert.equal(rows.at(-1).payload.type, "turn_aborted");
+  assert.equal((await open().list()).sources.at(-1)?.chats, 0);
+  await fs.mkdir(path.join(elpisHome, "archived_sessions"));
+  await fs.rename(file, path.join(elpisHome, "archived_sessions", path.basename(file)));
+  assert.deepEqual(await open().run({ source: "fx" }), { imported: 0, skipped: [] });
+  assert.equal(registered.length, 1);
+});
+
+test("fx skips malformed exports and removes only a rejected copy for retry", async t => {
+  const elpisHome = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-fx-"));
+  t.after(() => fs.rm(elpisHome, { recursive: true, force: true }));
+  let refused = "";
+  const imports = createImportChats({ elpisHome, now: () => fxNow, codexHome: "/nonexistent",
+    client: { externalSessions: async () => [], registerRollout: async file => { refused = file; throw new Error("refused"); } },
+    fxJson: async args => args[0] === "sessions"
+      ? { kind: "sessions", sessions: [fxChat, { ...fxChat, id: "broken" }] }
+      : args.includes("broken") ? { ...fxExport, id: "broken", history: [{ kind: "unknown" }] } : fxExport,
+  });
+  const outcome = await imports.run({ source: "fx" });
+  assert.equal(outcome.imported, 0);
+  assert.equal(outcome.skipped.length, 2);
+  assert.ok(refused);
+  await assert.rejects(fs.access(refused), /ENOENT/);
+  assert.equal((await imports.list()).sources.at(-1)?.chats, 2);
+});
+
+test("fx imports the newest 50 first and keeps a registered chat even if its title fails", async t => {
+  const elpisHome = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-fx-"));
+  t.after(() => fs.rm(elpisHome, { recursive: true, force: true }));
+  const chats = Array.from({ length: 51 }, (_, n) => ({ ...fxChat, id: `c${n}`, updated_at_ms: fxNow - 50 + n }));
+  const files = new Set<string>();
+  const imports = createImportChats({
+    elpisHome, now: () => fxNow, codexHome: "/nonexistent",
+    client: {
+      externalSessions: async () => [],
+      registerRollout: async file => files.add(file),
+      renameThread: async () => { if (files.size === 1) throw new Error("unavailable"); },
+    },
+    fxJson: async args => args[0] === "sessions"
+      ? { kind: "sessions", sessions: chats }
+      : { ...fxExport, id: args[2] },
+  });
+  const first = await imports.run({ source: "fx" });
+  assert.equal(first.imported, 50);
+  assert.deepEqual(first.skipped, []);
+  assert.ok(first.warnings?.[0]?.startsWith("c50:"));
+  assert.deepEqual(await imports.run({ source: "fx" }), { imported: 1, skipped: [] });
+  assert.equal(files.size, 51);
+});
+
+test("fx rejects an empty interrupted session rather than registering a blank chat", async t => {
+  const elpisHome = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-fx-"));
+  t.after(() => fs.rm(elpisHome, { recursive: true, force: true }));
+  const imports = createImportChats({
+    elpisHome, now: () => fxNow, codexHome: "/nonexistent",
+    client: { externalSessions: async () => [], registerRollout: async () => {} },
+    fxJson: async args => args[0] === "sessions"
+      ? { kind: "sessions", sessions: [fxChat] }
+      : { ...fxExport, history: [{ kind: "interrupted", user: { text: "" }, assistant: null }] },
+  });
+  const outcome = await imports.run({ source: "fx" });
+  assert.equal(outcome.imported, 0);
+  assert.equal(outcome.skipped.length, 1);
+});
+
+test("an unavailable fx command leaves the other importers usable", async () => {
+  const { imports } = fixture(2, { fxJson: async () => { throw new Error("private stderr"); } });
+  const listing = await imports.list();
+  assert.match(JSON.stringify(listing.sources.at(-1)), /unavailable/i);
+  assert.doesNotMatch(JSON.stringify(listing), /private/);
+  assert.equal((await imports.run({ source: "claude-code" })).imported, 2);
 });
 
 async function codexFixture() {
@@ -85,7 +208,7 @@ async function codexFixture() {
       if (file.endsWith("vscode.jsonl")) throw new Error("engine refused it");
     },
   };
-  const imports = createImportChats({ client, codexHome, elpisHome, largest: 1024 });
+  const imports = createImportChats({ fxJson: noFx, client, codexHome, elpisHome, largest: 1024 });
   return {
     root,
     elpisHome,
@@ -180,7 +303,7 @@ async function continuedChat({ refuse = false } = {}) {
     first,
     second,
     registered,
-    imports: createImportChats({ client, codexHome, elpisHome }),
+    imports: createImportChats({ fxJson: noFx, client, codexHome, elpisHome }),
     copy: (file: string) => path.join(into, path.relative(from, file)),
   };
 }

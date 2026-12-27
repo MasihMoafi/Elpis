@@ -121,20 +121,25 @@ test('Settings title and section headings keep room around them at every window 
     for (const height of [600, 750, 1000, 1300]) {
       await page.setViewportSize({ width: 1100, height });
       await page.waitForTimeout(350);
+      if (process.env.SHOTS && height === 750) await page.screenshot({ path: `${process.env.SHOTS}/settings-nav-750.png` });
       const gaps = await page.locator('.settings-nav').evaluate((nav: HTMLElement) => {
         const box = (el: Element | null) => el!.getBoundingClientRect();
         const title = box(nav.querySelector('.settings-title'));
-        // The room above a heading's text: from the row above to the text (a heading is one row, its text at the foot).
+        // The next tab can paint its whole box, not just its label.
         const headings = [...nav.querySelectorAll('.settings-section-link')].map(h => {
           const above = h.parentElement!.previousElementSibling?.lastElementChild;
           const range = document.createRange();
           range.selectNodeContents(h);
-          return above ? range.getBoundingClientRect().top - box(above).bottom : 99;
+          const label = range.getBoundingClientRect();
+          return { above: above ? label.top - box(above).bottom : null, below: box(h.nextElementSibling).top - label.bottom };
         });
         return { above: title.top - box(nav.querySelector('.back-link')).bottom, below: box(nav.querySelector('.search-field')).top - title.bottom, headings };
       });
       assert.ok(gaps.above >= 8 && gaps.below >= 8, `${height}px: title gaps ${JSON.stringify(gaps)}`);
-      assert.ok(gaps.headings.every((gap: number) => gap >= 12), `${height}px: heading gaps ${gaps.headings.join(', ')}`);
+      for (const heading of gaps.headings) {
+        assert.ok((heading.above === null || heading.above >= 12) && heading.below >= 6,
+          `${height}px: heading clearance ${JSON.stringify(heading)}`);
+      }
     }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

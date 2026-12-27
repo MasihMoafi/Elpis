@@ -1,5 +1,6 @@
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -236,13 +237,9 @@ async function setupFixture(t: TestContext, opts: { preCache?: boolean; acpAdapt
     removeTestTempDir(root);
   });
 
-  return { root, tag, stateDir, socketPath, agentLog, agyLog, release, env };
+  return { root, tag, stateDir, socketPath, agentLog, agyLog, engineLog, release, env };
 }
 
-function readJsonl(file: string): Record<string, unknown>[] {
-  if (!fs.existsSync(file)) return [];
-  return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>);
-}
 
 test("cached catalogs: multiple Codex terminals and model/list start zero provider adapters", { timeout: 30000 }, async (t) => {
   const { root, tag, socketPath, agentLog, agyLog } = await setupFixture(t, { preCache: true });
@@ -271,8 +268,8 @@ test("cached catalogs: multiple Codex terminals and model/list start zero provid
   assert.equal(counts.claude.length, 0, "expected 0 Claude adapters");
   assert.equal(counts.agyAcp.length, 0, "expected 0 Agy ACP adapters");
   assert.equal(counts.agyWorker.length, 0, "expected 0 Agy workers");
-  assert.equal(readJsonl(agentLog).length, 0, "fake Claude adapter never spawned");
-  assert.equal(readJsonl(agyLog).length, 0, "fake Agy binary never spawned");
+  assert.equal(fixtureLog(agentLog).length, 0, "fake Claude adapter never spawned");
+  assert.equal(fixtureLog(agyLog).length, 0, "fake Agy binary never spawned");
 });
 
 test("cold discovery deduplicates across connections, deletes scratch session, and kills adapters", { timeout: 30000 }, async (t) => {
@@ -292,7 +289,7 @@ test("cold discovery deduplicates across connections, deletes scratch session, a
   assert.ok(fs.existsSync(path.join(stateDir, "catalog.json")));
   assert.ok(fs.existsSync(path.join(stateDir, "catalog-agy.json")));
 
-  const acpEntries = readJsonl(agentLog);
+  const acpEntries = fixtureLog(agentLog);
   const creates = acpEntries.filter(e => e.method === "session/new");
   assert.equal(creates.length, 1, "only one deduplicated scratch discovery session created");
 
@@ -300,6 +297,36 @@ test("cold discovery deduplicates across connections, deletes scratch session, a
     const c = adapterCounts(tag);
     return c.claude.length === 0 && c.agyAcp.length === 0 && c.agyWorker.length === 0;
   }, "temporary discovery adapters close and exit promptly");
+});
+
+test("native subscription follows the last provider viewer, queued work and a fresh resume", { timeout: 30000 }, async t => {
+  const { root, socketPath, agentLog, engineLog, release } = await setupFixture(t, { preCache: true });
+  const owner = await RpcClient.connect(socketPath);
+  const viewer = await RpcClient.connect(socketPath);
+  t.after(async () => { await viewer.close(); await owner.close(); });
+  const start = await owner.request("thread/start", { model: "claude/sonnet", cwd: root });
+  const threadId = (start.thread as { id: string }).id;
+  const records = () => fixtureLog<RpcMessage & { subscribers?: { threadId: string; count: number } }>(engineLog);
+  const count = () => records().filter(e => e.subscribers?.threadId === threadId).at(-1)?.subscribers?.count;
+  await viewer.request("thread/resume", { threadId });
+  await owner.request("thread/unsubscribe", { threadId });
+  await viewer.request("turn/start", { threadId, input: [{ type: "text", text: "[wait] first" }] });
+  await until(() => fixtureLog(agentLog).some(e => e.method === "session/prompt"), "provider is working");
+  assert.equal(count(), 1, "the viewer still uses the original native subscription");
+  await viewer.request("thread/queue/add", { threadId, input: [{ type: "text", text: "second" }] });
+  await viewer.request("thread/unsubscribe", { threadId });
+  assert.equal(count(), 1, "the last viewer left before completion");
+  fs.writeFileSync(release, "go");
+  await until(() => count() === 0, "native engine released after both turns");
+  const history = records().filter(e => e.params?.threadId === threadId &&
+    ["thread/inject_items", "thread/unsubscribe"].includes(e.method ?? ""));
+  assert.deepEqual(history.map(e => e.method), ["thread/inject_items", "thread/inject_items", "thread/unsubscribe"]);
+  const offset = records().length;
+  await owner.request("thread/resume", { threadId });
+  assert.equal(count(), 1);
+  const reopened = records().slice(offset).filter(e => e.params?.threadId === threadId);
+  assert.ok(reopened.some(e => e.method === "thread/settings/update" && e.params?.permissions));
+  assert.ok(reopened.some(e => e.method === "thread/resume"), "the native resume is never served from stale cache");
 });
 
 test("starts only the requested provider and releases on switch, unsubscribe, archive, and delete", { timeout: 35000 }, async (t) => {
@@ -396,7 +423,7 @@ test("desktop disconnect cleans desktop-only adapters while preserving terminal 
   const sharedStart = await desktop2.request("thread/start", { model: "claude/sonnet", cwd: root });
   const sharedId = (sharedStart.thread as { id: string }).id;
   await desktop2.request("turn/start", { threadId: sharedId, input: [{ type: "text", text: "[wait] keep active" }] });
-  await until(() => readJsonl(agentLog).filter(e => e.method === "session/prompt").length >= 2, "second Claude prompt running");
+  await until(() => fixtureLog(agentLog).filter(e => e.method === "session/prompt").length >= 2, "second Claude prompt running");
 
   // Also subscribe Terminal to sharedId
   await terminal.request("thread/resume", { threadId: sharedId });

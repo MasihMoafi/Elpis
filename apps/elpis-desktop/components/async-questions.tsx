@@ -1,42 +1,47 @@
-import { useMemo, useState } from "react";
-import { QuestionCard, type QuestionAnswers } from "@/components/approval-card";
+import { useMemo, useRef, useState } from "react";
+import { QuestionCard } from "@/components/approval-card";
 import { Button } from "@/components/ui/button";
 import type { Entry } from "@/lib/api";
 import { attachFiles, fitAttachments, type Attachment } from "@/lib/attachments";
 import type { createChatSend } from "@/lib/chat-send";
 import { errorText } from "@/lib/error-text.mts";
+import { readQuestionDraft, saveQuestionDraft, type QuestionDraft } from "@/lib/question-drafts";
 import { pendingQuestions, questionReplyMessage } from "@/lib/question-reply";
 import { questionState } from "@/lib/questions";
 
-type Draft = {
-  answers: QuestionAnswers;
-  images: Record<string, Attachment[]>;
-  reading: number;
-  collapsed: string;
-  error: string;
-};
-const empty: Draft = { answers: {}, images: {}, reading: 0, collapsed: "", error: "" };
+export function usePendingQuestions(threadId: string | null, entries: Entry[]) {
+  return useMemo(() => {
+    if (!threadId) return null;
+    const questions = pendingQuestions(entries);
+    return questions.length ? { threadId, questions } : null;
+  }, [threadId, entries]);
+}
 
 /** Async questions are messages, so a response uses the chat's own send path, never an approval request. */
 export function AsyncQuestions({
-  entries,
-  threadId,
+  pending,
   busy,
   send,
 }: {
-  entries: Entry[];
-  threadId: string | null;
+  pending: ReturnType<typeof usePendingQuestions>;
   busy: boolean;
   send: ReturnType<typeof createChatSend>;
 }) {
-  const questions = useMemo(() => pendingQuestions(entries), [entries]);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  if (!threadId || !questions.length) return null;
-  const owner = threadId;
-  const key = JSON.stringify(questions.map(question => question.id));
-  const draft = drafts[owner] ?? empty;
-  const save = (update: (current: Draft) => Draft) =>
-    setDrafts(previous => ({ ...previous, [owner]: update(previous[owner] ?? empty) }));
+  const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
+  const latest = useRef(drafts);
+  const threadId = pending?.threadId;
+  const restored = useMemo(() => threadId ? readQuestionDraft(threadId) : null, [threadId]);
+  if (!pending || !restored) return null;
+  const { threadId: owner, questions } = pending;
+  const collapseKey = JSON.stringify(questions.map(question => question.id));
+  const draft = drafts[owner] ?? restored;
+  const save = (update: (current: QuestionDraft) => QuestionDraft) => {
+    // Paste and submission may finish after a switch. Always update the initiating chat's latest draft.
+    const before = latest.current[owner] ?? restored;
+    const next = saveQuestionDraft(owner, before, update(before));
+    latest.current = { ...latest.current, [owner]: next };
+    setDrafts(latest.current);
+  };
 
   async function add(id: string, files: File[]) {
     save(current => ({ ...current, reading: current.reading + 1, error: "" }));
@@ -80,6 +85,7 @@ export function AsyncQuestions({
       save(current => {
         const images = { ...current.images }, answers = { ...current.answers };
         for (const { id } of questions) {
+          if (current.answers[id] !== draft.answers[id] || current.images[id] !== draft.images[id]) continue;
           delete images[id];
           delete answers[id];
         }
@@ -91,13 +97,13 @@ export function AsyncQuestions({
   }
   return (
     <div className="composer-card async-questions mb-2">
-      {draft.collapsed === key ? (
+      {draft.collapsed === collapseKey ? (
         <Button size="sm" variant="ghost" onClick={() => save(current => ({ ...current, collapsed: "" }))}>
           {questions.length === 1 ? "Answer question" : `Answer ${questions.length} questions`}
         </Button>
       ) : (
         <QuestionCard
-          key={JSON.stringify([owner, key])}
+          key={owner}
           className="approval"
           busy={busy}
           error={draft.error}
@@ -115,7 +121,7 @@ export function AsyncQuestions({
             })),
           }}
           onChange={(id, value) => save(current => ({ ...current, answers: { ...current.answers, [id]: value }, error: "" }))}
-          onCollapse={() => save(current => ({ ...current, collapsed: key }))}
+          onCollapse={() => save(current => ({ ...current, collapsed: collapseKey }))}
           onSubmit={() => void submit()}
         />
       )}

@@ -33,7 +33,8 @@ test("sessions map route joins owner records and excludes unrelated chats by def
   });
   const graph = await mapOf(client);
   assert(graph.edges.some((edge: { source: string; target: string }) => edge.source === "thread:router" && edge.target === "thread:worker"));
-  assert(graph.edges.some((edge: { source: string; target: string }) => edge.source === "workflow:run" && edge.target === "thread:agent"));
+  assert(graph.edges.some((edge: { source: string; target: string }) => edge.source === "thread:chat" && edge.target === "thread:agent"));
+  assert(!graph.edges.some((edge: { source: string }) => edge.source === "workflow:run"), "sharing a root does not imply membership");
   assert(!graph.nodes.some((node: { threadId?: string }) => node.threadId === "other"));
   assert((await mapOf(client, "?all=1")).nodes.some((node: { threadId?: string }) => node.threadId === "other"));
 });

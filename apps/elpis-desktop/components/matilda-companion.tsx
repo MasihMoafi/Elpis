@@ -306,7 +306,6 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           data-speaking={voice.speaking || undefined}
           aria-label="Pin Matilda"
           title={important ? "Read important notices" : "Pin Matilda"}
-          disabled={busy}
           onClick={() => void act("pin", important)}
         >
           <>

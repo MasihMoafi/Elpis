@@ -78,16 +78,18 @@ export class CustomizePage {
     projectFolder(cwd);
     return cwd ? [cwd] : [];
   }
+  async listSkills(cwd?: string, forceReload = false) {
+    const cwds = this.#projectCwds(cwd);
+    const result = await this.#rpc("skills/list", { cwds, forceReload });
+    return skillsSnapshot(result as Parameters<typeof skillsSnapshot>[0]);
+  }
   async customize(cwd?: string) {
     const cwds = this.#projectCwds(cwd),
       why = (error: unknown): { error: string; data?: never; version?: never; write?: never } => ({
         error: error instanceof Error ? error.message : "Unavailable",
       });
     const [skills, plugins, connectors, github] = await Promise.all([
-      (this.#rpc("skills/list", { cwds, forceReload: true }) as Promise<Parameters<typeof skillsSnapshot>[0]>).then(
-        skillsSnapshot,
-        why,
-      ),
+      this.listSkills(cwd, true).catch(why),
       (this.#rpc("plugin/installed", cwd ? { cwds } : {}) as Promise<Parameters<typeof pluginsSnapshot>[0]>).then(
         pluginsSnapshot,
         why,
@@ -229,11 +231,15 @@ export class CustomizePage {
     if (!plugins || plugins.enabled) return;
     await this.#saveSettings({ version, features: { plugins: true } });
   }
-  async #enablePstackSkills(cwd: string | undefined, explicit: boolean) {
+  async #enablePluginSkills(id: string, cwd: string | undefined, explicit: boolean) {
     const snapshot = await this.customize(cwd);
-    const skills = snapshot.skills.data?.filter(skill => skill.plugin === pstack.id) ?? [];
-    if (!snapshot.plugins.data?.some(plugin => plugin.id === pstack.id && plugin.enabled) || !skills.length)
-      throw new BridgeError("Turn on pstack and reload Customize to load its skills.");
+    const skills = snapshot.skills.data?.filter(skill => skill.plugin === id) ?? [];
+    if (!snapshot.plugins.data?.some(plugin => plugin.id === id && plugin.enabled))
+      throw new BridgeError("Turn on the plugin before enabling its skills.");
+    if (!skills.length) {
+      if (!explicit && !("error" in snapshot.skills)) return;
+      throw new BridgeError("Reload Customize to load the plugin’s skills.");
+    }
     const read = await this.#rpc("config/read", { includeLayers: true }) as EngineRead;
     const entries = read.config?.skills?.config ?? [];
     // Respect individual choices on reinstall. Only an explicit bulk action overrides those choices.
@@ -246,8 +252,8 @@ export class CustomizePage {
     const input = object(raw, ["action", "id", "enabled", "version", "cwd"]) as Input;
     text(input.id, "plugin", 512);
     projectFolder(input.cwd);
-    if (input.action === "enable-skills" && input.id === pstack.id) {
-      await this.#enablePstackSkills(input.cwd, true);
+    if (input.action === "enable-skills") {
+      await this.#enablePluginSkills(input.id, input.cwd, true);
       return { ...(await this.customize(input.cwd)), appsNeedingAuth: [] };
     }
     if (!["install", "uninstall", "enable"].includes(input.action)) throw new BridgeError("Choose a plugin action");
@@ -271,7 +277,7 @@ export class CustomizePage {
           ? { marketplacePath: plugin.marketplacePath }
           : { remoteMarketplaceName: plugin.marketplaceName }),
       })) as { appsNeedingAuth?: { name: string }[] };
-      if (isPstack) await this.#enablePstackSkills(input.cwd, false);
+      await this.#enablePluginSkills(input.id, input.cwd, false);
     } else {
       const snapshot = await this.customize(input.cwd);
       if (!snapshot.plugins.data?.some(plugin => plugin.id === input.id))
@@ -292,6 +298,7 @@ export class CustomizePage {
           expectedVersion: input.version,
           reloadUserConfig: true,
         });
+        if (input.enabled) await this.#enablePluginSkills(input.id, input.cwd, false);
       }
     }
     return {
@@ -335,23 +342,13 @@ export class CustomizePage {
     if (typeof input.enabled !== "boolean") throw new BridgeError("Choose on or off");
     // A switch needs the list (is it a skill?) and one config read (its entries and the version to write against), not the whole Settings page.
     const [listed, read] = await Promise.all([
-      (
-        this.#rpc("skills/list", { cwds: this.#projectCwds(input.cwd) }) as Promise<
-          Parameters<typeof skillsSnapshot>[0]
-        >
-      ).then(skillsSnapshot),
+      this.listSkills(input.cwd),
       this.#rpc("config/read", { includeLayers: true }) as Promise<EngineRead>,
     ]);
     if (!listed.data?.some(skill => skill.path === input.path)) throw new BridgeError("That skill is not listed", 404);
     await this.#writeSkills(read, [input.path], input.enabled);
     // Only the skills changed: the answer is their list, not the plugins and connectors as well.
-    return {
-      skills: await (
-        this.#rpc("skills/list", { cwds: this.#projectCwds(input.cwd), forceReload: true }) as Promise<
-          Parameters<typeof skillsSnapshot>[0]
-        >
-      ).then(skillsSnapshot),
-    };
+    return { skills: await this.listSkills(input.cwd, true) };
   }
   async #writeSkills(read: EngineRead, paths: string[], enabled: boolean) {
     const selected = new Set<unknown>(paths);

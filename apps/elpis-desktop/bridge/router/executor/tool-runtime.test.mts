@@ -107,6 +107,8 @@ test(
         /Ticket ended/,
       );
       assert.equal(calls, 2);
+      runtime.release("worker-ticket");
+      assert.match(JSON.stringify(await connection.call("tools/list")), /unavailable/);
       await connection.close();
       connection = undefined;
       await foreign.close();

@@ -187,6 +187,7 @@ function catalogPage(t: TestContext, added?: FixtureMarket) {
     { name: "pstack:architect", pluginId: "pstack@cursor-plugins", path: "/architect/SKILL.md", enabled: false },
     { name: "pstack:arena", pluginId: "pstack@cursor-plugins", path: "/arena/SKILL.md", enabled: false },
     { name: "local", path: "/local/SKILL.md", enabled: false },
+    { name: "notes:index", pluginId: "notes@openai-curated", path: "/notes/SKILL.md", enabled: false },
   ];
   const f = {
     plugin,
@@ -422,4 +423,16 @@ test("pstack adds Cursor only on install and respects existing catalogs and inst
   await assert.rejects(f.page.changePlugin({ action: "install", id }), /Installation unavailable/);
   assert.equal(f.calls.filter(call => call.method === "marketplace/add").length, 1);
   assert.equal(f.calls.filter(call => call.method === "plugin/install").length, 1);
+});
+
+test("an installed plugin can activate its own skills without enabling unrelated ones", async t => {
+  const f = catalogPage(t, { name: "extra", path: null, plugins: [] });
+  const plugin = f.market.plugins.find(p => p.name === "notes")!;
+  plugin.installed = true;
+  plugin.enabled = false;
+  const change = { action: "enable-skills", id: plugin.id };
+  await assert.rejects(f.page.changePlugin(change), /Turn on the plugin/);
+  plugin.enabled = true;
+  const updated = await f.page.changePlugin(change);
+  assert.deepEqual(updated.skills.data?.filter(skill => skill.enabled).map(skill => skill.id), ["notes:index"]);
 });

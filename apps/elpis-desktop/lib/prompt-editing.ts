@@ -1,3 +1,5 @@
+import { messageEditKey } from "@/lib/submitted-messages";
+import { messageOption } from "@/lib/turn-replacement";
 import { flushSync } from "react-dom";
 import type { Dispatch, SetStateAction } from "react";
 import type { useComposerState } from "@/lib/use-composer-state";
@@ -22,8 +24,8 @@ export function createPromptEditing({
   setSlashNotice,
 }: Inputs) {
   const { composerRef } = composer;
-  const { selected, entries } = session;
-  const { replaceable, replacementOptions } = replacement;
+  const { selected } = session;
+  const { editable, replacementOptions, turnEntries } = replacement;
   /** Puts an earlier message (or the draft) in the box with the caret at its start or end, as the history keys do. */
   function writePrompt(value: string, caret: "start" | "end") {
     flushSync(() => editDraft(value));
@@ -32,18 +34,16 @@ export function createPromptEditing({
   }
   /** Esc Esc in an empty box opens the newest message you sent for editing, as in Claude; one that cannot be replaced says why. */
   function editLastMessage() {
-    if (!replaceable || !selected) return;
-    const last = entries.filter(entry => entry.item.type === "userMessage").at(-1);
-    if (!last) return;
-    const option = replacementOptions.get(last.turnId);
+    if (!editable || !selected) return;
+    const last = [...turnEntries.values()].flat().findLast(entry => entry.item.type === "userMessage");
+    if (!last || (last.clientPending && !last.canDraftPending)) return;
+    const option = messageOption(replacementOptions.get(last.turnId), last);
     if (!option?.allowed) {
       if (option) setSlashNotice(option.reason);
       return;
     }
-    setMessageEdits(previous => ({
-      ...previous,
-      [JSON.stringify([selected.id, last.turnId, option.messageId])]: option.prompt,
-    }));
+    const key = messageEditKey(selected.id, last);
+    setMessageEdits(previous => ({ ...previous, [key]: previous[key] ?? option.prompt }));
   }
   return { writePrompt, editLastMessage };
 }

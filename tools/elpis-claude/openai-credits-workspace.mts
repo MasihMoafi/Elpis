@@ -150,7 +150,7 @@ function globToRegex(pattern: string): RegExp {
   return new RegExp(`^${regex}$`);
 }
 
-async function runShellCommand(command: string, cwd: string, sandbox: Ceiling, timeoutMs: number, signal: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+async function runShellCommand(command: string, cwd: string, sandbox: Ceiling, timeoutMs: number, signal: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null }> {
   let executable = "bash";
   let argv = ["-lc", command];
   if (sandbox === "workspace-write") {
@@ -201,12 +201,12 @@ async function runShellCommand(command: string, cwd: string, sandbox: Ceiling, t
       signal.removeEventListener("abort", onAbort);
       reject(error);
     });
-    child.on("close", code => {
+    child.on("close", (code, terminationSignal) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
-      resolvePromise({ stdout: clip(stdout), stderr: clip(stderr), exitCode: code ?? 1 });
+      resolvePromise({ stdout: clip(stdout), stderr: clip(stderr), exitCode: code, signal: terminationSignal });
     });
   });
 }
@@ -338,7 +338,7 @@ export function workspaceTools(config: WorkspaceToolConfig): RegisteredCreditToo
     definition: {
       type: "function",
       name: "grep_search",
-      description: "Search file contents with ripgrep for a regex pattern.",
+      description: "Search file contents with ripgrep. Prefer this to shell searches: no matches is a normal result.",
       strict: false,
       parameters: {
         type: "object",
@@ -363,15 +363,15 @@ export function workspaceTools(config: WorkspaceToolConfig): RegisteredCreditToo
         requiresApproval: false,
         run(signal) {
           return new Promise((resolvePromise, reject) => {
-            const rgArgs = ["--line-number", "--no-heading", "--color", "never", "--max-count", "200", ...(glob ? ["--glob", glob] : []), pattern, target];
+            const rgArgs = ["--line-number", "--no-heading", "--color", "never", "--max-count", "200", ...(glob ? ["--glob", glob] : []), "--", pattern, target];
             execFile(rgPath(), rgArgs, { cwd: config.cwd, timeout: 30_000, maxBuffer: 1024 * 1024, signal }, (err, stdout, stderr) => {
               const code = (err as { code?: number | string } | null)?.code;
-              if (err && code !== 1) {
+              if (err && (code !== 1 || stderr.trim() || stdout.trim())) {
                 reject(new Error(stderr?.trim() || err.message));
                 return;
               }
               const text = clip(stdout.trim());
-              resolvePromise({ output: JSON.stringify({ matches: text }), failed: false, text });
+              resolvePromise({ output: JSON.stringify({ matches: text }), failed: false, text: text || "No matches" });
             });
           });
         },
@@ -414,7 +414,12 @@ export function workspaceTools(config: WorkspaceToolConfig): RegisteredCreditToo
           return {
             output: JSON.stringify(result),
             failed,
-            toolResponse: { stdout: result.stdout.replace(/\r\n/g, "\n").replace(/\n$/, ""), stderr: result.stderr.replace(/\r\n/g, "\n").replace(/\n$/, "") },
+            toolResponse: {
+              exitCode: result.exitCode,
+              stdout: result.stdout.replace(/\r\n/g, "\n").replace(/\n$/, ""),
+              stderr: [result.stderr, result.signal ? `Terminated by ${result.signal}` : ""]
+                .filter(Boolean).join("\n").replace(/\r\n/g, "\n").replace(/\n$/, ""),
+            },
           };
         },
       };

@@ -33,6 +33,7 @@ import { MatildaZen } from "@/components/matilda-zen";
 import { WorkspaceChatPage } from "@/components/workspace-chat-page";
 import { AgentTasks } from "@/components/agent-task";
 import { ImprovementActivityProvider } from "@/components/improvement-activity";
+import { LocalAudioBar } from "@/components/local-audio-bar";
 
 /** The workspace page's layout. */
 export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }) {
@@ -173,21 +174,14 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
             />
             <RewindDialog
               threadId={workspace.selected?.id}
-              turnId={workspace.rewindTurn}
-              prompt={
-                workspace.rewindTurn
-                  ? (workspace.turnEntries
-                      .get(workspace.rewindTurn)
-                      ?.find(entry => entry.item.type === "userMessage")
-                      ?.item.content?.map(part => part.text ?? "")
-                      .join("\n") ?? "")
-                  : ""
-              }
+              turnId={workspace.rewindTurn?.turnId ?? null}
+              beforeUserMessageId={workspace.rewindTurn?.beforeUserMessageId}
+              prompt={workspace.rewindTurn?.prompt ?? ""}
               turns={
                 workspace.rewindTurn
                   ? Math.max(
                       1,
-                      workspace.turnEntries.size - [...workspace.turnEntries.keys()].indexOf(workspace.rewindTurn),
+                      workspace.turnEntries.size - [...workspace.turnEntries.keys()].indexOf(workspace.rewindTurn.turnId),
                     )
                   : null
               }
@@ -302,6 +296,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 chatTab={workspace.chatTab}
                 chatActions={workspace.chatActions}
               />
+              <LocalAudioBar />
               {!workspace.zen.active && workspace.outsideChatApprovals.length > 0 && workspace.pendingInputOpen && (
                 <PendingInputPanel
                   approvals={workspace.outsideChatApprovals}

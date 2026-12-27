@@ -117,6 +117,32 @@ for (const colorScheme of ['light']) for (const sidebarWidth of [200]) test(`rig
   } finally { await f.close(); }
 });
 
+test('a newer conversation colour paints while an earlier save is held and survives its refusal', async () => {
+  const f = await open(), { page } = f;
+  try {
+    await f.open('chat-a');
+    await page.evaluate(() => {
+      const storage = window.elpisDesktop?.storage;
+      if (!storage) throw Error('Desktop storage unavailable');
+      const gate = Promise.withResolvers<void>();
+      Object.assign(window, { releaseColour: gate.resolve });
+      storage.saveItem = async (key, value) => {
+        if (key === 'elpis-conversation-colours-v1' && value.includes('blue')) {
+          await gate.promise;
+          throw Error('First save refused');
+        }
+        storage.setItem(key, value);
+      };
+    });
+    await choose(page, 'chat-a', 'Blue');
+    await choose(page, 'chat-a', 'Green');
+    await page.evaluate(() => (window as typeof window & { releaseColour(): void }).releaseColour());
+    await page.waitForFunction(key => localStorage.getItem(key)?.includes('green') === true, 'elpis-conversation-colours-v1');
+    assert.equal(await row(page, 'chat-a').getAttribute('data-conversation-colour'), 'green');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a failed right-click colour save reports the error and preserves the prior row colour', async () => {
   const f = await open(), { page } = f;
   try {

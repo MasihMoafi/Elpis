@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const ts = require('typescript');
+const ts = require('@typescript/typescript6');
 const root = path.resolve(__dirname, '..'), cache = new Map();
 
 function source(relative: string): unknown {

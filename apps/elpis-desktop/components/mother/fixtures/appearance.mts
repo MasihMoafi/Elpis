@@ -28,6 +28,10 @@ export async function checkPanelLayout(page: Page) {
       }
       return { left, right, top, bottom };
     };
+    type Box = ReturnType<typeof visibleBox>;
+    const overlaps = (a: Box, b: Box) =>
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
     const shown = (element: HTMLElement) => {
       const box = visibleBox(element);
       return box.right > box.left && box.bottom > box.top && getComputedStyle(element).visibility !== "hidden";
@@ -71,10 +75,7 @@ export async function checkPanelLayout(page: Page) {
       }
       const a = nav.getBoundingClientRect(),
         b = body.getBoundingClientRect();
-      if (
-        Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
-      ) {
+      if (overlaps(a, b)) {
         problems.push(`Navigation covers content: ${layout.className}`);
       }
     }
@@ -139,10 +140,7 @@ export async function checkPanelLayout(page: Page) {
         if (Boolean(element.closest(".dt-savebar")) !== Boolean(other.closest(".dt-savebar"))) continue;
         if (Boolean(element.closest(".dt-search-results")) !== Boolean(other.closest(".dt-search-results"))) continue;
         const b = visibleBox(other);
-        if (
-          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
-        ) {
+        if (overlaps(a, b)) {
           problems.push(`Controls overlap: ${name(element)} / ${name(other)}`);
         }
       }

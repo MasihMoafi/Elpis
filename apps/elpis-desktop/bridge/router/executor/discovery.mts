@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
-import { createReadStream } from "node:fs";
+import { createReadStream, type BigIntStats } from "node:fs";
 
 export type Runtime = "elpis" | "codex" | "claude" | "gemini";
 export type SessionState = "live" | "idle" | "closed" | "unreachable";
@@ -73,21 +73,103 @@ async function paths(root: string, depth: number, match: RegExp): Promise<string
   }
   return result;
 }
-async function headAndTail(file: string): Promise<{ lines: Obj[]; headCount: number; modified: number }> {
-  const f = await fs.open(file, "r");
+type RolloutMetadata = Pick<Session, "id" | "cwd" | "name" | "subject"> & { kind: string; modified: number };
+const metadataCache = new Map<string, { version: string; data: RolloutMetadata }>();
+const maxCachedRollouts = 8192;
+const maxEntryChars = 2048;
+
+function rolloutVersion(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+function parseRollout(
+  runtime: Runtime,
+  fallback: string,
+  lines: Obj[],
+  headCount: number,
+  modified: number,
+): RolloutMetadata {
+  let id = fallback,
+    cwd: string | null = null,
+    kind = "",
+    name: string | null = null,
+    subject: string | null = null;
+  for (const [index, line] of lines.entries()) {
+    const payload = obj(line.payload),
+      p = Object.keys(payload).length ? payload : line;
+    if (runtime === "claude") {
+      cwd ??= str(line.cwd);
+      kind ||= str(line.entrypoint) ?? "";
+      name = str(line.customTitle) ?? name;
+      const content = obj(line.message).content;
+      if (
+        index < headCount &&
+        !subject &&
+        line.type === "user" &&
+        typeof content === "string" &&
+        !content.startsWith("<")
+      )
+        subject = content;
+    } else {
+      if (line.type === "session_meta" || p.originator) {
+        id = str(p.id) ?? id;
+        cwd = str(p.cwd) ?? cwd;
+        const source = p.source;
+        kind = `${str(p.originator) ?? ""}${source ? `/${typeof source === "string" ? source : "subagent"}` : ""}`;
+      }
+      if (index < headCount && !subject && (p.type === "user_message" || line.type === "user_message")) {
+        const message = p.message ?? line.message;
+        if (typeof message === "string" && !message.startsWith("<")) subject = message;
+      }
+    }
+  }
+  // Detach sliced strings (especially the preview) from the full transcript.
+  return structuredClone({ id, cwd, kind, name, subject: subject?.trim().slice(0, 240) || null, modified });
+}
+
+async function rolloutMetadata(file: string, runtime: Runtime, fallback: string): Promise<RolloutMetadata> {
+  // Opening even on hits checks current read access and pins the file being inspected.
+  const absolute = path.resolve(file),
+    key = `${runtime}:${absolute}`,
+    cached = metadataCache.get(key),
+    f = await fs.open(absolute, "r");
   try {
-    const stat = await f.stat(),
-      size = Math.min(stat.size, 256 * 1024),
-      first = Buffer.alloc(size);
-    await f.read(first, 0, size, 0);
-    const tailSize = Math.min(stat.size - size, 64 * 1024),
-      tail = Buffer.alloc(Math.max(0, tailSize));
-    if (tail.length) await f.read(tail, 0, tail.length, stat.size - tail.length);
+    const stat = await f.stat({ bigint: true }),
+      version = rolloutVersion(stat);
+    if (cached?.version === version) return cached.data;
+
+    const length = Number(stat.size),
+      size = Math.min(length, 256 * 1024),
+      first = Buffer.alloc(size),
+      tail = Buffer.alloc(Math.min(length - size, 64 * 1024));
+    if (size && (await f.read(first, 0, size, 0)).bytesRead !== size) throw Error("Incomplete transcript head.");
+    if (tail.length && (await f.read(tail, 0, tail.length, length - tail.length)).bytesRead !== tail.length)
+      throw Error("Incomplete transcript tail.");
     const headLines = first.toString("utf8").split("\n");
-    if (size < stat.size) headLines.pop();
+    if (size < length) headLines.pop();
     const tailLines = tail.toString("utf8").split("\n");
     if (tail.length) tailLines.shift();
-    return { lines: [...headLines, ...tailLines].map(parse), headCount: headLines.length, modified: stat.mtimeMs };
+    const data = parseRollout(
+      runtime,
+      fallback,
+      [...headLines, ...tailLines].map(parse),
+      headLines.length,
+      Number(stat.mtimeMs) + Number(stat.mtimeNs % 1_000_000n) / 1_000_000,
+    );
+    const chars =
+      key.length + data.id.length + data.kind.length + (data.cwd?.length ?? 0) +
+      (data.name?.length ?? 0) + (data.subject?.length ?? 0);
+    // Avoid publishing a mixed read or replacing a newer concurrent scan's result.
+    if (
+      chars <= maxEntryChars &&
+      rolloutVersion(await f.stat({ bigint: true })) === version &&
+      metadataCache.get(key) === cached
+    ) {
+      metadataCache.delete(key);
+      if (metadataCache.size >= maxCachedRollouts) metadataCache.delete(metadataCache.keys().next().value!);
+      metadataCache.set(key, { version, data });
+    }
+    return data;
   } finally {
     await f.close();
   }
@@ -195,7 +277,7 @@ export async function listSessions(options: {
       const fallback = runtime === "claude" ? path.basename(file, ".jsonl") : path.basename(file, ".jsonl").slice(-36);
       let data;
       try {
-        data = await headAndTail(file);
+        data = await rolloutMetadata(file, runtime, fallback);
       } catch {
         rows.push({
           runtime,
@@ -209,40 +291,7 @@ export async function listSessions(options: {
         });
         continue;
       }
-      let id = fallback,
-        cwd: string | null = null,
-        kind = "",
-        name: string | null = null,
-        subject: string | null = null;
-      for (const [index, line] of data.lines.entries()) {
-        const payload = obj(line.payload),
-          p = Object.keys(payload).length ? payload : line;
-        if (runtime === "claude") {
-          cwd ??= str(line.cwd);
-          kind ||= str(line.entrypoint) ?? "";
-          name = str(line.customTitle) ?? name;
-          const content = obj(line.message).content;
-          if (
-            index < data.headCount &&
-            !subject &&
-            line.type === "user" &&
-            typeof content === "string" &&
-            !content.startsWith("<")
-          )
-            subject = content;
-        } else {
-          if (line.type === "session_meta" || p.originator) {
-            id = str(p.id) ?? id;
-            cwd = str(p.cwd) ?? cwd;
-            const source = p.source;
-            kind = `${str(p.originator) ?? ""}${source ? `/${typeof source === "string" ? source : "subagent"}` : ""}`;
-          }
-          if (index < data.headCount && !subject && (p.type === "user_message" || line.type === "user_message")) {
-            const message = p.message ?? line.message;
-            if (typeof message === "string" && !message.startsWith("<")) subject = message;
-          }
-        }
-      }
+      const { id, cwd, kind, name, subject } = data;
       if (
         cwd === "/tmp" ||
         cwd?.startsWith("/tmp/") ||
@@ -273,7 +322,7 @@ export async function listSessions(options: {
           : uncertain
             ? "Process evidence is incomplete."
             : "No live process evidence found.",
-        subject: subject?.trim().slice(0, 240) || null,
+        subject,
       });
     }
   }

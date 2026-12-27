@@ -180,7 +180,7 @@ export function notifyReadingChoice() {
 }
 
 type ReaderStatus = {
-  source?: string; voice?: string | null; hasJessica?: boolean; localAvailable?: boolean; reason?: string;
+  source?: string; voice?: string | null; hasJessica?: boolean; hasChatGPTReader?: boolean; localAvailable?: boolean; reason?: string;
   available: boolean; pending?: boolean; revision?: string;
   streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number;
 };

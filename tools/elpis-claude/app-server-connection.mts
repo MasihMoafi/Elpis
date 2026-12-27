@@ -37,7 +37,13 @@ export function connectAppServer({ url, engineBin, name = "elpis-agents", versio
   let send: (message: RpcMessage) => void, close: () => void, opened: Promise<void>;
   const onMessage = (m: RpcMessage) => {
     if (m.id !== undefined && !m.method && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); if (p) { if (m.error) p.reject(m.error); else p.resolve(m.result); } return; }
-    if (m.id !== undefined && m.method && ![...requests].some(handle => handle(m))) send({ id: m.id, result: { decision: "decline" } });
+    if (m.id !== undefined && m.method && ![...requests].some(handle => handle(m))) {
+      // A dynamic tool may outlive its handler. Deny it in the tool protocol.
+      const result = m.method === "item/tool/call"
+        ? { success: false, contentItems: [{ type: "inputText", text: "Tool unavailable on this connection." }] }
+        : { decision: "decline" };
+      send({ id: m.id, result });
+    }
     for (const l of listeners) l(m);
   };
   const ended = (why: string) => {

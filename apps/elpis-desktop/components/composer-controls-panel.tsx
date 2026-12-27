@@ -4,12 +4,19 @@ import { LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
 import { ContextUsage } from "@/components/context-usage";
 import { Dictation } from "@/components/dictation";
-import { SendIcon, StopIcon } from "@/components/elpis-icons";
+import { CheckIcon, SendIcon, StopIcon } from "@/components/elpis-icons";
 import type { useMentionMenu } from "@/components/mention-menu";
 import { EffortPicker, ModelPicker } from "@/components/model-picker";
 import type { useSlashMenu } from "@/components/slash-menu";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Voice } from "@/components/voice";
+import { serviceTierById, speedTierLabel } from "@/lib/service-tier.mts";
 import type { Model, ProviderSettings, Thread } from "@/lib/api";
 import { ATTACHMENT_LIMITS } from "@/lib/attachments";
 import type { createCommandActions } from "@/lib/command-actions";
@@ -110,8 +117,19 @@ function ControlsRow({
   editDraft,
   stop,
 }: Props & { statusHost: HTMLDivElement | null }) {
-  const { fastAvailable, fastOn, modelChoices, turnModel, selectedChoice, turnEfforts, turnEffort, dictationProvider } =
-    selectedModel;
+  const {
+    availableSpeedTiers,
+    activeServiceTier,
+    fastAvailable,
+    fastOn,
+    knownModel,
+    modelChoices,
+    turnModel,
+    selectedChoice,
+    turnEfforts,
+    turnEffort,
+    dictationProvider,
+  } = selectedModel;
   const { setPlan, permissionsLocked, choosePermissions, setOverride, saveEffort } = settings;
   const { chooseFast } = commands;
   const { ready, connected, setFailedTurns } = runtime;
@@ -141,57 +159,73 @@ function ControlsRow({
   const stopLabel = composerLabel(display, "stop");
   const followUp = !!activeTurn && !continues && !shellMode;
   const defaultModel = selected ? null : providerSettings?.main.model;
+  const speedLabel = speedTierLabel(knownModel, activeServiceTier);
+  const speedStatus = fastOn ? `${speedLabel} is on.` : "Fast is off.";
+  const speedLocked = !fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun;
+  const activeTierId = serviceTierById(knownModel, activeServiceTier)?.id;
+  function speedHint(picker = false) {
+    if (!fastAvailable) return fastOn
+      ? `${speedStatus} Speed changes are unavailable for this model.`
+      : "Fast is not offered for this model.";
+    if (readOnlyRun) return `${speedStatus} This chat is read-only.`;
+    if (speedLocked) return `${speedStatus} Speed changes are temporarily unavailable.`;
+    if (picker) return `${speedStatus} Choose speed for the next model request.`;
+    return fastOn ? `${speedStatus} Switch to standard speed.`
+      : `${speedStatus} Turn on Fast for the next model request. It uses plan limits faster.`;
+  }
+  const toggleFast = () => void chooseFast(fastOn ? "off" : "on");
   return (
     <ComposerRow className="composer-controls">
-      <div className="model-controls">
-        {visible("add") && (
-          <PlusMenu
-            disabled={!ready || !connected || busy || projectChanging}
-            attachDisabled={shellMode || attaching || attachments.length >= ATTACHMENT_LIMITS.count}
-            slashDisabled={occupied}
-            plan={planMode}
-            // The Elpis chat takes files and mentions; commands, plan mode and the shell belong to an ordinary chat.
-            plain={!!selected?.motherAgent}
-            returnFocus={composerRef}
-            fast={{
-              ...(!fastAvailable ? { unavailable: "Not offered for this model" } : {}),
-              on: fastAvailable && fastOn,
-              disabled: !fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun,
-              onChange: () => void chooseFast(fastOn ? "off" : "on"),
-            }}
-            onAttach={pickFiles}
-            onMention={() => {
-              setShellMode(false);
-              startMention();
-            }}
-            onSlash={() => {
-              setShellMode(false);
-              startSlash();
-            }}
-            onPlan={setPlan}
-            onShell={() => {
-              setShellMode(true);
-              slash.close();
-              mention.close();
-              promptKeys.cancel();
-              focusComposer();
-            }}
-          />
-        )}
-        {visible("plan") && planMode && <PlanPill disabled={!ready || busy} onOff={() => setPlan(false)} />}
-        {(visible("permissions") || requestedPicker === "permissions") && !selected?.motherAgent && (
-          <PermissionsMenu
-            mode={permissionMode}
-            disabled={permissionsLocked}
-            {...(requestedPicker === "permissions"
-              ? { temporary: { returnFocus: composerRef, close: () => setRequestedPicker(null) } }
-              : {})}
-            {...(settingsSnapshot?.managed ? { managed: settingsSnapshot.managed } : {})}
-            onChange={choosePermissions}
-          />
-        )}
-      </div>
       <div className="composer-right">
+        <div className="model-controls">
+          {visible("add") && (
+            <PlusMenu
+              disabled={!ready || !connected || busy || projectChanging}
+              attachDisabled={shellMode || attaching || attachments.length >= ATTACHMENT_LIMITS.count}
+              slashDisabled={occupied}
+              plan={planMode}
+              // The Elpis chat takes files and mentions; commands, plan mode and the shell belong to an ordinary chat.
+              plain={!!selected?.motherAgent}
+              returnFocus={composerRef}
+              fast={{
+                hint: !fastAvailable && !fastOn ? "Not offered for this model" : speedHint(),
+                on: fastOn,
+                disabled: speedLocked,
+                onChange: toggleFast,
+              }}
+              onAttach={pickFiles}
+              onMention={() => {
+                setShellMode(false);
+                startMention();
+              }}
+              onSlash={() => {
+                setShellMode(false);
+                startSlash();
+              }}
+              onPlan={setPlan}
+              onShell={() => {
+                setShellMode(true);
+                slash.close();
+                mention.close();
+                promptKeys.cancel();
+                focusComposer();
+              }}
+            />
+          )}
+          {visible("plan") && planMode && <PlanPill disabled={!ready || busy} onOff={() => setPlan(false)} />}
+          {(visible("permissions") || requestedPicker === "permissions") && !selected?.motherAgent && (
+            <PermissionsMenu
+              mode={permissionMode}
+              pending={settings.pendingPermission}
+              disabled={permissionsLocked}
+              {...(requestedPicker === "permissions"
+                ? { temporary: { returnFocus: composerRef, close: () => setRequestedPicker(null) } }
+                : {})}
+              {...(settingsSnapshot?.managed ? { managed: settingsSnapshot.managed } : {})}
+              onChange={choosePermissions}
+            />
+          )}
+        </div>
         {!selected?.motherAgent && <ContextUsage {...(selected ? { threadId: selected.id } : {})} />}
         {(visible("model") || requestedPicker === "model") && (
           <ModelPicker
@@ -226,118 +260,159 @@ function ControlsRow({
           />
         )}
         {visible("fast") && !selected?.motherAgent && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="fast-toggle"
-            data-composer-control="fast"
-            data-unavailable={fastAvailable ? undefined : ""}
-            aria-label="Fast mode"
-            aria-pressed={fastAvailable && fastOn}
-            title={
-              !fastAvailable
-                ? "Fast is not offered for this model. GPT models have it; Claude's Fast bills extra usage, so it stays off."
-                : fastOn
-                  ? "Fast is on. Turn off Fast."
-                  : "Turn on Fast. Applies from the next model request, including during this turn."
-            }
-            disabled={!fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun}
-            onClick={() => void chooseFast(fastOn ? "off" : "on")}
-          >
-            <Zap size={16} fill={fastAvailable && fastOn ? "currentColor" : "none"} aria-hidden="true" />
-            {composerLabel(display, "fast") && <span data-control-label="">Fast</span>}
-          </Button>
-        )}
-        <div className="composer-actions">
-          {ready && selected && (visible("voice") || voiceBusy) && (
-            <Voice
-              key={`voice:${selected.id}`}
-              threadId={selected.id}
-              disabled={!connected || projectChanging || dictating}
-              persistent={selectedLoveChat}
-              {...(loveSpotAudioReason !== undefined ? { unavailableReason: loveSpotAudioReason } : {})}
-              statusHost={statusHost}
-              showLabel={composerLabel(display, "voice") === true}
-              onBusy={setVoiceBusy}
-            />
-          )}
-          {ready && (visible("dictation") || dictating) && (
-            <Dictation
-              key={selected?.id || newDraftKey.current}
-              provider={dictationProvider}
-              disabled={!ready || !connected || busy || projectChanging || voiceBusy}
-              statusHost={statusHost}
-              showLabel={composerLabel(display, "dictation") === true}
-              onBusy={setDictating}
-              selection={() => ({
-                text: textRef.current,
-                start: composerRef.current?.selectionStart ?? textRef.current.length,
-                end: composerRef.current?.selectionEnd ?? textRef.current.length,
-              })}
-              onTranscript={(selection, transcript) => {
-                const result = insertTranscript(textRef.current, selection, transcript);
-                editDraft(result.text);
-                requestAnimationFrame(() => {
-                  composerRef.current?.focus();
-                  composerRef.current?.setSelectionRange(result.caret, result.caret);
-                });
-              }}
-            />
-          )}
-          {visible("stop") && activeTurn && (
+          availableSpeedTiers.length > 1 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="fast-toggle"
+                    data-composer-control="fast"
+                    aria-label="Fast mode"
+                    aria-pressed={fastOn}
+                    title={speedHint(true)}
+                    disabled={speedLocked}
+                  />
+                }
+              >
+                <Zap size={16} fill={fastOn ? "currentColor" : "none"} aria-hidden="true" />
+                {composerLabel(display, "fast") && (
+                  <span data-control-label="">{fastOn ? speedLabel : "Speed"}</span>
+                )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="hud-menu w-72" finalFocus={composerRef}>
+                <p className="hud-menu-title">Speed</p>
+                <DropdownMenuItem onClick={() => { if (fastOn) void chooseFast("default"); }}>
+                  <span className="hud-option-text">
+                    <span className="hud-option-label">Standard</span>
+                    <span className="hud-option-description">Default response speed</span>
+                  </span>
+                  {!fastOn && <CheckIcon size={14} className="hud-option-check" aria-hidden="true" />}
+                </DropdownMenuItem>
+                {availableSpeedTiers.map(tier => {
+                  const active = activeTierId === tier.id;
+                  return (
+                    <DropdownMenuItem key={tier.id} onClick={() => { if (!active) void chooseFast(tier.id); }}>
+                      <span className="hud-option-text">
+                        <span className="hud-option-label">{tier.name}</span>
+                        {tier.description && <span className="hud-option-description">{tier.description}</span>}
+                      </span>
+                      {active && <CheckIcon size={14} className="hud-option-check" aria-hidden="true" />}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
             <Button
               type="button"
-              size="sm"
-              variant="secondary"
-              className="stop-button shrink-0 gap-1.5"
-              data-composer-control="stop"
-              aria-label="Stop response"
-              aria-busy={stopping}
-              data-stopping={stopping ? "" : undefined}
-              title={
-                stopping
-                  ? "Stop requested. Waiting for the agent’s current turn to stop."
-                  : "Stop response: stops the agent’s current turn."
-              }
-              disabled={!ready || !connected || stopping}
-              onClick={() => {
-                if (selected) void stop(selected);
-              }}
+              variant="ghost"
+              size="icon-sm"
+              className="fast-toggle"
+              data-composer-control="fast"
+              data-unavailable={fastAvailable ? undefined : ""}
+              aria-label="Fast mode"
+              aria-pressed={fastOn}
+              title={speedHint()}
+              disabled={speedLocked}
+              onClick={toggleFast}
             >
-              {stopping ? <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
-              {stopLabel !== false && (
-                <span data-control-label="" className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
-              )}
+              <Zap size={16} fill={fastOn ? "currentColor" : "none"} aria-hidden="true" />
+              {composerLabel(display, "fast") && <span data-control-label="">{fastOn ? speedLabel : "Fast"}</span>}
             </Button>
-          )}
-          {visible("send") && (
-            <Button
-              type="submit"
-              variant="cutPrimary"
-              className="send-button"
-              data-composer-control="send"
-              size={activeTurn && !continues ? "sm" : "icon"}
-              aria-label={shellMode ? "Run shell command" : activeTurn && !continues ? "Send follow-up" : "Send message"}
-              title={followUp ? followUpTooltip(preferences) : shellMode ? "Run shell command" : "Send message"}
-              disabled={sendBlocked}
-            >
-              {sendLabel ? (
-                <>
-                  <SendIcon size={18} />
-                  <span data-control-label="">{shellMode ? "Run" : followUp ? "Send follow-up" : "Send"}</span>
-                </>
-              ) : sendLabel === undefined && followUp ? (
-                <>
-                  <span className="composer-action-label">Send follow-up</span>
-                  <SendIcon size={18} className="followup-send-icon" aria-hidden="true" />
-                </>
-              ) : (
+          )
+        )}
+      </div>
+      <div className="composer-actions">
+        {ready && selected && (visible("voice") || voiceBusy) && (
+          <Voice
+            key={`voice:${selected.id}`}
+            threadId={selected.id}
+            disabled={!connected || projectChanging || dictating}
+            persistent={selectedLoveChat}
+            {...(loveSpotAudioReason !== undefined ? { unavailableReason: loveSpotAudioReason } : {})}
+            statusHost={statusHost}
+            showLabel={composerLabel(display, "voice") === true}
+            onBusy={setVoiceBusy}
+          />
+        )}
+        {ready && (visible("dictation") || dictating) && (
+          <Dictation
+            key={selected?.id || newDraftKey.current}
+            provider={dictationProvider}
+            disabled={!ready || !connected || busy || projectChanging || voiceBusy}
+            statusOnButton
+            showLabel={composerLabel(display, "dictation") === true}
+            onBusy={setDictating}
+            selection={() => ({
+              text: textRef.current,
+              start: composerRef.current?.selectionStart ?? textRef.current.length,
+              end: composerRef.current?.selectionEnd ?? textRef.current.length,
+            })}
+            onTranscript={(selection, transcript) => {
+              const result = insertTranscript(textRef.current, selection, transcript);
+              editDraft(result.text);
+              requestAnimationFrame(() => {
+                composerRef.current?.focus();
+                composerRef.current?.setSelectionRange(result.caret, result.caret);
+              });
+            }}
+          />
+        )}
+        {visible("stop") && activeTurn && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="stop-button shrink-0 gap-1.5"
+            data-composer-control="stop"
+            aria-label="Stop response"
+            aria-busy={stopping}
+            data-stopping={stopping ? "" : undefined}
+            title={
+              stopping
+                ? "Stop requested. Waiting for the agent’s current turn to stop."
+                : "Stop response: stops the agent’s current turn."
+            }
+            disabled={!ready || !connected || stopping}
+            onClick={() => {
+              if (selected) void stop(selected);
+            }}
+          >
+            {stopping ? <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
+            {stopLabel !== false && (
+              <span data-control-label="" className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
+            )}
+          </Button>
+        )}
+        {visible("send") && (
+          <Button
+            type="submit"
+            variant="cutPrimary"
+            className="send-button"
+            data-composer-control="send"
+            size={activeTurn && !continues ? "sm" : "icon"}
+            aria-label={shellMode ? "Run shell command" : activeTurn && !continues ? "Send follow-up" : "Send message"}
+            title={followUp ? followUpTooltip(preferences) : shellMode ? "Run shell command" : "Send message"}
+            disabled={sendBlocked}
+          >
+            {sendLabel ? (
+              <>
                 <SendIcon size={18} />
-              )}
-            </Button>
-          )}
-        </div>
+                <span data-control-label="">{shellMode ? "Run" : followUp ? "Send follow-up" : "Send"}</span>
+              </>
+            ) : sendLabel === undefined && followUp ? (
+              <>
+                <span className="composer-action-label">Send follow-up</span>
+                <SendIcon size={18} className="followup-send-icon" aria-hidden="true" />
+              </>
+            ) : (
+              <SendIcon size={18} />
+            )}
+          </Button>
+        )}
       </div>
     </ComposerRow>
   );

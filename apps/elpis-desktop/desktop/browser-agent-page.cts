@@ -75,8 +75,17 @@ const toolsImpl = [
     ["tabId"],
   ),
   tool(
+    "session_start",
+    "Only when the user asks for an independent desktop chat (a sibling in the sidebar). " +
+      "Starts a peer, not a delegated child. Use the full model ID, including openai-credits/ for credits. " +
+      "Requires desktop confirmation. Check the returned ID before retrying an unconfirmed start.",
+    { model: string, text: string, cwd: string },
+    ["model", "text"],
+  ),
+  tool(
     "session_message",
-    "Send a direct note to an existing Elpis chat by ID from sessions_list when the user requests coordination. " +
+    "For user-requested coordination, verify the recipient and relationship with session_status or sessions_list. " +
+      "Messaging a sibling or peer never makes it your child. " +
       "Inbox delivery never starts work. Check the returned id with session_inbox receipt. " +
       "Only use request_reply with Subagents on and authorization to start a reply in the existing idle chat.",
     { to: string, text: string, delivery: { type: "string", enum: ["inbox", "request_reply"] } },

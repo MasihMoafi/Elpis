@@ -188,6 +188,7 @@ export function ProjectDialog({
   description,
   onClose,
   onSave,
+  previewName,
 }: {
   projects: Project[];
   editing: Project | null | undefined;
@@ -195,6 +196,7 @@ export function ProjectDialog({
   description?: string;
   onClose: () => void;
   onSave: (project: Project) => Promise<void>;
+  previewName: (name: string | null) => void;
 }) {
   const [busy, setBusy] = useState(false),
     [name, setName] = useState(""),
@@ -237,6 +239,7 @@ export function ProjectDialog({
     try {
       const path = cwd.trim();
       if (!path.startsWith("/")) throw Error("Choose an absolute folder path.");
+      if (editing && name.trim()) previewName(name.trim());
       const desktop = window.elpisDesktop;
       const folder = desktop?.projectFolder
         ? await desktop.projectFolder(path, action)
@@ -261,6 +264,7 @@ export function ProjectDialog({
       setMissing(false);
       setError(message(e));
     } finally {
+      previewName(null);
       setBusy(false);
     }
   }

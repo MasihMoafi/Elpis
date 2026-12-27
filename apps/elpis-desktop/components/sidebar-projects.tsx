@@ -65,7 +65,10 @@ export function SidebarProjects({
         </Button>
       </div>
       {!collapsedSections.projects &&
-        projects.map(item => {
+        projects.map(saved => {
+          const item = projectState.projectEdit?.id === saved.id && projectState.pendingName
+            ? { ...saved, name: projectState.pendingName }
+            : saved;
           const open = !collapsedProjects[item.id],
             chats = ordinaryThreads.filter(
               t => !sidebarParent(t) && projectChats[t.id] === item.id && !pins.includes(t.id) && ownChat(t),

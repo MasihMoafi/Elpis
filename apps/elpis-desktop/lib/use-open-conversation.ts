@@ -121,7 +121,7 @@ export function useOpenConversation({
   }, [captureSettings, rememberFollowing, reconcileLiveThread, patchThread]);
 
   const loadThread = useCallback(
-    async (thread: Thread) => {
+    async (thread: Thread, { afterReplacement = false }: { afterReplacement?: boolean } = {}) => {
       // A chat that is already open in another tab brings that tab forward instead of opening twice.
       const owner = tabFor(tabsRef.current, thread.id);
       if (owner && owner.id !== tabsRef.current.activeId) updateTabs(activate(tabsRef.current, owner.id));
@@ -229,7 +229,9 @@ export function useOpenConversation({
         if (!live) return;
         followed = true;
         setLiveError(previous => without(previous, thread.id));
-        if (unread || live.thread?.canAcceptDirectInput === false) {
+        // An edited follow-up starts on the new branch before we subscribe. The first page may
+        // contain only inherited messages, and a fast reply can finish before resume returns.
+        if (afterReplacement || unread || live.thread?.canAcceptDirectInput === false) {
           const again = await api<HistoryPage>(historyPath(thread.id));
           if (request.current === id && Array.isArray(again.data)) {
             applyHistoryPage(thread.id, again, historyRevision, switching && hasShown);

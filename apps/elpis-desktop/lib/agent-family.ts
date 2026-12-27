@@ -1,4 +1,4 @@
-import { agentParentId } from "./agent-runs.mts";
+import { directParent, LineageGraph } from "../bridge/resources/agent-relationships.mts";
 import type { Thread } from "./api.ts";
 
 // A row discovered by the panel joins the sidebar only once a sidebar page lists it.
@@ -9,13 +9,21 @@ export function excludedFromTeam(thread: Thread) {
 }
 
 export function teamParentId(thread: Thread): string | null {
-  return excludedFromTeam(thread) ? null : agentParentId(thread);
+  return excludedFromTeam(thread) ? null : directParent(thread) ?? null;
+}
+
+export function teamParents(threads: readonly Thread[]) {
+  const graph = new LineageGraph();
+  for (const thread of threads) {
+    graph.add(excludedFromTeam(thread) ? { id: thread.id, archived: true } : thread);
+  }
+  return Object.fromEntries(threads.map(thread => [thread.id, graph.directParent(thread.id) ?? null]));
 }
 
 /** Request the highest known ancestor, including a parent whose row has not arrived yet. */
 export function agentFamilyRootId(thread: Thread, threads: readonly Thread[]): string {
   let parent = teamParentId(thread);
-  if (!parent && !excludedFromTeam(thread)) {
+  if (thread.parentThreadId === undefined && thread.source === undefined && !excludedFromTeam(thread)) {
     const listed = threads.find(item => item.id === thread.id);
     if (listed) parent = teamParentId(listed);
   }

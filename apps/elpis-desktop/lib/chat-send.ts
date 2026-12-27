@@ -7,7 +7,10 @@ import { TEXT_ONLY_NOTICE, type Attachment } from "@/lib/attachments";
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import type { ChatTabs } from "@/lib/chat-tabs";
 import { errorText } from "@/lib/error-text.mts";
-import { awaitingCompaction, deliverAfterCompletion, queueFollowUp, sendAllFollowUps, type FollowUpOptions } from "@/lib/follow-ups";
+import {
+  awaitingCompaction, deliverAfterCompletion, finishQueuedImages, queueFollowUp, removeFollowUp,
+  reserveQueuedImages, sendAllFollowUps, type FollowUpOptions,
+} from "@/lib/follow-ups";
 import { imageFailure, restoreImageDraft, type ImageRetry } from "@/lib/image-submission";
 import { usedMentions } from "@/lib/mentions";
 import { newChatFolder, type Preferences } from "@/lib/preferences";
@@ -182,14 +185,8 @@ export function createChatSend({
       browserDraft = `draft:${tabsRef.current.activeId}`;
     const submissionKey = retry?.key ?? crypto.randomUUID();
     const clearsComposer = !retry && own === undefined;
-    if (clearsComposer) {
-      pickedMentions.current = new Map();
-      setText("");
-      saveDraft(originalId, "");
-      setAttachments([]);
-      saveAttachments(originalId, []);
-    }
     const queued = activeTurn && !continues && (followUp ?? preferences.followUp) === "queue";
+    const queuedTurn = retry?.queuedTurn ?? (!retry && read && queued ? activeTurn : undefined);
     if (!queued || withImages) {
       stickToBottom.current = true;
       announceScrollIntent();
@@ -203,7 +200,8 @@ export function createChatSend({
         ...(withImages ? { pendingImages: read ? { state: "preparing", files: read.files } : { state: "sending", files: [] } } : {}),
       };
       setSubmissions(previous => retry ? previous.map(sent => sent.key === submissionKey ? submission : sent) : [
-        ...previous.filter(sent => sent.scope === originalId || sent.pendingImages || (sent.replaces && !sent.recorded)),
+        ...previous.filter(sent => sent.scope === originalId || sent.pendingImages ||
+          (!sent.recorded && (sent.replaces || (!sent.newTurn && !sent.failed)))),
         submission,
       ]);
     }
@@ -223,8 +221,44 @@ export function createChatSend({
     let errorThreadId = selected?.id;
     let checkingFolder = !!draftCheck;
     let unconfirmed = false;
+    // A restart between the post and its receipt must look uncertain. The live
+    // image bubble owns Retry until it is reconciled or the renderer is closed.
+    const protectImage = selected && withImages && !queued && !queuedTurn && !question && (clearsComposer || retry);
+    let protectedImage = false;
+    const saveImage = async () => {
+      if (!drafts.keepRecovery(originalId, submissionKey, sentText, sentAttachments, sentMentions, true))
+        throw Error("Could not save your image. Check available storage and try again.");
+      await window.elpisDesktop?.storage?.flush?.();
+      protectedImage = true;
+    };
     try {
+      if (protectImage && !read) {
+        try {
+          await saveImage();
+        } catch (error) {
+          if (!clearsComposer) throw error;
+          drafts.removeRecovery(originalId, submissionKey);
+          setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+          setError(`Message not sent. Could not save your image. ${errorText(error)}`);
+          return;
+        }
+        if (clearsComposer && (request.current !== originalRequest || selectedRef.current?.id !== originalId ||
+          textRef.current !== sentText || attachmentsRef.current !== files || attachments.readingFiles.current)) {
+          drafts.removeRecovery(originalId, submissionKey);
+          setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+          return;
+        }
+      }
+      if (clearsComposer) {
+        pickedMentions.current = new Map();
+        setText("");
+        saveDraft(originalId, "");
+        setAttachments([]);
+        saveAttachments(originalId, []);
+      }
       if (read) {
+        if (queuedTurn && !retry)
+          reserveQueuedImages(originalId, submissionKey, sentText, sentAttachments, read.files, sentMentions);
         const result = await (retry ? read.retry() : read.ready);
         if (result.problems.length) throw Error(result.problems.join("\n"));
         sentAttachments.push(...result.added);
@@ -235,6 +269,7 @@ export function createChatSend({
           const occupied = here && !!(textRef.current || attachmentsRef.current.length || attachments.readingFiles.current);
           const target = restoreImageDraft(originalId, sentText, sentAttachments, sentMentions, drafts, occupied);
           if (!target) throw Error("Chat changed before sending. Your other drafts were kept.");
+          if (queuedTurn) removeFollowUp(originalId, submissionKey);
           if (here && target === originalId) {
             setText(sentText);
             setAttachments(sentAttachments);
@@ -244,6 +279,7 @@ export function createChatSend({
           return;
         }
       }
+      if (protectImage && !protectedImage) await saveImage();
       const attached = {
         ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
         ...(sentMentions.length ? { mentions: sentMentions } : {}),
@@ -294,7 +330,13 @@ export function createChatSend({
       const compacting = awaitingCompaction(thread.id);
       // The card owns an unanswered question until the server accepts it. Never also put it in the queue.
       if (question && compacting && !continues) throw Error(retryQuestion);
-      if (
+      if (queuedTurn) {
+        const ready = finishQueuedImages(thread.id, submissionKey, sentAttachments, {
+          ...turnOptions, ...(sentMentions.length ? { mentions: sentMentions } : {}),
+        });
+        if (ready) queuedWhileBusy(thread.id, queuedTurn);
+        else setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+      } else if (
         (activeTurn || compacting) &&
         !continues &&
         queueFollowUp(
@@ -326,9 +368,7 @@ export function createChatSend({
         } else if (steered.turn?.id) {
           updateSubmission({ turnId: steered.turn.id, newTurn: true });
           markTurnStarted(thread!.id, steered.turn!.id);
-        } else if (steered.turnId && steered.turnId !== activeTurn) {
-          updateSubmission({ turnId: steered.turnId });
-        }
+        } else updateSubmission({ turnId: steered.turnId || activeTurn, accepted: true });
       } else {
         const result = await api<{
           turn?: { id: string };
@@ -351,9 +391,12 @@ export function createChatSend({
           const forkDraft = savedDraft(result.thread.id);
           const hasNewerForkDraft =
             (!!forkDraft.trim() && forkDraft !== sentText) || savedAttachments(result.thread.id).length > 0;
-          const targetKey = hasNewerForkDraft ? `recovery-${result.thread.id}` : result.thread.id;
-          saveDraft(targetKey, sentText, sentMentions);
-          saveAttachments(targetKey, sentAttachments);
+          if (hasNewerForkDraft)
+            drafts.keepRecovery(result.thread.id, submissionKey, sentText, sentAttachments, sentMentions, false);
+          else {
+            saveDraft(result.thread.id, sentText, sentMentions);
+            saveAttachments(result.thread.id, sentAttachments);
+          }
           upsertThread(result.thread);
           setRuntimeNotices(previous => ({
             ...previous,
@@ -385,6 +428,7 @@ export function createChatSend({
           patchThread(thread.id, effective);
         }
         if (result.thread) {
+          if (protectedImage) drafts.removeRecovery(originalId, submissionKey);
           if (withImages) updateSubmission({ pendingImages: undefined });
           upsertThread(result.thread);
           if (selectedRef.current?.id === thread.id && request.current === originalRequest)
@@ -392,6 +436,7 @@ export function createChatSend({
           return;
         }
       }
+      if (protectedImage) drafts.removeRecovery(originalId, submissionKey);
       if (withImages) updateSubmission({ pendingImages: undefined });
     } catch (e) {
       if (question) {
@@ -408,12 +453,18 @@ export function createChatSend({
       const browserNote = sentAttachments.some(file => file.type === "text" && (file.name === BROWSER_COMMENTS || file.name === DRAWING_NOTE));
       const uncertain = unconfirmed || (!!errorThreadId && unconfirmedDelivery(e));
       const restore = browserNote || (!selected && errorThreadId && !shown);
-      if (withImages && (!restore || uncertain || read || retry || (newer && occupied(`recovery-${scope}`)))) {
-        if (read && originalRequest === request.current && !textRef.current && !attachmentsRef.current.length) {
+      if (withImages && (!restore || uncertain || read || retry)) {
+        if (!read && !queuedTurn)
+          drafts.keepRecovery(scope, submissionKey, sentText, sentAttachments, sentMentions, uncertain);
+        if (queuedTurn && !finishQueuedImages(scope, submissionKey, null)) {
+          setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+          return;
+        }
+        if (!queuedTurn && read && originalRequest === request.current && !textRef.current && !attachmentsRef.current.length) {
           setText(sentText);
           pickedMentions.current = new Map(sentMentions.map(mention => [mention.path, mention]));
         }
-        const snapshot = { key: submissionKey, scope, text: sentText, files: sentAttachments, mentions: sentMentions, read };
+        const snapshot = { key: submissionKey, scope, text: sentText, files: sentAttachments, mentions: sentMentions, read, ...(queuedTurn ? { queuedTurn } : {}) };
         updateSubmission(imageFailure(snapshot, errorText(e), retryImage, uncertain));
         return;
       }
@@ -424,9 +475,12 @@ export function createChatSend({
           setAttachments(sentAttachments);
           pickedMentions.current = new Map(sentMentions.map(mention => [mention.path, mention]));
         }
-        const target = newer ? `recovery-${scope}` : scope;
-        saveDraft(target, sentText, sentMentions);
-        saveAttachments(target, sentAttachments);
+        if (newer) drafts.keepRecovery(scope, submissionKey, sentText, sentAttachments, sentMentions, uncertain);
+        else {
+          saveDraft(scope, sentText, sentMentions);
+          saveAttachments(scope, sentAttachments);
+          if (protectedImage) drafts.removeRecovery(originalId, submissionKey);
+        }
       }
       if (errorThreadId) setRuntimeNotices(previous => ({ ...previous, [errorThreadId!]: errorText(e) }));
       else if (!checkingFolder && originalRequest === request.current) setError(errorText(e));

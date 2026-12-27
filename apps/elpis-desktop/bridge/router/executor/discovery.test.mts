@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm, open, utimes } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, open, utimes, rename, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listSessions, sessionSettings } from "./discovery.mts";
@@ -74,4 +74,68 @@ it("discovers Gemini ACP sessions and keeps missing process evidence distinct fr
   assert.equal(rows[0]?.cwd, "/project");
   assert.equal(rows[1]?.state, "unreachable");
   assert.ok((await sessionSettings(home)).runtimes.includes("gemini"));
+});
+
+it("refreshes names, evidence and visibility without keeping an earlier transcript alive", async t => {
+  const home = await mkdtemp(join(tmpdir(), "directory-refresh-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const folder = join(home, "sessions", "2026", "01", "01");
+  await mkdir(folder, { recursive: true });
+  const id = "00000000-0000-0000-0000-000000000022";
+  const file = join(folder, `rollout-a-${id}.jsonl`);
+  const body = (cwd: string, originator = "elpis") =>
+    JSON.stringify({ type: "session_meta", payload: { id, cwd, originator } }) + "\n";
+  const list = (idleMs = 600_000) =>
+    listSessions({ home, elpisHome: home, claudeHome: home, settings: { runtimes: ["elpis"], idleMs } });
+  await writeFile(file, body("/one"));
+  await utimes(file, 100, 100);
+  const handle = await open(file, "r");
+  try {
+    assert.equal((await list())[0]?.state, "idle");
+    await writeFile(join(home, "session_index.jsonl"), JSON.stringify({ id, thread_name: "New title" }) + "\n");
+    const fresh = (await list(Number.MAX_SAFE_INTEGER))[0];
+    assert.equal(fresh?.name, "New title");
+    assert.equal(fresh?.state, "live");
+    if (fresh) fresh.cwd = "/caller-edit";
+    assert.equal((await list())[0]?.cwd, "/one", "the caller receives a separate row");
+  } finally { await handle.close(); }
+  assert.ok(["closed", "unreachable"].includes((await list())[0]?.state ?? ""));
+  await writeFile(file + ".next", body("/two"));
+  await utimes(file + ".next", 100, 100);
+  await rename(file + ".next", file);
+  assert.equal((await list())[0]?.cwd, "/two", "replacement has identical size and timestamp");
+  await writeFile(file, body("/new"));
+  await utimes(file, 100, 100);
+  assert.equal((await list())[0]?.cwd, "/new", "in-place edit restored the old timestamp");
+  if (process.getuid?.() !== 0) {
+    await chmod(file, 0);
+    const denied = (await list())[0];
+    assert.equal(denied?.state, "unreachable");
+    assert.equal(denied?.cwd, null);
+    assert.equal(denied?.name, null);
+    await chmod(file, 0o600);
+  }
+  await writeFile(file, body("/new", "elpis-agents"));
+  assert.deepEqual(await list(), [], "a hidden helper cannot inherit the old chat's visibility");
+  await rm(file);
+  assert.deepEqual(await list(), []);
+});
+
+it("keeps overlapping Claude profiles separate and sees appended titles", async t => {
+  const home = await mkdtemp(join(tmpdir(), "directory-homes-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = (profile: string) => join(home, profile, "projects", "project", "shared.jsonl");
+  const list = (profile: string) =>
+    listSessions({ home, elpisHome: home, claudeHome: join(home, profile), settings: { runtimes: ["claude"], idleMs: 2000 } });
+  for (const profile of ["first", "second"]) {
+    await mkdir(join(home, profile, "projects", "project"), { recursive: true });
+    const text = profile + " 文".repeat(300);
+    await writeFile(file(profile), JSON.stringify({ entrypoint: "cli", type: "user", message: { content: text } }) + "\n");
+  }
+  const both = await Promise.all(["first", "second", "first"].map(list));
+  assert.deepEqual(both.map(rows => rows[0]?.subject?.split(" ")[0]), ["first", "second", "first"]);
+  assert.equal(both[0]?.[0]?.subject?.length, 240);
+  await writeFile(file("first"), JSON.stringify({ customTitle: "Changed" }) + "\n", { flag: "a" });
+  assert.equal((await list("first"))[0]?.name, "Changed");
+  assert.equal((await list("second"))[0]?.name, null);
 });

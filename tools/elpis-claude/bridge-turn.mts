@@ -1,3 +1,4 @@
+import type { CreditSeed } from "./credit-context.mts";
 import { ProviderHistoryError } from "./bridge-history.mts";
 import { completeProviderTurn } from './bridge-turn-completion.mts';
 import { prepareProviderSession } from './bridge-provider-session.mts';
@@ -8,6 +9,7 @@ import { mkdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { recordedClaudeEnd } from "./claude-turn-record.mts";
 import { acpErrorInfo } from "./acp-errors.mts";
+import { redactSecrets } from "./log-redaction.mts";
 import { previewOf } from "./bridge-thread-list.mts";
 import { clipTurn, inputSummary, toAcpPrompt, plainCommand } from "./bridge-transcript.mts";
 import { wireObject } from "./bridge-wire.mts";
@@ -21,9 +23,9 @@ export function createProviderTurn({
   loadStore, storeChain, updateStore, deletedThreads, claudeAccounts, AGENTS, agentOf, refuseSignedOut,
   acpErrorMessage, RECONNECT_MS, RECONNECT_NOTE, connectionDropped, announceLimits, smartPruneProxy,
   recordAccounts, fullFor, cancelRelays, ws, toTui, notify, threadCwd, threadSeen, childThreads,
-  childIds, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort,
+  childIds, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier,
   materializedProviders, sessionModel, threadAccess, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode,
-  tokenSums, ctxChars, devChars, addChars, transcriptOf, lastTurnUsage, sendUsage, ensureAcp, catalogFor, dropThreadSession, releaseUnusedAcps,
+  bindSessionUsage, tokenSums, ctxChars, devChars, addChars, transcriptOf, lastTurnUsage, sendUsage, ensureAcp, catalogFor, dropThreadSession, releaseUnusedAcps,
   engineCall, assertSubscriptionAllowed, elpisInstructions, subagentsAllowed, activeTurns, reconnects, pendingMirrors, priorTranscript,
   askTui, newLane, runNext,
 }: Dependencies) {
@@ -110,10 +112,26 @@ export function createProviderTurn({
     }) : () => {};
     const accountId = agent.key === "claude" ? claudeAccounts.activeId() : null;
     let lastClaudeMessageId = null;
+    const rawErrorText = (err: unknown) => {
+      if (err instanceof Error) return err.message || String(err);
+      if (err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string") {
+        return (err as { message: string }).message;
+      }
+      try { return JSON.stringify(err); } catch { return String(err); }
+    };
+    const isAdapterDisconnect = (err: unknown) =>
+      /ACP adapter exited|acp closed|^closed$|EPIPE|ERR_STREAM_DESTROYED/i.test(rawErrorText(err));
     try {
       // A follow-up only records events from an already-running provider session.
       if (!followup) await assertSubscriptionAllowed();
-      const { acp, sessionId, history, ask, subagents, policy } = await prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors, priorTranscript, threadId, req, followup, agent, accountId, turnState, cwd });
+      let result: { stopReason: string; usage?: AcpUsage | null } = { stopReason: "end_turn" };
+      let userText = "";
+      for (let attempt = 0; ; attempt++) {
+        try {
+      const promptMeta: { "elpis/creditSeed"?: CreditSeed } = {};
+      const { acp, sessionId, history, ask, subagents, policy } = await prepareProviderSession({ bindSessionUsage, log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors,
+        priorTranscript: id => priorTranscript(id, counts => { promptMeta["elpis/creditSeed"] = counts; }),
+        threadId, req, followup, agent, accountId, turnState, cwd });
       sessionReady(sessionId);
       // The chat's updates draw into this turn; a subagent's come under its own ACP session and
       // draw into its child thread (see spawnSubagent). The turn hears only its own sessions.
@@ -208,8 +226,18 @@ export function createProviderTurn({
         notify("thread/status/changed", { threadId: sub.threadId, status: { type: "idle" } });
         sub.parent.activity(state === "completed" ? "completed" : "interrupted", sub.threadId, sub.name);
         log(`claude subagent "${sub.name}" ${state} (child thread ${sub.threadId})`);
-        const thread = { ...(childThreads.get(sub.threadId) as ChildThread).thread, status: { type: "idle" } };
-        updateStore((st) => { st[sub.threadId] = { parentThreadId: sub.parent.threadId, rootThreadId: threadId, thread, turns: [clipTurn(record)] }; });
+        const childId = sub.threadId, parentThreadId = sub.parent.threadId;
+        const child = childThreads.get(childId);
+        if (!child || child.lane !== sub) return;
+        const thread = { ...child.thread, status: { type: "idle" } };
+        // A live lane retains the entire parent, tool buffers and provider connection.
+        // Keep only ownership and a bounded recovery copy until its durable write succeeds.
+        const clipped = clipTurn(record);
+        const finished: ChildThread = { thread, rootThreadId: threadId, lane: null, cancel: null, unsaved: clipped };
+        childThreads.set(childId, finished);
+        void updateStore(st => {
+          st[childId] = { parentThreadId, rootThreadId: threadId, thread, turns: [clipped] };
+        }).then(saved => { if (saved) delete finished.unsaved; });
         lane.onIdle();
       };
       turnState.endSubagents = () => { for (const sub of subLanes.values()) finishSubagent(sub, "cancelled"); };
@@ -298,7 +326,7 @@ export function createProviderTurn({
         return pick("reject_once") ?? pick("reject_always") ?? null;
       };
       acp.bySession.set(sessionId, own);
-      const userText = req.kind === "review" ? `[Code review requested: ${req.reviewHint}]` : inputSummary(input);
+      userText = req.kind === "review" ? `[Code review requested: ${req.reviewHint}]` : inputSummary(input);
       const prompt = await toAcpPrompt(input);
       if (history) {
         prompt.unshift({ type: "text", text: `This conversation started earlier in Elpis, possibly with another model. Here is the conversation so far, for context:\n\n${history}\n\n--- The user's new message follows. ---` });
@@ -349,7 +377,26 @@ export function createProviderTurn({
       }
       const followupEnded = turnState.followupEnded;
       if (followup && !followupEnded) throw new Error("The provider follow-up has no completion signal.");
-      const result: { stopReason: string; usage?: AcpUsage | null } = turnState.cancelled ? { stopReason: "cancelled" } : followupEnded ? await followupEnded : await acp.call("session/prompt", { sessionId, prompt });
+      result = turnState.cancelled ? { stopReason: "cancelled" } : followupEnded ? await followupEnded : await acp.call("session/prompt", {
+        sessionId, prompt, ...(agent.key === "openai-credits" && history && { _meta: promptMeta }),
+      });
+      break;
+        } catch (attemptError) {
+          const canRecover = attempt === 0 && !followup && !compacting && !turnState.cancelled
+            && items.length === 0 && !lane.message
+            && (Boolean(turnState.acp?.dead) || isAdapterDisconnect(attemptError));
+          if (!canRecover) throw attemptError;
+          log(`acp connection dropped before output; restarting ${agent.key}: ${redactSecrets(rawErrorText(attemptError))}`);
+          turnState.stopRecordWatch?.();
+          turnState.stopRecordWatch = undefined;
+          if (turnState.own && turnState.acp && turnState.sessionId && turnState.acp.bySession.get(turnState.sessionId) === turnState.own) {
+            turnState.acp.bySession.delete(turnState.sessionId);
+          }
+          dropThreadSession(threadId);
+          turnState.sessionId = null;
+          turnState.acp = undefined;
+        }
+      }
       clearTimeout(turnState.quiet);
       turnState.promptEnded = true;
       turnState.toolsIdle.splice(0).forEach(resolve => resolve());
@@ -388,15 +435,21 @@ export function createProviderTurn({
         pendingMirrors.set(threadId, mirror);
       }
     } catch (e) {
-      status = "failed";
-      const dropped = connectionDropped(e as BridgeError) && !compacting;
-      error = { message: dropped ? RECONNECT_NOTE : e instanceof ProviderHistoryError ? e.message : acpErrorMessage(e as BridgeError, agent), codexErrorInfo: dropped ? null : acpErrorInfo(e as BridgeError), additionalDetails: null };
-      log(`turn error ${JSON.stringify(e)}`);
-      if (dropped) reconnects.set(threadId, setTimeout(() => {
-        reconnects.delete(threadId);
-        if (activeTurns.has(threadId) || deletedThreads.has(threadId) || !claudeModel.has(threadId)) return;
-        void claudeTurn({ kind: "queued", params: { threadId, input: [{ type: "text", text: "The connection dropped before you could answer. Continue where you left off.", text_elements: [] }] } });
-      }, RECONNECT_MS));
+      log(`turn error ${redactSecrets(rawErrorText(e))}`);
+      if (turnState.cancelled) {
+        status = "interrupted";
+        error = null;
+      } else {
+        status = "failed";
+        const dropped = connectionDropped(e as BridgeError) && !compacting;
+        if (dropped && (turnState.acp?.dead || isAdapterDisconnect(e))) dropThreadSession(threadId);
+        error = { message: dropped ? RECONNECT_NOTE : e instanceof ProviderHistoryError ? e.message : acpErrorMessage(e as BridgeError, agent), codexErrorInfo: dropped ? null : acpErrorInfo(e as BridgeError), additionalDetails: null };
+        if (dropped) reconnects.set(threadId, setTimeout(() => {
+          reconnects.delete(threadId);
+          if (activeTurns.has(threadId) || deletedThreads.has(threadId) || !claudeModel.has(threadId)) return;
+          void claudeTurn({ kind: "queued", params: { threadId, input: [{ type: "text", text: "The connection dropped before you could answer. Continue where you left off.", text_elements: [] }] } });
+        }, RECONNECT_MS));
+      }
     }
     stopPruneNotices();
     turnState.stopRecordWatch?.();

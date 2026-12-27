@@ -52,6 +52,9 @@ test("the same choice controls the saved voice and each part of a growing reply"
   await f.post("voice/read-aloud/ready", { id: session.id });
   await until(() => f.methods("thread/realtime/appendSpeech").length === 1);
   assert.equal((await f.post("voice/read-aloud/more", { id: session.id, text: "Second." })).status, 200);
+  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.methods("thread/realtime/appendSpeech").length, 1, "an empty output turn cannot consume the passage");
   f.notify("thread/realtime/transcript/delta", { threadId: SPEECH, role: "user", delta: "Read" });
   f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "Fi" });
   f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "user", text: "Read the passage." });
@@ -60,7 +63,8 @@ test("the same choice controls the saved voice and each part of a growing reply"
   f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "First." });
   await until(() => f.methods("thread/realtime/appendSpeech").length === 2);
   assert.equal((await f.post("voice/read-aloud/more", { id: session.id, done: true })).status, 200);
-  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "Second." });
+  f.notify("thread/realtime/transcript/delta", { threadId: SPEECH, role: "assistant", delta: "Second." });
+  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "" });
   assert.equal((await next()).type, "complete");
   assert.deepEqual(f.methods("thread/realtime/appendSpeech").map(row => row.params.text), ["First.", "Second."]);
   assert.equal(f.methods("config/batchWrite").length, 1);

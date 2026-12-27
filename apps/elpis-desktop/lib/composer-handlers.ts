@@ -18,6 +18,7 @@ type Inputs = {
   mention: ReturnType<typeof useMentionMenu>;
   slash: ReturnType<typeof useSlashMenu>;
   turnEfforts: string[];
+  hasPendingQuestions: boolean;
   sendBlocked: boolean;
   activeTurn: string | undefined;
   continues: boolean;
@@ -37,6 +38,7 @@ export function createComposerHandlers({
   mention,
   slash,
   turnEfforts,
+  hasPendingQuestions,
   sendBlocked,
   activeTurn,
   continues,
@@ -111,6 +113,8 @@ export function createComposerHandlers({
         void send(undefined, "send-all");
       return;
     }
+    // Leave both directions of native traversal available to the question card or its reopen button.
+    if (e.key === "Tab" && hasPendingQuestions) return;
     // Shift+Tab cycles the permission mode.
     if (e.key === "Tab" && e.shiftKey && plain) {
       e.preventDefault();

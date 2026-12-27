@@ -1,6 +1,6 @@
 import { useMemo, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { agentColourSlots } from "@/components/agent-identity";
-import { teamParentId } from "@/lib/agent-family";
+import { teamParents } from "@/lib/agent-family";
 import { agentState } from "@/lib/agents";
 import { chatSubtree, prioritizeChats, sidebarParents, type ChatGroups } from "@/lib/chat-groups";
 import type { Thread } from "@/lib/api";
@@ -35,14 +35,15 @@ export function useChatTeam({
   const { approvals, ready, connected } = runtime;
   const waitingIds = new Set(approvals.map(approval => approval.params.threadId ?? approval.ownerThreadId));
   // Use the same saved placement as the sidebar while keeping the engine's recorded lineage intact.
+  const native = useMemo(() => teamParents(threads), [threads]);
   const parents = useMemo(
     () =>
       sidebarParents(
         threads.map(thread => thread.id),
         chatGroups,
-        Object.fromEntries(threads.map(thread => [thread.id, teamParentId(thread)])),
+        native,
       ),
-    [threads, chatGroups],
+    [threads, chatGroups, native],
   );
   // Keep the entire family visible when opening a nested worker. Stop at a
   // regular chat even if the user filed that chat under another conversation.
@@ -50,10 +51,10 @@ export function useChatTeam({
     const edges: Record<string, string> = Object.create(null);
     for (const thread of threads) {
       const parent = parents[thread.id];
-      if (parent && teamParentId(thread)) edges[thread.id] = parent;
+      if (parent && native[thread.id]) edges[thread.id] = parent;
     }
     return edges;
-  }, [threads, parents]);
+  }, [threads, parents, native]);
   let rootId = selected?.id;
   while (rootId && agentParents[rootId]) rootId = agentParents[rootId];
   const teamRoot = rootId && rootId !== selected?.id ? find(rootId) ?? selected : selected;

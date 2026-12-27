@@ -37,10 +37,8 @@ export function createThreadList({ engineCall, activeTurns, ownModel, storeChain
       const [id, saved] = candidates[index] as [string, SavedSession];
       if ((missingThreadUntil.get(id) ?? 0) > now()) return;
       const t = (await engineCall("thread/read", { threadId: id, includeTurns: false }, 5000).catch((e) => {
-        if (e.code === "ETIMEDOUT") {
-          // Only a read of the saved session list is safe to retry here.
-          throw Object.assign(new Error("Reading saved sessions timed out. Retry /resume.", { cause: e }), { code: e.code });
-        }
+        if (e.code === "ETIMEDOUT")
+          throw Object.assign(new Error("Reading saved chats timed out. Retry loading the chat list.", { cause: e }), { code: e.code });
         if (/^thread not loaded:/.test(e.message ?? "")) missingThreadUntil.set(id, now() + 30_000);
         log(`thread/list: cannot read saved thread ${id}: ${e.message ?? JSON.stringify(e)}`);
         return null;

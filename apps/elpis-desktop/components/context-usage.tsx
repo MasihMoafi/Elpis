@@ -4,12 +4,13 @@ import { UNMEASURED, tokens, percent, levelOf, COMPACT_FROM_PERCENT, describe } 
 export { UNMEASURED, tokens, share, describe } from "./context-ledger";
 import { LedgerView } from "./context-ledger";
 export { LedgerBar, LedgerRows, CacheRow } from "./context-ledger";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ContextFiles, contextRequest, contextSaveIssue, type ContextSaveIssue } from "@/components/context-files";
 import { api, retryableReadError } from "@/lib/api";
+import { cacheUse, reconciledCategories } from "@/bridge/token-accounting.mts";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
 import { useComposerDisplay } from "@/components/composer-visibility";
@@ -109,6 +110,8 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   const { showContextUsage } = preferences;
   const triggerId = useId();
   const ringRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const commandOrigin = useRef<HTMLTextAreaElement | null>(null);
   const [read, setRead] = useState<{
     threadId: string;
     ledger: Ledger;
@@ -129,8 +132,12 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   }
   const [expanded, setExpanded] = useState(true);
   useEffect(() => {
-    const open = () => setOpened(true),
-      toggle = () => setOpened(current => !current);
+    const open = () => {
+      const active = document.activeElement;
+      commandOrigin.current = active instanceof HTMLTextAreaElement && active.closest(".composer") ? active : null;
+      setOpened(true);
+    };
+    const toggle = () => setOpened(current => !current);
     window.addEventListener(OPEN_CONTEXT_EVENT, open);
     window.addEventListener(TOGGLE_CONTEXT_EVENT, toggle);
     return () => {
@@ -190,10 +197,12 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       setRead(previous => {
         const old = previous?.threadId === owner ? previous : null;
         const capacity = Number.isSafeInteger(usage.modelContextWindow) && usage.modelContextWindow > 0
-          ? usage.modelContextWindow : old?.ledger.window ?? null;
-        return { threadId, ledger: { used, window: capacity, categories: [] }, compact: old?.compact ?? null };
+          ? usage.modelContextWindow : null;
+        const categories = reconciledCategories(usage.contextAttribution, used);
+        const ledger: Ledger = { used, window: capacity, categories, ...(categories.length ? { basis: "engine" } : {}) };
+        return { threadId, ledger, cache: cacheUse(usage), compact: old?.compact ?? null };
       });
-      // Category and cache shares belong to the previous measurement. Refresh them on demand.
+      // Refresh compact availability and fill any missing shares from history.
       timer = setTimeout(() => void poll(), opened ? 0 : 5000);
     };
     window.addEventListener(CONTEXT_CHANGED, changed);
@@ -209,18 +218,34 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     ledger = current?.ledger ?? null;
   const contentReady = !threadId || (filesReady && current !== null);
   useEffect(() => {
-    setRevealed(false);
     if (!opened) {
+      setRevealed(false);
       setFilesReady(false);
       return;
     }
-    if (!contentReady) return;
-    // Let the hidden card's final content resize and its positioner settle before its first painted frame.
+    if (revealed) return;
+    // Batch fast replies for a stable first paint, but never hide usable sections
+    // behind the other request's ten-second timeout. Keep the card open as data arrives.
+    if (!contentReady) {
+      const deadline = setTimeout(() => setRevealed(true), 450);
+      return () => clearTimeout(deadline);
+    }
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => setRevealed(true));
     });
     return () => cancelAnimationFrame(frame);
-  }, [opened, contentReady]);
+  }, [opened, contentReady, revealed]);
+  // The popup mounts hidden. Enter it once on reveal, only if the command still owns focus.
+  useLayoutEffect(() => {
+    if (!opened) {
+      commandOrigin.current = null;
+      return;
+    }
+    const popup = popupRef.current;
+    if (!revealed || !popup || document.activeElement !== commandOrigin.current) return;
+    const head = popup.querySelector<HTMLButtonElement>(".context-ledger-head:enabled");
+    (head ?? popup).focus({ preventScroll: true });
+  }, [opened, revealed]);
   // In view on a new chat too: its ring is empty until the first message.
   if (!showContextUsage && !opened) return null;
   const { used, capacity, pct, tooltip } = describe(ledger);
@@ -241,7 +266,10 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       return;
     }
     // Outside clicks and opening a file have their own focus destination.
-    if (!next && details.reason === "escape-key" && showContextUsage) ringRef.current?.focus({ preventScroll: true });
+    if (!next && details.reason === "escape-key") {
+      const origin = commandOrigin.current ?? (showContextUsage ? ringRef.current : null);
+      origin?.focus({ preventScroll: true });
+    }
     setOpened(next);
   };
   const compact = async () => {
@@ -292,6 +320,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
         </PopoverTrigger>
       </Tooltip>
       <PopoverContent
+        ref={popupRef}
         anchor={anchor}
         side="top"
         align="end"

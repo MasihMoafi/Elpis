@@ -303,7 +303,7 @@ function internal_workflowTasks(this: DesktopClient, clientState: ClientState, t
       next.unchecked = true;
     }
     if (task.serviceTier !== undefined) {
-      if (task.serviceTier !== "priority" && task.serviceTier !== "fast")
+      if (task.serviceTier !== "priority" && task.serviceTier !== "fast" && task.serviceTier !== "ultrafast")
         throw new BridgeError("Invalid task service tier");
       next.serviceTier = task.serviceTier;
     }

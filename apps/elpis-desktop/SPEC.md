@@ -4,9 +4,7 @@ These are the required behaviors, numbered 1–91 without gaps; refer to one as 
 
 ## Interaction feedback
 
-Every action gives visible feedback on input. Keep typing and navigation available while work runs.
-Show a new choice immediately and distinguish a pending save from a confirmed change. Only the latest selection may update the display.
-On failure preserve the draft, show what took effect and offer a retry. Keep routing and permissions on confirmed values until the save succeeds.
+Follow the [optimistic UI rules](../../AGENTS.md#optimistic-ui) for every interaction. They define which changes to show on input, which require confirmation and how to recover from a refusal. Use the [desktop checks](TESTING.md#definition-of-done) to verify both states.
 
 ## Sidebar and chat list
 
@@ -140,7 +138,7 @@ Settings search finds “default model” and opens Configuration; groups withou
 76. Instruction and memory files are readable and editable. A missing file offers Create, a linked file edits its real target, broken links report an error and stale drafts are rejected. The interface states whether the model receives each source. Memories have one master switch and a saved-memory count; subordinate options appear under the master. (S4, S5)
 77. Keyboard shortcuts are searchable, editable and resettable. A changed binding survives restart and appears beside the corresponding command; defaults include Ctrl+N for a new chat and Ctrl+, for Settings. (S6, S24, A155, R46)
 78. Models & accounts exposes the connected providers and their own sign-in routes without returning credentials to the renderer. Claude accounts can be selected explicitly. MCP settings can import existing Claude Code connections without exposing keys or replacing existing connections. (C12)
-79. Settings → Import chats lists Claude Code and Codex, with counts for interactive chats from the last 30 days; an empty source cannot be imported. Claude discovery and import include the default or configured Claude folder and registered Elpis Claude account folders, even when the native engine has no `CLAUDE_CONFIG_DIR`. Each press imports at most 50 without duplicates, reports skips, preserves originals and excludes subagent and exec runs. Codex rollouts up to 100 MB are copied and registered. Imported chats retain their names and can be opened and forked. (S31, E-20261108-IMPORT)
+79. Settings → Import chats shows available Claude Code, Codex and fx chats from the last 30 days. Subtract the batch on click and hide exhausted sources immediately. Restore skipped or refused chats for retry, explain unavailable sources and report success only after confirmation. Claude discovery and import include the default or configured Claude folder and registered Elpis Claude account folders, even when the native engine has no `CLAUDE_CONFIG_DIR`. Each press imports at most 50 without duplicates, reports skips, preserves originals and excludes subagent and exec runs. Codex rollouts up to 100 MB are copied and registered. With the local fx CLI, import a one-time snapshot of saved conversation text across workspaces, excluding images, tool logs and compaction summaries. Imported chats retain their names and can be opened and forked. (S31, E-20261108-IMPORT)
 80. The Customize page is distinct from a chat's Context Ledger. Context usage recovers from missed live updates using newer saved measurements, including after compaction. Each category has a distinct bright colour shared by its bar segment and legend, with readable labels in both themes. Personalization, model and account pages contain working controls rather than empty overview pages; the Personalization preview uses text without images. (S8, S28, S33)
 
 ## App shell and installation

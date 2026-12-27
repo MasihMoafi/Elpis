@@ -118,6 +118,10 @@ export async function handleSettingsRoutes(
     json(response, 200, await client.customize(url.searchParams.get("cwd") || undefined));
     return true;
   }
+  if (url.pathname === "/api/customize/skills/mentions" && method === "GET") {
+    json(response, 200, await client.skillMentions(url.searchParams.get("cwd") || undefined));
+    return true;
+  }
   if (url.pathname === "/api/customize/apps" && method === "GET") {
     const cursor = url.searchParams.get("cursor");
     const refresh = url.searchParams.get("refresh");

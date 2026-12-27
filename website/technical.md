@@ -66,12 +66,12 @@ dissolve, and coalescing responses. These changes are newer than the September 5
 
 ## Quickstart
 
-Linux x86_64. Download from the [v0.5.5 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5):
+Linux x86_64. Download from the [v0.5.4 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4):
 
-- **Ubuntu 24.04 or Debian 13 and later** — `sudo apt install ./elpis_0.5.5_amd64.deb ./elpis-desktop_0.5.5_amd64.deb`, then `elpis-app`.
-- **Fedora, Arch and Omarchy** — Run `chmod +x Elpis-0.5.5-x86_64.AppImage`, then `./Elpis-0.5.5-x86_64.AppImage`. Add `elpis` to open the terminal app.
+- **Ubuntu 24.04 or Debian 13 and later** — `sudo apt install ./elpis_0.5.4_amd64.deb ./elpis-desktop_0.5.4_amd64.deb`, then `elpis-app`.
+- **Fedora, Arch and Omarchy** — Run `chmod +x Elpis-0.5.4-x86_64.AppImage`, then `./Elpis-0.5.4-x86_64.AppImage`. Add `elpis` to open the terminal app.
 - **Arch, Omarchy (native package):** `git clone https://github.com/MasihMoafi/Elpis && cd Elpis/packaging/aur/elpis-bin && makepkg -si`.
-- **Terminal app only:** `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.5/scripts/install-elpis.sh | bash` (read it first).
+- **Terminal app only:** `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.4/scripts/install-elpis.sh | bash` (read it first).
 
 Both apps share one engine and one state folder. Sign in with ChatGPT or Claude, or set up a provider. Claude models run through your own [Claude Code](https://code.claude.com) install.
 
@@ -118,9 +118,9 @@ Elpis keeps OpenAI Codex's Rust turn loop, tool execution, patch handling, sessi
 
 ## The desktop app
 
-The desktop app runs the same engine as the terminal app and shares its state folder, `~/.elpis-next`.
+The Electron desktop app and the terminal share a Rust engine and a state folder, `~/.elpis-next`.
 
-Chat with GPT, Claude and Gemini models; use your ChatGPT or Claude subscription or an API key, and switch models without losing the thread. Use Context to inspect the files and instructions included with a message. The project Ledger lives in the sidebar. Import chats from Claude Code and Codex.
+Chat with GPT, Claude and Gemini models; use your ChatGPT or Claude subscription or an API key, and switch models without losing the thread. Use Context to inspect the files and instructions included with a message. The project Ledger lives in the sidebar. Import chats from Claude Code, Codex and fx (saved text only).
 
 Choose a light or dark palette in Settings → Appearance.
 

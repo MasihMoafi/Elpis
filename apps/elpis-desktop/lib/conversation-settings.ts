@@ -47,7 +47,7 @@ export function createConversationSettings({
   restoreComposerFocus,
 }: Inputs) {
   const {
-    changingPermissions,
+    pendingPermissions,
     threadPlans,
     setThreadModes,
     setThreadPlans,
@@ -55,7 +55,7 @@ export function createConversationSettings({
     setNextTurn,
     setNewPlan,
     setNewMode,
-    setChangingPermissions,
+    setPendingPermissions,
   } = options;
   const { modeRevisions, markTurnStarted } = runtime;
   const { settingsOf, patchThread } = conversations;
@@ -117,7 +117,8 @@ export function createConversationSettings({
   }
   /** A chat's permission mode changes now, as the terminal's /permissions does: the engine applies it to the
    * running turn too, and the composer shows the mode the engine reports. A new chat's mode goes in its thread/start. */
-  const permissionsLocked = !ready || !connected || (busy && !selected) || projectChanging || changingPermissions;
+  const pendingPermission = selected ? pendingPermissions[selected.id] : undefined;
+  const permissionsLocked = !ready || !connected || (busy && !selected) || projectChanging || !!pendingPermission;
   const choosePermissions = (next: PermissionMode) =>
     selected ? void changePermissions(selected.id, next) : setNewMode(next);
   /** Shift+Tab in the message box, as in Claude Code: Ask for approval, then Approve for me, then Plan mode, then back.
@@ -136,7 +137,7 @@ export function createConversationSettings({
   };
   async function changePermissions(id: string, mode: PermissionMode) {
     if (!ready || !connected) return;
-    setChangingPermissions(true);
+    setPendingPermissions(prev => ({ ...prev, [id]: mode }));
     setError("");
     try {
       const result = await api<{ permissions: PermissionMode }>(`/threads/${encodeURIComponent(id)}/permissions`, {
@@ -147,7 +148,7 @@ export function createConversationSettings({
     } catch (e) {
       setError(errorText(e));
     } finally {
-      setChangingPermissions(false);
+      setPendingPermissions(prev => without(prev, id));
     }
   }
   /** A chat's effort is saved the moment it is picked (menu, /effort, Shift+Up/Down): later turns, a restart and a
@@ -207,6 +208,7 @@ export function createConversationSettings({
     rememberModes,
     setPlan,
     answerPlan,
+    pendingPermission,
     permissionsLocked,
     choosePermissions,
     cycleMode,

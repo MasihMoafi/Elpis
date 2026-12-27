@@ -1,7 +1,7 @@
 "use client";
 
 import "@/components/observability-view.css";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Segmented, SettingsNotice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { CodebaseProjectPicker, useCodebaseProject } from "@/components/codebase
 import { ObservabilityStatus } from "@/components/observability-status";
 import { ProjectLedger } from "@/components/project-ledger";
 import { SmartPruneLog } from "@/components/smart-prune-log";
+import { followReportAppearance } from "@/lib/report-appearance";
 import { api, title, type Thread } from "@/lib/api";
 
 const recency = (chat: Thread) => chat.recencyAt ?? chat.updatedAt ?? chat.createdAt ?? 0;
@@ -77,6 +78,39 @@ function ProjectHealth({ threadId }: { threadId: string }) {
       </div>
     </dl>
   );
+}
+
+// Adapt the desktop copy only. The terminal dashboard uses the same standalone
+// bundle and continues to follow the system theme.
+function TrajectoryFrame({ threadId }: { threadId: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    let stop: (() => void) | undefined;
+    const attach = () => {
+      stop?.();
+      const report = element.contentDocument;
+      if (!report || report.location.pathname !== "/trajectory/index.html") {
+        element.style.removeProperty("visibility");
+        return;
+      }
+      stop = followReportAppearance(report);
+      const sheet = report.createElement("link");
+      sheet.rel = "stylesheet";
+      sheet.href = "/trajectory-appearance.css";
+      sheet.onload = sheet.onerror = () => element.style.removeProperty("visibility");
+      report.head.append(sheet);
+    };
+    // A cold load must not flash the standalone white canvas in a dark workspace.
+    element.style.visibility = "hidden";
+    element.addEventListener("load", attach);
+    return () => {
+      element.removeEventListener("load", attach);
+      stop?.();
+    };
+  }, []);
+  return <iframe ref={frame} title="Trajectory" src={`/trajectory/index.html?thread=${encodeURIComponent(threadId)}`} />;
 }
 
 function ChatPicker({
@@ -236,7 +270,7 @@ export function ObservabilityView({
       )}
       {page === "trajectory" && (
         picked ? (
-          <iframe key={picked} title="Trajectory" src={`/trajectory/index.html?thread=${encodeURIComponent(picked)}`} />
+          <TrajectoryFrame key={picked} threadId={picked} />
         ) : (
           <SettingsNotice>Choose a chat to see its trajectory or its project.</SettingsNotice>
         )

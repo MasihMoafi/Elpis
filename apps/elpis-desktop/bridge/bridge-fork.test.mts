@@ -388,6 +388,126 @@ test("opening a chat and finishing background work release idle chats, keeping s
   assert.equal(reopened.thread.id, CREATED, "the released chat can be resumed from its durable history");
 });
 
+for (const outcome of ["failed", "inProgress", "selected", "unavailable", "restarted"]) {
+  test(`system error releases only a hidden terminal chat (${outcome})`, async t => {
+    const { client, socket, threads } = fixture();
+    t.after(() => client.close());
+    await client.initialize();
+    await client.models();
+    await client.createThread({ model: MODEL }, "composer");
+    await client.send(CREATED, { text: "Work", model: MODEL });
+    if (outcome !== "selected") await client.resume(ROOT, {});
+    const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+    await tick();
+    const notify = (method: string, params: object) =>
+      socket.emit("message", JSON.stringify({ method, params: { threadId: CREATED, ...params } }));
+    const send = socket.send;
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (request.method !== "thread/turns/list" || request.params.threadId !== CREATED) return send(raw);
+      const turn = { id: "new-turn", status: outcome === "inProgress" ? "inProgress" : "failed" };
+      const body = outcome === "unavailable" ? { error: { code: -32603, message: "Unavailable" } } : { result: { data: [turn] } };
+      queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, ...body })));
+      if (outcome === "restarted") notify("turn/started", { turn: { id: "next", status: "inProgress", items: [] } });
+    };
+    const status = { type: "systemError" };
+    required(threads.get(CREATED)).status = status;
+    if (outcome !== "inProgress") notify("turn/completed", { turn: { id: "new-turn", status: "failed", items: [] } });
+    notify("thread/status/changed", { status });
+    await tick();
+    const released = socket.sent.filter(row => row.method === "thread/unsubscribe").map(row => row.params?.threadId);
+    assert.deepEqual(released, outcome === "failed" ? [CREATED] : []);
+  });
+}
+
+for (const outcome of ["idle", "active", "selected", "queued", "started during read"]) {
+  test(`completion while following a listed agent rechecks after subscription (${outcome})`, async t => {
+    const { client, socket, threads } = fixture();
+    t.after(() => client.close());
+    await client.initialize();
+    const child = required(threads.get(CHILD));
+    const send = socket.send;
+    const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+    const released = () => socket.sent.filter(row => row.method === "thread/unsubscribe").map(row => row.params?.threadId);
+    const notify = (method: string, params: object) =>
+      socket.emit("message", JSON.stringify({ method, params: { threadId: CHILD, ...params } }));
+    let subscribe: string | undefined;
+    const stops: string[] = [];
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (request.method === "thread/subscribe" && request.params.threadId === CHILD) subscribe = raw;
+      else if (request.method === "turn/interrupt") stops.push(raw);
+      else {
+        send(raw);
+        if (outcome === "started during read" && request.method === "thread/read" && request.params.threadId === CHILD) {
+          child.status = { type: "active" };
+          notify("turn/started", { turn: { id: "successor", status: "inProgress", items: [] } });
+        }
+      }
+    };
+    await client.listThreads({ includeAgentRuns: true });
+    assert.ok(subscribe);
+    child.status = { type: "idle" };
+    notify("turn/completed", { turn: { id: "running-turn", status: "completed", items: [] } });
+    notify("thread/status/changed", { status: child.status });
+    if (outcome === "selected") {
+      const metadata = await client.readThreadMetadata(CHILD);
+      client.readThreadMetadata = async () => metadata;
+    }
+    const opening = outcome === "selected" ? client.resume(CHILD, {}) : undefined;
+    const stopping = outcome === "queued"
+      ? [client.interrupt(CHILD, { turnId: "running-turn" }), client.interrupt(CHILD, {})]
+      : [];
+    await tick();
+    assert.deepEqual(released(), [], "attachment is still pending");
+    send(subscribe);
+    // The fixture captured an idle reply. The fresh read must see the successor.
+    if (outcome === "active") child.status = { type: "active" };
+    await opening;
+    await tick();
+    if (outcome === "queued") {
+      assert.equal(stops.length, 1);
+      assert.deepEqual(released(), [], "the first Stop is pending");
+      send(required(stops.shift()));
+      child.status = { type: "active" };
+      await tick();
+      child.status = { type: "idle" };
+      assert.deepEqual(released(), [], "the second Stop still owns the subscription");
+      send(required(stops.shift()));
+      await Promise.all(stopping);
+      await tick();
+    }
+    assert.deepEqual(released(), outcome === "idle" || outcome === "queued" ? [CHILD] : []);
+  });
+}
+
+test("background Stop receives idle before its reply and releases the chat exactly once (A47)", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  await client.models();
+  await client.createThread({ model: MODEL });
+  await client.send(CREATED, { text: "Work", model: MODEL });
+  await client.resume(ROOT, {});
+  const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+  await tick();
+  const released = () => socket.sent.filter(row => row.method === "thread/unsubscribe").length;
+  const send = socket.send;
+  socket.send = raw => {
+    if (JSON.parse(raw).method === "turn/interrupt") {
+      const idle = { threadId: CREATED, status: { type: "idle" } };
+      socket.emit("message", JSON.stringify({ method: "thread/status/changed", params: idle }));
+      socket.emit("message", JSON.stringify({ method: "thread/status/changed", params: idle }));
+      assert.equal(released(), 0, "the pending stop still owns its subscription");
+    }
+    send(raw);
+  };
+  await client.interrupt(CREATED, { turnId: "new-turn" });
+  await tick();
+  assert.equal(released(), 1, "no further event or chat switch should be needed");
+  assert.equal((await client.resume(CREATED, {})).thread.id, CREATED);
+});
+
 test("five ordinary sends keep the same delegation instructions from the first visible turn", async t => {
   const { client, socket, threads } = fixture();
   t.after(() => client.close());

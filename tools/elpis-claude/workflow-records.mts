@@ -28,12 +28,15 @@ export function createRunRecords(home: string, now: () => number, log: (message:
                 load(name);
     }
     function load(id: string): Run | null {
-        if (runs.has(id))
-            return runs.get(id) as Run;
+        return runs.get(id) ?? reload(id);
+    }
+    function reload(id: string): Run | null {
         if (!/^wf_[\w-]+$/.test(id))
             return null;
         const run = readJson<Run>(path.join(runsDir, id, "run.json"));
-        if (!run)
+        const previous = runs.get(id);
+        if (!run || run.id !== id || !Array.isArray(run.agents) || !["running", "completed", "failed", "stopped"].includes(run.status) ||
+            (previous && (run.createdAt !== previous.createdAt || run.parentThreadId !== previous.parentThreadId)))
             return null;
         run.dir = path.join(runsDir, id);
         runs.set(id, run);
@@ -47,6 +50,7 @@ export function createRunRecords(home: string, now: () => number, log: (message:
         }
         catch (e) {
             log(`workflow ${run.id}: save failed: ${(e as Error).message}`);
+            if (immediate && run.notice?.state === "unconfirmed") throw e;
         } };
         if (immediate) {
             clearTimeout(saving.get(run.id));
@@ -58,16 +62,14 @@ export function createRunRecords(home: string, now: () => number, log: (message:
     }
     function append(run: Run, record: object) { fs.appendFileSync(path.join(run.dir, "journal.jsonl"), `${JSON.stringify(record)}\n`, { mode: 0o600 }); }
     // The journal as a cache: results per key in order, and agents started without a result.
-    function journal(dir: string): Cache {
+    function journal(dir: string): Cache & { uncertain: Set<string> } {
         const results = new Map<string, {
             agentId: string;
             result: unknown;
         }[]>(), unfinished = new Map<string, string[]>(), known = new Set<string>();
-        let lines: string[] = [];
-        try {
-            lines = fs.readFileSync(path.join(dir, "journal.jsonl"), "utf8").split("\n").filter(Boolean);
-        }
-        catch { }
+        // An unreadable or damaged journal cannot authorize another dispatch.
+        const lines = fs.readFileSync(path.join(dir, "journal.jsonl"), "utf8").split("\n").filter(Boolean);
+        const uncertain = new Set<string>();
         const open = new Map<string, {
             type: string;
             key: string;
@@ -75,18 +77,22 @@ export function createRunRecords(home: string, now: () => number, log: (message:
             result?: unknown;
         }>();
         for (const line of lines) {
-            let r: {
+            const r: {
                 type: string;
                 key: string;
                 agentId: string;
                 result?: unknown;
-            };
-            try {
-                r = JSON.parse(line);
-            }
-            catch {
-                continue;
-            }
+                tracksDispatch?: boolean;
+            } = JSON.parse(line);
+            if (r.type === "launched") continue;
+            if (!["started", "dispatch", "result"].includes(r.type) || typeof r.key !== "string" || typeof r.agentId !== "string"
+                || (r.type === "result" && (!("result" in r) || open.get(r.agentId)?.key !== r.key)))
+                throw new Error("Cannot verify the workflow journal.");
+
+            // Older runtimes wrote only "started" before sending. Treat those as potentially sent.
+            if (r.type === "started" && r.tracksDispatch !== true)
+                uncertain.add(r.agentId);
+            if (r.type === "dispatch") uncertain.add(r.agentId);
             if (r.type === "started") {
                 known.add(r.key);
                 open.set(r.agentId, r);
@@ -94,6 +100,7 @@ export function createRunRecords(home: string, now: () => number, log: (message:
             if (r.type === "result") {
                 known.add(r.key);
                 open.delete(r.agentId);
+                uncertain.delete(r.agentId);
                 if (!results.has(r.key))
                     results.set(r.key, []);
                 if (!(results.get(r.key) as {
@@ -112,7 +119,7 @@ export function createRunRecords(home: string, now: () => number, log: (message:
             if (!(unfinished.get(r.key) as string[]).includes(r.agentId))
                 (unfinished.get(r.key) as string[]).push(r.agentId);
         }
-        return { results, unfinished, known, any: lines.length > 0 };
+        return { results, unfinished, known, uncertain, any: lines.length > 0 };
     }
-    return { runs, runsDir, summary, scan, load, save, append, journal };
+    return { runs, runsDir, summary, scan, load, reload, save, append, journal };
 }

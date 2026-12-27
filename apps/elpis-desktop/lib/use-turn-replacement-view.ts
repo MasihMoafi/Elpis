@@ -11,7 +11,7 @@ type Inputs = {
   connected: boolean;
   busy: boolean;
   loading: boolean;
-  itemCursor: string | null;
+  hasEarlier: boolean;
 };
 
 export function useTurnReplacementView({
@@ -23,7 +23,7 @@ export function useTurnReplacementView({
   connected,
   busy,
   loading,
-  itemCursor,
+  hasEarlier,
 }: Inputs) {
   const editable = !!selected && !continues && connected && !busy;
   // Rewind, delete and version navigation still require an idle chat.
@@ -40,28 +40,28 @@ export function useTurnReplacementView({
     const replacementOptions = new Map(
       [...turnEntries].map(([id, group]) => [
         id,
-        group.some(entry => entry.clientPending && entry.item.type === "userMessage")
-          ? { allowed: false as const, reason: "Wait for this turn's messages to be recorded before editing." }
-          : replacementEligibility(group, id, {
-              historyComplete: !loading && (itemCursor === null || id !== entries[0]?.turnId),
-            }),
+        replacementEligibility(group, id, {
+          historyComplete: !!selected?.motherAgent || (!loading && (!hasEarlier || id !== entries[0]?.turnId)),
+        }),
       ]),
     );
     // The transcript already depends on shownEntries for prompt text and attachments.
     // This key tracks eligibility only; serializing every prompt on each streamed token
     // duplicates large histories and creates avoidable garbage collection.
     const replacementOptionsKey = JSON.stringify(
-      [...replacementOptions].map(([id, option]) => [id, option.allowed, option.allowed ? option.messageId : option.reason]),
+      [...replacementOptions].map(([id, option]) =>
+        [id, option.allowed, option.allowed ? [option.messageId, option.partial] : option.reason]),
     );
     return { turnEntries, replacementOptions, replacementOptionsKey };
-  }, [shownEntries, entries, loading, itemCursor]);
+  }, [shownEntries, entries, loading, hasEarlier, selected?.motherAgent]);
   const regenerate = (() => {
     if (!replaceable) return null;
     const last = entries.at(-1);
     if (!last) return null;
     const turn = entries.filter(entry => entry.turnId === last.turnId);
     const eligibility = replacementOptions.get(last.turnId);
-    const prompt = eligibility?.allowed ? eligibility.prompt : null;
+    const prompt = eligibility?.allowed && !turnEntries.get(last.turnId)?.some(entry => entry.clientPending)
+      ? eligibility.prompt : null;
     const reply = turn.filter(entry => entry.item.type === "agentMessage").at(-1);
     return prompt && reply ? { turnId: last.turnId, prompt, replyId: reply.item.id } : null;
   })();

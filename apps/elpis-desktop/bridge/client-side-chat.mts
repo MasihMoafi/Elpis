@@ -81,7 +81,7 @@ export async function impl_externalSessions(this: DesktopClient, clientState: Cl
     .flatMap(item => (item.details?.sessions ?? []).map(({ path, cwd, title }) => ({ path, cwd, title })));
 }
 
-/** Registers a Codex rollout already copied into Elpis's sessions folder, so it lists, opens and forks like a chat Elpis made. */
+/** Registers an imported rollout in Elpis's sessions folder, so it lists, opens and forks like a chat Elpis made. */
 export async function impl_registerRollout(this: DesktopClient, clientState: ClientState, rollout?: unknown) {
   text(rollout, "rollout", 4096);
   return (await internal_rpc(this, clientState, "thread/register", { path: rollout })).thread;

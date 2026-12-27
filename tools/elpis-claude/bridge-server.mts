@@ -139,7 +139,7 @@ async function recordAccounts() {
 }
 recordAccounts().catch((e) => log(`accounts: ${e.message}`));
 
-const wss = createBridgeServer();
+const wss = createBridgeServer((): boolean => runtime.retireIfIdle());
 wss.on("listening", () => { const address = wss.address() as import("node:net").AddressInfo | string; log(`LISTENING ${typeof address === "string" ? address : address.port}`); checkIdle(); });
 
 // A helper runs on its delegate tool's own connection, so the TUIs hear of it only through the
@@ -210,6 +210,7 @@ function settleRelay(id: RequestId, reply?: RelayReply) {
   const relay = relayed.get(id);
   if (!relay) return;
   relayed.delete(id);
+  queueMicrotask(checkIdle);
   for (const client of relay.clients) sendClient(client, { method: 'serverRequest/resolved', params: { threadId: relay.message.params.threadId, requestId: id } });
   if (reply !== undefined) relay.answer(reply);
 }
@@ -256,7 +257,9 @@ async function deliverNotice(run: NonNullable<ReturnType<WorkflowRunner["pending
   if (!run.parentThreadId || run.notice?.state !== "pending" || noticesDue.has(run.id) || runtime.stopping) return;
   noticesDue.add(run.id);
   const threadId = run.parentThreadId;
-  const later = (why: string) => { workflows.markNotice(run.id, { state: "pending", waiting: why }); log(`workflow ${run.id}: notice waits until chat ${threadId} is back (${why})`); };
+  const launch = run.launches;
+  const mark = (notice: Record<string, unknown>) => workflows.markNotice(run.id, notice, launch);
+  const later = (why: string) => { if (mark({ state: "pending", waiting: why })) log(`workflow ${run.id}: notice waits until chat ${threadId} is back (${why})`); };
   let conn: ReturnType<typeof connectAppServer> | null = null;
   try {
     while (!runtime.stopping) {
@@ -265,20 +268,30 @@ async function deliverNotice(run: NonNullable<ReturnType<WorkflowRunner["pending
         await conn.ready;
         const refused = await conn.call("thread/resume", { threadId }).then(() => null, (e) => e);
         if (refused && /is archived/i.test(String(errorText(refused)))) return later("archived");
-        if (refused && /not found/i.test(String(errorText(refused)))) { workflows.markNotice(run.id, { state: "undeliverable", why: "the chat was deleted" }); return; }
-        if (refused) log(`workflow ${run.id}: notice: reopen ${threadId}: ${errorText(refused)}`);
+        if (refused && /not found/i.test(String(errorText(refused)))) { mark({ state: "undeliverable", why: "the chat was deleted" }); return; }
+        if (refused) throw refused;
       }
-      const read = await conn.call("thread/read", { threadId, includeTurns: false }).catch((e) => ({ error: e }));
-      if ("thread" in read && read.thread?.status?.type === "active") { await new Promise((r) => setTimeout(r, 2000)); continue; }
+      const read = await conn.call("thread/read", { threadId, includeTurns: false });
+      if (read.thread?.id !== threadId) throw new Error("Cannot verify notice recipient");
+      if (read.thread.status?.type === "active") { await new Promise((r) => setTimeout(r, 2000)); continue; }
       const connection = conn;
       let answered: Parameters<typeof connection.listeners.add>[0] | undefined;
       const done = new Promise<void>((resolve) => { answered = (m) => { if (m.method === "turn/completed" && (m.params as { threadId?: string } | undefined)?.threadId === threadId) resolve(); }; connection.listeners.add(answered); });
+      const text = noticeText(run);
+      // Persist before dispatch. Only a definite refusal may put the notice back in the queue.
+      if (!workflows.pending(run.id) || !mark({ state: "unconfirmed", waiting: "Check the parent chat before retrying" })) return;
       try {
-        const started = await conn.call("turn/start", { threadId, input: [{ type: "text", text: noticeText(run), text_elements: [] }] });
-        workflows.markNotice(run.id, { state: "delivered", waiting: null, turnId: started?.turn?.id ?? null, at: now() });
-        log(`workflow ${run.id}: notice delivered to ${threadId}`);
+        const started = await conn.call("turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }] });
+        if (!started?.turn?.id) return;
+        if (mark({ state: "delivered", waiting: null, turnId: started.turn.id, at: now() }))
+          log(`workflow ${run.id}: notice delivered to ${threadId}`);
       } catch (e) {
         if (answered) conn.listeners.delete(answered);
+        if (!wireObject(e) || e.connectionClosed || e.code !== -32600) {
+          log(`workflow ${run.id}: notice delivery unconfirmed`);
+          return;
+        }
+        if (!mark({ state: "pending", waiting: null })) return;
         log(`workflow ${run.id}: notice to ${threadId} waits: ${errorText(e)}`);
         // Reopened next time, so a chat archived or deleted meanwhile is told apart from a busy one.
         if (/not found|is archived/i.test(String(errorText(e)))) { conn.close(); conn = null; }

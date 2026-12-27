@@ -105,6 +105,35 @@ it("queues concurrent duplicate sends once and records reads only after runtime 
   assert.deepEqual(read, ["router:same"]);
   assert.equal(await h.sessions.holds("worker-one", "same"), true);
 });
+it("keeps a paid turn acknowledged when reading its history fails", async t => {
+  const h = fixture();
+  t.after(h.stop);
+  const agent = await h.sessions.ensure("worker-one", "/project", "One", "worker");
+  h.server.failure = method => method === "thread/read" && h.server.calls.some(call => call.method === "turn/start")
+    ? Object.assign(new Error("History unavailable"), { code: -32603 }) : undefined;
+  const prompt = () => h.sessions.prompt("worker-one", "once", "Inspect", "queue");
+  await assert.rejects(prompt(), /History unavailable/);
+  assert.equal(agent.record.messages[0]?.state, "sent");
+  h.server.failure = undefined;
+  await prompt();
+  assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+});
+
+it("does not resend after the private engine disconnects without answering a turn", async t => {
+  const h = fixture();
+  t.after(h.stop);
+  await h.sessions.ensure("worker-one", "/project", "One", "worker");
+  h.server.failure = method => method === "turn/start"
+    ? Object.assign(new Error("Engine exited"), { code: -32603, connectionClosed: true }) : undefined;
+  const prompt = () => h.sessions.prompt("worker-one", "once", "Inspect", "queue");
+  await assert.rejects(prompt(), /Engine exited/);
+  h.server.failure = undefined;
+  h.restart();
+  await h.sessions.ensure("worker-one", "/project", "One", "worker");
+  await assert.rejects(prompt(), /unknown outcome/);
+  assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+});
+
 it("recovers a receipt from remote history after a crash before its local acknowledgement", async t => {
   const h = fixture();
   t.after(h.stop);
@@ -204,7 +233,14 @@ it("replaces a router session made from other instructions at the next open, and
   });
   const first = await open();
   assert.equal(await open(), first, "the same instructions keep the session");
+  await sessions!.prompt("main", "once", "Inspect", "queue");
+  const saved = store.session("main");
   instructions = "Pass text and pictures to a chat.";
+  server.failure = method => method === "thread/archive" ? new Error("Archive unconfirmed") : undefined;
+  await assert.rejects(open(), /Archive unconfirmed/);
+  assert.deepEqual(store.session("main"), saved);
+  assert.equal(server.calls.filter(call => call.method === "thread/start").length, 2);
+  server.failure = undefined;
   const second = await open();
   assert.notEqual(second, first, "other instructions start a new session");
   assert.equal(await open(), second);

@@ -1,4 +1,5 @@
 import { isAgentRun, agentParentId } from "../lib/agent-runs.mts";
+import { bridgedProviderOf } from "../lib/bridged-models.mts";
 import { askBackground, backgroundConfig } from "./side-turn.mts";
 import type { DesktopClient } from "./client.mts";
 
@@ -72,6 +73,13 @@ export function createThreadTitles(client: DesktopClient) {
   async function generate(id: string, message: string, ticket: { cancelled: boolean }) {
     const chat = await client.readThreadMetadata(id);
     if (chat.name?.trim() || isAgentRun(chat) || agentParentId(chat as Parameters<typeof agentParentId>[0])) return;
+    // A bridged chat can still report the engine's subscription provider. Keep its
+    // normal message preview rather than billing a separate subscription turn.
+    if (
+      bridgedProviderOf(chat.model)?.id === "openai-credits" ||
+      chat.modelProvider === "openai-credits" ||
+      chat.modelProvider === "elpis-credits-metadata"
+    ) return;
     const catalog = await client.models().catch(() => ({ data: [] }));
     const luna = catalog.data?.some(model => model.model === TITLE_MODEL);
     const servers = await client

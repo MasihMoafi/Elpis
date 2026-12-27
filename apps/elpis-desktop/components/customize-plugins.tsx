@@ -96,12 +96,6 @@ export function CustomizePlugins({
       setPending(null);
     }
   };
-  const bundled = skills.filter(skill => skill.plugin === pstack.id);
-  const inactive = bundled.length > 0 && !bundled.some(skill => skill.enabled);
-  const setup = bundled.find(skill => skill.id === "pstack:setup-pstack");
-  const hint = inactive ? "All pstack skills are off."
-    : setup?.enabled ? "Set up models in a new chat with $pstack:setup-pstack."
-    : "Manage pstack skills in the Skills tab.";
   const offer = loaded && !plugins.some(plugin => plugin.id === pstack.id);
   const writable = !!config.version && config.write?.available === true;
   return (
@@ -127,20 +121,25 @@ export function CustomizePlugins({
             install={() => void run(pstack.id, { action: "install", id: pstack.id })}
           />
         )}
-        {plugins.map(plugin => (
-          <CustomizeRow
+        {plugins.map(plugin => {
+          const bundled = skills.filter(skill => skill.plugin === plugin.id);
+          const active = bundled.filter(skill => skill.enabled);
+          const setup = active.some(skill => skill.id === "pstack:setup-pstack");
+          const hint = setup ? "Set up models in a new chat with $pstack:setup-pstack."
+            : bundled.length ? `${active.length} of ${bundled.length} skills enabled` : undefined;
+          return <CustomizeRow
             key={plugin.id}
             name={plugin.name}
             description={plugin.id === pstack.id ? "Planning, coding and review skills" : plugin.description}
             badge={plugin.marketplace || "Local"}
             error={errors[plugin.id]}
             notice={!writable ? "Reload Customize to read writable plugin settings."
-              : plugin.id === pstack.id && plugin.enabled ? hint : undefined}
+              : plugin.enabled ? hint : undefined}
           >
-            {plugin.id === pstack.id && plugin.enabled && inactive && (
+            {plugin.enabled && active.length < bundled.length && (
               <Button size="sm" variant="outline" disabled={pending !== null || !writable}
                 onClick={() => void run(plugin.id, { action: "enable-skills", id: plugin.id })}>
-                Enable skills
+                {active.length ? "Enable all skills" : "Enable skills"}
               </Button>
             )}
             <Switch
@@ -160,8 +159,8 @@ export function CustomizePlugins({
             >
               Uninstall
             </Button>
-          </CustomizeRow>
-        ))}
+          </CustomizeRow>;
+        })}
       </ul>
       {browse && (
         <PluginCatalog

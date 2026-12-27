@@ -76,6 +76,25 @@ test('quoted display math renders without quote markers and selected formulas co
   });
 });
 
+test('inline and display boxes surround the entire formula in a reply', async () => {
+  const reply = 'Inline \\(\\boxed{a=3}\\).\n\n\\[\n\\boxed{\\frac{du}{dt}=2t+1}\n\\]';
+  const chat: Turn[] = [['t1', 'Show boxed answers', reply], ['t2', 'Continue', 'Ready']];
+  await using({ chat }, async ({ page }) => {
+    const formulas = page.locator('.message.agent .markdown .katex-html');
+    await formulas.nth(1).waitFor();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const boxes = await formulas.evaluateAll(nodes => nodes.map(node => {
+      const frame = node.querySelector('.fbox')!.getBoundingClientRect();
+      const content = node.querySelector('.boxpad')!.getBoundingClientRect();
+      return { width: content.width, left: content.left - frame.left, right: frame.right - content.right };
+    }));
+    assert.equal(boxes.length, 2);
+    for (const { width, left, right } of boxes) {
+      assert.ok(width > 0 && left >= -0.5 && right >= -0.5, 'the border must span the padded equation');
+    }
+  });
+});
+
 test('streamed and saved formulas render beside emoji, currency and literal code', async () => {
   const prefix = '🧮 $5 each. مقدار \\(1/x';
   const suffix = '\\) and \\(2 x + 1\\).\n\n~~~tex\n\\(z\\) $5\n~~~';

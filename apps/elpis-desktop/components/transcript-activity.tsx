@@ -8,6 +8,7 @@ import type { Entry } from "@/lib/api";
 import { compactionEntry, elapsed, stepLabel, summaryParts } from "@/lib/steps";
 import { ImageThumb, fileKind } from "@/components/file-cards";
 import { Counts } from "@/components/diff-view";
+import { alignMatildaSignal } from "@/lib/matilda";
 import { turnEdits } from "@/lib/diff";
 
 import type { Draw } from "./transcript";
@@ -158,7 +159,14 @@ export function LiveStep({ label, since, mark = true, threadId }: { label: strin
   }, []);
   return (
     <>
-      {mark && <WorkingMark threadId={threadId} />}
+      {mark && (
+        <span className="turn-working-signal inline-flex shrink-0" aria-hidden="true"
+          onAnimationStart={event => {
+            if (event.target === event.currentTarget) alignMatildaSignal(event.currentTarget);
+          }}>
+          <WorkingMark threadId={threadId} />
+        </span>
+      )}
       <span className="live-label">{label}</span>
       {now - start >= TIMER_FROM_MS && (
         <>

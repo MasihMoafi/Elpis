@@ -56,6 +56,7 @@ export type Entry = {
   clientKey?: string;
   clientTurnKey?: string;
   clientPending?: boolean;
+  canDraftPending?: boolean;
   pendingImages?: PendingImages;
 };
 /** Where the bridge serves an entry's recorded pictures and sounds (`/<index>` after it); it serves only what the
@@ -71,6 +72,8 @@ export type Model = {
   supportedReasoningEfforts?: { reasoningEffort: string; description?: string }[];
   defaultReasoningEffort?: string;
   serviceTiers?: { id: string; name: string; description?: string }[];
+  additionalSpeedTiers?: string[];
+  defaultServiceTier?: string | null;
 };
 export type PermissionRequirements = {
   allowedApprovalPolicies?: string[] | null;

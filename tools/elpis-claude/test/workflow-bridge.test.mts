@@ -2,6 +2,7 @@
 // server) -> bridge -> runner -> helper chats -> the end notice, for an engine chat and a Claude chat, with the
 // Subagents switch off. The engine is this file run as a scripted app-server; Claude is fake-acp-agent.mts.
 import assert from "node:assert/strict";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -22,11 +23,11 @@ import { startDesktopServer } from "../../../apps/elpis-desktop/bridge/server.mt
 
 type Schema = { properties?: Record<string, { type?: string | string[] }> };
 type Turn = { id: string; status: string; items: { id: string; type: string; text?: string; content?: { text?: string }[] }[] };
-type Thread = { id: string; cwd: string; model: string; modelProvider: string; status: { type: string; activeFlags?: string[] }; turns: Turn[]; preview: string; createdAt: number; updatedAt: number; config: object | null };
-type Params = { threadId?: string; cwd?: string; model?: string; modelProvider?: string; config?: object; approvalPolicy?: string; includeTurns?: boolean; limit?: number; input?: { text?: string }[]; outputSchema?: Schema };
+type Thread = { id: string; name?: string; cwd: string; model: string; modelProvider: string; status: { type: string; activeFlags?: string[] }; turns: Turn[]; preview: string; createdAt: number; updatedAt: number; config: object | null };
+type Params = { threadId?: string; name?: string; cwd?: string; model?: string; modelProvider?: string; config?: object; approvalPolicy?: string; includeTurns?: boolean; limit?: number; input?: { text?: string }[]; outputSchema?: Schema };
 type Wire = { id?: number | string; method?: string; params?: Params };
-type Run = { status: string; model: string; origin: string; notice: { state: string }; result: { a: string; b: unknown }; agents: { state: string; threadId: string; phase: string }[]; phases: { title: string }[] };
-type Results = { "initialize": object; "thread/start": { thread: { id: string } }; "thread/read": { thread: { status: { type: string }; parentThreadId?: string; workflowRunId?: string } }; "turn/start": object; "turn/interrupt": object; "thread/turns/list": { data: { items: { content: { text: string }[] }[] }[] } };
+type Run = { budget: number | null; spent: number; status: string; model: string; origin: string; notice: { state: string }; result: { a: string; b: unknown }; agents: { state: string; threadId: string; phase: string; label: string }[]; phases: { title: string }[] };
+type Results = { "workflowRun/read": { run: { notice: string | null } }; "workflowRun/start": { runId: string }; "initialize": object; "thread/start": { thread: { id: string } }; "thread/read": { thread: { name?: string; status: { type: string }; parentThreadId?: string; workflowRunId?: string } }; "turn/start": object; "turn/interrupt": object; "thread/turns/list": { data: { items: { content: { text: string }[] }[] }[] } };
 type Reply<T> = { id?: number | string; result?: T; error?: { code: number; message: string } };
 type AcpEntry = { method: string; params: { mcpServers: { name: string; env: { name: string; value: string }[] }[]; _meta: { claudeCode: { options: { disallowedTools: string[] } } } } };
 type ApiBody = { runId?: string; run?: Run; data?: { id: string }[] };
@@ -54,23 +55,39 @@ if (process.argv.includes("app-server")) {
         if (fs.existsSync(path.join(home, "unreadable"))) return send({ id: msg.id, error: { code: -32603, message: "settings unavailable" } });
         return ok({ config: { model: "fake-model", features: { multi_agent: fs.existsSync(path.join(home, "enabled")) } } });
       case "configRequirements/read": return ok({ requirements: null });
-      case "model/list": return ok({ data: [] });
+      case "model/list": return ok({ data: [{ id: "fixture-model", displayName: sock ? "shared engine" : "private engine" }] });
       case "thread/start": {
         const thread: Thread = { id: randomUUID(), cwd: p.cwd ?? home, model: p.model ?? "fake-model", modelProvider: p.modelProvider ?? "fake", status: { type: "idle" }, turns: [], preview: "", createdAt: 1, updatedAt: 1, config: p.config ?? null };
         save(thread);
         ok({ thread: { ...thread, turns: [] }, model: thread.model, modelProvider: thread.modelProvider, approvalPolicy: p.approvalPolicy ?? "never", sandbox: { type: "dangerFullAccess" }, cwd: thread.cwd });
         return bcast({ method: "thread/started", params: { thread: { ...thread, turns: [] } } });
       }
+      case "thread/name/set": {
+        assert.ok(t && p.name);
+        t.name = p.name;
+        save(t);
+        ok({});
+        return bcast({ method: "thread/name/updated", params: { threadId: t.id, threadName: t.name } });
+      }
       case "thread/resume": return t ? ok({ thread: { ...t, turns: [] }, model: t.model, modelProvider: t.modelProvider, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" }, cwd: t.cwd }) : send({ id: msg.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
       case "thread/read": return t ? ok({ thread: { ...t, turns: p.includeTurns ? t.turns : [] } }) : send({ id: msg.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
       case "thread/turns/list": return ok({ data: t ? [...t.turns].reverse().slice(0, p.limit ?? 50) : [], nextCursor: null });
-      case "thread/list": return ok({ data: [], nextCursor: null });
+      case "thread/list": return ok({ data: fs.readdirSync(path.join(home, "threads")).filter(f => f.endsWith(".json"))
+        .map(f => load(f.slice(0, -5))).filter(t => t?.cwd === "/relationship-fixture")
+        .map(t => ({ ...t, source: "vscode", turns: [] })), nextCursor: null });
       case "turn/start": {
         if (!t) return send({ id: msg.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
         if (t.status.type === "active") return send({ id: msg.id, error: { code: -32600, message: "thread already has an active turn" } });
         assert.ok(p.input); const text = p.input.map((i) => i.text ?? "").join("\n");
         const turn = { id: randomUUID(), status: "inProgress", items: [{ id: randomUUID(), type: "userMessage", content: p.input }] };
+        fs.writeFileSync(path.join(home, `${t.id}.pid`), String(process.pid));
         t.turns.push(turn); t.status = { type: "active", activeFlags: [] }; save(t);
+        if (text.includes("<name>unconfirmed-notice</name>")) {
+          // The engine accepted the turn but its response was lost downstream.
+          t.status = { type: "idle" };
+          save(t);
+          return send({ id: msg.id, error: { code: -32603, message: "lost reply" } });
+        }
         ok({ turn }); bcast({ method: "turn/started", params: { threadId: t.id, turn } });
         if (text.includes("[hold]")) return;
         setTimeout(() => {
@@ -78,9 +95,12 @@ if (process.argv.includes("app-server")) {
           const last = now.turns.at(-1); assert.ok(last);
           const prompt = text.split("\n\n").at(-1); assert.ok(prompt !== undefined);
           const item = { id: randomUUID(), type: "agentMessage", text: answer(p.outputSchema, prompt) };
-          last.items.push(item); last.status = "completed"; now.status = { type: "idle" }; save(now);
+          const fail = prompt === "fail after usage" && now.turns.length === 1;
+          last.items.push(item); last.status = fail ? "failed" : "completed"; now.status = { type: "idle" }; save(now);
           bcast({ method: "item/completed", params: { threadId: t.id, turnId: last.id, item } });
-          bcast({ method: "thread/tokenUsage/updated", params: { threadId: t.id, turnId: last.id, tokenUsage: { last: { outputTokens: 7 }, total: { outputTokens: 7 } } } });
+          const usage = { method: "thread/tokenUsage/updated", params: { threadId: t.id, turnId: last.id, tokenUsage: { last: { outputTokens: 7 }, total: { outputTokens: 7 * now.turns.length } } } };
+          bcast(usage);
+          if (fail) bcast(usage); // A context refresh repeats the snapshot.
           bcast({ method: "turn/completed", params: { threadId: t.id, turn: last } });
         }, 20);
         return;
@@ -166,7 +186,7 @@ if (process.argv.includes("app-server")) {
     };
     const SCRIPT = `export const meta = { name: 'bridge-check', description: 'through the bridge', phases: [{ title: 'Ask' }] }
 phase('Ask')
-const [a, b] = await parallel([() => agent('first ' + args.word), () => agent('second', { schema: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } })])
+const [a, b] = await parallel([() => agent('first ' + args.word, { label: 'Review imports' }), () => agent('second', { schema: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } })])
 return { a, b }`;
     const runOf = (text: string) => /as (wf_[\w-]+)/.exec(text)?.[1];
     const runFile = (id: string): Run => JSON.parse(fs.readFileSync(path.join(root, "workflows/runs", id, "run.json"), "utf8"));
@@ -186,6 +206,96 @@ return { a, b }`;
       } finally { fs.rmSync(enabled, { force: true }); }
     });
 
+    await t.test("the directory identifies direct family and peers without giving a sibling control", async review => {
+      const enabled = path.join(root, "enabled"), cwd = "/relationship-fixture";
+      fs.writeFileSync(enabled, "");
+      try {
+        const open = async () => (await ok("thread/start", { cwd, sandbox: "workspace-write" })).thread.id;
+        const parent = await open(), peer = await open();
+        const dir = path.join(root, "sessions/2026/12/01");
+        fs.mkdirSync(dir, { recursive: true });
+        for (const id of [parent, peer]) fs.writeFileSync(path.join(dir, `rollout-${id}.jsonl`),
+          JSON.stringify({ type: "session_meta", payload: { id, source: "vscode", cwd } }) + "\n");
+        const shared = await tool({ ELPIS_AGENT_TOOLS: "1" });
+        const names = new Map([[parent, "Parent"], [peer, "Independent"]]);
+        const call = async (id: string, name: string, args: { thread_id?: string; id?: string; [key: string]: unknown }, client = shared) => {
+          const r = await client.callTool({ name, arguments: { ...args }, _meta: { threadId: id } });
+          assert.ok(Array.isArray(r.content));
+          const text = String(r.content[0].text);
+          const target = args.id ?? args.thread_id;
+          if (target) {
+            const owner = client === restricted ? first : id;
+            const channel = client === shared ? "shared" : client === fresh ? "reopened" : "restricted";
+            const result = r.isError ? "denied" : name === "session_status" ? JSON.parse(text).relationship : "allowed";
+            review.diagnostic([channel, names.get(owner), name, names.get(target), result].join(" | "));
+          }
+          return { text, error: Boolean(r.isError) };
+        };
+        const spawn = async (label: string) => {
+          const task = "Read ~/private/instructions.md first.\nprivate fixture answer";
+          const r = await call(parent, "delegate", { task, label, model: "fake-model", cwd });
+          assert.ok(r.text.startsWith(`Agent: ${label} (`), r.text);
+          const id = /Elpis thread ([\w-]+)/.exec(r.text)?.[1];
+          assert.ok(id, r.text);
+          assert.equal((await ok("thread/read", { threadId: id })).thread.name, label);
+          return id;
+        };
+        const first = await spawn("Write import rules"), second = await spawn("Review import rules");
+        names.set(first, "Writer");
+        names.set(second, "Reviewer");
+        const restricted = await tool({ ELPIS_PARENT_THREAD: first, ELPIS_AGENT_TOOLS: "0" });
+        const fresh = await tool({ ELPIS_AGENT_TOOLS: "1" });
+        const status = { thread_id: second };
+        const tools = (await shared.listTools()).tools;
+        review.diagnostic(tools.find(t => t.name === "session_status")?.description ?? "missing session_status");
+        assert.match(shared.getInstructions() ?? "", /child.*sibling.*peer/i);
+        for (const name of ["session_status", "sessions_list", "delegate_status", "delegate_steer", "delegate_stop"]) {
+          assert.match(tools.find(t => t.name === name)?.description ?? "", /child/i);
+        }
+        assert.equal((await shared.callTool({ name: "delegate_status", arguments: status })).isError, true);
+        for (const c of [shared, fresh]) {
+          for (const name of ["delegate_status", "delegate_stop", "delegate_steer", "delegate"]) {
+            const args = name === "delegate" ? { task: "wrong owner" } : name === "delegate_steer" ? { message: "no" } : {};
+            const denied = await call(first, name, { ...status, ...args }, c);
+            assert.ok(denied.error, name + " allowed sibling access");
+            assert.doesNotMatch(denied.text, /private fixture/);
+          }
+          assert.equal((await call(peer, "delegate_status", status, c)).error, true);
+          const report = (await call(parent, "delegate_status", status, c)).text;
+          assert.match(report, /^Agent: Review import rules /);
+          assert.match(report, /private fixture answer/);
+        }
+        assert.ok(!(await restricted.listTools()).tools.some(t => t.name.startsWith("delegate")));
+        const inspect = async (caller: string, target: string, client = shared) => {
+          const r = await call(caller, "session_status", { id: target, runtime: "elpis" }, client);
+          assert.equal(r.error, false, r.text);
+          return JSON.parse(r.text);
+        };
+        const roster = JSON.parse((await call(parent, "sessions_list", { runtime: "elpis" })).text);
+        for (const id of [first, second]) assert.equal(roster.find((r: { id: string }) => r.id === id)?.relationship, "child");
+        assert.equal((await inspect(parent, peer)).relationship, "peer");
+        assert.equal((await inspect(first, parent)).relationship, "parent");
+        assert.equal((await inspect(first, first)).relationship, "self");
+        assert.equal((await inspect(first, second)).relationship, "sibling");
+        assert.equal((await inspect(second, first)).relationship, "sibling");
+        assert.equal((await inspect(first, peer)).relationship, "peer");
+        assert.equal((await inspect(peer, first)).status, "not_visible");
+        // The bound caller is the first child even if a different id arrives in metadata.
+        const sibling = await inspect(parent, second, restricted);
+        assert.equal(sibling.relationship, "sibling");
+        assert.equal(sibling.parentThreadId, parent);
+        assert.equal(sibling.subject, null);
+        const noControl = await tool({ ELPIS_PARENT_THREAD: parent, ELPIS_AGENT_TOOLS: "0" });
+        assert.equal((await inspect(parent, second, noControl)).relationship, "child");
+        assert.equal((await call(parent, "delegate_status", status, noControl)).error, true);
+        assert.equal((await call(first, "delegate_status", status, restricted)).error, true);
+        const followup = await call(parent, "delegate", { ...status, task: "authorized followup", label: "Replacement" }, fresh);
+        assert.match(followup.text, /^Agent: Review import rules /);
+        assert.match(followup.text, /authorized followup/);
+        assert.equal((await ok("thread/read", { threadId: second })).thread.name, "Review import rules");
+      } finally { fs.rmSync(enabled, { force: true }); }
+    });
+
     await t.test("one open chat follows both switch changes, fails closed and can still stop a helper", async () => {
       const enabled = path.join(root, "enabled"), unreadable = path.join(root, "unreadable");
       const parent = (await ok("thread/start", { cwd: root, approvalPolicy: "never", sandbox: "danger-full-access" })).thread.id;
@@ -199,16 +309,23 @@ return { a, b }`;
       const start = () => invoke("delegate", { task: "[hold] check", model: "fake-model", cwd: root, wait: false });
       try {
         fs.writeFileSync(enabled, "");
+        for (let i = 0; i < 2; i++) assert.match(await invoke("list_models", {}), /fixture-model: shared engine/);
         const started = await start();
         const thread_id = /Elpis thread ([\w-]+)/.exec(started)?.[1];
         assert.ok(thread_id, started);
         await until("helper work", async () => (await ok("thread/read", { threadId: thread_id })).thread.status.type === "active");
+        const owner = () => Number(fs.readFileSync(path.join(root, `${thread_id}.pid`), "utf8"));
+        const exited = (pid: number) => { try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; } };
+        const first = owner();
+        assert.equal(exited(first), false);
         fs.unlinkSync(enabled);
         assert.match(await start(), /Subagents are off/);
         assert.match(await invoke("delegate_steer", { thread_id, message: "change course" }), /Subagents are off/);
         assert.match(await invoke("delegate_status", { thread_id }), /status: running/);
         await invoke("delegate_stop", { thread_id });
         await until("stop", async () => (await invoke("delegate_status", { thread_id })).includes("status: interrupted"));
+        await until("stopped helper engine exits", () => exited(first));
+        assert.match(await invoke("delegate_status", { thread_id }), /status: interrupted/);
         const resume = () => invoke("delegate", { thread_id, task: "continue" });
         assert.match(await resume(), /Subagents are off/);
         fs.writeFileSync(enabled, "");
@@ -216,6 +333,10 @@ return { a, b }`;
         assert.match(await resume(), /could not verify/i);
         fs.unlinkSync(unreadable);
         assert.match(await resume(), /engine answered: continue/);
+        const second = owner();
+        assert.notEqual(second, first);
+        await until("completed helper engine exits", () => exited(second));
+        assert.match(await invoke("delegate_status", { thread_id }), /engine answered: continue/);
       } finally {
         for (const file of [enabled, unreadable]) fs.rmSync(file, { force: true });
       }
@@ -248,6 +369,8 @@ return { a, b }`;
       assert.equal(run.model, "fake-model");
       const firstAgent = run.agents[0]; assert.ok(firstAgent);
       const helper = (await ok("thread/read", { threadId: firstAgent.threadId })).thread;
+      assert.equal(firstAgent.label, "Review imports");
+      assert.equal(helper.name, firstAgent.label);
       assert.equal(helper.parentThreadId, parent);
       assert.equal(helper.workflowRunId, id);
       const helperTool = await launch(chat, { script: SCRIPT }, { threadId: firstAgent.threadId });
@@ -259,6 +382,56 @@ return { a, b }`;
       assert.match(notice, new RegExp(`^<workflow-notification>\\n<run-id>${id}</run-id>`));
       assert.match(notice, /"n": 6/);
       assert.ok(events.some((m) => m.method === "workflowRun/updated" && m.params.runId === id && m.params.kind === "ended"));
+    });
+
+    await t.test("a chat workflow charges output before failure and retries only with budget left", async () => {
+      const chat = await tool({});
+      for (const [target, count] of [["+0.007k", 1], ["+0.014k", 2]] as const) {
+        const parent = (await ok("thread/start", { cwd: root })).thread.id;
+        await ok("turn/start", { threadId: parent, input: [{ type: "text", text: `[hold] ultracode ${target} review`, text_elements: [] }] });
+        const script = `export const meta = { name: 'budget', description: 'failed turn usage' }
+return await agent('fail after usage')`;
+        const started = await launch(chat, { script }, { threadId: parent });
+        const id = runOf(started.text);
+        assert.ok(id, started.text);
+        await until("budget run ends", () => runFile(id).status === "completed");
+        const run = runFile(id);
+        const helper = run.agents[0]; assert.ok(helper);
+        const turns = await ok("thread/turns/list", { threadId: helper.threadId, limit: 10, sortDirection: "desc" });
+        assert.equal(turns.data.length, count);
+        assert.equal(helper.state, count === 1 ? "failed" : "done");
+        assert.deepEqual([run.budget, run.spent], [7 * count, 7 * count]);
+        await ok("turn/interrupt", { threadId: parent, turnId: "x" });
+        await until("budget notice delivered", () => runFile(id).notice.state === "delivered");
+      }
+    });
+
+    await t.test("a saved receipt arriving while the parent is busy prevents a duplicate turn", async () => {
+      const parent = (await ok("thread/start", { cwd: root })).thread.id;
+      await ok("turn/start", { threadId: parent, input: [{ type: "text", text: "[hold] keep working", text_elements: [] }] });
+      const script = "export const meta = { name: 'receipt', description: 'handover' }\nreturn 1";
+      const { runId } = await ok("workflowRun/start", { threadId: parent, script });
+      await until("notice waits", () => runFile(runId).notice?.state === "pending");
+      const file = path.join(root, "workflows/runs", runId, "run.json");
+      const receipt = { state: "delivered", turnId: "already-accepted" };
+      fs.writeFileSync(file, JSON.stringify({ ...runFile(runId), notice: receipt }));
+      await ok("turn/interrupt", { threadId: parent, turnId: "x" });
+      await until("bridge observes the existing receipt", async () =>
+        (await ok("workflowRun/read", { runId })).run.notice === "delivered");
+      assert.deepEqual(runFile(runId).notice, receipt);
+      const turns = await ok("thread/turns/list", { threadId: parent, limit: 10, sortDirection: "desc" });
+      assert.equal(turns.data.length, 1, "only the person's original turn");
+    });
+
+    await t.test("an unconfirmed parent notice is saved and never submitted twice", async () => {
+      const parent = (await ok("thread/start", { cwd: root })).thread.id;
+      const script = "export const meta = { name: 'unconfirmed-notice', description: 'lost reply' }\nreturn 1";
+      const { runId } = await ok("workflowRun/start", { threadId: parent, script });
+      const turns = async () => (await ok("thread/turns/list", { threadId: parent, limit: 10, sortDirection: "desc" })).data;
+      await until("parent receives notice", async () => (await turns()).length > 0);
+      await pause(2200); // Past the normal two-second retry.
+      assert.equal(runFile(runId).notice.state, "unconfirmed");
+      assert.equal((await turns()).length, 1);
     });
 
     await t.test("the desktop app lists, reads and hears runs, and starts one from a chat without a keyword (WR7)", async () => {
@@ -297,22 +470,27 @@ return { a, b }`;
     });
 
     await t.test("a Claude chat: the same tool through its own MCP server, Claude agents, and the notice as a Claude turn", async () => {
+      // The earlier model lookup opens a discovery session without chat tools.
+      const beforeChat = fixtureLog<AcpEntry>(acpLog).length;
       const parent = (await ok("thread/start", { model: "claude/haiku", cwd: root, approvalPolicy: "never", sandbox: "danger-full-access" })).thread.id;
-      await ok("turn/start", { threadId: parent, input: [{ type: "text", text: "[hang] Use a workflow to check the notes", text_elements: [] }] });
-      const session = await until("Claude's session", () => fs.existsSync(acpLog) && fs.readFileSync(acpLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as AcpEntry).find((e) => e.method === "session/new"));
+      await ok("turn/start", { threadId: parent, input: [{ type: "text", text: "[hang] Use a workflow +1.5m to check the notes", text_elements: [] }] });
+      const session = await until("Claude's session", () => fixtureLog<AcpEntry>(acpLog).slice(beforeChat).find(e => e.method === "session/new"));
       const server = session.params.mcpServers.find((s) => s.name === "elpis-agents");
       assert.ok(server, "a Claude chat gets the elpis-agents server with the Subagents switch off");
       assert.equal(server.env.find((e) => e.name === "ELPIS_WORKFLOW_TOOL")?.value, "1");
       assert.equal(server.env.find((e) => e.name === "ELPIS_AGENT_TOOLS")?.value, "0");
+      assert.doesNotMatch(JSON.stringify(session.params._meta), /Your child is a subagent/, "tool guidance stays out of the provider prompt");
       const disallowed = session.params._meta.claudeCode.options.disallowedTools;
       assert.ok(disallowed.includes("mcp__elpis-agents__delegate") && !disallowed.some((x) => /workflow$|elpis-agents__\*/.test(x)), disallowed.join(", "));
       const chat = await tool({ ELPIS_PARENT_THREAD: parent });
+      assert.match(chat.getInstructions() ?? "", /session_status.*child.*sibling.*peer/i);
       const started = await launch(chat, { script: SCRIPT, args: { word: "plum" } });
       assert.equal(started.isError, false, started.text);
       const id = runOf(started.text);
       assert.ok(id);
       await until("the run ends", () => runFile(id).status === "completed");
       const run = runFile(id);
+      assert.equal(run.budget, 1_500_000);
       assert.equal(run.model, "claude/haiku");
       assert.match(run.result.a, /answered: .*first plum/s, "the agent ran on Claude");
       assert.equal(run.result.b, null, "Claude's non-JSON answers fail the schema three times: null");

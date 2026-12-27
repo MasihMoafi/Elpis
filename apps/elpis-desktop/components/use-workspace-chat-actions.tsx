@@ -310,6 +310,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
   });
   const earlier = createEarlierMessages({
     history,
+    setSubmissions: session.setSubmissions,
     selected,
     selectedRef,
     request,

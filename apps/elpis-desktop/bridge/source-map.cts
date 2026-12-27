@@ -1,6 +1,6 @@
 "use strict";
-import type * as TypeScript from "typescript";
-const ts: typeof TypeScript = require("typescript");
+import type * as TypeScript from "@typescript/typescript6";
+const ts: typeof TypeScript = require("@typescript/typescript6");
 const path = require("node:path");
 /** Stable IDs are relative source names and component names, never workstation paths. */
 function instrumentImpl(source: string, file: string) {

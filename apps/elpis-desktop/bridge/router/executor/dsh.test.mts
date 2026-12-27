@@ -299,6 +299,124 @@ it("shows a finished Elpis chat job's result to the person itself, once, and tel
   assert.ok(!h.relays.some(text => text.includes("Fixed elsewhere") && text.includes("shown_to_person")));
   assert.equal(shown.length, 1);
 });
+it("releases five completed chat workers while keeping a sibling running and saved history readable", async t => {
+  const h = await fixture();
+  t.after(h.stop);
+  h.configure({ maxWorkers: 2 });
+  const sibling = await h.accept("sibling");
+  const baseline = h.server.connections.size;
+  assert.equal(baseline, 1);
+  h.host.deliverChatResult = () => {};
+  for (let index = 0; index < 5; index++) {
+    const id = `count-${index}`;
+    h.engine.receive({
+      ...h.trigger(id),
+      source: "elpis-chat",
+      threads: [{ source: "elpis-chat", id }],
+      actor: { source: "elpis-chat", id: "local-user" },
+      channel: { source: "elpis-chat", thread: `elpis-chat:${id}`, address: {} },
+    });
+    const decision = h.engine.decide(id, { kind: "accept", name: "count", title: "Count", scope: "small", reason: "asked" });
+    await h.effects.idle();
+    const ticketId = decision.ticketId!;
+    const sessionId = `worker-${ticketId}`;
+    const threadId = h.sessions.nativeId(sessionId)!;
+    assert.equal(h.server.connections.size, baseline + 1);
+    h.server.finish(threadId, "completed", `Answer ${index}`);
+    await waitFor(() => assert.equal(h.server.connections.size, baseline));
+    assert.equal(h.store.tickets.get(ticketId)?.ended?.outcome, "completed");
+    assert.equal(h.sessions.nativeId(sessionId), threadId);
+    assert.equal(h.sessions.agents.has(sessionId), false);
+    assert.equal(h.server.archived.size, 0);
+    assert.match(JSON.stringify(await h.sessions.inspect(sessionId)), new RegExp(`Answer ${index}`));
+    assert.equal(h.server.connections.size, baseline);
+  }
+  assert.equal(h.server.calls.some(call => call.method === "thread/resume"), false);
+  h.engine.receive(h.trigger("follow", "sibling"));
+  await h.effects.idle();
+  assert.equal(h.sessions.agents.get(sibling.sessionId)?.status, "running");
+  assert.ok(h.server.calls.some(call => call.method === "turn/steer" && call.params.threadId === sibling.threadId));
+});
+
+it("retains the worker until both its final turn and terminal cleanup finish", async t => {
+  const h = await fixture();
+  t.after(h.stop);
+  const one = await h.accept("one"), gate = deferred(), terminating = deferred();
+  h.server.jobs.set(one.threadId, [{ id: "job", label: "compile" }]);
+  h.server.hold = async method => {
+    if (method === "thread/backgroundTerminals/terminate") {
+      terminating.resolve();
+      await gate.promise;
+    }
+  };
+  try {
+    h.engine.report(one.ticket.id, { state: "ready", summary: "Done" });
+    await terminating.promise;
+    assert.equal(h.server.connections.size, 1);
+    gate.resolve();
+    await waitFor(() => assert.deepEqual(h.server.jobs.get(one.threadId), []));
+    assert.equal(h.server.connections.size, 1);
+    h.server.finish(one.threadId);
+    await waitFor(() => assert.equal(h.server.connections.size, 0));
+  } finally {
+    gate.resolve();
+  }
+});
+
+it("keeps a worker reopened by a person while its old terminal cleanup was in flight", async t => {
+  const h = await fixture();
+  t.after(h.stop);
+  const one = await h.accept("one"), gate = deferred(), cleaning = deferred();
+  h.server.hold = async method => {
+    if (method === "thread/backgroundTerminals/list") {
+      cleaning.resolve();
+      await gate.promise;
+    }
+  };
+  try {
+    h.engine.report(one.ticket.id, { state: "ready", summary: "Done" });
+    await cleaning.promise;
+    h.server.finish(one.threadId);
+    h.engine.receive(h.trigger("follow", "one"));
+    assert.equal(h.store.tickets.get(one.ticket.id)?.ended, undefined);
+    gate.resolve();
+    await h.effects.idle();
+    assert.equal(h.server.connections.size, 1);
+    assert.equal(h.sessions.nativeId(one.sessionId), one.threadId);
+    assert.equal(h.sessions.agents.get(one.sessionId)?.status, "running");
+    assert.equal(h.server.calls.some(call => call.method === "thread/resume"), false);
+  } finally {
+    gate.resolve();
+  }
+});
+
+it("keeps the worker connected through the last delivery receipt", async t => {
+  const h = await fixture();
+  t.after(h.stop);
+  const one = await h.accept("one"), gate = deferred(), reading = deferred();
+  h.server.hold = async method => {
+    if (method === "thread/read" && h.server.calls.some(call => call.method === "turn/steer")) {
+      reading.resolve();
+      await gate.promise;
+    }
+  };
+  const sending = h.sessions.prompt(one.sessionId, "last", "One more thing", "steer");
+  try {
+    await reading.promise;
+    h.engine.report(one.ticket.id, { state: "ready", summary: "Done" });
+    h.server.finish(one.threadId);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.server.connections.size, 1);
+    gate.resolve();
+    await sending;
+    await waitFor(() => assert.equal(h.server.connections.size, 0));
+    const saved = h.store.session(one.sessionId) as { messages: { id: string; read: boolean }[] };
+    assert.ok(saved.messages.some(message => message.id === "router:last" && message.read));
+  } finally {
+    gate.resolve();
+  }
+});
+
 it("wakes a worker whose turn ended before its shell job, and takes the next turn's words as the result", async t => {
   const h = await fixture();
   t.after(h.stop);

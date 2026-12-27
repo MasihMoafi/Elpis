@@ -187,12 +187,15 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     cwd: chatFolder || undefined,
     threads,
     currentId: selected?.id,
-    integrationsEnabled: !selected?.motherAgent,
+    integrationsEnabled: ready && connected && !selected?.motherAgent,
     appsEnabled: !!selected && !selected.motherAgent && chatProvider(turnModel, selected.modelProvider, providerSettings?.main.provider) === "openai",
     onPick: result => {
       for (const [path, mention] of pickedMentions.current)
         if (mention.name === result.mention.name && path !== result.mention.path) pickedMentions.current.delete(path);
       pickedMentions.current.set(result.mention.path, result.mention);
+      if (result.entryPath) {
+        pickedMentions.current.set(result.entryPath, { name: result.mention.name, path: result.entryPath, kind: "skill" });
+      }
       flushSync(() => editDraft(result.text));
       setCaret(result.caret);
       composerRef.current?.setSelectionRange(result.caret, result.caret);

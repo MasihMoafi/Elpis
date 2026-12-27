@@ -1,7 +1,6 @@
 // Keep the upstream ACP adapter and add a read-only view of Claude's own admitted memory files.
 import { ndJsonStream } from '@agentclientprotocol/sdk';
-import { v1AgentApp } from './node_modules/@agentclientprotocol/claude-agent-acp/dist/acp-agent.js';
-import type { ClaudeAcpAgent } from './node_modules/@agentclientprotocol/claude-agent-acp/dist/acp-agent.js';
+import { v1AgentApp, type ClaudeAcpAgent } from './node_modules/@agentclientprotocol/claude-agent-acp/dist/v1/acp-agent.js';
 import { applyManagedPolicyEnv } from './node_modules/@agentclientprotocol/claude-agent-acp/dist/managed-policy.js';
 import { nodeToWebReadable, nodeToWebWritable } from './node_modules/@agentclientprotocol/claude-agent-acp/dist/utils.js';
 import { endWorkers, workerRequest } from './worker-lifecycle.mts';

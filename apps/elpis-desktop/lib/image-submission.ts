@@ -14,6 +14,7 @@ export type ImageRetry = {
   mentions: Mention[];
   read: Read | null;
   started: boolean;
+  queuedTurn?: string;
 };
 
 export function imageFailure(

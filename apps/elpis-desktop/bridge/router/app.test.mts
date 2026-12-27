@@ -1,11 +1,192 @@
 // Adapted from DeepSeek dsh-superagent-prototype (MIT), tests/runtime.spec.ts, followups.spec.ts and tools.spec.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { waitFor } from "./executor/fixtures.mts";
+import { deferred, waitFor } from "./executor/fixtures.mts";
 import { fixture } from "./fixtures/app.mts";
+import { RecordSchema } from "./executor/sessions.mts";
 import { savePrompts } from "./app/prompts.mts";
 import { z } from "zod";
 import { SettingsSchema } from "./policy.mts";
+
+test("cold and saved idle routers wait for input and share one engine across simultaneous deliveries", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    await h.app.pump();
+    assert.equal(h.server.calls.length, 0);
+    const prompt = (id: string) => h.app.workers.sessions.prompt(h.app.masterId, id, id, "steer");
+    await Promise.all([prompt("first"), prompt("second")]);
+    const main = h.main();
+    assert.equal(h.server.connections.size, 1);
+    assert.equal(h.server.threads.size, 1);
+    assert.equal(h.server.threads.get(main)?.turns[0]?.items.length, 2);
+    h.server.finish(main);
+    await waitFor(() => assert.equal(h.app.workers.sessions.delivering, false));
+    await h.restart();
+    await h.app.pump();
+    assert.equal(h.server.connections.size, 0);
+    assert.equal(h.main(), main);
+    await prompt("third");
+    assert.equal(h.main(), main);
+    assert.equal(h.server.connections.size, 1);
+    assert.equal(h.server.threads.get(main)?.turns.length, 2);
+    assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("closing during tool setup leaves the first router delivery safe to retry", async () => {
+  const h = fixture(), preparing = deferred(), release = deferred();
+  try {
+    await h.app.start();
+    const sessions = h.app.workers.sessions;
+    const tools = sessions.toolRuntime!;
+    const transport = tools.transport.bind(tools);
+    tools.transport = async (...args) => {
+      const result = await transport(...args);
+      preparing.resolve();
+      await release.promise;
+      return result;
+    };
+    const delivery = assert.rejects(sessions.prompt(h.app.masterId, "first", "Inspect", "steer"), /abort/i);
+    await preparing.promise;
+    const restarting = h.restart();
+    await waitFor(() => assert.ok(sessions.lifetime.signal.aborted));
+    release.resolve();
+    await Promise.all([delivery, restarting]);
+    assert.equal(h.server.calls.length, 0);
+    await h.app.workers.sessions.prompt(h.app.masterId, "first", "Inspect", "steer");
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+  } finally {
+    release.resolve();
+    await h.close();
+  }
+});
+
+test("an unresolved decision reattaches on restart without replaying the delivery", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    h.message("pending", "Inspect this project");
+    await h.app.pump();
+    const main = h.main();
+    assert.ok(main);
+    await h.restart();
+    await h.app.pump();
+    assert.equal(h.server.connections.size, 1);
+    assert.equal(h.main(), main);
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
+for (const busy of [false, true]) {
+  test(`retrying a restart after ${busy ? "a busy thread" : "a lost resume reply"} keeps the original candidate receipt`, async () => {
+    const h = fixture();
+    try {
+      await h.app.start();
+      const trigger = h.message("pending", "Inspect this project");
+      await h.app.pump();
+      const main = h.main();
+      const candidate = h.app.engine.candidate(trigger);
+      assert.ok(candidate);
+      const receipts = () => RecordSchema.parse(h.app.store.session(h.app.masterId)).messages;
+      const before = receipts();
+      assert.ok(before.some(item => item.id === `router:candidate:${candidate.evalId}` && item.state === "sent"));
+      await h.app.close();
+      h.server.failure = (method, params) => {
+        if (method !== "thread/resume" || params.threadId !== main) return;
+        h.server.failure = undefined;
+        return busy
+          ? Object.assign(new Error("Thread busy"), { code: -32600 })
+          : Object.assign(new Error("Response lost"), { code: -32603, connectionClosed: true });
+      };
+      await assert.rejects(h.restart(), /Thread busy|Response lost/);
+      await h.restart();
+      await h.app.pump();
+      assert.equal(h.main(), main);
+      assert.deepEqual(receipts(), before);
+      assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 1);
+      assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+      assert.equal(h.server.calls.filter(call => call.method === "turn/steer").length, 0);
+    } finally {
+      await h.close();
+    }
+  });
+}
+
+test("a previously archived router stays archived and keeps its original receipt across restarts", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    h.message("pending", "Inspect this project");
+    await h.app.pump();
+    const main = h.main();
+    const saved = RecordSchema.parse(h.app.store.session(h.app.masterId)).messages;
+    await h.app.close();
+    h.server.archived.add(main);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await assert.rejects(h.restart(), /is archived/);
+      assert.ok(h.server.archived.has(main));
+    }
+    h.server.archived.delete(main); // Restored explicitly outside the router.
+    await h.restart();
+    await h.app.pump();
+    assert.equal(h.main(), main);
+    assert.deepEqual(RecordSchema.parse(h.app.store.session(h.app.masterId)).messages, saved);
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+    assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 1);
+    assert.equal(h.server.calls.some(call => call.method === "thread/unarchive"), false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a confirmed missing router can still be replaced to finish a pending decision", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    h.message("pending", "Inspect this project");
+    await h.app.pump();
+    const main = h.main();
+    await h.app.close();
+    h.server.failure = (method, params) =>
+      method === "thread/resume" && params.threadId === main
+        ? Object.assign(new Error(`no rollout found for thread id ${main}`), { code: -32600 })
+        : undefined;
+    await h.restart();
+    await h.app.pump();
+    assert.notEqual(h.main(), main);
+    assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 2);
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("replacing a missing router keeps an unacknowledged prompt blocked", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    const prompt = () => h.app.workers.sessions.prompt(h.app.masterId, "once", "Inspect", "steer");
+    h.server.failure = method => method === "turn/start" ? new Error("Response lost") : undefined;
+    await assert.rejects(prompt(), /Response lost/);
+    const main = h.main();
+    await h.app.close();
+    h.server.failure = (method, params) =>
+      method === "thread/resume" && params.threadId === main
+        ? Object.assign(new Error(`thread not found: ${main}`), { code: -32600 })
+        : undefined;
+    await h.restart();
+    assert.notEqual(h.main(), main);
+    await assert.rejects(prompt(), /unknown outcome/);
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+  } finally {
+    await h.close();
+  }
+});
 
 test("reopening a bound chat preserves its disabled source until a person enables it", async () => {
   const h = fixture();
@@ -64,6 +245,7 @@ test("routes through native tools, delivers the complete goal, and recovers a wo
       JSON.stringify(h.server.calls.find(call => call.method === "turn/start")?.params.collaborationMode),
       /Assess proactive candidates yourself/,
     );
+    const restartingAt = h.server.calls.length;
     await h.restart();
     await h.app.pump();
     assert.equal(
@@ -71,25 +253,12 @@ test("routes through native tools, delivers the complete goal, and recovers a wo
       2,
       "Router and worker sessions are reused",
     );
-    // Each is unloaded and restored first, so the engine takes the new tool server instead of the dead one (10 Nov).
-    const reloaded = h.server.calls
-      .filter(call => call.method === "thread/unarchive")
-      .map(call => call.params.threadId);
-    assert.ok(reloaded.includes(worker), "The worker session is reloaded after a restart");
-    const unarchived = h.server.calls.findIndex(
-      call => call.method === "thread/unarchive" && call.params.threadId === worker,
-    );
-    assert.ok(
-      h.server.calls
-        .slice(unarchived)
-        .some(
-          call =>
-            call.method === "thread/resume" &&
-            call.params.threadId === worker &&
-            (call.params.config as Record<string, unknown> | undefined)?.["mcp_servers.elpis_mother"],
-        ),
-      "The reloaded worker gets the new tool server",
-    );
+    const restarted = h.server.calls.slice(restartingAt);
+    for (const threadId of [h.main(), worker]) {
+      const first = restarted.find(call => call.method === "thread/resume" && call.params.threadId === threadId);
+      assert.ok((first?.params.config as Record<string, unknown> | undefined)?.["mcp_servers.elpis_mother"]);
+    }
+    assert.equal(restarted.some(call => ["thread/archive", "thread/unarchive"].includes(call.method)), false);
     await h.call(worker, "orchestrator_report", { state: "ready", summary: "Focused checks passed." });
     await h.app.pump();
     assert.equal(h.app.store.tickets.get(ticket.id)?.ended?.outcome, "completed");

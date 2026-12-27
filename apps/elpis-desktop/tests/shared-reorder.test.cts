@@ -18,7 +18,7 @@ async function eventually(check: () => Promise<void>) {
 }
 
 test('ReorderItem preserves agent indentation when a context menu supplies its own inline style', () => {
-  const { transpileModule, ModuleKind, JsxEmit } = require('typescript');
+  const { transpileModule, ModuleKind, JsxEmit } = require('@typescript/typescript6');
   const React = require('react');
   const source = readFileSync(path.join(__dirname, '../components/reorder.tsx'), 'utf8');
   const code = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.ReactJSX } }).outputText;

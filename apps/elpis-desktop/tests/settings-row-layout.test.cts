@@ -114,3 +114,63 @@ test('short and narrow Settings keep controls clear of their labels, including e
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });
+
+test('General edits the default folder in place and keeps the saved path after refusal and Escape', async () => {
+  const { settingsFixture, visit } = require('./settings-row-audit.cts');
+  const app = await settingsFixture();
+  try {
+    const page: import('playwright-core').Page = app.page;
+    await visit(page, 'General');
+    const title = 'Default folder for new chats';
+    const row = page.locator('[data-slot="settings-row"]').filter({ hasText: title });
+    const change = row.getByRole('button', { name: 'Change', exact: true });
+    const input = row.getByRole('textbox', { name: title });
+    const path = row.locator('.settings-path');
+    const metrics = (target: import('playwright-core').Locator) => target.evaluate(node => {
+      const style = getComputedStyle(node);
+      const box = node.getBoundingClientRect();
+      const frame = node.closest('[data-slot="settings-row"]')!.getBoundingClientRect();
+      return {
+        left: box.left - frame.left, top: box.top - frame.top, width: box.width, height: box.height,
+        type: [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.color],
+      };
+    });
+    const saved = '/projects/' + 'long-folder/'.repeat(8) + 'نمونه';
+    const edit = async (width: number) => {
+      await page.setViewportSize({ width, height: 900 });
+      await change.scrollIntoViewIfNeeded();
+      const before = await metrics(path);
+      await change.click();
+      await input.waitFor();
+      assert.ok(await input.evaluate(node => node === document.activeElement));
+      const after = await metrics(input);
+      assert.deepEqual(after.type, before.type);
+      for (const key of ['left', 'top', 'width', 'height'] as const)
+        assert.ok(Math.abs(after[key] - before[key]) <= 1, JSON.stringify({ width, key, before, after }));
+    };
+
+    await edit(1280);
+    await input.fill(saved);
+    await input.press('Enter');
+    await change.waitFor();
+    assert.equal(await path.getAttribute('title'), saved);
+
+    await edit(1280);
+    await input.fill('/discard');
+    await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await change.waitFor();
+    assert.equal(await path.getAttribute('title'), saved);
+
+    await edit(400);
+    assert.equal(await input.inputValue(), saved);
+    await input.fill('relative/path');
+    await row.getByRole('button', { name: 'Save', exact: true }).click();
+    await row.getByRole('alert').waitFor();
+    assert.equal(await input.inputValue(), 'relative/path');
+    await input.press('Escape');
+    await change.waitFor();
+    assert.equal(await row.getByRole('alert').count(), 0);
+    assert.equal(await path.getAttribute('title'), saved);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});

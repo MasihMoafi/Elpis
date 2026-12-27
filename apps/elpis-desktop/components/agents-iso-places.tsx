@@ -170,17 +170,20 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
                 };
               }}
             >
-              {scene.renamingFrame === frame.id ? (
-                <CanvasTextEdit
-                  label="Frame name"
-                  maxLength={120}
-                  value={frame.title}
-                  onSave={title => scene.onFrameName(frame.id, title)}
-                  onCancel={() => scene.onFrameName(frame.id, null)}
-                />
-              ) : (
-                <strong>{frame.title}</strong>
-              )}
+              <strong>
+                {scene.renamingFrame === frame.id ? (
+                  <CanvasTextEdit
+                    inline
+                    label="Frame name"
+                    maxLength={120}
+                    value={frame.title}
+                    onSave={title => scene.onFrameName(frame.id, title)}
+                    onCancel={() => scene.onFrameName(frame.id, null)}
+                  />
+                ) : (
+                  frame.title
+                )}
+              </strong>
             </div>
           </div>
         );
@@ -251,29 +254,31 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
               onPointerEnter={() => scene.setHovered(place.id)}
               onPointerLeave={() => scene.setHovered(current => (current === place.id ? null : current))}
             >
+              {place.kind === "mother" && scene.workflowIdentity && <WorkflowMark identity={scene.workflowIdentity} />}
+              {place.kind === "agent" && <b className="iso-badge">{scene.wave.get(place.id) ?? "–"}</b>}
               {scene.renaming === place.id ? (
-                <CanvasTextEdit
-                  value={scene.titleOf(place.id)}
-                  label="Rename agent"
-                  maxLength={256}
-                  onSave={title => {
-                    scene.onRename(place.id, title);
-                    scene.setRenaming(null);
-                    scene.root.current?.focus();
-                  }}
-                  onCancel={() => {
-                    scene.setRenaming(null);
-                    scene.root.current?.focus();
-                  }}
-                />
+                <span>
+                  <span aria-hidden="true" className="invisible block overflow-hidden">
+                    {scene.titleOf(place.id)}
+                  </span>
+                  <CanvasTextEdit
+                    inline
+                    value={scene.titleOf(place.id)}
+                    label="Rename agent"
+                    maxLength={256}
+                    onSave={title => {
+                      scene.onRename(place.id, title);
+                      scene.setRenaming(null);
+                      scene.root.current?.focus();
+                    }}
+                    onCancel={() => {
+                      scene.setRenaming(null);
+                      scene.root.current?.focus();
+                    }}
+                  />
+                </span>
               ) : (
-                <>
-                  {place.kind === "mother" && scene.workflowIdentity && (
-                    <WorkflowMark identity={scene.workflowIdentity} />
-                  )}
-                  {place.kind === "agent" && <b className="iso-badge">{scene.wave.get(place.id) ?? "–"}</b>}
-                  {scene.full.has(place.id) && <span title={scene.titleOf(place.id)}>{scene.titleOf(place.id)}</span>}
-                </>
+                scene.full.has(place.id) && <span title={scene.titleOf(place.id)}>{scene.titleOf(place.id)}</span>
               )}
             </span>
           );

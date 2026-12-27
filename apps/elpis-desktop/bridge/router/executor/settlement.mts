@@ -66,18 +66,20 @@ export class WorkerSettlement {
   /** When a person's message typed into a worker's Session last started a turn, by ticket. */
   private readonly personal = new Map<string, string>();
   /** Stop what a ticket's worker runs in the background (see `stopBackground`). */
-  stopWork(ticketId: string, reason: string, keepInbox = false): void {
-    this.track(ticketId, stopBackground(this.host.context, workerSessionId(ticketId), reason, keepInbox));
+  stopWork(ticketId: string, reason: string, keepInbox = false): Promise<void> {
+    return this.track(ticketId, stopBackground(this.host.context, workerSessionId(ticketId), reason, keepInbox));
   }
-  /** A stop of a ticket's background work, which a launch or a delivery of the ticket waits for while it runs. */
-  private track(ticketId: string, stop: Promise<void>): void {
-    const entry: Promise<void> = Promise.all([this.stopping.get(ticketId), stop.catch(() => {})])
-      .then(() => {})
-      .finally(() => {
-        if (this.stopping.get(ticketId) === entry) this.stopping.delete(ticketId);
-      });
+  /** Launches wait for all stops to settle. Releasing a worker also requires successful cleanup. */
+  private track(ticketId: string, stop: Promise<void>): Promise<void> {
+    const stopped = Promise.allSettled([this.stopping.get(ticketId), stop]).then(([, result]) => {
+      if (result.status === "rejected") throw result.reason;
+    });
+    const entry = stopped.catch(() => {}).finally(() => {
+      if (this.stopping.get(ticketId) === entry) this.stopping.delete(ticketId);
+    });
     this.stopping.set(ticketId, entry);
-    void this.background(stop);
+    void this.background(stopped);
+    return stopped;
   }
   /** Wait for a stop of the ticket's background work that runs, unless the host stops first. */
   async stopped(ticketId: string): Promise<void> {
@@ -110,7 +112,7 @@ export class WorkerSettlement {
    * collected, so none wakes the worker outside a slot, and the worker reads of each at its next turn.
    */
   private handOff(ticketId: string, agent: Agent): void {
-    this.track(ticketId, stopSubagents(this.host.context, agent, true));
+    void this.track(ticketId, stopSubagents(this.host.context, agent, true));
     const left = this.left.get(ticketId) ?? { jobs: new Set<string>(), collect: new AbortController() };
     this.left.set(ticketId, left);
     for (const job of runningJobs(this.host.context, agent.id, left.jobs)) {

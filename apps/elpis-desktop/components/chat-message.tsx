@@ -101,6 +101,7 @@ export function ChatMessage({
   editDraft,
   onEditDraftChange,
   editPending,
+  editAwaitingRecord,
   editError,
   mediaBase,
   pendingImages,
@@ -133,6 +134,7 @@ export function ChatMessage({
   editDraft?: string;
   onEditDraftChange?: (value: string | null) => void;
   editError?: string | undefined;
+  editAwaitingRecord?: boolean | undefined;
   editPending?: boolean;
   mediaBase?: string;
   pendingImages?: PendingImages;
@@ -262,6 +264,7 @@ export function ChatMessage({
         editDraft={editDraft}
         onEditDraftChange={onEditDraftChange}
         editPending={editPending}
+        editAwaitingRecord={editAwaitingRecord}
         editError={editError}
         time={time}
         version={version}

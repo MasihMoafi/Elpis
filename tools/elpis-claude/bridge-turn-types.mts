@@ -35,6 +35,7 @@ export type Dependencies = {
     acpErrorMessage: (error: {
         signedOut?: boolean;
         message?: string;
+        data?: { details?: unknown } | null;
     } | null | undefined, agent?: ProviderAgent) => string | undefined;
     RECONNECT_MS: number;
     RECONNECT_NOTE: string;
@@ -62,6 +63,7 @@ export type Dependencies = {
     threadEnvironment: Map<string, Record<string, string>>;
     claudeModel: Map<string, string>;
     claudeEffort: Map<string, string>;
+    claudeServiceTier: Map<string, string>;
     materializedProviders: Set<string>;
     sessionModel: Map<string, string>;
     threadAccess: Map<string, {
@@ -73,6 +75,7 @@ export type Dependencies = {
     accessModeOf: (threadId: string, agent: string, ask: boolean) => Mode;
     sandboxOf: (threadId: string) => Ceiling;
     sessionMode: Map<string, string>;
+    bindSessionUsage: (threadId: string, loaded: Store[string] | undefined) => void;
     tokenSums: Map<string, UsageTotals>;
     ctxChars: Map<string, ContextChars>;
     devChars: Map<string, number>;
@@ -91,7 +94,7 @@ export type Dependencies = {
     activeTurns: Map<string, ProviderTurn>;
     reconnects: Map<string, NodeJS.Timeout>;
     pendingMirrors: Map<string, Promise<void>>;
-    priorTranscript: (threadId: string) => Promise<string>;
+    priorTranscript: (threadId: string, reportSeed?: (seed: import("./credit-context.mts").CreditSeed) => void) => Promise<string>;
     askTui: (method: string, params: NoticeParams, toolPermission?: boolean) => Promise<{
         decision?: string;
     } | null>;

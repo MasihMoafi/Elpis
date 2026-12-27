@@ -2,6 +2,8 @@
 // Default: deterministic engine contract; A124_ENGINE=/absolute/native/binary: real runtime gate.
 // A124: follow-ups, late steering replies and reconnects must retain answers and completion.
 import assert from "node:assert/strict";
+import WebSocket from "ws";
+import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -47,7 +49,21 @@ async function steerNewTurn(client: DesktopClientType, id: unknown, body: unknow
 const source = fileURLToPath(new URL("../", import.meta.url));
 const engine = process.env.A124_ENGINE ?? path.join(source, "test/fake-app-server.mts");
 const standInEngine = /fake-app-server\.mts$/.test(engine);
-const lines = (file: string): Entry[] => fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+const lines = fixtureLog<Entry>;
+
+test("a polled provider log exposes only complete records and rejects malformed lines", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "provider-log-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "events.jsonl");
+  assert.deepEqual(lines(file), []);
+  fs.writeFileSync(file, '{"method":"session/cancel"}\n{"method":"session/');
+  assert.deepEqual(lines(file), [{ method: "session/cancel" }]);
+  fs.appendFileSync(file, 'prompt"}\n');
+  assert.deepEqual(lines(file).map(event => event.method), ["session/cancel", "session/prompt"]);
+  fs.appendFileSync(file, '{invalid}\n');
+  assert.throws(() => lines(file), SyntaxError);
+});
+
 async function until<T>(check: () => T | Promise<T>, label: string, ms = 5000): Promise<Exclude<T, false | 0 | "" | null | undefined>> {
   for (const end = Date.now() + ms; Date.now() < end; await pause(10)) { const value = await check(); if (value) return value as Exclude<T, false | 0 | "" | null | undefined>; }
   assert.fail(label);
@@ -84,7 +100,7 @@ async function fixture(t: TestContext, extra: NodeJS.ProcessEnv = {}, { model = 
     child.stderr.on("data", data => { errors += data; });
     bridges.push(child); return child;
   };
-  const bridge = launch();
+  let bridge = launch();
   const clients: DesktopClientType[] = [];
   t.after(async () => {
     clients.forEach(client => client.close());
@@ -116,7 +132,7 @@ async function fixture(t: TestContext, extra: NodeJS.ProcessEnv = {}, { model = 
     const ended = once(bridge, "exit");
     if (crash) process.kill(-required(bridge.pid), "SIGKILL"); else bridge.kill("SIGTERM");
     await ended;
-    launch();
+    bridge = launch();
     await until(() => {
       // The restarting bridge unlinks the stale socket before it binds, so the path can vanish between two checks.
       const next = fs.statSync(socketPath, { throwIfNoEntry: false });
@@ -126,7 +142,7 @@ async function fixture(t: TestContext, extra: NodeJS.ProcessEnv = {}, { model = 
     if (reconnect) { await until(() => desktop.client.connected, "the existing desktop reconnects"); return desktop; }
     return connect();
   };
-  return { ...desktop, id, root, connect, restart, bridge, env, carrier,
+  return { ...desktop, id, root, connect, restart, get bridge() { return bridge; }, env, carrier,
     freeze: async () => { bridge.kill("SIGSTOP"); await until(() => /^State:\s+T/m.test(fs.readFileSync(`/proc/${bridge.pid}/status`, "utf8")), "the old bridge is stopped before Claude writes"); },
     agent: () => lines(agentLog), store: (): Record<string, Session> => fs.existsSync(storeFile) ? JSON.parse(fs.readFileSync(storeFile, "utf8")) : {},
     release: () => fs.writeFileSync(release, ""), releaseTools: () => fs.writeFileSync(toolRelease, ""),
@@ -134,6 +150,61 @@ async function fixture(t: TestContext, extra: NodeJS.ProcessEnv = {}, { model = 
     releaseBetweenTools: () => fs.writeFileSync(env.FAKE_ACP_BETWEEN_TOOL_RELEASE, ""),
     ended: (turnId: string) => desktop.events.find(e => e.method === "turn/completed" && e.params.turn?.id === turnId) };
 }
+
+test("closing five provider side chats releases their native subscriptions and preserves the parent", { timeout: 30000 }, async t => {
+  const f = await fixture(t, {}, { prepare: (_root, env) => {
+    const file = path.join(env.ELPIS_HOME, "config.toml");
+    fs.writeFileSync(file, "thread_unload_delay_secs = 1\n" + fs.readFileSync(file, "utf8"));
+  } });
+  await f.client.resume(f.id, {});
+  const { turn } = await sendTurn(f.client, f.id, { text: "Parent history" });
+  await until(() => f.ended(turn.id), "parent answer");
+  const children = new Set<string>();
+  for (let i = 0; i < 5; i++) {
+    const { threadId } = await f.client.createSideChat(f.id, {});
+    children.add(threadId);
+    await f.client.closeSideChat(threadId, {});
+  }
+  assert.equal(children.size, 5);
+  if (standInEngine) {
+    const counts = () => new Map(fixtureLog<{ subscribers?: { threadId: string; count: number } }>(f.env.FAKE_ENGINE_LOG)
+      .flatMap(row => row.subscribers ? [[row.subscribers.threadId, row.subscribers.count] as const] : []));
+    await until(() => [...children].every(id => counts().get(id) === 0), "each native fork lost its subscriber");
+    assert.equal(counts().get(f.id), 1);
+  } else {
+    const observer = new WebSocket(`ws+unix://${f.env.ELPIS_BRIDGE_SOCKET}:/`);
+    t.after(() => observer.close());
+    await once(observer, "open");
+    let sequence = 0;
+    async function request(method: string, params: object) {
+      const id = ++sequence;
+      return new Promise<{ data?: string[] }>((resolve, reject) => {
+        function receive(raw: WebSocket.RawData) {
+          const response = JSON.parse(String(raw));
+          if (response.id !== id || response.method) return;
+          observer.off("message", receive);
+          if (response.error) reject(new Error(response.error.message));
+          else resolve(response.result);
+        }
+        observer.on("message", receive);
+        observer.send(JSON.stringify({ id, method, params }));
+      });
+    }
+    await request("initialize", { clientInfo: { name: "unload-observer", version: "1" } });
+    await until(async () => {
+      const { data } = await request("thread/loaded/list", {});
+      return data?.length === 1 && data[0] === f.id;
+    }, "only the selected parent stays loaded", 10000);
+    await f.client.setPermissions(f.id, { permissions: "ask" });
+    const next = await f.client.createThread({ model: "claude/sonnet", cwd: f.root }, "composer");
+    await until(async () => {
+      const { data } = await request("thread/loaded/list", {});
+      return data?.includes(next.thread.id) && !data.includes(f.id);
+    }, "switching away unloads the saved parent", 10000);
+    assert.equal((await f.client.resume(f.id, {})).permissions, "ask");
+  }
+  assert.equal((await f.client.readThreadMetadata(f.id)).id, f.id);
+});
 
 test("native nullable instructions reach Claude, refresh between turns and reject malformed fields", { timeout: 20000, skip: !standInEngine && "scripted schema responses, including malformed native output" }, async t => {
   const f = await fixture(t, {}, { prepare: (root, env) => {
@@ -362,6 +433,13 @@ test("A37: Stop on a Claude helper's thread stops only that helper, and its chat
   assert.deepEqual(f.agent().filter(e => e.method === "session/cancel").map(e => e.params?.sessionId), [`${f.agent().find(e => e.method === "session/prompt")?.params?.sessionId}-helper`], "only the helper is cancelled");
   assert.equal(required(required(f.ended(turn.id)).params.turn).status, "completed");
   await until(() => f.store()[helper.id]?.turns[0]?.status === "interrupted", "the helper's turn is saved as stopped");
+  const history = await f.client.readThread(helper.id);
+  assert.equal(history.thread.parentThreadId, f.id);
+  assert.equal(history.data.filter(entry => entry.item.type === "userMessage" && firstText(entry.item) === "find the notes").length, 1);
+  const reopened = await f.restart();
+  const restored = await reopened.client.readThread(helper.id);
+  assert.equal(restored.thread.parentThreadId, f.id);
+  assert.equal(restored.data.filter(entry => entry.item.type === "userMessage" && firstText(entry.item) === "find the notes").length, 1);
 });
 
 test("A128: desktop reload while a tool has waiting messages keeps their order and answer", { timeout: 20000 }, async t => {
@@ -547,7 +625,7 @@ test("Antigravity does not send stopped follow-ups in place of the next message"
   assert.ok(!answer.includes('first follow-up') && !answer.includes('second follow-up'));
 });
 
-test("a stopped turn with two delivered follow-ups can replace its first message", { timeout: 20000 }, async t => {
+async function stoppedWithFollowUps(t: TestContext) {
   const f = await fixture(t);
   const { turn } = await sendTurn(f.client, f.id, { text: "[wait] original long turn" });
   await until(() => f.agent().some(e => e.method === "session/prompt"), "the long turn starts");
@@ -557,6 +635,24 @@ test("a stopped turn with two delivered follow-ups can replace its first message
   await until(() => f.ended(turn.id), "the turn stops");
   const history = await f.client.readThread(f.id);
   assert.deepEqual([...history.data].reverse().filter(e => e.turnId === turn.id && e.item.type === "userMessage").map(e => firstText(e.item)), ["[wait] original long turn", "first follow-up", "second follow-up"]);
+  return { f, turn, history };
+}
+
+test("a provider follow-up can be rewound without replaying the preceding messages", { timeout: 20000 }, async t => {
+  const { f, turn, history } = await stoppedWithFollowUps(t);
+  const target = required(history.data.find(entry => entry.item.type === "userMessage" && firstText(entry.item) === "second follow-up"));
+  const restored = await f.client.rewind(f.id, {
+    action: "restore", beforeTurnId: turn.id, beforeUserMessageId: target.item.id, mode: "conversation", keepVersion: true,
+  });
+  assert.ok(restored && "thread" in restored && restored.thread);
+  const after = await f.client.readThread(restored.thread.id);
+  assert.deepEqual([...after.data].reverse().filter(e => e.item.type === "userMessage").map(e => firstText(e.item)),
+    ["[wait] original long turn", "first follow-up"]);
+  assert.equal(f.agent().filter(e => e.method === "session/prompt").length, 1);
+});
+
+test("a stopped turn with two delivered follow-ups can replace its first message", { timeout: 20000 }, async t => {
+  const { f, turn } = await stoppedWithFollowUps(t);
   const replaced = await f.client.revert(f.id, { beforeTurnId: turn.id, text: "replacement" });
   assert.ok(replaced && "turn" in replaced, replaced && "sendError" in replaced ? replaced.sendError : undefined);
   await until(() => f.ended(replaced.turn.id), "the replacement is answered");
@@ -711,6 +807,38 @@ for (const [message, expected] of [
   assert.equal(required(required(required(f.ended(turn.id)).params.turn).error).codexErrorInfo, expected);
 });
 
+test("an OpenAI credits API failure shows the provider's answer instead of a generic internal error", { timeout: 20000, skip: !standInEngine }, async t => {
+  const detail = "Your API key has expired. Create a new API key to continue.";
+  let failModels = true;
+  const api = createServer((req, res) => {
+    const expired = () => res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({
+      error: { message: detail, type: "invalid_request_error", param: null, code: "expired_secret_key" },
+    }));
+    if (req.method === "GET" && req.url === "/v1/models") {
+      if (failModels) return expired();
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        object: "list", data: [{ id: "gpt-6.2-astra", object: "model" }],
+      }));
+      return;
+    }
+    expired();
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== "string");
+  for (const failure of ["model list", "reply"] as const) {
+    failModels = failure === "model list";
+    const f = await fixture(t, {
+      OPENAI_CREDITS_API_KEY: "test-only", OPENAI_CREDITS_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
+    }, { model: "luna-test" });
+    const { turn } = await sendTurn(f.client, f.id, { text: "hello", model: "openai-credits/gpt-6.2-astra" });
+    await until(() => f.ended(turn.id), `the ${failure} failure ends`);
+    assert.equal(required(required(required(f.ended(turn.id)).params.turn).error).message, `401 ${detail}`);
+  }
+});
+
 test("a dropped connection retries on its own until Claude answers, without an ACP error", { timeout: 20000 }, async t => {
   const f = await fixture(t, { ELPIS_RECONNECT_MS: "300" }, { prepare: (root, env) => { env.FAKE_ACP_OFFLINE = path.join(root, "offline"); fs.writeFileSync(env.FAKE_ACP_OFFLINE, ""); } });
   await f.client.resume(f.id, {});
@@ -733,6 +861,85 @@ test("sending a message while offline retries at once, in place of the timed ret
   await until(() => f.ended(next.turn.id), "the message is answered");
   assert.equal(required(required(f.ended(next.turn.id)).params.turn).status, "completed");
   assert.equal(f.agent().filter(e => e.method === "session/prompt").length, 2, "no timed retry on top");
+});
+
+test("credit context retains assistant messages after reopening and restarting", { timeout: 25000, skip: !standInEngine }, async t => {
+  const model = "gpt-6.2-astra";
+  let round = 0;
+  const api = createServer((req, res) => {
+    if (req.url === "/v1/models") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+      object: "list", data: [{ id: model, object: "model" }],
+    }));
+    if (req.url !== "/v1/responses") return res.writeHead(404).end();
+    if (round++ === 0) {
+      const output = [{ type: "function_call", id: "fc_1", call_id: "call_1", name: "unavailable_tool", arguments: "{}" }];
+      const response = { id: "resp_tool", status: "completed", output, usage: { input_tokens: 18000, output_tokens: 100, total_tokens: 18100, input_tokens_details: { cached_tokens: 4000 } } };
+      return res.writeHead(200, { "content-type": "text/event-stream" }).end(
+        `data: ${JSON.stringify({ type: "response.completed", response })}\n\ndata: [DONE]\n\n`);
+    }
+    const text = "answer ".repeat(200);
+    const output = [{ type: "message", role: "assistant", id: "msg_test", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }];
+    const response = { id: "resp_test", status: "completed", output, usage: { input_tokens: 20000, input_tokens_details: { cached_tokens: 16000 }, output_tokens: 350, total_tokens: 20350 } };
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(
+      `data: ${JSON.stringify({ type: "response.output_text.delta", delta: text })}\n\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\ndata: [DONE]\n\n`);
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== "string");
+  const f = await fixture(t, { OPENAI_CREDITS_API_KEY: "test-only", OPENAI_CREDITS_BASE_URL: `http://127.0.0.1:${address.port}/v1` }, {
+    model: "luna-test", prepare: (_, env) => fs.writeFileSync(path.join(env.ELPIS_HOME, "models_cache.json"),
+      JSON.stringify({ models: [{ slug: model, context_window: 272000 }] })),
+  });
+  await f.client.resume(f.id, {}); // Select it in the composer rather than running a background task.
+  const { turn } = await sendTurn(f.client, f.id, { text: "hello", model: `openai-credits/${model}` });
+  await until(() => f.ended(turn.id), "credit turn ends");
+  assert.equal(f.ended(turn.id)?.params.turn?.status, "completed", f.ended(turn.id)?.params.turn?.error?.message);
+  const { ledger: live, cache } = await f.client.context(f.id);
+  assert.equal(round, 2);
+  assert.equal(cache?.last?.prompt, 20000);
+  assert.equal(cache?.last?.cacheRead, 16000);
+  assert.equal(cache?.total?.prompt, 38000);
+  assert.equal(cache?.total?.cacheRead, 20000);
+  assert.equal(live.used, 20350);
+  assert.equal(live.window, 272000);
+  assert.ok(live.categories.some(row => row.id === "agentMessages" && row.tokens > 0));
+  const checkRestored = async (client: DesktopClientType) => {
+    await client.resume(f.id, {});
+    await until(async () => (await client.context(f.id)).ledger.used === live.used, "credit context restored", 2000);
+    assert.deepEqual((await client.context(f.id)).ledger, live);
+    assert.deepEqual((await client.context(f.id)).cache, cache);
+  };
+  await checkRestored((await f.connect()).client);
+  const { client, events } = await f.restart();
+  await checkRestored(client);
+  await checkRestored(client); // Replaying the same snapshot must not add it again.
+  const next = await sendTurn(client, f.id, { text: "continue", model: `openai-credits/${model}` });
+  const completed = await until(() => events.find(e => e.method === "turn/completed" && e.params.turn?.id === next.turn.id), "credit turn after restart ends");
+  assert.equal(completed.params.turn?.status, "completed", completed.params.turn?.error?.message);
+  assert.equal(round, 3);
+  const continued = await client.context(f.id);
+  assert.equal(continued.ledger.used, 20350);
+  assert.deepEqual(continued.cache?.last, cache?.last);
+  assert.equal(continued.cache?.total?.prompt, 58000);
+  assert.equal(continued.cache?.total?.cacheRead, 36000);
+  assert.equal(continued.cache?.total?.uncached, 22000);
+
+  // The bridge still has a snapshot, but the adapter can no longer load its history.
+  const previous = required(f.store()[f.id]?.session);
+  fs.unlinkSync(path.join(f.env.ELPIS_HOME, "openai-credits", previous + ".json"));
+  const replacement = await f.restart();
+  await replacement.client.resume(f.id, {});
+  await until(async () => (await replacement.client.context(f.id)).cache?.total?.prompt === 58000, "latest snapshot replayed");
+  const fresh = await sendTurn(replacement.client, f.id, { text: "start again", model: `openai-credits/${model}` });
+  const done = await until(() => replacement.events.find(e => e.method === "turn/completed" && e.params.turn?.id === fresh.turn.id), "replacement turn ends");
+  assert.equal(done.params.turn?.status, "completed", done.params.turn?.error?.message);
+  assert.notEqual(required(f.store()[f.id]?.session), previous);
+  const reset = await replacement.client.context(f.id);
+  assert.equal(reset.cache?.total?.prompt, 20000);
+  assert.equal(reset.cache?.total?.cacheRead, 16000);
+  assert.equal(reset.cache?.total?.uncached, 4000);
 });
 
 test("a completed chat survives a graceful bridge restart with several turns in order", { timeout: 20000 }, async t => {

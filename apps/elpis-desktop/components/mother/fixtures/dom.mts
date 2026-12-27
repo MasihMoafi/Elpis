@@ -2,7 +2,7 @@
 import { registerHooks } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { JSDOM } from "jsdom";
 
 const appRoot = new URL("../../../", import.meta.url);

@@ -10,6 +10,49 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const { checkZenLeaf } = require('./controls.cts');
 const { loveSpotFixture }: { loveSpotFixture(options: LoveSpotOptions): Promise<LoveSpotFixture> } = require('./love-spot-fixture.cts');
 
+test('Matilda moves before saving and a refused reversal restores the confirmed position', async t => {
+  const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
+  const pinSave = Promise.withResolvers<void>(), unpinSave = Promise.withResolvers<void>();
+  let pinned = false, refuse = true;
+  const f = await fixture({ width: 1000, height: 800, routes: {
+    '/api/love-spot/companion': async body => {
+      if (body?.action === 'pin') { await pinSave.promise; pinned = true; }
+      if (body?.action === 'unpin') {
+        await unpinSave.promise;
+        if (refuse) return { __http: 400, error: 'Could not change placement.' };
+        pinned = false;
+      }
+      return { pinned, favorite: null, music: null, reason: '' };
+    },
+  } });
+  t.after(() => { pinSave.resolve(); unpinSave.resolve(); return f.close(); });
+  await f.open('chat-a');
+  const pin = f.page.getByRole('button', { name: 'Pin Matilda', exact: true });
+  const pet = f.page.getByRole('region', { name: 'Pinned Matilda' });
+  const unpin = pet.getByRole('button', { name: 'Unpin Matilda' });
+  await pin.click();
+  await pet.waitFor({ timeout: 1500 });
+  assert.equal(pinned, false);
+  await pet.hover();
+  await unpin.click();
+  await pin.waitFor({ timeout: 1500 });
+  assert.ok(await pin.isEnabled(), 'another click is available during the save');
+  const unpinStarted = f.page.waitForRequest(request =>
+    request.url().endsWith('/love-spot/companion') && request.postDataJSON()?.action === 'unpin');
+  pinSave.resolve();
+  await unpinStarted;
+  assert.ok(await pin.isVisible(), 'confirming the first click does not undo the second');
+  unpinSave.resolve();
+  await pet.getByRole('alert').filter({ hasText: 'Could not change placement.' }).waitFor();
+  assert.ok(pinned);
+  refuse = false;
+  await pet.hover();
+  await unpin.click();
+  await pin.waitFor();
+  await f.page.waitForFunction(() => !document.querySelector('.matilda-alert'));
+  assert.deepEqual(f.errors, []);
+});
+
 test('the pin handles /clear locally and protects an active reply and the main draft', async t => {
   const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
@@ -279,11 +322,22 @@ for (const colorScheme of ['light'] as const) test(`Matilda mini chat, mute and 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const signal = mini.locator('.matilda-signal');
   await signal.waitFor();
-  for (const opacity of ['1', '0', '1']) {
-    await page.waitForFunction(value => {
-      const heart = document.querySelector('.matilda-signal');
-      return heart && getComputedStyle(heart).opacity === value;
-    }, opacity, { timeout: 3000 });
+  // Inspect the painted opacity between endpoints. A hard blink also visits 1, 0, 1.
+  const fade = await signal.evaluate(heart => {
+    const [pulse] = heart.getAnimations();
+    if (!pulse?.effect) throw Error('Missing reply pulse');
+    const duration = Number(pulse.effect.getComputedTiming().duration);
+    pulse.pause();
+    const samples = Array.from({ length: 9 }, (_, i) => {
+      pulse.currentTime = duration * i / 8;
+      return Number(getComputedStyle(heart).opacity);
+    });
+    pulse.play();
+    return samples;
+  });
+  assert.deepEqual([fade[0], fade[4], fade[8]], [1, 0, 1]);
+  for (let i = 1; i < fade.length; i++) {
+    assert.ok(i <= 4 ? fade[i]! < fade[i - 1]! : fade[i]! > fade[i - 1]!, 'the heart fades out and back in');
   }
   await slowStarted;
   await mini.getByRole('log').getByText('Slow message', { exact: true }).waitFor({ timeout: 1000 });
@@ -419,6 +473,124 @@ test('pin history keeps personal files separate from generated board instruction
     await log.getByText('Only a file', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
   }
+  assert.deepEqual(f.errors, []);
+});
+
+test('the bar and open Matilda thread share follow-ups before recording without flashing on receipt', async t => {
+  const { fixture }: typeof import('./parity-fixture.cts') = require('./parity-fixture.cts');
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const thread = { id: 'chat-a' };
+  const follow = (text: string): Entry => ({
+    turnId: 't4', item: { id: text, type: 'userMessage', content: [{ type: 'text', text }] },
+  });
+  const snapshot = { busy: true, activeTurnId: 't4', thread, entries: [follow('Run them.')] };
+  const f = await fixture({ width: 1340, height: 800, running: true,
+    threads: [{ id: thread.id, name: 'Love Spot', cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai' }],
+    routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: thread.id, reason: '' }),
+    '/api/love-spot/talk': () => snapshot,
+    '/api/threads/chat-a/steer': () => ({ turnId: 't4' }),
+  } });
+  t.after(() => f.close());
+  await f.open(thread.id);
+  const page = f.page as unknown as Page;
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const signal = await page.locator('.matilda-signal').elementHandle();
+  const mark = page.locator('.thread-row.love-chat .thread-dot[data-state="working"]');
+  await mark.waitFor();
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
+  const full = page.locator('.composer-working .turn-working-signal');
+  await full.waitFor();
+  await page.waitForFunction(() => {
+    const signals = document.querySelectorAll('.thread-row.love-chat .thread-dot[data-state="working"], .matilda-signal, .composer-working .turn-working-signal');
+    return signals.length === 3 && Array.from(signals).every(node =>
+      node.getAnimations().some(animation => animation.startTime === 0));
+  });
+  const marks = await full.evaluate(chat => [chat, document.querySelector('.matilda-signal')!,
+    document.querySelector('.thread-row.love-chat .thread-dot[data-state="working"]')!].map(node => ({
+    shape: node.querySelector('svg')!.dataset.shape,
+    opacity: Number(getComputedStyle(node).opacity),
+    animation: node.getAnimations({ subtree: true }).map(animation => [animation.startTime, animation.effect?.getTiming().duration]),
+  })));
+  assert.deepEqual(marks[0]?.animation, [[0, 1200], [0, 4000]]);
+  assert.deepEqual(marks[1], marks[0], 'opening the bar keeps its fade and rotation aligned with the full chat');
+  assert.deepEqual(marks[2], marks[0], 'the sidebar shows the same working signal as the full chat');
+  assert.equal(await page.locator('.composer-working .live-label').evaluate(label => getComputedStyle(label).opacity), '1');
+  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals-light.png' });
+  const bar = page.locator('.matilda-mini-messages');
+  const main = page.locator('.chat-scroll');
+  const words = ['Sent in the bar', 'Sent in the thread'];
+  for (const [label, text] of [['Matilda', words[0]!], ['Elpis', words[1]!]] as const) {
+    const field = page.getByRole('textbox', { name: 'Message ' + label, exact: true });
+    await field.fill(text);
+    await field.press('Enter');
+    for (const view of [bar, main]) await view.getByText(text, { exact: true }).waitFor();
+  }
+  const bubble = await bar.locator('.matilda-mini-message').filter({ hasText: words[0]! }).elementHandle();
+  for (const text of words) {
+    const entry = follow(text);
+    snapshot.entries.push(entry);
+    f.emitLoveTalk(snapshot);
+    f.emit('message', { method: 'item/completed', params: { threadId: thread.id, ...entry } });
+  }
+  await page.waitForTimeout(200);
+  assert.ok(await bubble?.evaluate(node => node.isConnected), 'recording preserves the visible bubble');
+  assert.ok(await signal?.evaluate(node => node.isConnected), 'acknowledging messages never restarts the pulse');
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await page.waitForFunction(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const cues = await mark.evaluate(row => [row, document.querySelector('.matilda-signal')!,
+    document.querySelector('.composer-working .turn-working-signal')!].map(node => {
+    const icon = node.querySelector('svg')!;
+    const { width, height } = icon.getBoundingClientRect();
+    const animations = node.getAnimations({ subtree: true });
+    return { width, height, shape: icon.dataset.shape, pulse: animations.map(a => [a.startTime, a.playState]) };
+  }));
+  assert.ok(cues[0]?.shape && cues[0].width > 0);
+  assert.deepEqual(cues[0].pulse, [[0, 'running']]);
+  assert.deepEqual(cues[1], cues[0], 'same working mark and pulse, without rotation');
+  assert.deepEqual(cues[2], cues[0], 'the full chat keeps the same pulse without rotation');
+  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals.png' });
+  for (const view of [bar, main]) {
+    const rendered = await view.innerText();
+    assert.ok(rendered.indexOf(words[0]!) < rendered.indexOf(words[1]!));
+    for (const text of words) assert.equal(rendered.split(text).length, 2);
+  }
+  assert.deepEqual(f.errors, []);
+});
+
+test('reopening a pin keeps read notices in history and shows the latest unanswered message', async t => {
+  const { fixture }: typeof import('./parity-fixture.cts') = require('./parity-fixture.cts');
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const entries: Entry[] = [{ turnId: 'notice-first', item: { id: 'notice-first', type: 'agentMessage', text: 'First reminder' } }];
+  const f = await fixture({ width: 1000, height: 800, routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', reason: '' }),
+    '/api/love-spot/talk': () => ({ entries, busy: false }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page = f.page as unknown as Page;
+  const open = page.getByRole('button', { name: 'Chat with Matilda', exact: true });
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  await open.click();
+  const first = mini.getByText('First reminder', { exact: true });
+  await first.waitFor();
+  await page.keyboard.press('Escape');
+  await mini.waitFor({ state: 'hidden' });
+  await page.reload();
+  await open.click();
+  await mini.getByRole('button', { name: 'Show earlier messages' }).waitFor();
+  assert.equal(await first.count(), 0);
+  await mini.getByRole('button', { name: 'Show earlier messages' }).click();
+  await first.waitFor();
+  await page.keyboard.press('Escape');
+  await mini.waitFor({ state: 'hidden' });
+  entries.push({ turnId: 'old', item: { id: 'answer', type: 'agentMessage', text: 'Earlier answer' } },
+    { turnId: 'new', item: { id: 'question', type: 'userMessage', content: [{ type: 'text', text: 'Latest question' }] } });
+  await open.click();
+  await mini.getByText('Latest question', { exact: true }).waitFor();
+  assert.equal(await first.count(), 0);
+  f.emitLoveTalk({ entries: [...entries, { turnId: 'notice-next', item: { id: 'notice-next', type: 'agentMessage', text: 'Next reminder' } }], busy: false });
+  await mini.getByText('Next reminder', { exact: true }).waitFor();
   assert.deepEqual(f.errors, []);
 });
 

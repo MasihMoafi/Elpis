@@ -9,6 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
+import { readCreditParts } from "../credit-context.mts";
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 
 const source = fileURLToPath(new URL("..", import.meta.url));
@@ -28,16 +29,20 @@ type JsonRpc = {
 };
 
 type RecordedRequest = {
+  authorization?: string;
   model?: string;
   reasoning?: { effort?: string };
+  service_tier?: string;
   tools?: { name?: string }[];
   input?: unknown[];
 };
 
 async function startMockOpenAI(t: TestContext, responder: (body: RecordedRequest, index: number) => Record<string, unknown>[]) {
   const requests: RecordedRequest[] = [];
+  const modelRequests: (string | null)[] = [];
   const server = createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/v1/models") {
+      modelRequests.push(req.headers.authorization ?? null);
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
         object: "list",
         data: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol"].map(id => ({ id, object: "model", created: 1, owned_by: "openai" })),
@@ -48,6 +53,7 @@ async function startMockOpenAI(t: TestContext, responder: (body: RecordedRequest
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw) as RecordedRequest;
+      body.authorization = req.headers.authorization ?? undefined;
       const idx = requests.length;
       requests.push(body);
       const output = responder(body, idx);
@@ -68,7 +74,7 @@ async function startMockOpenAI(t: TestContext, responder: (body: RecordedRequest
     server.closeAllConnections();
     return new Promise<void>(resolve => server.close(() => resolve()));
   });
-  return { baseUrl: `http://127.0.0.1:${addr.port}/v1`, requests };
+  return { baseUrl: `http://127.0.0.1:${addr.port}/v1`, requests, modelRequests };
 }
 
 class AcpClient {
@@ -130,6 +136,40 @@ function answerMessage(text: string) {
   return { type: "message", role: "assistant", id: "msg_1", status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
 }
 
+test("a replaced openai-credits.env key is used without restarting the credits adapter", { timeout: 10_000 }, async t => {
+  const root = createTestTempDir(path.join(os.tmpdir(), "elpis-credit-key-reload-"));
+  t.after(() => removeTestTempDir(root));
+  const elpisHome = path.join(root, "elpis-home");
+  const ws = path.join(root, "workspace");
+  const configHome = path.join(root, "xdg-config");
+  fs.mkdirSync(path.join(elpisHome, "openai-credits"), { recursive: true });
+  fs.mkdirSync(path.join(configHome, "elpis"), { recursive: true });
+  fs.mkdirSync(ws, { recursive: true });
+  const keyFile = path.join(configHome, "elpis", "openai-credits.env");
+  fs.writeFileSync(keyFile, "OPENAI_API_KEY=test-first-key\n", { mode: 0o600 });
+
+  const mock = await startMockOpenAI(t, () => [answerMessage("ok")]);
+  const acp = new AcpClient({
+    PATH: process.env.PATH,
+    HOME: root,
+    ELPIS_HOME: elpisHome,
+    XDG_CONFIG_HOME: configHome,
+    OPENAI_CREDITS_BASE_URL: mock.baseUrl,
+  }, ws);
+  t.after(() => acp.close());
+
+  await acp.call("initialize", { protocolVersion: 1 });
+  const first = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { ephemeral: true } });
+  assert.equal(mock.modelRequests.at(-1), "Bearer test-first-key");
+
+  fs.writeFileSync(keyFile, "OPENAI_API_KEY=test-second-key\n", { mode: 0o600 });
+  await acp.call("session/prompt", { sessionId: first.sessionId, prompt: [{ type: "text", text: "ping" }] });
+  assert.equal(mock.requests.at(-1)?.authorization, "Bearer test-second-key");
+  const second = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { ephemeral: true } });
+  assert.equal(mock.modelRequests.at(-1), "Bearer test-second-key");
+  assert.notEqual(first.sessionId, second.sessionId);
+});
+
 test("openai-credits ACP restores shell/file tools on new and resumed sessions, respects restrictions, and sends only supported effort", { timeout: 20_000 }, async t => {
   const root = createTestTempDir(path.join(os.tmpdir(), "elpis-credit-acp-"));
   t.after(() => removeTestTempDir(root));
@@ -138,6 +178,9 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
   fs.mkdirSync(path.join(elpisHome, "openai-credits"), { recursive: true });
   fs.mkdirSync(ws, { recursive: true });
 
+  fs.writeFileSync(path.join(elpisHome, "models_cache.json"), JSON.stringify({
+    models: [{ slug: "gpt-6.2-astra", context_window: 200000, max_context_window: 800000 }],
+  }));
   const mock = await startMockOpenAI(t, (body, idx) => {
     const last = body.input?.at(-1) as { type?: string; output?: string } | undefined;
     if (idx === 0) {
@@ -187,6 +230,17 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
 
   await acp.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "run shell and edit" }] });
   assert.equal(fs.readFileSync(path.join(ws, "hello.txt"), "utf8"), "hi two\n");
+  const windows = () => acp.updates.map(({ update }) => update as { sessionUpdate: string; used?: number; size?: number; _meta?: Record<string, unknown> })
+    .filter(update => update.sessionUpdate === "usage_update");
+  assert.deepEqual(windows().map(u => [u.used, u.size]), Array(4).fill([15, 800000]));
+  const parts = (round: number) => {
+    const counts = readCreditParts(windows()[round]?._meta?.["elpis/creditParts"]);
+    assert.ok(counts);
+    return counts;
+  };
+  assert.ok(parts(0).toolDefinitions > 0);
+  assert.equal(parts(0).toolResults, 0);
+  assert.ok(parts(3).toolResults > 0 && parts(3).toolCalls > parts(0).toolCalls);
   assert.equal(acp.permissions.length, 3);
   assert.equal(mock.requests[0]!.model, "gpt-6.2-astra");
   assert.deepEqual(mock.requests[0]!.reasoning, { effort: "high" });
@@ -204,6 +258,7 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
   await acp.call("session/set_config_option", { sessionId: resumedId, configId: "effort", value: "default" });
   const resumedPrompt = await acp.call("session/prompt", { sessionId: resumedId, prompt: [{ type: "text", text: "check file" }] });
   assert.equal(resumedPrompt.stopReason, "end_turn");
+  assert.equal(parts(4).userMessages, 5, "earlier and check file are both in the restored input");
   assert.equal(mock.requests[4]!.reasoning, undefined);
   assert.ok(mock.requests[4]!.tools?.some(tool => tool.name === "bash"));
 
@@ -220,6 +275,34 @@ test("openai-credits ACP restores shell/file tools on new and resumed sessions, 
   const none = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { claudeCode: { options: { tools: [] } } } });
   await acp.call("session/prompt", { sessionId: none.sessionId, prompt: [{ type: "text", text: "no tools" }] });
   assert.deepEqual(mock.requests[8]!.tools, []);
+
+  // Speed tiers from catalog reach the actual OpenAI Responses request body.
+  const fastSession = await acp.call("session/new", { cwd: ws, mcpServers: [], _meta: { claudeCode: { options: { tools: [] } } } });
+  await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "model", value: "gpt-6.2-sol" });
+  await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "priority" });
+  await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "fast ping" }] });
+  assert.equal(windows().at(-1)?.used, 15);
+  assert.ok(!windows().at(-1)?.size, "unknown model must not borrow a window");
+  assert.equal(mock.requests[9]!.service_tier, "priority");
+  await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "ultrafast" });
+  await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "ultrafast ping" }] });
+  assert.equal(mock.requests[10]!.service_tier, "ultrafast");
+  await acp.call("session/set_config_option", { sessionId: fastSession.sessionId, configId: "service_tier", value: "default" });
+  await acp.call("session/prompt", { sessionId: fastSession.sessionId, prompt: [{ type: "text", text: "standard ping" }] });
+  assert.equal(mock.requests[11]!.service_tier, undefined);
+
+  const imported = await acp.call("session/new", { cwd: ws, mcpServers: [] });
+  const seed = "Assistant: " + "a".repeat(401);
+  const prompt = [{ type: "text", text: seed }, { type: "text", text: "next" }];
+  await acp.call("session/prompt", { sessionId: imported.sessionId, prompt,
+    _meta: { "elpis/creditSeed": { agentMessages: seed.length, toolCalls: 0 } } });
+  assert.deepEqual(mock.requests[12]!.input, [{ role: "user", content: prompt.map(({ text }) => ({ type: "input_text", text })) }]);
+  assert.equal(parts(12).userMessages, 1);
+  assert.equal(parts(12).agentMessages, (seed.length + 4) / 4);
+  await acp.call("session/load", { sessionId: imported.sessionId, cwd: ws, mcpServers: [] });
+  await acp.call("session/prompt", { sessionId: imported.sessionId, prompt: [{ type: "text", text: "more" }] });
+  assert.equal(parts(13).userMessages, 2);
+  assert.equal(parts(13).agentMessages, (seed.length + 8) / 4);
 });
 
 test("bridge model/list exposes credit efforts without ultra, preserves sign-in models, and refreshes stale agy catalog", { timeout: 25_000 }, async t => {
@@ -250,6 +333,12 @@ test("bridge model/list exposes credit efforts without ultra, preserves sign-in 
     efforts: { "gpt-6.2-astra": { levels: [], current: null } },
     fallback: { levels: [], current: null },
     modes: null,
+  }));
+  fs.writeFileSync(path.join(elpisHome, "models_cache.json"), JSON.stringify({
+    models: [
+      { slug: "gpt-6.2-sol", additional_speed_tiers: ["fast", "ultrafast"], service_tiers: [{ id: "priority", name: "Fast" }, { id: "ultrafast", name: "Ultrafast" }] },
+      { slug: "gpt-6.2-astra", additional_speed_tiers: ["fast"], service_tiers: [{ id: "priority", name: "Fast" }] },
+    ],
   }));
   fs.writeFileSync(path.join(elpisHome, "config.toml"), [
     'model="gpt-6-astra"',
@@ -329,11 +418,18 @@ test("bridge model/list exposes credit efforts without ultra, preserves sign-in 
 
   await rpc("initialize", { clientInfo: { name: "credits-bridge-test", version: "0.1.0" }, capabilities: { experimentalApi: true } });
   const list = await rpc("model/list", {});
-  const models = list.data as { id: string; defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string }[] }[];
+  const models = list.data as { id: string; defaultReasoningEffort?: string; supportedReasoningEfforts?: { reasoningEffort: string }[]; serviceTiers?: { id: string; name?: string }[] }[];
   const astra = models.find(m => m.id === "openai-credits/gpt-6.2-astra");
   assert.ok(astra, "openai-credits/gpt-6.2-astra should be listed");
   assert.deepEqual(astra.supportedReasoningEfforts?.map(e => e.reasoningEffort), ["low", "medium", "high", "xhigh", "max"]);
   assert.equal(astra.defaultReasoningEffort, "low");
+  assert.deepEqual(astra.serviceTiers?.map(t => t.id), ["priority"]);
+  const sol = models.find(m => m.id === "openai-credits/gpt-6.2-sol");
+  assert.ok(sol, "openai-credits/gpt-6.2-sol should be listed");
+  assert.deepEqual(sol.serviceTiers?.map(t => t.id), ["priority", "ultrafast"]);
+  const uncachedSol = models.find(m => m.id === "openai-credits/gpt-6-sol");
+  assert.ok(uncachedSol, "openai-credits/gpt-6-sol should be listed");
+  assert.deepEqual(uncachedSol.serviceTiers, [], "speed tiers come from catalog, not hardcoded defaults");
 
   const signInAstra = models.find(m => m.id === "gpt-6-astra");
   assert.ok(signInAstra, "native sign-in model remains in model/list untouched");

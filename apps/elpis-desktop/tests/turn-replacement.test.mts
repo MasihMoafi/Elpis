@@ -5,7 +5,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { replacementEligibility, editableMessage, editBlocked, versionControl } from '../lib/turn-replacement.ts';
+import { replacementEligibility, editableMessage, messageOption, versionControl } from '../lib/turn-replacement.ts';
 
 const text = (value: string, extra = {}) => ({ type: 'text', text: value, ...extra });
 const entry = (content: unknown[], id = 'user', turnId = 'turn') => ({ turnId, item: { id, type: 'userMessage', content } });
@@ -36,17 +36,28 @@ test('replacement edits the typed text and keeps attachments, images, mentions a
   assert.equal(imageOnly.allowed, true); assert.equal(imageOnly.prompt, '');
 });
 
-test('a turn with delivered follow-ups is edited from its first message only', () => {
-  const entries = [entry([text('Starting prompt')]), entry([text('Delivered follow-up')], 'follow-up')];
+test('a delivered follow-up selects its own text and attachments and respects the turn guard', () => {
+  const attachment = { type: 'localImage', path: '/tmp/second.png' };
+  const followUp = entry([text('Delivered follow-up'), attachment], 'follow-up');
+  const entries = [entry([text('Starting prompt')]), followUp];
   const result = replacementEligibility(entries, 'turn', complete);
   assert.deepEqual(result, { allowed: true, prompt: 'Starting prompt', kept: [], messageId: 'user' });
-  assert.equal(editableMessage(result, 'user'), true); assert.equal(editableMessage(result, 'follow-up'), false);
-  assert.equal(editBlocked(result, 'user'), undefined); assert.match(editBlocked(result, 'follow-up') ?? '', /first message/);
+  const selected = replacementEligibility(entries, 'turn', { ...complete, beforeUserMessageId: 'follow-up' });
+  assert.deepEqual(selected, { allowed: true, prompt: 'Delivered follow-up', kept: [attachment], messageId: 'follow-up' });
+  assert.deepEqual(messageOption(result, followUp), selected);
+  const partial = replacementEligibility(entries, 'turn', { historyComplete: false });
+  assert.deepEqual(messageOption(partial, followUp), { ...selected, partial: true });
+  assert.deepEqual(replacementEligibility([followUp], 'turn', { historyComplete: false }), { ...selected, partial: true });
+  for (const beforeUserMessageId of ['missing', 'user'])
+    assert.equal(replacementEligibility(entries, 'turn', { ...complete, beforeUserMessageId }).allowed, false);
+  const versions = [{ turnId: 'turn', messageId: 'follow-up', index: 1, count: 2, next: 'newer' }];
+  assert.equal(versionControl(versions, 'turn', result, 'user', true, () => {}), undefined);
+  assert.equal(versionControl(versions, 'turn', result, 'follow-up', true, () => {})?.index, 1);
 });
 
 test('replacement refuses incomplete, absent and malformed turn input', () => {
   const cases: [Array<{ turnId: string; item: unknown }>, string, { historyComplete: boolean }][] = [
-    [[entry([text('Visible prompt')])], 'turn', { historyComplete: false }],
+    [[entry([text('Visible prompt')], '')], 'turn', { historyComplete: false }],
     [[entry([text('Other turn')])], 'missing', complete],
     [[entry([])], 'turn', complete],
     [[entry([text('   ')])], 'turn', complete],
@@ -77,7 +88,7 @@ test('the version control shows on the edited message only, and moves only when 
 
 // Load the actual client component in memory: no Next server, browser, files written or remote images.
 const require = createRequire(import.meta.url);
-const { transpileModule, ModuleKind, JsxEmit, ScriptTarget } = require('typescript');
+const { transpileModule, ModuleKind, JsxEmit, ScriptTarget } = require('@typescript/typescript6');
 const { renderToStaticMarkup } = require('react-dom/server');
 const { createElement } = require('react');
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -106,14 +117,14 @@ function loadComponent(file: string): ReturnType<NodeJS.Require> {
 const { ChatMessage } = loadComponent(path.join(root, 'components/chat-message.tsx'));
 const { useTurnReplacementView } = loadComponent(path.join(root, 'lib/use-turn-replacement-view.ts'));
 
-test('a prior message offers Edit while working, but not when pending or the chat is unavailable', () => {
+test('a pending message can be drafted while working but cannot submit before confirmation', () => {
   const item = { id: 'prior', type: 'userMessage', content: [text('Original')] };
   function render(connected: boolean, continues: boolean, pending: boolean): string {
     const entries = [{ turnId: 'prior-turn', item, clientPending: pending }];
     function View() {
       const view = useTurnReplacementView({
         selected: { id: 'chat', status: { type: 'active' } }, entries, shownEntries: entries,
-        continues, activeTurn: 'running-turn', connected, busy: false, loading: false, itemCursor: null,
+        continues, activeTurn: 'running-turn', connected, busy: false, loading: false, hasEarlier: false,
       });
       if (connected && !continues && !pending) {
         assert.equal(view.editable, true);
@@ -123,12 +134,12 @@ test('a prior message offers Edit while working, but not when pending or the cha
       }
       const onEdit = view.editable && !pending && editableMessage(view.replacementOptions.get('prior-turn'), item.id)
         ? async () => {} : undefined;
-      return createElement(ChatMessage, { item, onEdit });
+      return createElement(ChatMessage, { item, onEdit, editAwaitingRecord: pending && view.editable });
     }
     return renderToStaticMarkup(createElement(View));
   }
   assert.match(render(true, false, false), /aria-label="Edit message"/);
-  assert.doesNotMatch(render(true, false, true), /aria-label="Edit message"/);
+  assert.match(render(true, false, true), /aria-label="Edit message"/);
   assert.doesNotMatch(render(false, false, false), /aria-label="Edit message"/);
   assert.doesNotMatch(render(true, true, false), /aria-label="Edit message"/);
 });

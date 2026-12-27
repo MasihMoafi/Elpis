@@ -223,3 +223,10 @@ export const LoveSpotIcon = icon(
   "M 112.5 62.5 L 88 38 L 52 38 L 24 66 L 24 104 L 112.5 192.5 L 201 104 L 201 66 L 173 38 L 137 38 Z M 112.5 88 L 80.5 56 L 59.5 56 L 42 73.5 L 42 96.5 L 112.5 167 L 183 96.5 L 183 73.5 L 165.5 56 L 144.5 56 Z M 112.5 104 L 130.5 122 L 112.5 140 L 94.5 122 Z",
   "var(--love-red)",
 );
+export const CheckIcon = icon("0 0 24 24", "M 4.5 12.75 L 9.5 17.75 L 19.75 7.5 L 18.25 6 L 9.5 14.75 L 6 11.25 Z");
+export const PlayIcon = icon("0 0 24 24", "M 7 5 L 19 12 L 7 19 Z");
+export const PauseIcon = icon("0 0 24 24", ["M 6 5 H 10 V 19 H 6 Z", "M 14 5 H 18 V 19 H 14 Z"]);
+export const CloseIcon = icon(
+  "0 0 24 24",
+  "M 6.5 5 L 12 10.5 L 17.5 5 L 19 6.5 L 13.5 12 L 19 17.5 L 17.5 19 L 12 13.5 L 6.5 19 L 5 17.5 L 10.5 12 L 5 6.5 Z",
+);

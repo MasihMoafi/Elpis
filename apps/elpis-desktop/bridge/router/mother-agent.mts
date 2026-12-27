@@ -175,7 +175,7 @@ export class MotherAgent {
   private chatWorking(): boolean {
     const app = this.app;
     return this.admissions > 0 || this.intakes > 0 || !!(this.active && app && (
-      app.working() || app.workers.sessions.sending.size > 0 ||
+      app.working() || app.workers.sessions.delivering ||
       [...app.workers.sessions.agents.values()].some(agent => agent.status === "running")
     ));
   }

@@ -314,6 +314,7 @@ function createLoveSpotImpl({
     const settings = {
       revision: write ? revision + 1 : revision,
       modelChosen: chosen(),
+      effortChosen: value.effort === effort,
       effort,
       replies: value.replies !== false,
       model: typeof value.model === "string" ? value.model : null,
@@ -358,6 +359,25 @@ function createLoveSpotImpl({
       if (e instanceof SyntaxError) throw fail("Love Spot chat could not be read.", 409);
       throw e;
     }
+  }
+  // The full chat, board and pin share one preference. Only the currently linked chat may change it.
+  // Import an older thread's setting once. A late resume or temporary model downgrade cannot replace a pick.
+  async function linkedEffort(id: string, change?: { saved: unknown } | { resumed: unknown }) {
+    // A broken board link must not prevent unrelated chats from opening.
+    if ((await linkedThread(boardLink).catch(() => null)) !== id) return;
+    if (!change) {
+      const current = await readMatilda();
+      return current.effortChosen && (await linkedThread(boardLink)) === id ? current.effort : undefined;
+    }
+    return locked(async () => {
+      if ((await linkedThread(boardLink)) !== id) return;
+      const current = await readMatilda();
+      const value = "saved" in change ? change.saved : !current.effortChosen && change.resumed;
+      if (typeof value === "string" && (!current.effortChosen || current.effort !== value) &&
+          (await import("./elpis-features.mts")).CONFIG_OPTIONS.reasoningEffort.values.includes(value))
+        return (await readMatilda({ effort: value })).effort;
+      return current.effortChosen ? current.effort : undefined;
+    });
   }
   function linkedChat(profile: "board" | "outreach", create?: CreateChat, stale?: string) {
     return locked(async () => {
@@ -537,6 +557,7 @@ function createLoveSpotImpl({
       await atomic(path.join(inbox, id + ".txt"), message);
     },
     matildaSettings,
+    linkedEffort,
     read,
     save,
     saveText,

@@ -120,7 +120,7 @@ test("a message to a chat the app wrongly thinks busy is delivered, not refused 
     );
   };
   // The turn the app saw has finished: the message starts a new turn.
-  const restarted = await client.steer(CREATED, { text: "Are you there?", expectedTurnId: "finished-turn" });
+  const restarted = await client.steer(CREATED, { text: "Are you there?", expectedTurnId: "finished-turn", effort: "high" });
   assert.ok(
     restarted &&
       typeof restarted === "object" &&
@@ -130,6 +130,8 @@ test("a message to a chat the app wrongly thinks busy is delivered, not refused 
       "id" in restarted.turn,
   );
   assert.equal(restarted.turn.id, "new-turn");
+  assert.equal(socket.sent.findLast(row => row.method === "turn/start")?.params?.effort, "high");
+  assert.equal(socket.sent.findLast(row => row.method === "turn/steer")?.params?.effort, undefined);
   assert.equal(
     required(required(required(required(socket.sent.findLast(row => row.method === "turn/start")).params).input)[0])
       .text,

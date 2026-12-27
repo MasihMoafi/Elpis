@@ -28,7 +28,7 @@ export function useConversationOptions({ activeId, tabs }: ChatTabs) {
     setDrafts(previous => ({ ...previous, [activeId]: { ...(previous[activeId] ?? defaults), effort } }));
   const [nextTurn, setNextTurn] = useState<Record<string, NextTurn>>({});
   const [threadModes, setThreadModes] = useState<Record<string, PermissionMode>>({});
-  const [changingPermissions, setChangingPermissions] = useState(false);
+  const [pendingPermissions, setPendingPermissions] = useState<Record<string, PermissionMode>>({});
   const [threadPlans, setThreadPlans] = useState<Record<string, boolean>>({});
   const [newPlan, setNewPlan] = useState(false);
   const [planAnswered, setPlanAnswered] = useState<Record<string, string>>({});
@@ -42,8 +42,8 @@ export function useConversationOptions({ activeId, tabs }: ChatTabs) {
     setNextTurn,
     threadModes,
     setThreadModes,
-    changingPermissions,
-    setChangingPermissions,
+    pendingPermissions,
+    setPendingPermissions,
     threadPlans,
     setThreadPlans,
     newPlan,

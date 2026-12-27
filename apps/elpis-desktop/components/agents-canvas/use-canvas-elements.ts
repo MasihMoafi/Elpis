@@ -111,12 +111,14 @@ export function useCanvasElements({
     const members = graph.nodes.filter(node => frame.nodeIds.includes(node.id));
     if (!members.length) return [];
     const bounds = frameBounds(members);
+    const measured = sizes.current.get(frame.id);
     return [
       {
         id: frame.id,
         type: "frame",
         position: { x: bounds.x, y: bounds.y },
         style: { width: bounds.width, height: bounds.height },
+        ...(measured ? { measured } : {}),
         zIndex: -1,
         selectable: false,
         dragHandle: ".canvas-frame-title",

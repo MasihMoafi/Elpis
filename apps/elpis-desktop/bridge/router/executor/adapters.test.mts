@@ -163,3 +163,53 @@ it("does not start a paid turn if the ticket ends while its session is being ref
     adapter.close();
   }
 });
+
+it("reloading a saved router releases its old private engine without disturbing another chat", async () => {
+  const server = new FakeServer(), adapter = new ElpisAdapter(server.connect);
+  try {
+    const { threadId } = await adapter.open({ cwd: "/project", name: "Router", model: null });
+    const other = await adapter.open({ cwd: "/project", name: "Other", model: null });
+    const unaffected = await adapter.connection(other.threadId);
+    server.parents.set(other.threadId, threadId);
+    for (let i = 0; i < 2; i++) {
+      const prior = await adapter.connection(threadId);
+      const start = server.calls.length;
+      const mcp = { command: "node", args: [`socket-${i}`], env: { ELPIS_MOTHER_ROLE: "worker" } };
+      await adapter.reload(threadId, mcp);
+      assert.deepEqual(object(server.calls[start]?.params.config)["mcp_servers.elpis_mother"], {
+        ...mcp, default_tools_approval_mode: "approve",
+      });
+      assert.equal(server.archived.size, 0);
+      assert.deepEqual(server.calls.slice(start).map(call => call.method), ["thread/resume"]);
+      assert.equal(server.connections.has(prior), false);
+      assert.equal(server.connections.size, 2);
+      assert.equal(await adapter.connection(other.threadId), unaffected);
+    }
+    server.failure = method => method === "thread/archive" ? new Error("busy") : undefined;
+    await assert.rejects(adapter.archive(threadId), /busy/);
+    assert.equal(server.connections.size, 2);
+    server.failure = undefined;
+    await adapter.archive(threadId);
+    assert.equal(server.connections.size, 1);
+  } finally {
+    adapter.close();
+  }
+});
+
+it("concurrent reads of a saved session share a single resume and retry after failure", async () => {
+  const server = new FakeServer(), adapter = new ElpisAdapter(server.connect);
+  try {
+    const { threadId } = await adapter.open({ cwd: "/project", name: "Saved", model: null });
+    (await adapter.connection(threadId)).close();
+    server.failure = method => method === "thread/resume" ? new Error("offline") : undefined;
+    await assert.rejects(Promise.all([adapter.read(threadId), adapter.read(threadId)]), /offline/);
+    assert.equal(server.connections.size, 0);
+    server.failure = undefined;
+    const [a, b] = await Promise.all([adapter.read(threadId), adapter.read(threadId)]);
+    assert.deepEqual(a, b);
+    assert.equal(server.connections.size, 1);
+    assert.equal(server.calls.filter(call => call.method === "thread/resume").length, 2);
+  } finally {
+    adapter.close();
+  }
+});

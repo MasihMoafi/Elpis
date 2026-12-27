@@ -29,15 +29,23 @@ export function useTranscriptHistory(
   const [heldCount, setHeldCount] = useState(0);
   /** Reopening a chat draws its last read transcript at once while it rereads. */
   const transcripts = useRef(new TranscriptCache({ maxChats: 24, maxChars: 16 * 1024 * 1024 }));
-  useEffect(() => {
+  useLayoutEffect(() => {
     heldEarlier.current.clear();
+    // A cached cursor points past the whole page, including its undisplayed prefix.
+    // Keep only the selected chat's buffer outside the bounded transcript cache.
+    const id = selected?.id;
+    const held = id ? transcripts.current.get(id)?.held : undefined;
+    if (id && held?.length) {
+      heldEarlier.current.set(id, held);
+      setHeldCount(count => count + 1);
+    }
   }, [selected?.id]);
   useEffect(() => {
     if (selected && !loading)
       transcripts.current.set(
         selected.id,
         {
-          ...(selected.motherAgent ? recentRouterHistory(entries, itemCursor) : { entries, cursor: itemCursor }),
+          ...(selected.motherAgent ? recentRouterHistory(entries, itemCursor) : { entries, cursor: itemCursor, held: heldEarlier.current.get(selected.id) }),
           liveKeys: new Set(liveVersions.current.keys()),
         },
       );
@@ -103,7 +111,7 @@ export function useTranscriptHistory(
     historyGaps,
     noteHistoryGap,
     heldEarlier,
-    heldCount,
+    hasEarlier: !!itemCursor || (heldCount >= 0 && !!selected && !!heldEarlier.current.get(selected.id)?.length),
     setHeldCount,
     transcripts,
     prefetching,

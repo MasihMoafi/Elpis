@@ -1,5 +1,6 @@
 import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ZenSession } from "@/components/use-zen-session";
 import { useComposerHeight } from "@/lib/use-composer-height";
 import { X } from "lucide-react";
 import { AttachmentChips } from "@/components/attachment-chips";
@@ -7,6 +8,7 @@ import { MentionMenu, type useMentionMenu } from "@/components/mention-menu";
 import { PromptStatusLine } from "@/components/prompt-status";
 import { SlashMenu, type useSlashMenu } from "@/components/slash-menu";
 import { Button } from "@/components/ui/button";
+import { DisclosureChevron } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 import { DraftMath, draftOffset } from "@/components/sent-text";
 import { MessageInput } from "@/components/message-input";
@@ -101,6 +103,10 @@ export function ComposerForm({
     attachmentsState;
   const { saveAttachments } = drafts;
   const draftOwner = selectedRef.current?.id || newDraftKey.current;
+  const { hiddenFor, setHiddenFor } = composer;
+  const zen = useContext(ZenSession);
+  const collapsed = !zen && hiddenFor === draftOwner && !composer.dictating && !composer.voiceBusy;
+  const toggleLabel = collapsed ? "Show chat box" : "Hide chat box";
   const { editor } = composer;
   const draft = useSyncExternalStore(editor.subscribe, editor.read, editor.read);
   useChatTyping(composerRef);
@@ -132,9 +138,10 @@ export function ComposerForm({
   return (
     <form
       className="composer"
+      data-collapsed={collapsed || undefined}
       onSubmit={e => {
         e.preventDefault();
-        if (!shellMode && slash.submit()) return;
+        if (collapsed || (!shellMode && slash.submit())) return;
         void send();
       }}
       onDragOver={e => {
@@ -144,11 +151,30 @@ export function ComposerForm({
         const files = transferFiles(e.dataTransfer);
         if (files.length || e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
+          setHiddenFor(null);
           void addFiles(files);
         }
       }}
     >
-      {!shellMode && (
+      {!zen && !composer.voiceBusy && (
+        <Button
+          className="composer-toggle"
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={toggleLabel}
+          disabled={composer.dictating}
+          title={toggleLabel}
+          aria-expanded={!collapsed}
+          onClick={() => {
+            setHiddenFor(collapsed ? null : draftOwner);
+            if (collapsed) requestAnimationFrame(() => focusComposer());
+          }}
+        >
+          <DisclosureChevron className={collapsed ? "-rotate-90" : "rotate-90"} />
+        </Button>
+      )}
+      {!collapsed && !shellMode && (
         <>
           <SlashMenu menu={slash} />
           <MentionMenu menu={mention} />
@@ -164,6 +190,7 @@ export function ComposerForm({
         onChange={e => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = "";
+          setHiddenFor(null);
           void addFiles(files);
         }}
       />

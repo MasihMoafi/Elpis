@@ -70,6 +70,9 @@ export class ElpisChatHistory {
   }
   /** The first payload wins, even across clients, crashes and lost acknowledgements. */
   append(threadId: string, reply: ChatMessage, after: string, role: Reply["role"] = "assistant") {
+    return this.appendWithStatus(threadId, reply, after, role).entry;
+  }
+  appendWithStatus(threadId: string, reply: ChatMessage, after: string, role: Reply["role"] = "assistant") {
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(this.file);
     try {
@@ -78,13 +81,16 @@ export class ElpisChatHistory {
         "PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS reply (thread TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(thread,id));",
       );
       const value: Reply = { ...reply, threadId, after, at: Date.now(), role };
-      db.prepare("INSERT INTO reply VALUES (?,?,?) ON CONFLICT(thread,id) DO NOTHING").run(
+      const result = db.prepare("INSERT INTO reply VALUES (?,?,?) ON CONFLICT(thread,id) DO NOTHING").run(
         threadId,
         reply.id,
         JSON.stringify(value),
       );
       const row = db.prepare("SELECT value FROM reply WHERE thread=? AND id=?").get(threadId, reply.id);
-      return entryOf(ReplySchema.parse(JSON.parse(String(row?.value))));
+      return {
+        entry: entryOf(ReplySchema.parse(JSON.parse(String(row?.value)))),
+        inserted: Number(result.changes) > 0,
+      };
     } finally {
       db.close();
     }

@@ -7,6 +7,7 @@ import type { Approval } from "./api";
 import { readAttachmentDraft, writeAttachmentDraft, type Attachment } from "./attachments";
 import { readDraft, readDraftMentions, writeDraft } from "./drafts";
 import { usedMentions, type Mention } from "./mentions";
+import { forgetQuestionDrafts } from "@/lib/question-drafts";
 import { without } from "./utils";
 
 // Inline edits and the composer can both be open. Never put one in the other's slot.
@@ -24,7 +25,7 @@ function readEdits(): MessageEdits {
   return parsed as MessageEdits;
 }
 
-export function useMessageEdits(onError: (message: string) => void) {
+function useMessageEdits(onError: (message: string) => void) {
   const [edits, setEdits] = useState<MessageEdits>(() => {
     if (typeof window === "undefined") return {};
     try { return readEdits(); } catch { return {}; }
@@ -56,8 +57,23 @@ export function useMessageEdits(onError: (message: string) => void) {
   return [edits, setEdits] as const;
 }
 
+type Recovery = { key: string; uncertain: boolean };
+const recoveryIndex = (id: string) => `recovery-list-${id}`;
+const recoverySlot = (key: string) => `unsent-${key}`;
+function readRecoveries(id: string): Recovery[] {
+  try {
+    const list: unknown = JSON.parse(readDraft(recoveryIndex(id)) || "[]");
+    return Array.isArray(list) ? list.filter(item => item && typeof item.key === "string" &&
+      /^[a-zA-Z0-9_-]{1,100}$/.test(item.key) && typeof item.uncertain === "boolean") : [];
+  } catch { return []; }
+}
+
 /** Message text and attachments per chat (or new-chat key), read once from the store and written through. */
 export function useDraftStore(onError: (message: string) => void) {
+  const [messageEdits, setMessageEdits] = useMessageEdits(onError);
+  // Only edits restored at startup have lost the temporary submission that owned them.
+  // Never bind these to an older message on text equality.
+  const [unbound] = useState(() => Object.keys(messageEdits).filter(key => JSON.parse(key)[1] === ""));
   const drafts = useRef<Record<string, string>>({});
   const mentions = useRef<Record<string, Mention[]>>({});
   const attachmentDrafts = useRef<Record<string, Attachment[]>>({});
@@ -66,8 +82,9 @@ export function useDraftStore(onError: (message: string) => void) {
   const saveDraft = useCallback((id: string, value: string, picked?: Mention[]) => {
     drafts.current[id] = value;
     mentions.current[id] = usedMentions(value, picked ?? savedMentions(id));
-    if (!writeDraft(id, value, undefined, mentions.current[id]))
-      onError("Draft recovery is unavailable. Your text is kept in this window; copy it before reloading.");
+    const saved = writeDraft(id, value, undefined, mentions.current[id]);
+    if (!saved) onError("Draft recovery is unavailable. Your text is kept in this window; copy it before reloading.");
+    return saved;
   }, []);
   const savedAttachments = useCallback(
     (id: string) => attachmentDrafts.current[id] ?? (attachmentDrafts.current[id] = readAttachmentDraft(id)),
@@ -75,23 +92,73 @@ export function useDraftStore(onError: (message: string) => void) {
   );
   const saveAttachments = useCallback((id: string, value: Attachment[]) => {
     attachmentDrafts.current[id] = value;
-    if (!writeAttachmentDraft(id, value))
-      onError("Attachment recovery is unavailable. Your files are kept in this window; save them before reloading.");
+    const saved = writeAttachmentDraft(id, value);
+    if (!saved) onError("Attachment recovery is unavailable. Your files are kept in this window; save them before reloading.");
+    return saved;
   }, []);
   /** Attachments already read for a key, without reading the store. */
   const heldAttachments = (id: string) => attachmentDrafts.current[id];
-  /** A deleted chat's drafts, its own and its recovery copy. */
+  // Keep the index small. Each submission uses the regular text, mention and file codecs.
+  const indexes = useRef(new Map<string, Recovery[]>());
+  const [, refresh] = useState(0);
+  const recoveries = useCallback((scope: string) => {
+    if (!indexes.current.has(scope)) indexes.current.set(scope, readRecoveries(scope));
+    return indexes.current.get(scope)!;
+  }, []);
+  const updateIndex = useCallback((scope: string, rows: Recovery[]) => {
+    indexes.current.set(scope, rows);
+    refresh(value => value + 1);
+    return saveDraft(recoveryIndex(scope), rows.length ? JSON.stringify(rows) : "", []);
+  }, [saveDraft]);
+  const keepRecovery = useCallback((
+    scope: string, key: string, text: string, files: Attachment[], picked: Mention[], uncertain: boolean,
+  ) => {
+    const slot = recoverySlot(key);
+    const textSaved = saveDraft(slot, text, picked);
+    const filesSaved = saveAttachments(slot, files);
+    const rows = recoveries(scope).filter(row => row.key !== key);
+    return updateIndex(scope, [...rows, { key, uncertain }]) && textSaved && filesSaved;
+  }, [recoveries, saveAttachments, saveDraft, updateIndex]);
+  const removeRecovery = useCallback((scope: string, key?: string) => {
+    if (key) {
+      const current = recoveries(scope);
+      if (!current.some(row => row.key === key)) return;
+      if (!updateIndex(scope, current.filter(row => row.key !== key))) return;
+    }
+    const slot = key ? recoverySlot(key) : `recovery-${scope}`;
+    saveDraft(slot, "");
+    saveAttachments(slot, []);
+    if (!key) refresh(value => value + 1);
+  }, [recoveries, saveAttachments, saveDraft, updateIndex]);
+  const recoveryRows = (scope: string) => {
+    const legacy = `recovery-${scope}`;
+    const rows: { key?: string; slot: string; uncertain: boolean; edit?: string }[] =
+      recoveries(scope).map(row => ({ ...row, slot: recoverySlot(row.key) }));
+    if (savedDraft(legacy) || heldAttachments(legacy)?.length) rows.unshift({ slot: legacy, uncertain: false });
+    for (const slot of unbound) {
+      const edit = messageEdits[slot];
+      if (edit && JSON.parse(slot)[0] === scope) rows.push({ slot, edit, uncertain: false });
+    }
+    return rows;
+  };
   const forget = useCallback((ids: Iterable<string>) => {
-    for (const id of ids)
-      for (const key of [id, `recovery-${id}`]) {
+    for (const id of ids) {
+      forgetQuestionDrafts(id);
+      const slots = recoveries(id).map(row => recoverySlot(row.key));
+      indexes.current.delete(id);
+      for (const key of [id, `recovery-${id}`, recoveryIndex(id), ...slots]) {
         delete drafts.current[key];
         delete mentions.current[key];
         writeDraft(key, "");
         delete attachmentDrafts.current[key];
         writeAttachmentDraft(key, []);
       }
-  }, []);
-  return { savedDraft, saveDraft, savedMentions, savedAttachments, saveAttachments, heldAttachments, forget };
+    }
+  }, [recoveries]);
+  return {
+    savedDraft, saveDraft, savedMentions, savedAttachments, saveAttachments, heldAttachments, forget,
+    keepRecovery, removeRecovery, recoveryRows, messageEdits, setMessageEdits,
+  };
 }
 
 /** Each request key goes out once at a time; `pending[key]` is true while it does. */

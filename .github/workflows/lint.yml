@@ -89,22 +89,51 @@ jobs:
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - name: Build the bridge resources the bridge imports
         run: node bridge/build-resources.mts
+      - name: Check context accounting with simulated credit responses
+        working-directory: tools/elpis-claude
+        run: node --test test/context-split.test.mts test/credit-context.test.mts test/openai-credits-acp.test.mts
       - name: Preserve launcher-selected shared chat routing and private engine isolation
         run: node --test ../../tools/elpis-claude/test/native-proxy.test.mts
+      - name: Verify Claude adapter startup, worker isolation and shutdown
+        run: node --test --test-concurrency=1 ../../tools/elpis-claude/test/context-agent-worker.test.mts
+      - name: Preserve work after the last viewer disconnects
+        run: |
+          node --test --test-name-pattern='a detached turn stays reachable|a launch whose proxy settings differ|two private bundles hand over' ../../tools/elpis-claude/test/{handover-claude,bridge-idle}.test.mts
       - name: Check provider history and retries with the scripted engine
         run: >-
-          node --test --test-name-pattern='provider history|failed carrier persistence|completed chat survives'
+          node --test --test-name-pattern='provider history|failed carrier persistence|completed chat survives|credit context retains'
           ../../tools/elpis-claude/test/turn-delivery.test.mts
       - name: Verify the agent session directory and bundled tools
-        run: node --test ../../tools/elpis-claude/test/matilda-mcp.test.mts
+        run: node --test ../../tools/elpis-claude/test/matilda-mcp.test.mts bridge/router/executor/discovery.test.mts
       - name: Verify live delegation changes and explicit workflows through the shared bridge
         run: >-
           node --test
           ../../tools/elpis-claude/test/workflow-bridge.test.mts
           ../../tools/elpis-claude/test/delegate-start.test.mts
           ../../tools/elpis-claude/test/helper-desktop.test.mts
+      - name: Check recorded relationships, workflow labels and budget stops
+        run: |
+          node --test bridge/sessions-map.test.mts bridge/sessions-map-route.test.mts tests/session-team-map.test.mts tests/workflow-identity.test.mts
+          node --test --test-name-pattern='ancestor recovery preserves' ../../tools/elpis-claude/test/resume-list.test.mts
+          node --test ../../tools/elpis-claude/test/{workflow-runner,workflow-agents,app-server-connection}.test.mts
+          node --test --test-name-pattern='chat pages and search skip' bridge/bridge-native.test.mts
+          node --test --test-name-pattern='conversation pages keep' bridge/bridge-config.test.mts
+      - name: Check router engine lifetime across saved session reloads
+        run: node --test --test-concurrency=1 bridge/router/executor/{adapters,service,sessions,dsh}.test.mts bridge/router/{app,app/setup,chats,mother-agent-elpis}.test.mts
+      - name: Check that background chats release idle tool processes
+        run: node --test --test-name-pattern='A47|completion while following' bridge/bridge-fork.test.mts
+      - name: Reject incomplete memory measurements and overlapping results
+        run: node --test tests/memory-samples.test.mts
       - name: Verify that existing chats reconnect across desktop restarts
         run: node --test bridge/browser-mcp.test.mts
+      - name: Preserve previous launcher selections when rolling back
+        working-directory: .
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ripgrep libglib2.0-bin
+          node --test --test-name-pattern='rollback|self-contained local package' tests/install/install-engine.test.mts
+      - name: Check packaged desktop launch defaults and overrides
+        run: node --test desktop/package.test.mts
       - name: Renderer typecheck (clean)
         run: npm run -s typecheck -- --incremental false
       - name: Strict type checks, lint and duplication against the baseline

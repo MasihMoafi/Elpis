@@ -11,10 +11,10 @@ import { WorkflowRunner, agentKey, personAskedForWorkflow, noticeText, NOTICE_TA
 import { parseScript } from "../workflow-script.mts";
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 
-type Open = { model: string; cwd: string; parentThreadId: string };
-type Turn = { threadId: string; text: string; outputSchema?: { required?: string[]; additionalProperties?: boolean }; signal?: AbortSignal };
+type Open = { label: string; model: string; cwd: string; parentThreadId: string };
+type Turn = { onOutputTotal?: (total: number) => void; beforeStart?: () => void; threadId: string; text: string; outputSchema?: { required?: string[]; additionalProperties?: boolean }; signal?: AbortSignal };
 type Agent = { id: string; label: string; state: string; attempts: number; threadId: string; phase: string; group: string; cached: boolean; elapsedMs: number; worktree: string; worktreeBranch: string };
-type Run<Result = unknown> = { id: string; dir: string; name: string; scriptPath: string; status: string; createdAt: number; updatedAt: number; endedAt: number | null; agents: Agent[]; error: string | null; result: Result; notice: { state: string }; scriptErrors: { message: string }[] };
+type Run<Result = unknown> = { spent: number; id: string; dir: string; name: string; scriptPath: string; status: string; createdAt: number; updatedAt: number; endedAt: number | null; agents: Agent[]; error: string | null; result: Result; notice: { state: string }; scriptErrors: { message: string }[] };
 type RunView = Omit<Run, "dir" | "notice"> & { agents: Agent[]; logs: { message: string }[]; phases: { title: string }[] };
 const required = <T,>(value: T | undefined): T => { assert.ok(value !== undefined); return value; };
 const homes: string[] = [];
@@ -104,11 +104,11 @@ test("agent() returns its final text, runs as a helper chat on the starting chat
   assert.equal(required(ex.opened[0]).parentThreadId, "chat-parent");
   assert.match(required(ex.turns[0]).text, /Your final message is returned to the workflow's script as data/);
   const records = journal(done.dir);
-  assert.deepEqual(records.map((x) => x.type), ["launched", "started", "result"]);
+  assert.deepEqual(records.map((x) => x.type), ["launched", "started", "dispatch", "result"]);
   assert.equal(required(records[1]).key, agentKey("say hi", { label: "greeter" }));
   assert.match(required(records[1]).key, /^v2:[0-9a-f]{64}$/);
   assert.deepEqual({ label: required(records[1]).label, phase: required(records[1]).phase }, { label: "greeter", phase: "One" });
-  assert.equal(required(records[2]).result, "done: say hi");
+  assert.equal(required(records[3]).result, "done: say hi");
   const read = readRun(r, started.runId);
   assert.equal(required(read.agents[0]).threadId, "chat-1");
   assert.equal(required(read.agents[0]).phase, "One");
@@ -117,6 +117,23 @@ test("agent() returns its final text, runs as a helper chat on the starting chat
   assert.ok(fs.existsSync(path.join(done.dir, `agent-${required(read.agents[0]).id}.meta.json`)));
   assert.equal(JSON.parse(fs.readFileSync(path.join(done.dir, "result.json"), "utf8")), "done: say hi");
   assert.equal(fs.readFileSync(started.scriptPath, "utf8").startsWith("export const meta"), true);
+});
+
+test("workflow records and helper chats use the assignment without exposing setup paths", async () => {
+  const ex = executor(), r = runner(ex);
+  const kickoff = "Read ~/private/instructions.md first.";
+  const { run: done } = await run(r, `${META}
+    await agent(args, { label: "  Review imports  " })
+    await agent(args + "\\nTask: Check dependencies")
+    await agent(args, { label: "Read /private/instructions.md" })
+    await agent("Review exports")
+  `, { args: kickoff });
+  assert.equal(done.status, "completed", done.error ?? undefined);
+  const expected = ["Review imports", "Check dependencies", "Agent 3", "Review exports"];
+  assert.deepEqual(ex.opened.map(o => o.label), expected);
+  assert.deepEqual(readRun(r, done.id).agents.map(a => a.label), expected);
+  assert.deepEqual(journal(done.dir).filter(a => a.type === "started").map(a => a.label), expected);
+  assert.ok(required(ex.turns[0]).text.includes(kickoff), "the helper still receives its full instructions");
 });
 
 test("parallel() is a barrier; a throwing thunk gives null and the call never rejects (WR2)", async () => {
@@ -208,7 +225,7 @@ test("the concurrency cap is shared by simultaneous runs", async () => {
   assert.equal(ex.maxActive, 3);
 });
 
-test("budget is a hard ceiling: spent counts output tokens and agent() throws once it is reached (WR2)", async () => {
+test("spent counts output tokens and agent() throws once the budget is reached (WR2)", async () => {
   const ex = executor();
   const r = runner(ex);
   const { run: done } = await run<{ seen: number[]; n: number; error: string }>(r, `${META}const seen = [budget.total, budget.spent(), budget.remaining()]
@@ -221,6 +238,26 @@ test("budget is a hard ceiling: spent counts output tokens and agent() throws on
   assert.match(done.result.error, /token budget \(25\) is spent/);
   const { run: open } = await run(r, `${META}return [budget.total, budget.remaining()]`);
   assert.deepEqual(open.result, [null, null], "Infinity is not JSON; no budget means no ceiling");
+});
+
+test("a spent workflow budget blocks queued agents and structured answer retries (WR2)", { timeout: 10_000 }, async () => {
+  const ex = executor();
+  const queued = Promise.withResolvers<void>();
+  const turn = ex.turn;
+  ex.turn = async input => { await queued.promise; return turn(input); };
+  const r = runner(ex, home(), { concurrency: 1 });
+  r.on("updated", update => {
+    if (update.agent?.state === "queued" && update.agent.label === "queued") queued.resolve();
+  });
+  const { run: done } = await run(r, `${META}return await parallel([
+    () => agent('first', { schema: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } }),
+    () => agent('queued')
+  ])`, { budget: 10 });
+  assert.equal(done.status, "completed", done.error ?? undefined);
+  assert.deepEqual(done.result, [null, null]);
+  assert.equal(ex.opened.length, 1);
+  assert.deepEqual(ex.turns.map(t => t.prompt), ["first"]);
+  assert.deepEqual(done.agents.map(a => a.state), ["failed", "failed"]);
 });
 
 test("resumeFromRunId: same script and args are fully cached; an edited call and everything after it run live (WR4)", async () => {
@@ -245,7 +282,83 @@ test("resumeFromRunId: same script and args are fully cached; an edited call and
   assert.deepEqual(four.result, three.result);
 });
 
-test("a restarted runtime resumes a running run from its journal without re-running finished agents (WR3)", async () => {
+test("a lost reply preserves usage and waits for explicit resume before another turn", { timeout: 10000 }, async () => {
+  const h = home(), ex = executor(), first = runner(ex, h);
+  const send = ex.turn;
+  ex.turn = async input => {
+    await send(input);
+    input.onOutputTotal?.(7);
+    throw Object.assign(new Error("lost reply"), { deliveryUnknown: true });
+  };
+  const { run: failed } = await run(first, META + "return await agent('one')", { budget: 17 });
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.spent, 7);
+  assert.equal(first.pending(failed.id), null);
+  assert.equal(ex.turns.length, 1);
+  const next = executor(), second = runner(next, h);
+  assert.deepEqual(second.recover(), []);
+  const done = ended(second, failed.id);
+  await second.resume(failed.id);
+  assert.equal((await done).spent, 17);
+  assert.equal(next.turns.length, 1);
+});
+
+test("a recorded result survives handover even at the budget limit", { timeout: 10000 }, async () => {
+  const h = home(), ex = executor(), first = runner(ex, h);
+  first.on("updated", update => {
+    if (update.agent?.state === "done") first.release();
+  });
+  const { runId } = await start(first, { script: META + "return await agent('one')", budget: 10 });
+  while (first.busy()) await sleep(5);
+  const next = executor(), second = runner(next, h);
+  const done = ended(second, runId);
+  assert.deepEqual(second.recover(), [runId]);
+  const outcome = await done;
+  assert.equal(outcome.result, "done: one");
+  assert.equal(outcome.spent, 10);
+  assert.equal(next.turns.length, 0);
+});
+
+test("handover before dispatch can resume, but a dispatched turn needs review", { timeout: 10000 }, async () => {
+  for (const sent of [false, true]) {
+    const h = home(), ex = executor({ delay: () => 60000 });
+    if (!sent) ex.open = async o => { ex.opened.push(o); return new Promise<never>(() => {}); };
+    const first = runner(ex, h);
+    const { runId } = await start(first, { script: `${META}return await agent('one')`, parentThreadId: "parent" });
+    while (!(sent ? ex.turns.length : ex.opened.length)) await sleep(5);
+    first.release();
+    const next = executor(), second = runner(next, h);
+    const done = ended(second, runId);
+    assert.deepEqual(second.recover(), sent ? [] : [runId]);
+    const outcome = await done;
+    assert.equal(outcome.status, sent ? "failed" : "completed");
+    assert.equal(ex.turns.length + next.turns.length, 1);
+    if (sent) {
+      assert.equal(second.pending(runId), null);
+      assert.match(outcome.error ?? "", /repeat the work/);
+      assert.deepEqual(runner(executor(), h).recover(), []);
+    }
+  }
+});
+
+test("a legacy started entry or a torn journal cannot authorize automatic replay", { timeout: 10000 }, async () => {
+  for (const torn of [false, true]) {
+    const h = home(), ex = executor({ delay: () => 60000 }), first = runner(ex, h);
+    const { runId } = await start(first, { script: `${META}return await agent('one')` });
+    while (!ex.turns.length) await sleep(5);
+    first.release();
+    const dir = path.join(first.runsDir, runId);
+    const records = journal(dir).filter(r => r.type !== "dispatch");
+    const legacy = records.map(r => JSON.stringify(r, (key, value) => key === "tracksDispatch" ? undefined : value)).join("\n");
+    fs.writeFileSync(path.join(dir, "journal.jsonl"), legacy + (torn ? '\n{"type":' : '\n'));
+    const next = executor(), second = runner(next, h);
+    assert.deepEqual(second.recover(), []);
+    assert.equal(readRun(second, runId).status, "failed");
+    assert.equal(next.turns.length, 0);
+  }
+});
+
+test("after a restart only explicit resume retries dispatched work and reuses finished results (WR3)", async () => {
   const h = home();
   const ex1 = executor({ delay: (p) => (p.startsWith("slow") ? 10_000 : 5) });
   const r1 = runner(ex1, h);
@@ -259,8 +372,11 @@ test("a restarted runtime resumes a running run from its journal without re-runn
   fs.writeFileSync(path.join(r1.runsDir, runId, "run.json"), JSON.stringify(state));
   const ex2 = executor();
   const r2 = runner(ex2, h);
+  assert.deepEqual(r2.recover(), []);
+  assert.equal(readRun(r2, runId).status, "failed");
+  assert.equal(ex2.turns.length, 0);
   const done = ended(r2, runId);
-  assert.deepEqual(r2.recover(), [runId]);
+  await r2.resume(runId);
   const finished = await done;
   assert.equal(finished.status, "completed");
   assert.deepEqual(ex2.turns.map((t) => t.prompt), ["slow 3", "last done: fast 1|done: fast 2|done: slow 3"]);
@@ -377,8 +493,10 @@ test("an isolated agent resumed after its runtime died keeps its worktree, and w
   fs.writeFileSync(path.join(r1.runsDir, runId, "run.json"), JSON.stringify(state));
   const ex2 = executor();
   const r2 = runner(ex2, h);
+  assert.deepEqual(r2.recover(), []);
+  assert.equal(ex2.turns.length, 0);
   const done = ended<string>(r2, runId);
-  assert.deepEqual(r2.recover(), [runId]);
+  await r2.resume(runId);
   const finished = await done;
   assert.equal(finished.status, "completed", finished.error ?? undefined);
   assert.equal(ex2.turns.length, 1);
@@ -443,6 +561,84 @@ test("the end notice carries the run id, status, the return value and the script
   assert.equal(JSON.parse(fs.readFileSync(path.join(done.dir, "run.json"), "utf8")).notice.state, "delivered");
   const { run: failed } = await run(r, `${META}throw new Error('nope')`);
   assert.match(noticeText(failed), /<status>failed<\/status>[\s\S]*nope/);
+});
+
+// During a handover both bridges can see the same run for the duration of a long parent turn.
+async function handoverRun() {
+  const h = home(), owner = runner(executor(), h), next = runner(executor(), h);
+  const { run: done } = await run(owner, `${META}return 'finished'`);
+  const file = path.join(done.dir, "run.json");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  const abandoned = { ...saved, owner: { ...saved.owner, token: "expired" } };
+  const write = (change: object = {}) => fs.writeFileSync(file, JSON.stringify({ ...abandoned, ...change }));
+  const notices: string[] = [];
+  next.on("ended", (r) => notices.push(r.id));
+  return { owner, next, file, id: done.id, write, saved, notices };
+}
+
+test("a successor cannot send the live owner's notice when a chat reopens", async () => {
+  const { owner, next, id, notices } = await handoverRun();
+  assert.ok(owner.pending(id));
+  next.recover();
+  assert.equal(next.pending(id), null);
+  assert.deepEqual(notices, []);
+});
+
+test("recovery respects a newer delivery receipt even if the successor saw a pending notice", async () => {
+  for (const state of ["delivered", "unconfirmed", "undeliverable"]) {
+    const { next, id, file, write, notices } = await handoverRun();
+    write();
+    assert.equal(next.read(id)?.notice, "pending");
+    write({ notice: { state, turnId: "original" } });
+    const before = fs.readFileSync(file, "utf8");
+    next.recover();
+    next.recover();
+    assert.deepEqual(notices, [], state);
+    assert.equal(next.read(id)?.notice, state);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
+  }
+});
+
+test("a cached running workflow cannot restart after the previous owner finished it", async () => {
+  const { next, id, file, write, notices } = await handoverRun();
+  write({ status: "running", notice: null, endedAt: null, result: null });
+  assert.equal(next.read(id)?.status, "running");
+  write({ notice: { state: "delivered" } });
+  try {
+    assert.deepEqual(next.recover(), []);
+    assert.equal(next.read(id)?.result, "finished");
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).launches, 1);
+    assert.deepEqual(notices, []);
+  } finally { next.close(); }
+});
+
+test("stale stop and resume requests cannot replace a completed result", async () => {
+  const { next, id, write, file, notices } = await handoverRun();
+  write({ status: "running", notice: null, endedAt: null, result: null });
+  assert.equal(next.read(id)?.status, "running");
+  write({ notice: { state: "delivered" } });
+  const before = fs.readFileSync(file, "utf8");
+  await assert.rejects(next.resume(id), /already completed/);
+  assert.equal((await next.stop(id))?.status, "completed");
+  assert.deepEqual(notices, []);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+});
+
+test("an unreadable or reassigned receipt must not be overwritten, and a real orphan is delivered once", async () => {
+  const { next, id, file, write, saved, notices } = await handoverRun();
+  write();
+  assert.equal(next.read(id)?.notice, "pending");
+  fs.writeFileSync(file, "{");
+  next.recover();
+  assert.equal(fs.readFileSync(file, "utf8"), "{");
+  write({ owner: saved.owner });
+  next.recover();
+  assert.deepEqual(notices, []);
+  write({ owner: null });
+  next.recover();
+  next.recover();
+  assert.deepEqual(notices, [id]);
+  assert.ok(next.pending(id));
 });
 
 test("list and read give the app what it shows: phases, agents with state, chat and elapsed time, logs, result (WR7)", async () => {

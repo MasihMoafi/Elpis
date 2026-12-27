@@ -74,6 +74,21 @@ test('a new Board plans directly from one request and waits for an explicit run'
     await canvas.getByRole('button', { name: 'Run graph', exact: true }).waitFor();
     assert.equal(f.posts.some(post => ['/api/threads', '/api/workflows/run'].includes(post.path)), false);
     await captureReview(page, 'workflow-first-plan');
+    for (const width of [490, 390, 960]) {
+      await page.setViewportSize({ width, height: 750 });
+      const row = canvas.getByRole('form', { name: 'New workflow' }).locator('.composer-controls');
+      const frame = required(await row.boundingBox());
+      const send = required(await create.boundingBox());
+      assert.ok(Math.abs(frame.x + frame.width - send.x - send.width) <= 1, `Send pinned at ${width}px`);
+      for (const button of await row.locator('button:visible').all()) {
+        const rect = required(await button.boundingBox());
+        assert.ok(Math.abs(rect.y + rect.height / 2 - frame.y - frame.height / 2) <= 1, `one Board row at ${width}px`);
+      }
+      const run = canvas.getByRole('button', { name: 'Run graph', exact: true });
+      await run.click({ trial: true });
+      assert.equal(await request.inputValue(), goal);
+      if (width === 390) await captureReview(page, 'workflow-narrow-plan');
+    }
     await request.fill('Different work');
     assert.equal(await canvas.getByRole('button', { name: 'Run graph', exact: true }).isDisabled(), true);
     await request.fill(goal);

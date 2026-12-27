@@ -1,6 +1,19 @@
 name: Desktop animation profile
 on:
   workflow_dispatch:
+    inputs:
+      memory:
+        description: 'Measure total desktop and engine memory on Linux'
+        type: boolean
+        default: false
+      controls:
+        description: 'Exercise custom controls, chat history and report appearance'
+        type: boolean
+        default: false
+      stream_base:
+        description: 'For a streaming comparison instead of animation, supply the baseline commit SHA'
+        type: string
+        default: ''
   push:
     branches: ['profile/elpis-animation']
 permissions:
@@ -10,7 +23,161 @@ concurrency:
   group: desktop-animation-profile-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  controls:
+    if: inputs.controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - name: Check desktop behavior with synthetic conversations
+        env:
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+          ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/review
+        run: |
+          mkdir -p "$ELPIS_REVIEW_SHOTS"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts
+          npm run -s build
+          node --test --test-concurrency=2 --test-name-pattern='a provisional inline edit|two refusals|a decoded image survives|question draft recovery|an unanswered question in a split page|pending question navigation|Shift.Tab leaves|Tab queues typed text|queued image keeps|shell draft|empty shell' tests/{chat-feedback,history-paging,question-replies,mode-cycle,follow-up-queue}.test.cts
+          node --test tests/{async-question-paste,send-feedback-ui}.test.cts
+          node --test --test-concurrency=2 tests/{composer-labels-narrow,composer-labels,composer-visibility,composer-voice-errors,control-menu-focus,composer-consistency}.test.cts
+          node --test --test-concurrency=2 --test-name-pattern='moved branches stay visible|the Agents panel follows|working status keeps the layout steady|scroll-to-bottom button|a new Board plans directly|voice controls release the microphone|a number key answers|removing a sibling keeps|Trajectory keeps|later replies leave questions|a second question preserves|sending a separate message|keyboard opens Context|a live update shows|the bar and open Matilda' \
+            tests/{chat-organize,chat-working-layout,scroll-to-bottom,canvas-basics,voice,observability,chat-question-history,question-replies,context-files,matilda-companion}.test.cts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: desktop-control-review
+          path: ${{ runner.temp }}/review
+          retention-days: 5
+          if-no-files-found: warn
+  recovery:
+    if: inputs.controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - name: Prepare offline fixtures
+        run: |
+          npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          node apps/elpis-desktop/bridge/build-resources.mts
+      - name: Queue persistence and shutdown
+        working-directory: apps/elpis-desktop
+        run: node --test tests/follow-ups.test.mts tests/transcript-cache.test.mts tests/submitted-messages.test.mts desktop/love-spot-quit.test.cts
+      - name: Release retired worker connections and verify the desktop transport
+        if: always()
+        working-directory: apps/elpis-desktop
+        run: |
+          bash scripts/build-desktop-tool.sh
+          node --test --test-concurrency=1 bridge/router/{app,executor/{dsh,sessions,service,adapters,runtime-background,connection,tool-runtime}}.test.mts
+      - name: Handle delayed engine recovery and failed successors
+        if: always()
+        run: node --test --test-concurrency=1 tools/elpis-claude/test/{shared-runtime-handover,handover-claude}.test.mts
+      - name: Release only inactive subscriptions
+        if: always()
+        run: |
+          node --test --test-name-pattern='system error releases|opening a chat and finishing background work|completion while following' apps/elpis-desktop/bridge/bridge-fork.test.mts
+          node --test --test-name-pattern='native subscription follows|starts only the requested provider|shared session|A37: Stop on a Claude helper|closing five provider side chats' tools/elpis-claude/test/{adapter-lifecycle,turn-delivery}.test.mts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: always()
+        with:
+          name: elpis-linux-x86_64
+          run-id: 51924351753
+          github-token: ${{ github.token }}
+          path: engine
+      - name: Verify native unloading with an offline provider
+        if: always()
+        run: |
+          (cd engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
+          A124_ENGINE="$PWD/engine/elpis-linux-x86_64" node --test --test-name-pattern='closing five provider side chats' tools/elpis-claude/test/turn-delivery.test.mts
+  memory:
+    if: inputs.memory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: elpis-linux-x86_64
+          run-id: 51924351753
+          github-token: ${{ github.token }}
+          path: engine
+      - name: Compare whole application memory on isolated profiles
+        run: |
+          (cd ../../engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          # Both arms use the renderer and bridge from the revision under test.
+          node bridge/build-resources.mts
+          npm run -s build
+          node --test tests/memory-samples.test.mts ../../tools/elpis-claude/test/workflow-agents.test.mts
+          bash scripts/build-desktop-tool.sh
+          node node_modules/electron/install.js
+          node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
+          xvfb-run -a node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64
+          xvfb-run -a node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64
+  stream:
+    if: inputs.stream_base != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check comparison revision
+        env:
+          BASE: ${{ inputs.stream_base }}
+        run: '[[ "$BASE" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.stream_base }}
+          path: comparison
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+          cache: npm
+          cache-dependency-path: apps/elpis-desktop/package-lock.json
+      - name: Compare streaming updates and render both desktop revisions
+        env:
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+        run: |
+          for source in ../../comparison/apps/elpis-desktop .; do
+            (cd "$source" && npm ci --ignore-scripts --no-audit --no-fund && node bridge/build-resources.mts && npm run -s build)
+          done
+          node --test tests/live-events.test.mts
+          node scripts/profile-stream.mts ../../comparison/apps/elpis-desktop
+          node --test --test-concurrency=1 \
+            --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
+            tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
+    if: inputs.stream_base == '' && !inputs.memory && !inputs.controls
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

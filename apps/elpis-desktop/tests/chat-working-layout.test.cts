@@ -48,11 +48,29 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
       assert.ok(Math.abs(offset) <= pixel, `the latest reply is ${offset}px from the end of the scroll area`);
       assert.equal(Math.round(distance - offset), 34, 'the last reply keeps its original clearance above the composer');
     };
+    const checkToggle = async (working: boolean) => {
+      const bounds = await page.locator('.composer-toggle').evaluate(toggle => {
+        const button = toggle.getBoundingClientRect();
+        const frame = toggle.closest('.composer-frame')!;
+        const box = frame.getClientRects()[0] ?? toggle.closest('form')!.getBoundingClientRect();
+        const status = document.querySelector('.composer-working .turn-working')?.getBoundingClientRect();
+        return {
+          gap: box.top - button.bottom,
+          horizontal: (button.left + button.right - box.left - box.right) / 2,
+          vertical: status && (button.top + button.bottom - status.top - status.bottom) / 2,
+        };
+      });
+      assert.ok(bounds.gap >= 4, 'Hide chat box clears the outer frame');
+      assert.ok(Math.abs(bounds.horizontal) < 1, 'Hide chat box stays centred over the draft');
+      if (working) assert.ok(bounds.vertical !== undefined && Math.abs(bounds.vertical) < 1, 'aligned with Working');
+    };
+    await checkToggle(false);
     const before = await geometry();
     if (atBottom) await checkClearance();
     f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 't19' } } });
     await page.locator('.composer-working .turn-working').waitFor();
     await page.waitForTimeout(300);
+    await checkToggle(true);
     const started = await geometry();
     assert.equal(started.height, before.height, 'starting work does not resize the transcript');
     assert.equal(started.composer, before.composer, 'starting work does not move the composer');
@@ -61,12 +79,39 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
     f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't19', status: 'completed' } } });
     await page.locator('.composer-working .turn-working').waitFor({ state: 'detached' });
     await page.waitForTimeout(300);
+    await checkToggle(false);
     const ended = await geometry();
     if (atBottom) await checkClearance();
     assert.equal(ended.height, before.height, 'ending work does not resize the transcript');
     assert.equal(ended.composer, before.composer, 'ending work does not move the composer');
     if (!atBottom) assert.equal(ended.top, before.top, 'ending work preserves the reading place');
     else assert.ok(ended.gap <= 2, 'ending work keeps the newest message in view');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a short finished answer sits as close to the composer as a saved reply', async () => {
+  const f = await fixture({ width: 960, height: 900 });
+  try {
+    await f.open('chat-a');
+    const page = f.page as unknown as Page;
+    const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+    const clearance = () => page.locator('.chat-content [data-reply-end] .message-actions').last().evaluate(row =>
+      document.querySelector('.composer')!.getBoundingClientRect().top - row.getBoundingClientRect().bottom);
+    const saved = await clearance();
+    await composer.fill('Compare the two titles.');
+    await composer.press('Enter');
+    await page.locator('.turn[data-working]').waitFor();
+    const ids = { threadId: 'chat-a', turnId: 't-new' };
+    const item = { id: 'answer', type: 'agentMessage', text: 'They match.' };
+    f.emit('message', { method: 'item/completed', params: { ...ids, item } });
+    f.emit('message', { method: 'turn/completed', params: {
+      threadId: ids.threadId, turn: { id: ids.turnId, status: 'completed' },
+    } });
+    await page.locator('[data-reply-end]').filter({ hasText: item.text }).waitFor();
+    await composer.fill('What about the highlights?');
+    const finished = await clearance();
+    assert.ok(Math.abs(finished - saved) <= 1, `saved and just-finished reply gaps: ${saved}px and ${finished}px`);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
@@ -111,7 +156,7 @@ test('the last prompt keeps its actions clear of Working and the interrupted-tur
   const f = await fixture({
     width: 800, height: 700, running: true,
     routes: { '/api/threads/chat-a': () => ({ thread, nextCursor: null, data: [
-      { turnId: 't4', item: { id: 'pending', type: 'userMessage', content: [{ type: 'text', text: 'Please continue.' }] } },
+      { turnId: 't4', item: { id: 'pending', type: 'userMessage', content: [{ type: 'text', text: 'Please continue. '.repeat(11) }] } },
       { turnId: 't3', item: { id: 'previous', type: 'agentMessage', text: 'An earlier reply. '.repeat(400) } },
     ] }) },
   });
@@ -125,9 +170,26 @@ test('the last prompt keeps its actions clear of Working and the interrupted-tur
       const after = document.querySelector(next)!.getBoundingClientRect();
       return after.top - row.getBoundingClientRect().bottom;
     }, selector);
-    await page.locator('.chat-scroll').evaluate(scroll => { scroll.scrollTop = scroll.scrollHeight; });
+    const scroll = page.locator('.chat-scroll');
+    const gap = () => scroll.evaluate(s => s.scrollHeight - s.clientHeight - s.scrollTop);
+    for (const width of [985, 910, 840, 800]) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.waitForFunction(() => {
+        const s = document.querySelector('.chat-scroll')!;
+        return s.scrollHeight - s.clientHeight - s.scrollTop <= 1;
+      });
+    }
     const working = await distance('.composer-working .turn-working');
     assert.ok(working >= 8 && working <= 24, `the actions stay close to and clear of Working (${working}px)`);
+    await scroll.evaluate(s => { s.scrollTop -= 150; });
+    await page.waitForFunction(() => {
+      const s = document.querySelector('.chat-scroll')!;
+      return s.scrollHeight - s.clientHeight - s.scrollTop > 100;
+    });
+    await page.setViewportSize({ width: 790, height: 700 });
+    await page.waitForTimeout(100);
+    assert.ok(await gap() > 50, 'resizing while reading leaves the reader above the bottom');
+    await scroll.evaluate(s => { s.scrollTop = s.scrollHeight; });
     f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'interrupted' } } });
     await page.locator('.turn-stopped').waitFor();
     const within = await actions.evaluate(row =>

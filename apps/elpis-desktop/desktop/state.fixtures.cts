@@ -99,7 +99,7 @@ function windows(t: import("node:test").TestContext, initial = {}) {
       changes: string[] = [];
     storage.onError((message: string) => errors.push(message));
     storage.onChange?.((key: string) => changes.push(key));
-    const code = require("typescript").transpileModule(
+    const code = require("@typescript/typescript6").transpileModule(
       fs.readFileSync(path.join(__dirname, "../lib/preferences.ts"), "utf8"),
       { compilerOptions: { module: 1 } },
     ).outputText;

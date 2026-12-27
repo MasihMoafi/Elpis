@@ -20,12 +20,14 @@ type Locator = {
   boundingBox(): Promise<Bounds | null>
 };
 type Page = Locator & {
+  reload(): Promise<unknown>;
+  keyboard: { press(key: string): Promise<void> };
   setViewportSize(size: { width: number; height: number }): Promise<void>;
   waitForResponse(predicate: (response: { url(): string }) => boolean): Promise<unknown>;
   screenshot(options: { path: string }): Promise<void>;
   waitForFunction(fn: () => boolean): Promise<void>
 };
-type Post = { path: string; body: { text: string; beforeTurnId?: string } };
+type Post = { path: string; body: { text: string; attachments?: { dataUrl: string }[]; beforeTurnId?: string } };
 type Fixture = {
   emit(event: string, data: unknown): void;
   page: Page;
@@ -36,8 +38,8 @@ type Fixture = {
   close(): Promise<void>;
   copied(): Promise<string>
 };
-type Options = { height?: number; width?: number; colorScheme?: string; running?: boolean; chat?: [string, string, string, unknown[]?][]; routes?: Record<string, () => object> };
-const { fixture } = require('./parity-fixture.cts') as { fixture(options: Options & { height: number }): Promise<Fixture> };
+type Options = { nativeClipboard?: boolean; height?: number; width?: number; colorScheme?: string; running?: boolean; chat?: [string, string, string, unknown[]?][]; routes?: Record<string, () => object> };
+const { fixture, THREADS } = require('./parity-fixture.cts') as { THREADS: object[]; fixture(options: Options & { height: number }): Promise<Fixture> };
 
 const first = {
   answer: 'Reusable agent instructions (Recommended)',
@@ -158,11 +160,225 @@ async function submitAnswer(f: Fixture, route: 'turns' | 'steer') {
 const emitItem = (f: Fixture, item: object) =>
   f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 't4', item } });
 
+for (const key of ['Shift+Tab', 'Tab']) test(`pending question navigation with ${key} keeps the draft and permissions intact`, async t => {
+  const f = await using(t, { running: true });
+  const { page, composer } = f;
+  const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+  await stop.waitFor();
+  const mode = page.getByRole('button', { name: 'Change permissions', exact: true });
+  assert.match(await mode.evaluate(node => node.getAttribute('title') ?? ''), /^Ask for approval\./);
+  const draft = 'Keep this unrelated draft';
+  await composer.fill(draft);
+  emitItem(f, ask);
+  const card = cardOf(f);
+  await card.waitFor();
+  const checkDraft = async () => {
+    assert.equal(await composer.inputValue(), draft);
+    assert.equal(await page.getByRole('list', { name: 'Queued follow-ups' }).count(), 0);
+    assert.deepEqual(f.posts.filter(post => /\/(permissions|steer|turns)$/.test(post.path)), []);
+  };
+  const focused = (target: Locator) => target.evaluate(node => node === document.activeElement);
+  const traverse = async (target: Locator) => {
+    assert.equal(await focused(composer), true);
+    await page.keyboard.press(key);
+    assert.equal(await focused(composer), false);
+    await checkDraft();
+    if (key === 'Shift+Tab') {
+      // The composer toggle can precede the editor in the native tab order.
+      for (let i = 0; i < 4 && !await focused(target); i++) await page.keyboard.press(key);
+      assert.equal(await focused(target), true);
+    } else {
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await focused(composer), true);
+    }
+  };
+  const later = card.getByRole('button', { name: 'Later', exact: true });
+  await traverse(card.getByRole('textbox', { name: 'Other answer: Which audience?' }));
+  const shots = process.env.ELPIS_REVIEW_SHOTS;
+  if (shots && key === 'Shift+Tab') {
+    await fs.mkdir(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/pending-question-navigation.png` });
+  }
+  if (key === 'Shift+Tab') {
+    await page.keyboard.press('Tab');
+    assert.equal(await focused(later), true);
+    await page.keyboard.press('Enter');
+  } else await later.click();
+  const reopen = page.getByRole('button', { name: 'Answer question', exact: true });
+  await reopen.waitFor();
+  await composer.fill(draft + '!');
+  await page.keyboard.press('Backspace');
+  await traverse(reopen);
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'completed', items: [] } } });
+  await stop.waitFor({ state: 'hidden' });
+  await checkDraft();
+  assert.match(await mode.evaluate(node => node.getAttribute('title') ?? ''), /^Ask for approval\./);
+  assert.deepEqual(f.errors, []);
+});
+
+async function reopenQuestions(f: Fixture) {
+  await f.page.reload();
+  await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
+  await f.open('chat-a');
+}
+
+test('question draft recovery keeps Later, a pasted image and a refused reply until explicit retry', async t => {
+  const question = { ...ask, text: 'What did you see?', questions: [{ title: 'What did you see?' }] };
+  let refuse = true;
+  const f = await using(t, {
+    nativeClipboard: true, chat: [['t4', 'Check this', 'Waiting for details.', [question]]],
+    routes: { '/api/threads/chat-a/turns': () => refuse
+      ? { __http: 400, error: 'Could not accept this image' } : { turn: { id: 't5' } } },
+  });
+  const card = cardOf(f);
+  const input = card.getByRole('textbox', { name: 'Answer: What did you see?' });
+  const preview = card.locator('[data-slot="attachment-thumb"] img');
+  const sent = () => f.posts.filter(post => /\/(steer|turns)$/.test(post.path));
+  await f.composer.fill('Unrelated draft');
+  await input.fill('تصویر');
+  await input.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    canvas.getContext('2d')!.fillRect(0, 0, 8, 8);
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!)));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  });
+  await input.press('Control+v');
+  const image = await preview.evaluate(node => node.getAttribute('src'));
+  assert.ok(image);
+  await card.getByRole('button', { name: 'Later' }).click();
+  await reopenQuestions(f);
+  await f.page.getByRole('button', { name: 'Answer question', exact: true }).click();
+  const restored = async () => {
+    assert.equal(await input.inputValue(), 'تصویر');
+    assert.equal(await preview.evaluate(node => node.getAttribute('src')), image);
+    assert.equal(await f.composer.inputValue(), 'Unrelated draft');
+  };
+  await restored();
+  assert.equal(sent().length, 0);
+  await submitAnswer(f, 'turns');
+  await card.getByText('Could not accept this image', { exact: false }).waitFor();
+  refuse = false;
+  await reopenQuestions(f);
+  await restored();
+  assert.equal(sent().length, 1);
+  await input.fill('Edited reply');
+  await submitAnswer(f, 'turns');
+  await f.page.locator('.message.user').last().getByText('Edited reply', { exact: true }).waitFor();
+  assert.equal(sent().length, 2);
+  assert.equal(sent()[1]?.body.attachments?.[0]?.dataUrl, image);
+  // History deliberately still presents the same question. Its accepted draft must now be gone.
+  await reopenQuestions(f);
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await preview.count(), 0);
+  assert.equal(await f.composer.inputValue(), 'Unrelated draft');
+  assert.equal(sent().length, 2);
+  assert.deepEqual(f.errors, []);
+});
+
+test('question draft recovery isolates the same question in two chats and a new question in one chat', async t => {
+  const f = await using(t, {
+    chat: [['t4', 'Check this', 'Waiting for details.', [ask]]],
+    routes: { '/api/threads/chat-b': () => ({ thread: THREADS[1], data: [{ turnId: 'other', item: ask }], nextCursor: null }) },
+  });
+  const card = cardOf(f);
+  const choice = (name: string) => card.getByRole('radio', { name, exact: true });
+  const checked = (name: string) => choice(name).evaluate(node => node.getAttribute('aria-checked'));
+  await choice('Customers').click();
+  await f.open('chat-b');
+  assert.equal(await checked('Customers'), 'false');
+  await choice('Team').click();
+  await reopenQuestions(f);
+  assert.equal(await checked('Customers'), 'true');
+  emitItem(f, { ...ask, id: 'another', text: 'New audience?', questions: [{ title: 'New audience?', options: ['A', 'B'] }] });
+  assert.equal(await checked('A'), 'false');
+  assert.equal(await checked('Customers'), 'true');
+  await f.open('chat-b');
+  assert.equal(await checked('Team'), 'true');
+  assert.deepEqual(f.posts.filter(post => /\/(steer|turns)$/.test(post.path)), []);
+  assert.deepEqual(f.errors, []);
+});
+
+test('a second question preserves the first answer’s focus and caret until both are submitted together', async t => {
+  const f = await using(t, { running: true, routes: { '/api/threads/chat-a/steer': () => ({ turnId: 't4' }) } });
+  await f.composer.fill('Unsent');
+  const card = cardOf(f);
+  emitItem(f, { ...ask, text: 'Which code?', questions: [{ title: 'Which code?' }] });
+  const code = card.getByRole('textbox', { name: 'Answer: Which code?' });
+  await code.fill('ac');
+  await code.press('ArrowLeft');
+  emitItem(f, { ...ask, id: 'language', text: 'Which language?', questions: [{ title: 'Which language?' }] });
+  const language = card.getByRole('textbox', { name: 'Answer: Which language?' });
+  await language.waitFor();
+  await f.page.keyboard.press('b');
+  assert.equal(await code.evaluate(node => node === document.activeElement), true);
+  assert.equal(await code.inputValue(), 'abc');
+  assert.equal(await language.inputValue(), '');
+  assert.equal(await f.composer.inputValue(), 'Unsent');
+  const submissions = () => f.posts.filter(post => /\/(steer|turns)$/.test(post.path)).map(post => post.body.text);
+  assert.deepEqual(submissions(), []);
+
+  await language.fill('English');
+  await submitAnswer(f, 'steer');
+  await card.waitFor({ state: 'hidden' });
+  assert.deepEqual(submissions(), [envelope([
+    { questionItemId: '["request_user_input_async","ask",0]', question: 'Which code?', answer: 'abc' },
+    { questionItemId: '["request_user_input_async","language",0]', question: 'Which language?', answer: 'English' },
+  ])]);
+  assert.equal(await f.composer.inputValue(), 'Unsent');
+  assert.deepEqual(f.errors, []);
+});
+
+test('a number key answers the appended question and preserves both replies on submit', async t => {
+  const f = await using(t, { running: true, routes: { '/api/threads/chat-a/steer': () => ({ turnId: 't4' }) } });
+  const card = cardOf(f);
+  emitItem(f, ask);
+  const team = card.getByRole('radio', { name: 'Team', exact: true });
+  await team.click();
+  emitItem(f, { ...ask, id: 'size', text: 'Size?', questions: [{ title: 'Size?', options: ['Small', 'Large'] }] });
+  const large = card.getByRole('radio', { name: 'Large', exact: true });
+  await large.waitFor();
+  assert.equal(await large.evaluate(node => node.getAttribute('aria-keyshortcuts')), '2');
+  await card.getByRole('button', { name: 'Later' }).press('2');
+  assert.equal(await team.evaluate(node => node.getAttribute('aria-checked')), 'true');
+  assert.equal(await large.evaluate(node => node.getAttribute('aria-checked')), 'true');
+  const sent = () => f.posts.filter(post => /\/(steer|turns)$/.test(post.path)).map(post => post.body.text);
+  assert.deepEqual(sent(), []);
+  await submitAnswer(f, 'steer');
+  assert.deepEqual(sent(), [envelope([
+    { ...audience, answer: 'Team' },
+    { questionItemId: '["request_user_input_async","size",0]', question: 'Size?', answer: 'Large' },
+  ])]);
+  assert.deepEqual(f.errors, []);
+});
+
+test('removing a sibling keeps an out-of-order shortcut target even with an earlier open question', async t => {
+  const f = await using(t, { running: true });
+  const card = cardOf(f);
+  const radio = (name: string) => card.getByRole('radio', { name, exact: true });
+  emitItem(f, { ...ask, questions: [...ask.questions,
+    { title: 'Size?', options: ['Small', 'Large'] },
+    { title: 'Finish?', options: ['Matte', 'Gloss'] },
+    { title: 'Style?', options: ['Plain', 'Striped'] },
+  ] });
+  await radio('Matte').click();
+  const shortcut = () => radio('Striped').evaluate(node => node.getAttribute('aria-keyshortcuts'));
+  assert.equal(await shortcut(), '2');
+  emitItem(f, { type: 'userMessage', id: 'reply', content: [{ type: 'text', text: envelope([audience]) }] });
+  await radio('Team').waitFor({ state: 'detached' });
+  assert.equal(await shortcut(), '2');
+  await card.getByRole('button', { name: 'Later' }).press('2');
+  assert.equal(await radio('Striped').evaluate(node => node.getAttribute('aria-checked')), 'true');
+  assert.equal(await radio('Large').evaluate(node => node.getAttribute('aria-keyshortcuts')), '2');
+  assert.deepEqual(f.errors, []);
+});
+
 test('a pending question appears once, with its history available on Later and after answering', async t => {
   const prompt = 'What language should we use?';
   const question = { ...ask, text: prompt, questions: [{ title: prompt }] };
   const f = await using(t, { width: 920, height: 760, chat: [
     ['previous', 'Earlier request', 'Earlier answer', [{ ...question, id: 'previous-question' }]],
+    ['answered', envelope({ question: prompt, answer: 'English', questionItemId: 'previous-question' }), 'OK.'],
     ['current', 'Write an announcement', 'Here is the draft.', [question]],
   ] });
   const card = cardOf(f);
@@ -209,24 +425,40 @@ test('an async choice sends only on Submit, steering the running chat without cl
   assert.deepEqual(f.errors, []);
 });
 
-for (const width of [1280, 480]) test('different option lengths keep aligned number columns at ' + width, async t => {
-  // Open the chat before narrowing the window hides the sidebar.
+for (const width of [1280, 480]) test('answer rows keep whole words and pair Other with its field at ' + width, async t => {
   const f = await using(t, { height: 900 });
   await f.page.setViewportSize({ width, height: 900 });
-  emitItem(f, { ...ask, questions: [{ title: 'Choose a destination', options: [
-    'Near the park', 'Across the street from the station', 'A little further along the river',
-  ] }] });
+  const options = width === 1280
+    ? ['Include both sitemap.xml addresses', 'Update the two landing pages']
+    : ['Near the park', 'Across the street from the station', 'A little further along the river'];
+  emitItem(f, { ...ask, questions: [{ title: 'Which destinations should we include?', options }] });
   const card = cardOf(f);
-  await card.getByRole('radio', { name: 'Other' }).waitFor();
-  const keys = await card.evaluate(node => [...node.querySelectorAll('.choice-key')].map(key => {
-    const rect = key.getBoundingClientRect();
-    return [Math.round(rect.left), Math.round(rect.top)];
-  }));
-  assert.equal(keys.length, 4);
-  assert.equal(keys[0]![0], keys[2]![0]);
-  assert.equal(keys[1]![0], keys[3]![0]);
-  assert.equal(keys[0]![1] === keys[1]![1], width > 500);
-  assert.equal(keys[0]![0] === keys[1]![0], width <= 500);
+  const other = card.getByRole('radio', { name: 'Other' });
+  await other.waitFor();
+  const geometry = () => card.evaluate(node => {
+    const rows = [...node.querySelectorAll('[role="radio"]')];
+    const field = node.querySelector('input')!.getBoundingClientRect();
+    const last = rows.at(-1)!.getBoundingClientRect();
+    const body = node.querySelector('.decision-body')!;
+    return {
+      keys: rows.map(row => Math.round(row.querySelector('.choice-key')!.getBoundingClientRect().left)),
+      tops: rows.map(row => row.getBoundingClientRect().top),
+      lines: rows.map(row => {
+        const label = row.querySelector('.choice-label')!;
+        return Math.round(label.getBoundingClientRect().height / parseFloat(getComputedStyle(label).lineHeight));
+      }),
+      paired: field.left >= last.right && Math.abs(field.top + field.height / 2 - last.top - last.height / 2) < 1,
+      fits: body.scrollWidth <= body.clientWidth,
+    };
+  });
+  const before = await geometry();
+  assert.equal(new Set(before.keys).size, 1, 'all number keys share a left edge');
+  assert.equal(new Set(before.tops).size, options.length + 1, 'each answer has its own row');
+  if (width === 1280) assert.deepEqual(before.lines, [1, 1, 1], 'each label fits on one line');
+  assert.ok(before.paired && before.fits);
+  await other.click();
+  await f.page.waitForFunction(() => document.activeElement?.matches('.decision-other input') === true);
+  assert.deepEqual(await geometry(), before, 'selecting Other leaves the rows in place');
 });
 
 test('short questions fit above the draft and pointer choices keep the reading position', async t => {
@@ -353,12 +585,13 @@ test('a late question stays actionable after completion and accepts a custom ans
   assert.deepEqual(f.errors, []);
 });
 
-test('restored questions survive navigation, excluding already answered siblings and unrelated older requests', async t => {
+test('restored questions survive ordinary messages and navigation, excluding answered siblings', async t => {
   const batch = { ...ask, questions: [...ask.questions, { title: 'What language?', options: null }] };
   const f = await using(t, { chat: [
-    ['old', 'Earlier request', 'Old result', [{ ...ask, id: 'stale' }]],
+    ['old', 'Earlier request', 'Old result'],
     ['current', 'Write the announcement', 'Finished writing.', [batch]],
     ['partial', envelope([audience]), 'Thanks for the audience.'],
+    ['later', 'Keep working on the draft', 'Working on it.'],
   ] });
   const card = cardOf(f);
   const answer = card.getByRole('textbox', { name: 'Answer: What language?' });
@@ -377,5 +610,21 @@ test('restored questions survive navigation, excluding already answered siblings
   await card.waitFor({ state: 'hidden' });
   assert.deepEqual(f.posts.filter(post => post.path.endsWith('/turns')).map(post => post.body.text),
     [envelope([{ questionItemId: '["request_user_input_async","ask",1]', question: 'What language?', answer: 'فارسی' }])]);
+  assert.deepEqual(f.errors, []);
+});
+
+test('sending a separate message preserves an unanswered question and its draft', async t => {
+  const f = await using(t, { chat: [['ask-turn', 'Write the announcement', 'Here is a draft.', [ask]]] });
+  const card = cardOf(f);
+  const answer = card.getByRole('textbox', { name: 'Other answer: Which audience?' });
+  await answer.fill('Local readers');
+  await f.composer.fill('Keep the headline short');
+  await Promise.all([
+    f.page.waitForResponse(response => response.url().endsWith('/api/threads/chat-a/turns')),
+    f.composer.press('Enter'),
+  ]);
+  await f.page.locator('.message.user').last().getByText('Keep the headline short', { exact: true }).waitFor();
+  assert.equal(await answer.inputValue(), 'Local readers');
+  assert.equal(f.posts.find(post => post.path.endsWith('/turns'))?.body.text, 'Keep the headline short');
   assert.deepEqual(f.errors, []);
 });
