@@ -519,7 +519,26 @@ for (const hidden of [false, true]) test(`context reminder warns once, without s
   });
   assert.ok(gap >= 8, `Fold handle needs 8px clear of the reminder, got ${gap}`);
   console.log('Reminder clearance', hidden ? 'narrow' : 'laptop', gap);
+  const aligned = async () => {
+    const [notice, editor] = await Promise.all([
+      dismiss.evaluate(button => button.closest('.error-banner')!.getBoundingClientRect().toJSON()),
+      page.locator('.composer').boundingBox(),
+    ]);
+    assert.ok(editor);
+    const delta = [notice.left - editor.x, notice.right - editor.x - editor.width];
+    console.log('Reminder edges', page.viewportSize()?.width, delta);
+    assert.ok(delta.every(px => Math.abs(px) <= 1), 'Both reminder edges must align with the message box');
+  };
+  await aligned();
   await captureReview(page, hidden ? 'context-alert-narrow' : 'context-alert');
+  if (hidden) {
+    for (const width of [520, 736, 600]) {
+      await page.setViewportSize({ width, height: 730 });
+      await animationFrames(page);
+      await aligned();
+    }
+    assert.equal(await composer.inputValue(), 'Draft متن');
+  }
   await dismiss.click();
   measure('chat-a', 260000);
   await animationFrames(page);

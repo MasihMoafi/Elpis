@@ -69,6 +69,26 @@ for (const [colorScheme, width, selectedPalette] of [
   };
   await trigger.click();
   await checkMenu(selectedPalette);
+  // Scrolling via a locator click can hide an inaccessible last option.
+  const popup = page.locator('[data-slot="select-content"]');
+  const more = popup.locator('[data-slot="select-scroll-down-button"]');
+  const above = popup.locator('[data-slot="select-scroll-up-button"]');
+  const last = list.getByRole('option').last();
+  await more.waitFor({ state: 'visible', timeout: 3000 });
+  assert.equal(await above.count(), 0);
+  const box = await list.boundingBox();
+  assert.ok(box);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 800);
+  await above.waitFor({ state: 'visible', timeout: 3000 });
+  await more.waitFor({ state: 'hidden', timeout: 3000 });
+  assert.ok((await inspectOption(last)).visible, 'The last row must be fully reachable by scrolling');
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'detached' });
+  assert.ok(await trigger.evaluate(node => node === document.activeElement));
+  assert.equal(await trigger.getAttribute('data-value'), selectedPalette);
+  await trigger.click();
+  await elpis.waitFor();
   await elpis.click();
   await checkChoice('elpis');
   assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).getPropertyValue('--primary').trim()), LOGO_ACCENT);
@@ -76,6 +96,10 @@ for (const [colorScheme, width, selectedPalette] of [
   await list.and(page.locator(':focus-within')).waitFor();
   await checkMenu('elpis');
   await page.keyboard.press('End');
+  await above.waitFor({ state: 'visible', timeout: 3000 });
+  await more.waitFor({ state: 'hidden', timeout: 3000 });
+  assert.ok((await inspectOption(last)).visible, 'End must reveal the final option');
+  await captureReview(page, `appearance-palette-${width}-last`);
   await page.keyboard.press('Enter');
   await checkChoice(saved.id);
   await trigger.press('Enter');

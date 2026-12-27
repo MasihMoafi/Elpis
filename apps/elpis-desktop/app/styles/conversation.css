@@ -533,6 +533,8 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .hud-menu-item > .grid { min-width:0; overflow-wrap:anywhere; }
 .hud-menu-item small { color:var(--muted-foreground); font-size:var(--text-small); line-height:1.35; }
 .hud-menu-item[data-highlighted] { background:var(--hover); }
+/* Both ends of a scrollable option list must show a complete keyboard focus ring. */
+.hud-menu-item[data-slot="select-item"]:focus-visible { outline-offset:-2px; }
 .hud-menu-item[aria-selected="true"] { background:var(--selected); }
 /* A row the keys reach (components/ui/menu-row.tsx) shows focus as a dropdown item does: by its fill, not the page outline. */
 [data-slot="menu-row"]:focus-visible { outline:none; }

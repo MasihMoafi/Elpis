@@ -412,7 +412,7 @@ button:disabled { cursor:not-allowed; }
 @media(max-width:760px) { .chat-view { --chat-foot:20px; } }
 .chat-scroll[data-follow-end] { overflow-anchor:none; }
 .chat-scroll { scrollbar-gutter:stable; --chat-top-inset:var(--thread-inset); flex:1; min-height:0;
-  overflow-x:hidden; overflow-y:auto; padding:var(--chat-top-inset) 32px var(--chat-foot); scroll-timeline:--chat-scroll y; }
+  overflow-x:hidden; overflow-y:auto; padding:var(--chat-top-inset) var(--chat-column-inset) var(--chat-foot); scroll-timeline:--chat-scroll y; }
 /* One chat font role for main/side transcripts, messages in panels and both composers. */
 .chat-content, .side-chat-content, .message, .composer textarea, .side-chat-form textarea, .chat-font-preview { font-family:var(--chat-font, var(--ui-font)); }
 /* Settings → Appearance sets the transcript text size and the columns' width (lib/reading.ts); these are the defaults. */
@@ -430,7 +430,7 @@ button:disabled { cursor:not-allowed; }
 .chat-content[data-paged] { display:flow-root; min-height:100%; align-content:end; }
 /* A quick read shows nothing; the notice fades in only when reading a chat takes longer. */
 .chat-loading { animation:appear .2s ease .6s both; }
-.chat-team-loading { display:none; position:absolute; top:var(--thread-inset); left:32px; right:32px; max-width:var(--transcript-width,740px); margin:0 auto; }
+.chat-team-loading { display:none; position:absolute; top:var(--thread-inset); inset-inline:var(--chat-column-inset); max-width:var(--transcript-width,740px); margin:0 auto; }
 @media(min-width:1101px) {
   .app-shell:not(.session-split) .chat-view[data-team-loading] .chat-team-loading { display:block; }
   .app-shell:not(.session-split) .chat-view[data-team-loading] .chat-content > *,
@@ -464,7 +464,7 @@ textarea.inline-field { height:auto; resize:none; }
 :root .katex { font-size:calc(1.21em + 1px); }
 .markdown .katex-display { max-width:100%; overflow-x:auto; overflow-y:hidden; padding-block:2px; }
 /* The margin matches the transcript's scrollbar gutter, so messages and composer share one column. */
-.composer-wrap { position:relative; padding:var(--composer-top) 32px 16px; margin-right:var(--scrollbar-size); }
+.composer-wrap { position:relative; padding:var(--composer-top) var(--chat-column-inset) 16px; margin-right:var(--scrollbar-size); }
 .composer, .composer-meta { max-width:var(--transcript-width, 740px); margin-inline:auto; }
 .composer, .composer-meta:has(button) { border:1px solid var(--border); background:var(--composer); }
 .composer { margin-block:auto; box-shadow:var(--elevation-composer); }
@@ -509,10 +509,10 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 /* Page surfaces reserve scrollbar space; Settings owns its scroll inside the layout. */
 .workspace-body.no-browser > .workspace-content > :not(:has(> .settings-layout)), .settings-page { scrollbar-gutter:stable; }
 .status-line { display:flex; gap:6px; align-items:center; } .status-dot { width:6px; height:6px; border-radius:50%; background:var(--muted-foreground); } .status-dot.connected { background:var(--success); }
-@media(max-width:760px) { .app-shell { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); } .sidebar { display:none; } .sidebar.open { display:flex; position:fixed; inset:0 auto 0 0; width:280px; z-index:30; box-shadow:0 0 0 100vmax #0008; } .mobile-menu { display:inline-flex; } :root { --workspace-inset:var(--space-3); } .chat-scroll { --chat-top-inset:20px; padding:var(--chat-top-inset) 16px var(--chat-foot); } .page-scroll { padding:18px; } .empty-state h2 { font-size:var(--text-title); } .composer-hint, .composer-meta:not(:has(button)) { display:none; } }
+@media(max-width:760px) { .app-shell { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); } .sidebar { display:none; } .sidebar.open { display:flex; position:fixed; inset:0 auto 0 0; width:280px; z-index:30; box-shadow:0 0 0 100vmax #0008; } .mobile-menu { display:inline-flex; } :root { --workspace-inset:var(--space-3); } .chat-scroll { --chat-top-inset:20px; } .page-scroll { padding:18px; } .empty-state h2 { font-size:var(--text-title); } .composer-hint, .composer-meta:not(:has(button)) { display:none; } }
 
 /* Conversation and activity surfaces share the same quiet hierarchy. */
-.chat-view { display:flex; flex-direction:column; flex:1; min-height:0; }
+.chat-view { --chat-column-inset:32px; display:flex; flex-direction:column; flex:1; min-height:0; }
 .chat-scroll-wrap { position:relative; display:flex; flex-direction:column; flex:1; min-height:0; timeline-scope:--chat-scroll; }
 /* Content meets both edges of the thread the same way: a 32 px fade into the page, shown only while there is more to
  * scroll toward that edge (29 Oct, Masih: "So when the lower part is fixed so be the higher part"). */
