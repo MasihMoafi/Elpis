@@ -62,6 +62,14 @@ function sameImages(recorded: Item["content"], submitted: Item["content"]) {
   return actual.length === expected.length &&
     actual.every((url, index) => !url || !expected[index] || url === expected[index]);
 }
+/** A page fetched backwards predates all waiting submissions, even if its text is identical. */
+export function excludeEarlierPrompts(submissions: SubmittedMessage[], scope: string, page: Entry[]) {
+  const keys = page.filter(entry => entry.item.type === "userMessage").map(entryKey);
+  if (!keys.length || !submissions.some(sent => sent.scope === scope && !sent.recorded)) return submissions;
+  return submissions.map(sent => sent.scope === scope && !sent.recorded
+    ? { ...sent, previousKeys: [...keys, ...sent.previousKeys] } : sent);
+}
+
 function matchingEntry(entries: Entry[], sent: SubmittedMessage, used: Set<string>) {
   // A paste still being read has not reached the server. Its caption alone must
   // never claim another message. A failed send, however, may already be recorded.

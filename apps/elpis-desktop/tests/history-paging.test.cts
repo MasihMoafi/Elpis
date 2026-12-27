@@ -255,7 +255,7 @@ for (const more of [false, true]) test(`an unanswered question in a split page s
     const n = first + index;
     return [
       { turnId: 'p' + n, item: { id: 'u' + n, type: 'userMessage', content: [{ type: 'text', text: 'History request ' + n }] } },
-      { turnId: 'p' + n, item: { id: 'a' + n, type: 'agentMessage', text: 'Reply ' + n + '. ' + 'Some detail. '.repeat(60),
+      { turnId: 'p' + n, item: { id: 'a' + n, type: 'agentMessage', text: n === 25 ? 'All green.' : 'Reply ' + n + '. ' + 'Some detail. '.repeat(60),
         ...(n === 1 ? { delivery: 'async', phase: 'final_answer', questions: [{ title: 'What should we keep?', options: ['First choice', 'Second choice'] }] } : {}) } },
     ];
   }).flat().reverse();

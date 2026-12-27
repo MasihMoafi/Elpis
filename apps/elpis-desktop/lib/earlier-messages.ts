@@ -1,5 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
+import { excludeEarlierPrompts, type SubmittedMessage } from "./submitted-messages";
 import { historyPath } from "@/lib/chat-history";
 import { readEarlierHistory } from "./router-history.mts";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
@@ -12,6 +13,7 @@ type Inputs = {
   setLoading: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string>>;
   setEntries: Dispatch<SetStateAction<Entry[]>>;
+  setSubmissions: Dispatch<SetStateAction<SubmittedMessage[]>>;
   stickToBottom: RefObject<boolean>;
   scroll: RefObject<HTMLDivElement | null>;
   restoreScroll: RefObject<{ height: number; top: number } | null>;
@@ -25,6 +27,7 @@ export function createEarlierMessages({
   setLoading,
   setError,
   setEntries,
+  setSubmissions,
   stickToBottom,
   scroll,
   restoreScroll,
@@ -92,7 +95,9 @@ export function createEarlierMessages({
           ...(anchor ? { anchor, offset: anchor.getBoundingClientRect().top - box.top } : {}),
         };
       }
-      setEntries(prev => [...pages.slice(split), ...prev]);
+      const earlier = pages.slice(split);
+      setSubmissions(previous => excludeEarlierPrompts(previous, id, earlier));
+      setEntries(prev => [...earlier, ...prev]);
       setItemCursor(cursor);
       setHeldCount(count => count + 1);
       return untilTurnId ? found : true;

@@ -77,7 +77,7 @@ jobs:
           node apps/elpis-desktop/bridge/build-resources.mts
       - name: Queue persistence and shutdown
         working-directory: apps/elpis-desktop
-        run: node --test tests/follow-ups.test.mts tests/transcript-cache.test.mts desktop/love-spot-quit.test.cts
+        run: node --test tests/follow-ups.test.mts tests/transcript-cache.test.mts tests/submitted-messages.test.mts desktop/love-spot-quit.test.cts
       - name: Handle delayed engine recovery and failed successors
         if: always()
         run: node --test --test-concurrency=1 tools/elpis-claude/test/{shared-runtime-handover,handover-claude}.test.mts
@@ -85,7 +85,7 @@ jobs:
         if: always()
         run: |
           node --test --test-name-pattern='system error releases|opening a chat and finishing background work|completion while following' apps/elpis-desktop/bridge/bridge-fork.test.mts
-          node --test --test-name-pattern='native subscription follows|starts only the requested provider|shared session|closing five provider side chats' tools/elpis-claude/test/{adapter-lifecycle,turn-delivery}.test.mts
+          node --test --test-name-pattern='native subscription follows|starts only the requested provider|shared session|A37: Stop on a Claude helper|closing five provider side chats' tools/elpis-claude/test/{adapter-lifecycle,turn-delivery}.test.mts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: always()
         with:

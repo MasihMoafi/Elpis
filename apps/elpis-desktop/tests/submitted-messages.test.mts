@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { entryKey, rememberSubmittedMessages, submittedContent, withSubmittedMessages } from '../lib/submitted-messages.ts';
+import { entryKey, excludeEarlierPrompts, rememberSubmittedMessages, submittedContent, withSubmittedMessages } from '../lib/submitted-messages.ts';
 import { PORTRAIT_INSTRUCTIONS } from '../bridge/matilda-face.cts';
 
 test('the recorded Matilda message replaces its pending copy after automatic portrait instructions are added', () => {
@@ -193,4 +193,20 @@ test('an edit masks the old branch even if its recording beats acknowledgement, 
   const remembered = rememberSubmittedMessages(live, [pending], 'chat');
   assert.deepEqual(withSubmittedMessages(live, remembered, 'chat').map(e => e.item.id), ['keep', 'recorded']);
   assert.deepEqual(withSubmittedMessages(before, remembered, 'chat'), before, 'restoring an older branch revives no pending copy');
+});
+
+test('a backward page cannot take an identical pending steer or its edit identity', () => {
+  const older = entry('active', 'old', 'Again'), echo = entry('active', 'echo', 'Again');
+  const work = { turnId: 'active', item: { id: 'work', type: 'agentMessage', text: 'Visible' } };
+  const draft = sent({ turnId: 'active', newTurn: false, accepted: true, previousKeys: [entryKey(work)] });
+  const unrelated = sent({ scope: 'different' });
+  const pending = excludeEarlierPrompts([draft, unrelated], 'chat', [older]);
+  assert.equal(pending[1], unrelated);
+  const first = rememberSubmittedMessages([older, work], pending, 'chat');
+  assert.equal(first[0]?.recorded, undefined);
+  const history = [older, echo, work];
+  const next = rememberSubmittedMessages(history, first, 'chat');
+  assert.equal(next[0]?.recorded, entryKey(echo));
+  const shown = withSubmittedMessages(history, next, 'chat');
+  assert.deepEqual(shown.map(row => [row.item.id, row.clientKey]), [['old', undefined], ['work', undefined], ['echo', 'local']]);
 });

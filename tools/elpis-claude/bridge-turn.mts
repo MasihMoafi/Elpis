@@ -226,8 +226,18 @@ export function createProviderTurn({
         notify("thread/status/changed", { threadId: sub.threadId, status: { type: "idle" } });
         sub.parent.activity(state === "completed" ? "completed" : "interrupted", sub.threadId, sub.name);
         log(`claude subagent "${sub.name}" ${state} (child thread ${sub.threadId})`);
-        const thread = { ...(childThreads.get(sub.threadId) as ChildThread).thread, status: { type: "idle" } };
-        updateStore((st) => { st[sub.threadId] = { parentThreadId: sub.parent.threadId, rootThreadId: threadId, thread, turns: [clipTurn(record)] }; });
+        const childId = sub.threadId, parentThreadId = sub.parent.threadId;
+        const child = childThreads.get(childId);
+        if (!child || child.lane !== sub) return;
+        const thread = { ...child.thread, status: { type: "idle" } };
+        // A live lane retains the entire parent, tool buffers and provider connection.
+        // Keep only ownership and a bounded recovery copy until its durable write succeeds.
+        const clipped = clipTurn(record);
+        const finished: ChildThread = { thread, rootThreadId: threadId, lane: null, cancel: null, unsaved: clipped };
+        childThreads.set(childId, finished);
+        void updateStore(st => {
+          st[childId] = { parentThreadId, rootThreadId: threadId, thread, turns: [clipped] };
+        }).then(saved => { if (saved) delete finished.unsaved; });
         lane.onIdle();
       };
       turnState.endSubagents = () => { for (const sub of subLanes.values()) finishSubagent(sub, "cancelled"); };

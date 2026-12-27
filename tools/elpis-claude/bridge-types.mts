@@ -123,7 +123,10 @@ export type Lane = {
   turn: () => TranscriptTurn; update: (event: AcpEvent) => void; end: () => void; depth?: number; startedAt?: number;
 };
 export type SubLane = Lane & { depth: number; name: string; parent: Lane; startedAt: number };
-export type ChildThread = { thread: EngineThread; lane: SubLane; rootThreadId: string; cancel: (() => void) | null };
+export type ChildThread = { thread: EngineThread; rootThreadId: string } & (
+  | { lane: SubLane; cancel: (() => void) | null }
+  | { lane: null; cancel: null; unsaved?: TranscriptTurn }
+);
 export type Steer = { cancelled: boolean; phase: string; turnId: string };
 export type TurnOutcome = { status: string; turnId: string; seconds: number; tokens: number };
 export type QueueEntry = { id: string; input: PromptInput[]; clientUserMessageId?: string | null | undefined; goal?: boolean; steer?: Steer; after?: (result: TurnOutcome) => void };

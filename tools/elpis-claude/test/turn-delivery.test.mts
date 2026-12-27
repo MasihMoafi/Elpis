@@ -433,6 +433,13 @@ test("A37: Stop on a Claude helper's thread stops only that helper, and its chat
   assert.deepEqual(f.agent().filter(e => e.method === "session/cancel").map(e => e.params?.sessionId), [`${f.agent().find(e => e.method === "session/prompt")?.params?.sessionId}-helper`], "only the helper is cancelled");
   assert.equal(required(required(f.ended(turn.id)).params.turn).status, "completed");
   await until(() => f.store()[helper.id]?.turns[0]?.status === "interrupted", "the helper's turn is saved as stopped");
+  const history = await f.client.readThread(helper.id);
+  assert.equal(history.thread.parentThreadId, f.id);
+  assert.equal(history.data.filter(entry => entry.item.type === "userMessage" && firstText(entry.item) === "find the notes").length, 1);
+  const reopened = await f.restart();
+  const restored = await reopened.client.readThread(helper.id);
+  assert.equal(restored.thread.parentThreadId, f.id);
+  assert.equal(restored.data.filter(entry => entry.item.type === "userMessage" && firstText(entry.item) === "find the notes").length, 1);
 });
 
 test("A128: desktop reload while a tool has waiting messages keeps their order and answer", { timeout: 20000 }, async t => {

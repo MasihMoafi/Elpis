@@ -105,7 +105,11 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     await storeChain();
     const out = new Map<string, { thread: EngineThread; rootThreadId: string | undefined; turns: TranscriptTurn[] }>();
     for (const [id, value] of Object.entries(await loadStore())) { const saved = value as SavedSession; if (saved?.thread && (!rootIds || rootIds.has(saved.rootThreadId as string))) out.set(id, { thread: saved.thread, rootThreadId: saved.rootThreadId, turns: saved.turns ?? [] }); }
-    for (const [id, c] of childThreads) if (!rootIds || rootIds.has(c.rootThreadId)) out.set(id, { thread: childThread(c), rootThreadId: c.rootThreadId, turns: c.lane.done ? out.get(id)?.turns ?? [] : [c.lane.turn()] });
+    for (const [id, c] of childThreads) {
+      if (rootIds && !rootIds.has(c.rootThreadId)) continue;
+      const turns = c.lane ? [c.lane.turn()] : c.unsaved ? [c.unsaved] : out.get(id)?.turns ?? [];
+      out.set(id, { thread: childThread(c), rootThreadId: c.rootThreadId, turns });
+    }
     return out;
   } // every child thread id the bridge answers for
   loadStore().then((st) => { for (const [id, saved] of Object.entries(st)) if ((saved as SavedSession)?.parentThreadId) childIds.add(id); });
