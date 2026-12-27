@@ -1755,9 +1755,8 @@ async fn thread_snapshot_replayed_turn_started_marks_task_running() {
         (before - 1..=after).contains(&elapsed),
         "{elapsed} not in {before}..={after}"
     );
-    let timer = regex_lite::Regex::new(r"\(\d+(?:h \d+m \d+s|m \d+s|s) •").unwrap();
     insta::assert_snapshot!(
-        timer.replace_all(render_bottom_first_row(&chat, /*width*/ 80).trim(), "(<elapsed> •"),
+        normalize_status_timer(render_bottom_first_row(&chat, /*width*/ 80).trim()),
         @"• Elpising (<elapsed> • esc to interrupt)"
     );
 }
@@ -1805,14 +1804,8 @@ async fn replayed_in_progress_turn_marks_task_running() {
                 (before - 1..=after).contains(&elapsed),
                 "{elapsed} not in {before}..={after}"
             );
-            let timer = regex_lite::Regex::new(r"\(\d+(?:h \d+m \d+s|m \d+s|s) •").unwrap();
-            assert_chatwidget_snapshot!(
-                "replayed_in_progress_turn",
-                timer.replace_all(
-                    &normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80)),
-                    "(<elapsed> •"
-                ),
-            );
+            let frame = normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80));
+            assert_chatwidget_snapshot!("replayed_in_progress_turn", normalize_status_timer(&frame));
 
             chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
             assert_matches!(op_rx.try_recv(), Ok(Op::Interrupt));

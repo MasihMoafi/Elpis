@@ -5142,9 +5142,10 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     keys!(prefix, zoom);
     keys!(prefix, KeyCode::Char('=').into());
     let equalized = side_frame(&mut app, &mut tui, even)?;
+    let panes = format!("Zoomed\n{zoomed}\nRestored\n{restored}\nEqualized\n{equalized}");
     assert_app_snapshot!(
         "keyboard_pane_widths",
-        format!("Zoomed\n{zoomed}\nRestored\n{restored}\nEqualized\n{equalized}")
+        crate::chatwidget::tests::helpers::normalize_status_timer(&panes)
     );
     assert_eq!(divider_at(&tui, 0), 99);
 

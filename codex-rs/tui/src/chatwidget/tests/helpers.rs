@@ -73,6 +73,14 @@ pub(super) fn truncated_path_variants(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// Retain the activity label and interrupt shortcut while the wall clock changes.
+pub(crate) fn normalize_status_timer(text: &str) -> String {
+    regex_lite::Regex::new(r"\(\d+(?:h \d+m \d+s|m \d+s|s) •")
+        .expect("valid status timer")
+        .replace_all(text, "(<elapsed> •")
+        .into_owned()
+}
+
 /// Keep the running indicator stable in snapshots of selection and layout.
 pub(crate) fn normalize_working_snapshot(text: String) -> String {
     let label = crate::branding::WORKING_LABEL;
