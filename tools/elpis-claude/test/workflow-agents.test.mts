@@ -33,7 +33,7 @@ const until = async <T,>(what: string, check: () => T, ms = 10_000): Promise<Non
 };
 
 // The bridge as the executor sees it: every request recorded, a configuration with three MCP servers.
-async function fakeElpis(t: TestContext) {
+async function fakeElpis(t: TestContext, drop?: "before" | "after") {
   const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(wss, "listening");
   const address = wss.address();
@@ -47,12 +47,63 @@ async function fakeElpis(t: TestContext) {
     if (m.method === "config/read") return reply({ config: { model: "gpt-test", mcp_servers: SERVERS } });
     if (m.method === "thread/start" || m.method === "thread/resume") return reply({ thread: { id: m.params.threadId ?? "node-1" }, model: "gpt-test" });
     if (m.method !== "turn/start") return reply({});
+    if (m.params.threadId === "resumed") {
+      const threadId = m.params.threadId;
+      const usage = (turnId: string, last: number, total: number) => ws.send(JSON.stringify({
+        method: "thread/tokenUsage/updated", params: { threadId, turnId, tokenUsage: { last: { outputTokens: last }, total: { outputTokens: total } } },
+      }));
+      // Deliver the resume snapshot after the new listener attaches, before its start reply.
+      usage("old", 7, 7);
+      reply({ turn: { id: "current" } });
+      ws.send(JSON.stringify({ method: "turn/started", params: { threadId, turn: { id: "current" } } }));
+      usage("current", 3, 10);
+      return ws.send(JSON.stringify({ method: "turn/completed", params: { threadId, turn: { id: "current", status: "completed" } } }));
+    }
+    if (drop === "before") return ws.close();
     reply({ turn: { id: "turn-1" } });
+    if (drop === "after") {
+      ws.send(JSON.stringify({ method: "turn/started", params: { threadId: m.params.threadId, turn: { id: "turn-1" } } }));
+      ws.send(JSON.stringify({ method: "thread/tokenUsage/updated", params: {
+        threadId: m.params.threadId, turnId: "turn-1", tokenUsage: { total: { outputTokens: 7 } },
+      } }));
+      return ws.close();
+    }
     ws.send(JSON.stringify({ method: "turn/completed", params: { threadId: m.params.threadId, turn: { id: "turn-1", status: "completed" } } }));
   }));
   t.after(() => new Promise((resolve) => { for (const c of wss.clients) c.terminate(); wss.close(resolve); }));
   return { url: `ws://127.0.0.1:${address.port}`, sent: (method: string) => requests.filter((m) => m.method === method).map((m) => m.params) };
 }
+
+for (const drop of ["before", "after"] as const) {
+  test(`losing the connection ${drop} the start reply blocks paid retries`, { timeout: 5000 }, async t => {
+    const elpis = await fakeElpis(t, drop);
+    const executor = bridgeExecutor({ url: elpis.url });
+    const { threadId } = await executor.open(NODE);
+    const charges: number[] = [];
+    await assert.rejects(executor.turn({ threadId, text: "once", onOutputTotal: total => charges.push(total) }), { terminal: true, deliveryUnknown: true });
+    assert.deepEqual(charges, drop === "after" ? [7] : []);
+    assert.equal(elpis.sent("turn/start").length, 1);
+  });
+}
+
+test("a budget exhausted during reattachment prevents a turn from starting", { timeout: 5000 }, async t => {
+  const elpis = await fakeElpis(t);
+  const executor = bridgeExecutor({ url: elpis.url });
+  await assert.rejects(executor.turn({
+    threadId: "resumed", text: "continue", beforeStart: () => { throw new Error("spent"); },
+  }), /spent/);
+  assert.equal(elpis.sent("thread/resume").length, 1);
+  assert.equal(elpis.sent("turn/start").length, 0);
+});
+
+test("workflow budget excludes restored usage while reopening a helper", { timeout: 5000 }, async (t) => {
+  const { url } = await fakeElpis(t);
+  const executor = bridgeExecutor({ url });
+  const charges: number[] = [];
+  const result = await executor.turn({ threadId: "resumed", text: "continue", onOutputTotal: total => charges.push(total) });
+  assert.deepEqual(charges, [3]);
+  assert.equal(result.outputTokens, 3);
+});
 
 test("a workflow agent's chat starts and reopens with the person's MCP servers off, except one its definition names", async (t) => {
   const elpis = await fakeElpis(t);

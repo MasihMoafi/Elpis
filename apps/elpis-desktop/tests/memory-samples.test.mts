@@ -35,6 +35,29 @@ function samples(native: number[]) {
   return results;
 }
 
+test('equal totals split differently across trees still overlap', t => {
+  const proc = createTestTempDir(path.join(os.tmpdir(), 'memory-precision-'));
+  t.after(() => removeTestTempDir(proc));
+  const tree = (pid: number, kib: number) => {
+    const dir = path.join(proc, String(pid));
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'stat'), `${pid} (test process) S 1 0`);
+    fs.writeFileSync(path.join(dir, 'cmdline'), '/bin/node\0');
+    fs.writeFileSync(path.join(dir, 'smaps_rollup'), `Pss: ${kib} kB\n`);
+    return measure(pid, proc).mib;
+  };
+  // Rounding each tree first would make identical 501 MiB samples read 502 and 500.
+  const node = tree(41, 300 * 1024 + 512) + tree(42, 199 * 1024 + 512) + tree(43, 1024);
+  const native = tree(44, 300 * 1024 + 511) + tree(45, 199 * 1024 + 511) + tree(46, 1026);
+  assert.equal(node, 501);
+  assert.equal(native, node);
+  const results = samples([native, native, native]);
+  results.set('node five-chats', [node, node, node]);
+  assert.throws(() => reportMemory(results), /overlapping memory ranges/);
+  results.set('rust five-chats', [native - 1 / 1024, 490, 495]);
+  reportMemory(results);
+});
+
 test('a lower median alone cannot certify savings when the runs overlap', () => {
   assert.throws(() => reportMemory(samples([410, 500, 420])), /five-chats/);
   assert.throws(() => reportMemory(samples([530, 540, 535])), /five-chats/);

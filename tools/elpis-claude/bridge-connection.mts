@@ -65,33 +65,22 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     const { threadId, turnId, explanation, plan } = msg.params;
     updateStore((st) => { st[threadId] = { ...st[threadId], plan: { turnId, explanation: explanation ?? null, plan } }; });
   };
-  const creditThreads = new Set<string>();
-  const replayPlan = async (threadId: string) => {
-    await storeChain();
-    const entry = (await loadStore())[threadId];
-    const saved = entry?.plan;
-    // Credits do not write a native token-count record. Replay only the current
-    // provider session and turn; a live measurement wins over a disk read.
-    const running = activeTurns.get(threadId);
+  const creditSnapshotFor = (threadId: string, entry?: SavedSession, running?: ProviderTurn) => {
     const live = sessions.get(threadId);
     const snapshot = running?.creditSnapshot ?? entry?.creditSnapshot;
     if (snapshot && entry?.agent === "openai-credits" && snapshot.sessionId === entry.session
       && (!live || (live.agent === entry.agent && live.id === snapshot.sessionId))
       && agentOf(snapshot.model)?.key === entry.agent
       && snapshot.model === claudeModel.get(threadId) && snapshot.model === entry.model
-      && snapshot.turnId === (running?.creditSnapshot ? running.turnId : entry.turns?.at(-1)?.id)) {
-      if (!running?.creditSnapshot && !tokenSums.has(threadId)) {
-        // Reverse usageBreakdown: the saved prompt includes both cache buckets.
-        const { inputTokens = NaN, outputTokens = NaN, cachedInputTokens = 0, cacheWriteInputTokens = 0 } = snapshot.usage.total;
-        const input = inputTokens - cachedInputTokens - cacheWriteInputTokens;
-        if ([input, outputTokens, cachedInputTokens, cacheWriteInputTokens].every(n => Number.isSafeInteger(n) && n >= 0)) {
-          tokenSums.set(threadId, { input, output: outputTokens, cachedRead: cachedInputTokens,
-            cachedWrite: cacheWriteInputTokens, total: inputTokens + outputTokens });
-          creditThreads.add(threadId);
-        }
-      }
-      notify("thread/tokenUsage/updated", { threadId, turnId: snapshot.turnId, tokenUsage: snapshot.usage });
-    }
+      && snapshot.turnId === (running?.creditSnapshot ? running.turnId : entry.turns?.at(-1)?.id)) return snapshot;
+  };
+  const replayPlan = async (threadId: string) => {
+    await storeChain();
+    const entry = (await loadStore())[threadId];
+    const saved = entry?.plan;
+    // Reopening displays the latest measurement before the adapter loads its history.
+    const snapshot = creditSnapshotFor(threadId, entry, activeTurns.get(threadId));
+    if (snapshot) notify("thread/tokenUsage/updated", { threadId, turnId: snapshot.turnId, tokenUsage: snapshot.usage });
     if (saved?.plan?.length) notify("turn/plan/updated", { threadId, turnId: saved.turnId, explanation: saved.explanation, plan: saved.plan });
   };
   const toTui = (msg: BridgeMessage) => { shareHelper(msg); notePlan(msg); ws.send(JSON.stringify(msg)); };
@@ -142,7 +131,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       dropThreadSession(tid);
       for (const cache of [threadCwd, threadSeen, childThreads, childIds, threadPolicy, smartPrune,
         threadSandbox, claudeModel, claudeEffort, claudeServiceTier, resumeResults, sessionModel,
-        threadCollab, threadAccess, lastTurnUsage, forkParent, queues, goals, ownHelpers, pendingSteers, materializedProviders]) cache.delete(tid);
+        threadCollab, threadAccess, creditSessions, tokenSums, lastTurnUsage, lastContext, forkParent, queues, goals, ownHelpers, pendingSteers, materializedProviders]) cache.delete(tid);
     },
     forgetArchived: (tid: string) => {
       clearTimeout(reconnects.get(tid));
@@ -559,6 +548,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
 
   const buildLane = createLaneBuilder({ notify, addChars, lastContext, sendUsage, now });
 
+  const creditSessions = new Map<string, string>();
   const claudeTurn = createProviderTurn({
     log, now, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, AUTONOMOUS_ORIGINS, REPLY_UPDATES, mcpServersFor, acpServersFrom,
     loadStore, storeChain, updateStore, deletedThreads, claudeAccounts, AGENTS, agentOf, refuseSignedOut,
@@ -568,19 +558,29 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     materializedProviders, sessionModel, threadAccess, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode,
     tokenSums, ctxChars, devChars, addChars, transcriptOf, lastTurnUsage, sendUsage, ensureAcp, catalogFor,
     engineCall, assertSubscriptionAllowed, elpisInstructions, subagentsAllowed, activeTurns, reconnects, pendingMirrors, priorTranscript,
-    askTui, newLane(threadId, turnId, cwd, root) {
-      // Reopening can restore credits before the first live session exists.
-      if (root) {
-        const credits = agentOf(claudeModel.get(threadId))?.key === "openai-credits";
-        if (credits !== creditThreads.has(threadId)) {
-          tokenSums.delete(threadId);
-          lastTurnUsage.delete(threadId);
-          lastContext.delete(threadId);
-          if (credits) creditThreads.add(threadId);
-          else creditThreads.delete(threadId);
-        }
+    askTui, newLane: buildLane,
+    bindSessionUsage(threadId, loaded) {
+      const session = sessions.get(threadId);
+      const creditId = session?.agent === "openai-credits" ? session.id : undefined;
+      // Only a confirmed reload can seed counters. Keep newer live totals on a same-session reload.
+      if (creditId === creditSessions.get(threadId)) return;
+      tokenSums.delete(threadId);
+      lastTurnUsage.delete(threadId);
+      lastContext.delete(threadId);
+      if (!creditId) {
+        creditSessions.delete(threadId);
+        return;
       }
-      return buildLane(threadId, turnId, cwd, root);
+      creditSessions.set(threadId, creditId);
+      const snapshot = creditSnapshotFor(threadId, loaded);
+      if (!snapshot) return;
+      // Reverse usageBreakdown: the saved prompt includes both cache buckets.
+      const { inputTokens = NaN, outputTokens = NaN, cachedInputTokens = 0, cacheWriteInputTokens = 0 } = snapshot.usage.total;
+      const input = inputTokens - cachedInputTokens - cacheWriteInputTokens;
+      if ([input, outputTokens, cachedInputTokens, cacheWriteInputTokens].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        tokenSums.set(threadId, { input, output: outputTokens, cachedRead: cachedInputTokens,
+          cachedWrite: cacheWriteInputTokens, total: inputTokens + outputTokens });
+      }
     }, runNext: threadId => runNext(threadId), dropThreadSession, releaseUnusedAcps,
   });
 

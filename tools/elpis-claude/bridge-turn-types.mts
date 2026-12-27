@@ -75,6 +75,7 @@ export type Dependencies = {
     accessModeOf: (threadId: string, agent: string, ask: boolean) => Mode;
     sandboxOf: (threadId: string) => Ceiling;
     sessionMode: Map<string, string>;
+    bindSessionUsage: (threadId: string, loaded: Store[string] | undefined) => void;
     tokenSums: Map<string, UsageTotals>;
     ctxChars: Map<string, ContextChars>;
     devChars: Map<string, number>;

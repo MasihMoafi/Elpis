@@ -25,7 +25,7 @@ export function createProviderTurn({
   recordAccounts, fullFor, cancelRelays, ws, toTui, notify, threadCwd, threadSeen, childThreads,
   childIds, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier,
   materializedProviders, sessionModel, threadAccess, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode,
-  tokenSums, ctxChars, devChars, addChars, transcriptOf, lastTurnUsage, sendUsage, ensureAcp, catalogFor, dropThreadSession, releaseUnusedAcps,
+  bindSessionUsage, tokenSums, ctxChars, devChars, addChars, transcriptOf, lastTurnUsage, sendUsage, ensureAcp, catalogFor, dropThreadSession, releaseUnusedAcps,
   engineCall, assertSubscriptionAllowed, elpisInstructions, subagentsAllowed, activeTurns, reconnects, pendingMirrors, priorTranscript,
   askTui, newLane, runNext,
 }: Dependencies) {
@@ -129,7 +129,7 @@ export function createProviderTurn({
       for (let attempt = 0; ; attempt++) {
         try {
       const promptMeta: { "elpis/creditSeed"?: CreditSeed } = {};
-      const { acp, sessionId, history, ask, subagents, policy } = await prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors,
+      const { acp, sessionId, history, ask, subagents, policy } = await prepareProviderSession({ bindSessionUsage, log, SUBAGENT_TOOLS, SUBAGENTS_DISABLED, mcpServersFor, acpServersFrom, loadStore, storeChain, updateStore, refuseSignedOut, smartPruneProxy, threadCwd, threadSeen, threadPolicy, smartPrune, sessions, threadMcp, threadEnvironment, claudeModel, claudeEffort, claudeServiceTier, materializedProviders, sessionModel, MODE_NAMES, claudeModeOf, accessModeOf, sandboxOf, sessionMode, devChars, ensureAcp, catalogFor, dropThreadSession, engineCall, elpisInstructions, subagentsAllowed, pendingMirrors,
         priorTranscript: id => priorTranscript(id, counts => { promptMeta["elpis/creditSeed"] = counts; }),
         threadId, req, followup, agent, accountId, turnState, cwd });
       sessionReady(sessionId);

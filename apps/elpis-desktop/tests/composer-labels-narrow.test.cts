@@ -153,6 +153,15 @@ test('right-click customization keeps the visible chat actions together at the r
   await menu.waitFor({ state: 'hidden' });
   await checkFit(page);
   await captureReview(page, 'composer-actions-icons');
+  // A style inserted into a running window disappears on reload. Reopen using the saved settings.
+  await page.reload();
+  await f.open('chat-a');
+  await bar.getByRole('button', { name: 'Send follow-up' }).waitFor();
+  await bar.getByRole('button', { name: 'Start voice chat' }).waitFor();
+  await bar.getByRole('button', { name: 'Fast mode', pressed: false }).waitFor();
+  await page.evaluate(async () => { await document.fonts.ready; });
+  await checkFit(page);
+  await captureReview(page, 'composer-restored-icons');
   await checkIconCenters(page);
   await bar.getByRole('combobox', { name: 'Reasoning effort', exact: true }).hover();
   await captureReview(page, 'composer-effort-icon-hover');

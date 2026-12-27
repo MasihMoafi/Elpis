@@ -234,21 +234,32 @@ if [ "$FRONTEND_ONLY" = true ]; then
     printf 'Selected terminal %s (rollback: bash %s/rollback.sh). Desktop and engine selectors unchanged.\n' "$NEW" "$NEW"
     exit 0
 fi
+credits="$HOME/.local/bin/elpis-credits"
+previous_credits=
+if [ -L "$credits" ]; then
+    previous_credits=$(readlink -f "$credits" || true)
+fi
 {
     # The generated rollback expands HOME when it runs.
     # shellcheck disable=SC2016
     printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+    # Allow recovery after a partial switch, but never overwrite a later launcher.
+    # shellcheck disable=SC2016
+    printf 'cmp -s %q "$HOME/.local/bin/elpis" || cmp -s %q "$HOME/.local/bin/elpis" || { echo "Launcher changed; rollback refused." >&2; exit 1; }\n' "$NEW/elpis-wrapper" "$NEW/previous-wrapper"
     # shellcheck disable=SC2016
     printf 'cp %q "$HOME/.local/bin/elpis.new"\n' "$NEW/previous-wrapper"
     # shellcheck disable=SC2016
     printf 'mv "$HOME/.local/bin/elpis.new" "$HOME/.local/bin/elpis"\n'
     # shellcheck disable=SC2016
     printf 'ln -sfn %q "$HOME/.local/bin/elpis-next"\n' "$OLD/elpis-next"
-    if [ -x "$OLD/tools/elpis-claude/elpis-credits" ]; then
-        printf 'ln -sfn %q "$HOME/.local/bin/elpis-credits"\n' "$OLD/tools/elpis-claude/elpis-credits"
-    elif [ -L "$HOME/.local/bin/elpis-credits" ]; then
-        printf 'ln -sfn %q "$HOME/.local/bin/elpis-credits"\n' "$(readlink "$HOME/.local/bin/elpis-credits")"
-    else
+    # Restore the actual selector only while our link is still selected.
+    # A regular file is left alone during activation and must survive rollback.
+    if [ -L "$credits" ]; then
+        target=$(readlink "$credits")
+        # shellcheck disable=SC2016
+        printf 'if [ "$(readlink "$HOME/.local/bin/elpis-credits")" = %q ]; then ln -sfn -- %q "$HOME/.local/bin/elpis-credits"; fi\n' "$NEW/$BRIDGE/elpis-credits" "$target"
+    elif [ ! -e "$credits" ]; then
+        # shellcheck disable=SC2016
         printf 'if [ "$(readlink "$HOME/.local/bin/elpis-credits")" = %q ]; then unlink "$HOME/.local/bin/elpis-credits"; fi\n' "$NEW/$BRIDGE/elpis-credits"
     fi
     # shellcheck disable=SC2016
@@ -270,7 +281,8 @@ if [ -z "${ELPIS_SKIP_HANDOVER:-}" ] && [ -f "$NEW/$BRIDGE/shared-runtime.mts" ]
         ELPIS_HOME="$target_home" ELPIS_ENGINE_BIN="$NEW/elpis-next" node "$NEW/$BRIDGE/shared-runtime.mts" --handover "$NEW/$BRIDGE/acp-bridge.mts" || true
     done
 fi
-# Old bundles go to the trash: the newest five stay, with this one, its rollback and any the live launcher names.
-node "$HERE/prune-versions.mts" "$V" --keep "$NEW" --keep "$OLD" ${SRC:+--keep "$SRC"} --named-in "$HOME/.local/bin/elpis" ||
+# Retain the targets of both the live selectors and their rollback copies.
+node "$HERE/prune-versions.mts" "$V" --keep "$NEW" --keep "$OLD" ${SRC:+--keep "$SRC"} \
+    ${previous_credits:+--keep "$previous_credits"} --named-in "$HOME/.local/bin/elpis" --named-in "$NEW/previous-wrapper" ||
     printf 'could not move old engine bundles to the trash\n' >&2
 printf 'installed %s (rollback: bash %s/rollback.sh)\n' "$NEW" "$NEW"

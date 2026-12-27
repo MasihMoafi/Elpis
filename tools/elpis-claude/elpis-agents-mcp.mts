@@ -4,7 +4,7 @@
 // normal Elpis thread, so it appears in Elpis history (`elpis resume <thread id>` opens it).
 import { spawn } from "node:child_process";
 import { appendLog } from "./log-redaction.mts";
-import { callingChat, directParent, relationshipGuide, type Lineage } from "./agent-relationships.mts";
+import { callingChat, LineageGraph, relationshipGuide, type Lineage } from "./agent-relationships.mts";
 import { assignmentLabel } from "./workflow-label.mts";
 import { registerMatildaTools } from "./matilda-mcp.mts";
 import { connectAppServer } from "./app-server-connection.mts";
@@ -161,7 +161,14 @@ async function storedRun(threadId: string, parent: string | undefined, connectio
     const thread = (await conn.call<{ thread?: Lineage & { name?: string | null; model?: string; status?: { type?: string } } }>(
       "thread/read", { threadId, includeTurns: false },
     ))?.thread;
-    if (thread?.id !== threadId || thread.archived || directParent(thread) !== parent) return null;
+    if (thread?.id !== threadId) return null;
+    const confirmed = await LineageGraph.confirmsChild(parent, thread, async id => {
+      const reply = await conn.call<{ thread?: Lineage }>(
+        "thread/read", { threadId: id, includeTurns: false },
+      ).catch(() => undefined);
+      return reply?.thread;
+    });
+    if (!confirmed) return null;
     const turn = (await conn.call("thread/turns/list", { threadId, limit: 1, sortDirection: "desc", itemsView: "full" }))?.data?.[0];
     const status = thread.status?.type === "active" || turn?.status === "inProgress" ? "running"
       : turn?.status ?? (thread.status?.type === "systemError" ? "failed" : "completed");

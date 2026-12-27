@@ -7,7 +7,7 @@ import type { Schema, AgentOptions, Owner, AgentRecord, Run, Executor, Cache, La
 // Workflows that run until they finish (SPEC "Workflows that run until they finish"), copied from Claude Code's
 // Workflow tool: a script orchestrates helper agents; the run lives in the long-lived runtime, keeps a journal per
 // run under ELPIS_HOME, resumes from it after a restart (finished agents return their journaled result at once,
-// unfinished ones run again), retries passing failures, and tells the chat that started it when it ends.
+// undispatched ones can run again), retries passing failures, and tells the chat that started it when it ends.
 //
 // The runner knows nothing about engines: an executor opens a helper chat and runs one turn in it.
 //   executor.open({ runId, agentId, label, phase, model, effort, cwd, parentThreadId, threadId? }) -> { threadId, model }
@@ -142,9 +142,10 @@ export class WorkflowRunner extends EventEmitter {
     if (!run) throw new Error(`No workflow run ${runId}.`);
     if (this.#processes.live.has(runId)) return this.read(runId);
     if (run.status === "completed") throw new Error(`Workflow run ${runId} already completed; start it again with resumeFromRunId to re-run edited calls.`);
+    const cache = this.#records.journal(run.dir);
     this.#claim(run);
     Object.assign(run, { status: "running", endedAt: null, error: null, result: null, notice: null });
-    this.#launch(run, this.#records.journal(run.dir), { copy: false });
+    this.#launch(run, cache, { copy: false });
     return this.read(runId);
   }
 
@@ -170,8 +171,7 @@ export class WorkflowRunner extends EventEmitter {
     this.#records.save(run, true);
   }
 
-  // After a restart: every run whose owner is gone continues here. Runs that ended but whose chat was never told
-  // are offered again through "ended".
+  // Resume abandoned runs only when their journal accounts for every dispatch.
   recover() {
     this.#records.scan();
     const resumed = [];
@@ -181,8 +181,14 @@ export class WorkflowRunner extends EventEmitter {
       if (!mine && run.owner && ownerAlive(run.owner)) continue;
       if (run.status === "running") {
         this.#claim(run);
+        let cache;
+        try { cache = this.#records.journal(run.dir); } catch { cache = null; }
+        if (!cache || !cache.any || cache.uncertain.size) {
+          this.#needsReview(run, cache?.uncertain);
+          continue;
+        }
         this.#log(`workflow ${run.id} resumes after a restart`);
-        this.#launch(run, this.#records.journal(run.dir), { copy: false });
+        this.#launch(run, cache, { copy: false });
         resumed.push(run.id);
       } else if (!mine && run.parentThreadId && run.notice?.state === "pending") {
         this.#claim(run);
@@ -190,6 +196,19 @@ export class WorkflowRunner extends EventEmitter {
       }
     }
     return resumed;
+  }
+
+  #needsReview(run: Run, uncertain?: Set<string>) {
+    const error = uncertain?.size
+      ? "A helper may have already run. Check its chat before choosing Resume, which can repeat the work."
+      : "Cannot verify the workflow journal. Check the saved run before resuming.";
+    this.#halt(run, error);
+    for (const agent of run.agents) {
+      if (uncertain?.has(agent.id)) Object.assign(agent, { state: "failed", error, endedAt: this.#now() });
+      else if (["queued", "running", "retrying"].includes(agent.state)) Object.assign(agent, { state: "stopped", endedAt: this.#now() });
+    }
+    // A parent notification would itself start another turn.
+    this.#end(run, { status: "failed", error, notify: false });
   }
 
   // A newer runtime takes over: stop the scripts here without ending the runs, so it resumes them.
@@ -271,10 +290,10 @@ export class WorkflowRunner extends EventEmitter {
     this.#end(run, outcome);
   }
 
-  #end(run: Run, { status, result = null, error = null }: { status: string; result?: unknown; error?: string | null }) {
+  #end(run: Run, { status, result = null, error = null, notify = true }: { status: string; result?: unknown; error?: string | null; notify?: boolean }) {
     Object.assign(run, { status, result, error, endedAt: this.#now(), currentPhase: null });
     if (status === "completed") writeAtomic(path.join(run.dir, "result.json"), JSON.stringify(result, null, 2));
-    if (run.parentThreadId) run.notice = { state: "pending" };
+    run.notice = notify && run.parentThreadId ? { state: "pending" } : null;
     this.#records.save(run, true);
     this.emit("updated", { runId: run.id, run: this.#records.summary(run), kind: "ended" });
     this.emit("ended", run);
@@ -293,8 +312,10 @@ export class WorkflowRunner extends EventEmitter {
     for (const k of ["label", "phase", "model", "agentType"] as const) if (opts[k] !== undefined && typeof opts[k] !== "string") throw new TypeError(`${k} must be a string`);
   }
 
+  #spent(run: Run) { return run.budget != null && run.spent >= run.budget; }
+
   #checkBudget(run: Run) {
-    if (run.budget != null && run.spent >= run.budget)
+    if (this.#spent(run))
       throw Object.assign(new RangeError(`The token budget (${run.budget}) is spent: ${run.spent} output tokens.`), { terminal: true });
   }
 
@@ -303,7 +324,6 @@ export class WorkflowRunner extends EventEmitter {
     this.#validate(prompt, opts);
     const { state } = live;
     if (state.count >= this.#maxAgents) throw new RangeError(`This run reached its limit of ${this.#maxAgents} agents.`);
-    this.#checkBudget(run);
     state.count++;
     const key = agentKey(prompt, opts);
     const phase = opts.phase ?? m.phase ?? null;
@@ -326,6 +346,7 @@ export class WorkflowRunner extends EventEmitter {
       }
       if (cache.any && !cache.known.has(key)) state.broken = true;
     }
+    this.#checkBudget(run);
     const again = !state.copy ? cache?.unfinished.get(key)?.shift() : undefined;
     const before = again ? state.previous.get(again) : null;
     const rec: AgentRecord = { id: again ?? `a${randomBytes(8).toString("hex")}`, key, label, phase, group, state: "queued", cached: false,
@@ -338,10 +359,11 @@ export class WorkflowRunner extends EventEmitter {
     try {
       if (live.controller.signal.aborted) throw Stopped();
       rec.state = "running"; rec.startedAt = this.#now();
-      this.#records.append(run, { type: "started", key, agentId: rec.id, label, phase });
+      this.#records.append(run, { type: "started", key, agentId: rec.id, label, phase, tracksDispatch: true });
       this.#writeAgentMeta(run, rec, opts);
       this.#changed(run, { kind: "agent", agent: rec });
       const value = await this.#runAgent(run, rec, prompt, opts, control.signal);
+      control.signal.throwIfAborted();
       if (value === null) return null;
       this.#records.append(run, { type: "result", key, agentId: rec.id, result: value });
       rec.state = "done"; rec.endedAt = this.#now(); rec.error = null;
@@ -384,25 +406,40 @@ export class WorkflowRunner extends EventEmitter {
     let value: unknown = null;
     try {
       for (let attempt = 1; ; attempt++) {
-        rec.attempts = attempt;
         try {
           // Other agents may have spent the balance while this one queued or backed off.
           this.#checkBudget(run);
+          rec.attempts = attempt;
           if (!rec.threadId) {
             const model = opts.model ?? run.model ?? null;
             const opened = await this.#executor.open({ runId: run.id, agentId: rec.id, label: rec.label, phase: rec.phase, model,
               providerName: model === run.model ? run.provider ?? null : null, effort: opts.effort ?? run.effort ?? null, cwd, parentThreadId: run.parentThreadId, signal });
+            if (signal.aborted) {
+              this.#executor.close?.(opened.threadId);
+              throw signal.reason;
+            }
             rec.threadId = opened.threadId; rec.model = opened.model ?? opts.model ?? run.model ?? null;
             this.#writeAgentMeta(run, rec, opts);
             this.#changed(run, { kind: "agent", agent: rec });
           }
           const note = attempt > 1 ? `(Attempt ${attempt}: the last one failed with "${rec.error}". Do the task again from where it stands.)\n\n` : rec.resumed ? "(The workflow restarted before you finished. Do the task again from where it stands.)\n\n" : "";
+          signal.throwIfAborted();
+          this.#checkBudget(run);
+          // Save the chat for inspection even if the runtime exits immediately after dispatch.
+          this.#records.save(run, true);
+          // Keep this guard until the final result is journaled, including during schema corrections.
+          this.#records.append(run, { type: "dispatch", key: rec.key, agentId: rec.id, threadId: rec.threadId });
           value = await this.#ask(run, rec, note + this.#frame(run, prompt, opts), opts.schema, signal);
           break;
         } catch (e) {
           if (signal.aborted) throw signal.reason ?? Stopped();
+          if ((e as { deliveryUnknown?: boolean } | null)?.deliveryUnknown) {
+            // Leave the dispatch unresolved. Only an explicit resume may run it again.
+            this.#needsReview(run, new Set([rec.id]));
+            throw Stopped();
+          }
           rec.error = String((e as { message?: unknown } | null)?.message ?? e).slice(0, 500);
-          if ((e as { terminal?: boolean } | null)?.terminal || attempt >= this.#retry.attempts) {
+          if ((e as { terminal?: boolean } | null)?.terminal || this.#spent(run) || attempt >= this.#retry.attempts) {
             rec.state = "failed"; rec.endedAt = this.#now();
             this.#log(`workflow ${run.id} agent ${rec.id} failed: ${rec.error}`);
             this.#changed(run, { kind: "agent", agent: rec });
@@ -418,7 +455,7 @@ export class WorkflowRunner extends EventEmitter {
       }
     } finally {
       if (rec.threadId) try { this.#executor.close?.(rec.threadId); } catch {}
-      if (opts.isolation === "worktree" && rec.worktree && !(rec.worktree = await this.#dropWorktree(run, rec))) rec.worktreeBranch = null;
+      if (!signal.aborted && opts.isolation === "worktree" && rec.worktree && !(rec.worktree = await this.#dropWorktree(run, rec))) rec.worktreeBranch = null;
     }
     if (typeof value === "string" && rec.worktree) value += `\n\n[Changes left in worktree ${rec.worktree} on branch ${rec.worktreeBranch}]`;
     return value;
@@ -436,8 +473,20 @@ export class WorkflowRunner extends EventEmitter {
   async #ask(run: Run, rec: AgentRecord, text: string, schema: Schema | undefined, signal: AbortSignal) {
     for (let i = 1; ; i++) {
       this.#checkBudget(run);
-      const r = await this.#executor.turn({ threadId: rec.threadId as string, text, outputSchema: schema ? strictSchema(schema) : null, signal });
-      this.#spend(run, r.outputTokens ?? 0);
+      // Charge reported output even if the turn later rejects or disconnects.
+      // Executors that only return a final count still use the same accounting.
+      let charged = 0;
+      const onOutputTotal = (total: number) => {
+        if (signal.aborted || !Number.isSafeInteger(total) || total <= charged) return;
+        this.#spend(run, total - charged);
+        charged = total;
+        this.#records.save(run, true);
+      };
+      const r = await this.#executor.turn({
+        threadId: rec.threadId as string, text, outputSchema: schema ? strictSchema(schema) : null, signal,
+        beforeStart: () => { signal.throwIfAborted(); this.#checkBudget(run); }, onOutputTotal,
+      });
+      onOutputTotal(r.outputTokens ?? 0);
       if (!schema) return r.text ?? "";
       let answer = jsonAnswer(r.text);
       if (answer !== undefined) answer = fromStrict(answer, schema);

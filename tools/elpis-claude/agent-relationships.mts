@@ -66,6 +66,22 @@ export function directParent(thread: Lineage): string | null | undefined {
 export class LineageGraph {
   private readonly parents = new Map<string, Edge>();
 
+  // Recovery starts with a single target row. Follow only its recorded ancestry,
+  // stopping at the first repeated id so trace() can reject a cycle.
+  static async confirmsChild(caller: string, child: Lineage, read: (id: string) => Promise<Lineage | undefined>) {
+    if (directParent(child) !== caller) return false;
+    const graph = new LineageGraph();
+    graph.add(child);
+    let id: Edge = caller;
+    while (typeof id === "string" && !graph.parents.has(id)) {
+      const row: Lineage | undefined = await read(id);
+      if (row?.id !== id) return false;
+      graph.add(row);
+      id = graph.parents.get(id);
+    }
+    return graph.relationship(caller, child.id) === "child";
+  }
+
   add(thread: Lineage) {
     const parent = evidence(thread);
     const conflict = this.parents.has(thread.id) && this.parents.get(thread.id) !== parent;

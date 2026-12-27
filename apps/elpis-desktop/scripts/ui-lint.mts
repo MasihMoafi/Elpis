@@ -23,6 +23,12 @@ function checkStyles(file: string, css: string) {
       local.push({ rule, file, line, msg });
     }
   }
+  // The recurring failures both came from overrides in customization and small-screen rules.
+  // Match the affected selector's own declarations, leaving nested menus and unrelated rows free to wrap.
+  report(/\.composer-(?:controls|actions)\b[^{};]*\{[^{}]*?\bflex-(?:wrap|flow)\s*:[^;{}]*?\bwrap(?:-reverse)?\b/gi,
+    'composer-row', 'keep the chat controls on one line and let fitChatControls collapse labels');
+  report(/\.composer-actions\b[^{};]*\{[^{}]*?\bdisplay\s*:\s*contents\b/gi,
+    'composer-actions', 'keep the action group intact so the last visible action stays on the right');
   report(fixedSize, 'font-size', 'use a shared text size such as var(--text-sm) so interface scaling applies');
   if (config.themeFiles?.includes(file) || file.startsWith('components/ui/'))
     report(literalColour, 'R4', 'use a theme token in this declaration and define the colour on a custom property');

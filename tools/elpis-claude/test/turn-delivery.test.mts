@@ -862,6 +862,21 @@ test("credit context retains assistant messages after reopening and restarting",
   assert.equal(continued.cache?.total?.prompt, 58000);
   assert.equal(continued.cache?.total?.cacheRead, 36000);
   assert.equal(continued.cache?.total?.uncached, 22000);
+
+  // The bridge still has a snapshot, but the adapter can no longer load its history.
+  const previous = required(f.store()[f.id]?.session);
+  fs.unlinkSync(path.join(f.env.ELPIS_HOME, "openai-credits", previous + ".json"));
+  const replacement = await f.restart();
+  await replacement.client.resume(f.id, {});
+  await until(async () => (await replacement.client.context(f.id)).cache?.total?.prompt === 58000, "latest snapshot replayed");
+  const fresh = await sendTurn(replacement.client, f.id, { text: "start again", model: `openai-credits/${model}` });
+  const done = await until(() => replacement.events.find(e => e.method === "turn/completed" && e.params.turn?.id === fresh.turn.id), "replacement turn ends");
+  assert.equal(done.params.turn?.status, "completed", done.params.turn?.error?.message);
+  assert.notEqual(required(f.store()[f.id]?.session), previous);
+  const reset = await replacement.client.context(f.id);
+  assert.equal(reset.cache?.total?.prompt, 20000);
+  assert.equal(reset.cache?.total?.cacheRead, 16000);
+  assert.equal(reset.cache?.total?.uncached, 4000);
 });
 
 test("a completed chat survives a graceful bridge restart with several turns in order", { timeout: 20000 }, async t => {

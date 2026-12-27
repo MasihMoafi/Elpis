@@ -111,7 +111,8 @@ jobs:
       - name: Check recorded relationships, workflow labels and budget stops
         run: |
           node --test bridge/sessions-map.test.mts bridge/sessions-map-route.test.mts tests/session-team-map.test.mts
-          node --test --test-name-pattern='budget|workflow records and helper chats' ../../tools/elpis-claude/test/workflow-runner.test.mts
+          node --test ../../tools/elpis-claude/test/{workflow-runner,workflow-agents,app-server-connection}.test.mts
+          node --test --test-name-pattern='chat pages and search skip' bridge/bridge-native.test.mts
           node --test --test-name-pattern='conversation pages keep' bridge/bridge-config.test.mts
       - name: Check router engine lifetime across saved session reloads
         run: node --test --test-concurrency=1 bridge/router/executor/{adapters,service}.test.mts bridge/router/{app,app/setup,mother-agent-elpis}.test.mts
@@ -121,6 +122,9 @@ jobs:
         run: node --test tests/memory-samples.test.mts
       - name: Verify that existing chats reconnect across desktop restarts
         run: node --test bridge/browser-mcp.test.mts
+      - name: Preserve previous launcher selections when rolling back
+        working-directory: .
+        run: node --test --test-name-pattern='rollback|self-contained local package' tests/install/install-engine.test.mts
       - name: Check packaged desktop launch defaults and overrides
         run: node --test desktop/package.test.mts
       - name: Renderer typecheck (clean)

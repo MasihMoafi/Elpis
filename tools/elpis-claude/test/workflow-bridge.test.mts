@@ -26,8 +26,8 @@ type Turn = { id: string; status: string; items: { id: string; type: string; tex
 type Thread = { id: string; name?: string; cwd: string; model: string; modelProvider: string; status: { type: string; activeFlags?: string[] }; turns: Turn[]; preview: string; createdAt: number; updatedAt: number; config: object | null };
 type Params = { threadId?: string; name?: string; cwd?: string; model?: string; modelProvider?: string; config?: object; approvalPolicy?: string; includeTurns?: boolean; limit?: number; input?: { text?: string }[]; outputSchema?: Schema };
 type Wire = { id?: number | string; method?: string; params?: Params };
-type Run = { status: string; model: string; origin: string; notice: { state: string }; result: { a: string; b: unknown }; agents: { state: string; threadId: string; phase: string; label: string }[]; phases: { title: string }[] };
-type Results = { "initialize": object; "thread/start": { thread: { id: string } }; "thread/read": { thread: { name?: string; status: { type: string }; parentThreadId?: string; workflowRunId?: string } }; "turn/start": object; "turn/interrupt": object; "thread/turns/list": { data: { items: { content: { text: string }[] }[] }[] } };
+type Run = { budget: number | null; spent: number; status: string; model: string; origin: string; notice: { state: string }; result: { a: string; b: unknown }; agents: { state: string; threadId: string; phase: string; label: string }[]; phases: { title: string }[] };
+type Results = { "workflowRun/start": { runId: string }; "initialize": object; "thread/start": { thread: { id: string } }; "thread/read": { thread: { name?: string; status: { type: string }; parentThreadId?: string; workflowRunId?: string } }; "turn/start": object; "turn/interrupt": object; "thread/turns/list": { data: { items: { content: { text: string }[] }[] }[] } };
 type Reply<T> = { id?: number | string; result?: T; error?: { code: number; message: string } };
 type AcpEntry = { method: string; params: { mcpServers: { name: string; env: { name: string; value: string }[] }[]; _meta: { claudeCode: { options: { disallowedTools: string[] } } } } };
 type ApiBody = { runId?: string; run?: Run; data?: { id: string }[] };
@@ -82,6 +82,12 @@ if (process.argv.includes("app-server")) {
         const turn = { id: randomUUID(), status: "inProgress", items: [{ id: randomUUID(), type: "userMessage", content: p.input }] };
         fs.writeFileSync(path.join(home, `${t.id}.pid`), String(process.pid));
         t.turns.push(turn); t.status = { type: "active", activeFlags: [] }; save(t);
+        if (text.includes("<name>unconfirmed-notice</name>")) {
+          // The engine accepted the turn but its response was lost downstream.
+          t.status = { type: "idle" };
+          save(t);
+          return send({ id: msg.id, error: { code: -32603, message: "lost reply" } });
+        }
         ok({ turn }); bcast({ method: "turn/started", params: { threadId: t.id, turn } });
         if (text.includes("[hold]")) return;
         setTimeout(() => {
@@ -89,9 +95,12 @@ if (process.argv.includes("app-server")) {
           const last = now.turns.at(-1); assert.ok(last);
           const prompt = text.split("\n\n").at(-1); assert.ok(prompt !== undefined);
           const item = { id: randomUUID(), type: "agentMessage", text: answer(p.outputSchema, prompt) };
-          last.items.push(item); last.status = "completed"; now.status = { type: "idle" }; save(now);
+          const fail = prompt === "fail after usage" && now.turns.length === 1;
+          last.items.push(item); last.status = fail ? "failed" : "completed"; now.status = { type: "idle" }; save(now);
           bcast({ method: "item/completed", params: { threadId: t.id, turnId: last.id, item } });
-          bcast({ method: "thread/tokenUsage/updated", params: { threadId: t.id, turnId: last.id, tokenUsage: { last: { outputTokens: 7 }, total: { outputTokens: 7 } } } });
+          const usage = { method: "thread/tokenUsage/updated", params: { threadId: t.id, turnId: last.id, tokenUsage: { last: { outputTokens: 7 }, total: { outputTokens: 7 * now.turns.length } } } };
+          bcast(usage);
+          if (fail) bcast(usage); // A context refresh repeats the snapshot.
           bcast({ method: "turn/completed", params: { threadId: t.id, turn: last } });
         }, 20);
         return;
@@ -375,6 +384,39 @@ return { a, b }`;
       assert.ok(events.some((m) => m.method === "workflowRun/updated" && m.params.runId === id && m.params.kind === "ended"));
     });
 
+    await t.test("a chat workflow charges output before failure and retries only with budget left", async () => {
+      const chat = await tool({});
+      for (const [target, count] of [["+0.007k", 1], ["+0.014k", 2]] as const) {
+        const parent = (await ok("thread/start", { cwd: root })).thread.id;
+        await ok("turn/start", { threadId: parent, input: [{ type: "text", text: `[hold] ultracode ${target} review`, text_elements: [] }] });
+        const script = `export const meta = { name: 'budget', description: 'failed turn usage' }
+return await agent('fail after usage')`;
+        const started = await launch(chat, { script }, { threadId: parent });
+        const id = runOf(started.text);
+        assert.ok(id, started.text);
+        await until("budget run ends", () => runFile(id).status === "completed");
+        const run = runFile(id);
+        const helper = run.agents[0]; assert.ok(helper);
+        const turns = await ok("thread/turns/list", { threadId: helper.threadId, limit: 10, sortDirection: "desc" });
+        assert.equal(turns.data.length, count);
+        assert.equal(helper.state, count === 1 ? "failed" : "done");
+        assert.deepEqual([run.budget, run.spent], [7 * count, 7 * count]);
+        await ok("turn/interrupt", { threadId: parent, turnId: "x" });
+        await until("budget notice delivered", () => runFile(id).notice.state === "delivered");
+      }
+    });
+
+    await t.test("an unconfirmed parent notice is saved and never submitted twice", async () => {
+      const parent = (await ok("thread/start", { cwd: root })).thread.id;
+      const script = "export const meta = { name: 'unconfirmed-notice', description: 'lost reply' }\nreturn 1";
+      const { runId } = await ok("workflowRun/start", { threadId: parent, script });
+      const turns = async () => (await ok("thread/turns/list", { threadId: parent, limit: 10, sortDirection: "desc" })).data;
+      await until("parent receives notice", async () => (await turns()).length > 0);
+      await pause(2200); // Past the normal two-second retry.
+      assert.equal(runFile(runId).notice.state, "unconfirmed");
+      assert.equal((await turns()).length, 1);
+    });
+
     await t.test("the desktop app lists, reads and hears runs, and starts one from a chat without a keyword (WR7)", async () => {
       desktop = await DesktopClient.connect({ socketPath, timeoutMs: 4000, appHome: root, rewindHome: path.join(root, "rewind"), archiveDirectory: path.join(root, "archives"), spawnLinksFile: path.join(root, "links.json"), workflowOptions: { stateDir: path.join(root, "desktop-workflows") } });
       app = await startDesktopServer({ client: desktop, elpisHome: root, trashFile: path.join(root, "trash.json"), loveSpot: { directory: path.join(root, "drawing"), screenshots: path.join(root, "shots") } });
@@ -414,7 +456,7 @@ return { a, b }`;
       // The earlier model lookup opens a discovery session without chat tools.
       const beforeChat = fixtureLog<AcpEntry>(acpLog).length;
       const parent = (await ok("thread/start", { model: "claude/haiku", cwd: root, approvalPolicy: "never", sandbox: "danger-full-access" })).thread.id;
-      await ok("turn/start", { threadId: parent, input: [{ type: "text", text: "[hang] Use a workflow to check the notes", text_elements: [] }] });
+      await ok("turn/start", { threadId: parent, input: [{ type: "text", text: "[hang] Use a workflow +1.5m to check the notes", text_elements: [] }] });
       const session = await until("Claude's session", () => fixtureLog<AcpEntry>(acpLog).slice(beforeChat).find(e => e.method === "session/new"));
       const server = session.params.mcpServers.find((s) => s.name === "elpis-agents");
       assert.ok(server, "a Claude chat gets the elpis-agents server with the Subagents switch off");
@@ -431,6 +473,7 @@ return { a, b }`;
       assert.ok(id);
       await until("the run ends", () => runFile(id).status === "completed");
       const run = runFile(id);
+      assert.equal(run.budget, 1_500_000);
       assert.equal(run.model, "claude/haiku");
       assert.match(run.result.a, /answered: .*first plum/s, "the agent ran on Claude");
       assert.equal(run.result.b, null, "Claude's non-JSON answers fail the schema three times: null");

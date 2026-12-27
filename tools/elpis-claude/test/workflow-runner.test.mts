@@ -12,9 +12,9 @@ import { parseScript } from "../workflow-script.mts";
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 
 type Open = { label: string; model: string; cwd: string; parentThreadId: string };
-type Turn = { threadId: string; text: string; outputSchema?: { required?: string[]; additionalProperties?: boolean }; signal?: AbortSignal };
+type Turn = { onOutputTotal?: (total: number) => void; beforeStart?: () => void; threadId: string; text: string; outputSchema?: { required?: string[]; additionalProperties?: boolean }; signal?: AbortSignal };
 type Agent = { id: string; label: string; state: string; attempts: number; threadId: string; phase: string; group: string; cached: boolean; elapsedMs: number; worktree: string; worktreeBranch: string };
-type Run<Result = unknown> = { id: string; dir: string; name: string; scriptPath: string; status: string; createdAt: number; updatedAt: number; endedAt: number | null; agents: Agent[]; error: string | null; result: Result; notice: { state: string }; scriptErrors: { message: string }[] };
+type Run<Result = unknown> = { spent: number; id: string; dir: string; name: string; scriptPath: string; status: string; createdAt: number; updatedAt: number; endedAt: number | null; agents: Agent[]; error: string | null; result: Result; notice: { state: string }; scriptErrors: { message: string }[] };
 type RunView = Omit<Run, "dir" | "notice"> & { agents: Agent[]; logs: { message: string }[]; phases: { title: string }[] };
 const required = <T,>(value: T | undefined): T => { assert.ok(value !== undefined); return value; };
 const homes: string[] = [];
@@ -104,11 +104,11 @@ test("agent() returns its final text, runs as a helper chat on the starting chat
   assert.equal(required(ex.opened[0]).parentThreadId, "chat-parent");
   assert.match(required(ex.turns[0]).text, /Your final message is returned to the workflow's script as data/);
   const records = journal(done.dir);
-  assert.deepEqual(records.map((x) => x.type), ["launched", "started", "result"]);
+  assert.deepEqual(records.map((x) => x.type), ["launched", "started", "dispatch", "result"]);
   assert.equal(required(records[1]).key, agentKey("say hi", { label: "greeter" }));
   assert.match(required(records[1]).key, /^v2:[0-9a-f]{64}$/);
   assert.deepEqual({ label: required(records[1]).label, phase: required(records[1]).phase }, { label: "greeter", phase: "One" });
-  assert.equal(required(records[2]).result, "done: say hi");
+  assert.equal(required(records[3]).result, "done: say hi");
   const read = readRun(r, started.runId);
   assert.equal(required(read.agents[0]).threadId, "chat-1");
   assert.equal(required(read.agents[0]).phase, "One");
@@ -282,7 +282,83 @@ test("resumeFromRunId: same script and args are fully cached; an edited call and
   assert.deepEqual(four.result, three.result);
 });
 
-test("a restarted runtime resumes a running run from its journal without re-running finished agents (WR3)", async () => {
+test("a lost reply preserves usage and waits for explicit resume before another turn", { timeout: 10000 }, async () => {
+  const h = home(), ex = executor(), first = runner(ex, h);
+  const send = ex.turn;
+  ex.turn = async input => {
+    await send(input);
+    input.onOutputTotal?.(7);
+    throw Object.assign(new Error("lost reply"), { deliveryUnknown: true });
+  };
+  const { run: failed } = await run(first, META + "return await agent('one')", { budget: 17 });
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.spent, 7);
+  assert.equal(first.pending(failed.id), null);
+  assert.equal(ex.turns.length, 1);
+  const next = executor(), second = runner(next, h);
+  assert.deepEqual(second.recover(), []);
+  const done = ended(second, failed.id);
+  await second.resume(failed.id);
+  assert.equal((await done).spent, 17);
+  assert.equal(next.turns.length, 1);
+});
+
+test("a recorded result survives handover even at the budget limit", { timeout: 10000 }, async () => {
+  const h = home(), ex = executor(), first = runner(ex, h);
+  first.on("updated", update => {
+    if (update.agent?.state === "done") first.release();
+  });
+  const { runId } = await start(first, { script: META + "return await agent('one')", budget: 10 });
+  while (first.busy()) await sleep(5);
+  const next = executor(), second = runner(next, h);
+  const done = ended(second, runId);
+  assert.deepEqual(second.recover(), [runId]);
+  const outcome = await done;
+  assert.equal(outcome.result, "done: one");
+  assert.equal(outcome.spent, 10);
+  assert.equal(next.turns.length, 0);
+});
+
+test("handover before dispatch can resume, but a dispatched turn needs review", { timeout: 10000 }, async () => {
+  for (const sent of [false, true]) {
+    const h = home(), ex = executor({ delay: () => 60000 });
+    if (!sent) ex.open = async o => { ex.opened.push(o); return new Promise<never>(() => {}); };
+    const first = runner(ex, h);
+    const { runId } = await start(first, { script: `${META}return await agent('one')`, parentThreadId: "parent" });
+    while (!(sent ? ex.turns.length : ex.opened.length)) await sleep(5);
+    first.release();
+    const next = executor(), second = runner(next, h);
+    const done = ended(second, runId);
+    assert.deepEqual(second.recover(), sent ? [] : [runId]);
+    const outcome = await done;
+    assert.equal(outcome.status, sent ? "failed" : "completed");
+    assert.equal(ex.turns.length + next.turns.length, 1);
+    if (sent) {
+      assert.equal(second.pending(runId), null);
+      assert.match(outcome.error ?? "", /repeat the work/);
+      assert.deepEqual(runner(executor(), h).recover(), []);
+    }
+  }
+});
+
+test("a legacy started entry or a torn journal cannot authorize automatic replay", { timeout: 10000 }, async () => {
+  for (const torn of [false, true]) {
+    const h = home(), ex = executor({ delay: () => 60000 }), first = runner(ex, h);
+    const { runId } = await start(first, { script: `${META}return await agent('one')` });
+    while (!ex.turns.length) await sleep(5);
+    first.release();
+    const dir = path.join(first.runsDir, runId);
+    const records = journal(dir).filter(r => r.type !== "dispatch");
+    const legacy = records.map(r => JSON.stringify(r, (key, value) => key === "tracksDispatch" ? undefined : value)).join("\n");
+    fs.writeFileSync(path.join(dir, "journal.jsonl"), legacy + (torn ? '\n{"type":' : '\n'));
+    const next = executor(), second = runner(next, h);
+    assert.deepEqual(second.recover(), []);
+    assert.equal(readRun(second, runId).status, "failed");
+    assert.equal(next.turns.length, 0);
+  }
+});
+
+test("after a restart only explicit resume retries dispatched work and reuses finished results (WR3)", async () => {
   const h = home();
   const ex1 = executor({ delay: (p) => (p.startsWith("slow") ? 10_000 : 5) });
   const r1 = runner(ex1, h);
@@ -296,8 +372,11 @@ test("a restarted runtime resumes a running run from its journal without re-runn
   fs.writeFileSync(path.join(r1.runsDir, runId, "run.json"), JSON.stringify(state));
   const ex2 = executor();
   const r2 = runner(ex2, h);
+  assert.deepEqual(r2.recover(), []);
+  assert.equal(readRun(r2, runId).status, "failed");
+  assert.equal(ex2.turns.length, 0);
   const done = ended(r2, runId);
-  assert.deepEqual(r2.recover(), [runId]);
+  await r2.resume(runId);
   const finished = await done;
   assert.equal(finished.status, "completed");
   assert.deepEqual(ex2.turns.map((t) => t.prompt), ["slow 3", "last done: fast 1|done: fast 2|done: slow 3"]);
@@ -414,8 +493,10 @@ test("an isolated agent resumed after its runtime died keeps its worktree, and w
   fs.writeFileSync(path.join(r1.runsDir, runId, "run.json"), JSON.stringify(state));
   const ex2 = executor();
   const r2 = runner(ex2, h);
+  assert.deepEqual(r2.recover(), []);
+  assert.equal(ex2.turns.length, 0);
   const done = ended<string>(r2, runId);
-  assert.deepEqual(r2.recover(), [runId]);
+  await r2.resume(runId);
   const finished = await done;
   assert.equal(finished.status, "completed", finished.error ?? undefined);
   assert.equal(ex2.turns.length, 1);

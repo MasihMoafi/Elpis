@@ -259,6 +259,20 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
   }
   assert.deepEqual(Object.keys(await (await get(ordinaryId + "/prompts")).json()), ["data"]);
   assert.equal((await (await get(ordinaryId)).json()).thread.id, ordinaryId);
+  // Neither intermediate parent has appeared in a list or a previous direct read.
+  const searchParent = "30000000-0000-0000-0000-000000000001";
+  const searchChild = "30000000-0000-0000-0000-000000000002";
+  const ordinaryChild = "30000000-0000-0000-0000-000000000003";
+  const tabParent = "30000000-0000-0000-0000-000000000004";
+  const tabChild = "30000000-0000-0000-0000-000000000005";
+  threads.set(searchParent, { ...reviewer, id: searchParent, parentThreadId: ROOT });
+  threads.set(searchChild, { ...reviewer, id: searchChild, parentThreadId: searchParent, preview: "ColdMatch" });
+  threads.set(ordinaryChild, { ...reviewer, id: ordinaryChild, parentThreadId: ordinaryId, preview: "ColdMatch" });
+  assert.deepEqual((await list("searchTerm=ColdMatch")).ids, [ordinaryChild]);
+  threads.set(tabParent, { ...reviewer, id: tabParent, parentThreadId: ROOT });
+  threads.set(tabChild, { ...reviewer, id: tabChild, parentThreadId: tabParent });
+  assert.equal((await get(tabChild + "/prompts")).status, 410);
+  for (const id of [searchParent, searchChild, ordinaryChild, tabParent, tabChild]) threads.delete(id);
   watcher.createdAt = 90;
   assert.ok((await list("")).ids.includes(watchId), "a reminder in a pre-existing chat keeps its chat");
   watcher.createdAt = 111;

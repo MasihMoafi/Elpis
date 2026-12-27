@@ -111,6 +111,8 @@ export type Executor = {
         text: string;
         outputSchema: Schema | null;
         signal: AbortSignal;
+        beforeStart?: () => void;
+        onOutputTotal?: (turnTokens: number) => void;
     }) => Promise<{
         text?: string;
         outputTokens?: number;

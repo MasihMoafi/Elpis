@@ -188,6 +188,16 @@ test('native spawn records agree across formats and an unavailable directory can
   server.on('connection', ws => ws.on('message', raw => {
     const { method, id, params } = JSON.parse(raw.toString());
     requests.push(method);
+    if (method === 'config/read') ws.send(JSON.stringify({ id, result: { config: {} } }));
+    if (method === 'thread/read') {
+      assert.equal(params.includeTurns, false);
+      const thread = [...records, ...nextPage].find(row => row.id === params.threadId);
+      ws.send(JSON.stringify({ id, result: { thread } }));
+    }
+    if (method === 'thread/turns/list') {
+      const turn = { id: 'turn', status: 'completed', items: [{ type: 'agentMessage', text: 'fixture answer' }] };
+      ws.send(JSON.stringify({ id, result: { data: [turn] } }));
+    }
     if (method === 'initialize') ws.send(JSON.stringify({ id, result: {} }));
     if (method === 'thread/list') {
       const data = records.filter(r => typeof r.source === 'string' || params.sourceKinds.includes('subAgentThreadSpawn'));
@@ -225,6 +235,32 @@ test('native spawn records agree across formats and an unavailable directory can
   nextPage = [{ id: id(6), source: 'vscode' }];
   assert.equal((await status(parent)).relationship, 'parent');
   assert.ok(requests.every(m => ['initialize', 'initialized', 'thread/list'].includes(m)));
+  // A fresh tool server must reject the same three-node cycle before it reads
+  // any output, even though the target alone names the correct caller.
+  const tools = new Client({ name: 'recovery-check', version: '1' });
+  t.after(() => tools.close());
+  await tools.connect(new StdioClientTransport({
+    command: process.execPath, args: [fileURLToPath(new URL('../elpis-agents-mcp.mts', import.meta.url))],
+    env: { PATH: process.env.PATH ?? '', HOME: home, ELPIS_HOME: home, ELPIS_BRIDGE_URL: 'ws+unix://' + socket + ':/',
+      ELPIS_AGENT_TOOLS: '1', ELPIS_AGENTS_LOG: path.join(home, 'agents.log') },
+  }));
+  const recover = (name: string, args: Record<string, string> = {}) => tools.callTool({
+    name, arguments: { thread_id: caller, ...args }, _meta: { threadId: parent },
+  });
+  const start = requests.length;
+  nextPage = [{ id: id(6), parentThreadId: caller }];
+  for (const name of ['delegate_status', 'delegate_stop', 'delegate_steer', 'delegate']) {
+    const reply = await recover(name, name === 'delegate' ? { task: 'continue' } : name === 'delegate_steer' ? { message: 'change' } : {});
+    assert.equal(reply.isError, true, name);
+    assert.match(JSON.stringify(reply.content), /Cannot verify a direct child/);
+  }
+  nextPage = [];
+  assert.equal((await recover('delegate_status')).isError, true);
+  assert.ok(requests.slice(start).every(method => ['initialize', 'initialized', 'config/read', 'thread/read'].includes(method)));
+  nextPage = [{ id: id(6), source: 'vscode' }];
+  const valid = await recover('delegate_status');
+  assert.ok(!valid.isError);
+  assert.match(JSON.stringify(valid.content), /fixture answer/);
   const count = requests.length;
   await fs.chmod(socket, 0o666);
   assert.equal((await status(parent)).relationship, 'unknown');

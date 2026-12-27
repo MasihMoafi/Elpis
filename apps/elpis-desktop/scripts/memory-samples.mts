@@ -30,14 +30,15 @@ export function measure(root: number, proc = '/proc') {
       helpers[key] = (helpers[key] ?? 0) + 1;
     }
   }
-  return { mib: Math.round(kib / 1024), count: pids.length, byProcessKiB, helpers };
+  // Keep the exact KiB fraction through addition and range comparisons.
+  return { mib: kib / 1024, count: pids.length, byProcessKiB, helpers };
 }
 
 export function reportMemory(results: ReadonlyMap<string, number[]>) {
   function range(key: string) {
     const samples = results.get(key);
-    assert.ok(samples?.length === 3 && samples.every(n => Number.isSafeInteger(n) && n > 0),
-      `Expected three positive whole MiB totals for ${key}`);
+    assert.ok(samples?.length === 3 && samples.every(n => Number.isSafeInteger(n * 1024) && n > 0),
+      `Expected three positive MiB totals at KiB precision for ${key}`);
     const sorted = [...samples].sort((a, b) => a - b);
     console.log('median MiB', key, sorted[1], 'range', sorted[0], sorted[2]);
     return { min: sorted[0]!, max: sorted[2]! };

@@ -79,6 +79,11 @@ test('installs a self-contained local package and preserves rollback across two 
   assert.equal(f.run('first').status, 1, 'duplicate bundle must be refused');
   const second = f.run('second');
   assert.equal(second.status, 0, second.stderr);
+  const selected = f.bundle();
+  const stale = spawnSync('bash', [`${bundle}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
+  assert.equal(stale.status, 1);
+  assert.equal(f.bundle(), selected);
+  assert.deepEqual(readFileSync(`${f.bin}/elpis`), readFileSync(`${selected}/elpis-wrapper`));
   execFileSync('bash', [`${f.bundle()}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
   assert.equal(f.bundle(), bundle);
   execFileSync('bash', [`${bundle}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
@@ -123,6 +128,25 @@ test('a changed bridge lock installs the new dependency and credit launcher with
   assert.equal(execFileSync(`${f.bin}/elpis-credits`, { encoding: 'utf8' }).trim(), 'fixture');
   execFileSync('bash', [`${f.bundle()}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
   assert.equal(lstatSync(`${f.bin}/elpis-credits`, { throwIfNoEntry: false }), undefined);
+});
+
+test('rollback preserves the actual credits selector even when the previous bundle ships credits', async t => {
+  for (const kind of ['file', 'relative link', 'absent']) await t.test(kind, t => {
+    const f = fixture(t, true);
+    const credits = `${f.bin}/elpis-credits`;
+    writeFileSync(`${f.old}/tools/elpis-claude/elpis-credits`, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    if (kind === 'file') writeFileSync(credits, 'custom launcher\n');
+    if (kind === 'relative link') symlinkSync('custom launcher', credits);
+    const result = f.run('credits');
+    assert.equal(result.status, 0, result.stderr);
+    if (kind !== 'file') assert.equal(readlinkSync(credits), `${f.bundle()}/tools/elpis-claude/elpis-credits`);
+    execFileSync('bash', [`${f.bundle()}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
+    if (kind === 'file') {
+      assert.ok(lstatSync(credits).isFile());
+      assert.equal(readFileSync(credits, 'utf8'), 'custom launcher\n');
+    } else if (kind === 'relative link') assert.equal(readlinkSync(credits), 'custom launcher');
+    else assert.equal(lstatSync(credits, { throwIfNoEntry: false }), undefined);
+  });
 });
 
 test('the live launcher is kept, with only its engine and bridge paths moved to the new bundle', (t) => {
@@ -362,6 +386,18 @@ test('an install moves old engine bundles to the trash', (t) => {
   const result = f.run('pruned');
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readdirSync(versions).sort(), ['extra-3', 'extra-4', 'extra-5', 'extra-6', 'frontend', 'old', path.basename(f.bundle())].sort());
+});
+
+test('pruning preserves a separate frontend needed only by rollback', t => {
+  const f = fixture(t);
+  for (let i = 0; i < 6; i++) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    mkdirSync(path.join(path.dirname(f.old), `extra-${i}`));
+  }
+  const result = f.run('--with-frontend', 'promoted');
+  assert.equal(result.status, 0, result.stderr);
+  execFileSync('bash', [`${f.bundle()}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
+  assert.equal(execFileSync(`${f.bin}/elpis`, [], { encoding: 'utf8' }).trim(), 'old-frontend');
 });
 
 test('frontend-only selection routes interactive launches without replacing the engine, backend or local wrapper settings', (t) => {

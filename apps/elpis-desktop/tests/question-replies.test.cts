@@ -189,6 +189,50 @@ test('a second question preserves the first answer’s focus and caret until bot
   assert.deepEqual(f.errors, []);
 });
 
+test('a number key answers the appended question and preserves both replies on submit', async t => {
+  const f = await using(t, { running: true, routes: { '/api/threads/chat-a/steer': () => ({ turnId: 't4' }) } });
+  const card = cardOf(f);
+  emitItem(f, ask);
+  const team = card.getByRole('radio', { name: 'Team', exact: true });
+  await team.click();
+  emitItem(f, { ...ask, id: 'size', text: 'Size?', questions: [{ title: 'Size?', options: ['Small', 'Large'] }] });
+  const large = card.getByRole('radio', { name: 'Large', exact: true });
+  await large.waitFor();
+  assert.equal(await large.evaluate(node => node.getAttribute('aria-keyshortcuts')), '2');
+  await card.getByRole('button', { name: 'Later' }).press('2');
+  assert.equal(await team.evaluate(node => node.getAttribute('aria-checked')), 'true');
+  assert.equal(await large.evaluate(node => node.getAttribute('aria-checked')), 'true');
+  const sent = () => f.posts.filter(post => /\/(steer|turns)$/.test(post.path)).map(post => post.body.text);
+  assert.deepEqual(sent(), []);
+  await submitAnswer(f, 'steer');
+  assert.deepEqual(sent(), [envelope([
+    { ...audience, answer: 'Team' },
+    { questionItemId: '["request_user_input_async","size",0]', question: 'Size?', answer: 'Large' },
+  ])]);
+  assert.deepEqual(f.errors, []);
+});
+
+test('removing a sibling keeps an out-of-order shortcut target even with an earlier open question', async t => {
+  const f = await using(t, { running: true });
+  const card = cardOf(f);
+  const radio = (name: string) => card.getByRole('radio', { name, exact: true });
+  emitItem(f, { ...ask, questions: [...ask.questions,
+    { title: 'Size?', options: ['Small', 'Large'] },
+    { title: 'Finish?', options: ['Matte', 'Gloss'] },
+    { title: 'Style?', options: ['Plain', 'Striped'] },
+  ] });
+  await radio('Matte').click();
+  const shortcut = () => radio('Striped').evaluate(node => node.getAttribute('aria-keyshortcuts'));
+  assert.equal(await shortcut(), '2');
+  emitItem(f, { type: 'userMessage', id: 'reply', content: [{ type: 'text', text: envelope([audience]) }] });
+  await radio('Team').waitFor({ state: 'detached' });
+  assert.equal(await shortcut(), '2');
+  await card.getByRole('button', { name: 'Later' }).press('2');
+  assert.equal(await radio('Striped').evaluate(node => node.getAttribute('aria-checked')), 'true');
+  assert.equal(await radio('Large').evaluate(node => node.getAttribute('aria-keyshortcuts')), '2');
+  assert.deepEqual(f.errors, []);
+});
+
 test('a pending question appears once, with its history available on Later and after answering', async t => {
   const prompt = 'What language should we use?';
   const question = { ...ask, text: prompt, questions: [{ title: prompt }] };

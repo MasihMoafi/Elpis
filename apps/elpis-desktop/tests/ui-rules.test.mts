@@ -60,7 +60,22 @@ test("the shared rules run in a clean checkout and catch a new violation", t => 
   assert.match(fixed.stdout, /font-size .*note\.css:1/);
   assert.match(fixed.stdout, /font-size .*note\.css:2/);
   writeFileSync(theme, ":root { --ink: #123456; --text-sm: .8125rem; }\n.note { color: var(--ink); }");
-  writeFileSync(file, "/* .old { font-size: 13px; } */\n.note { font-size:var(--text-sm); } .icon { font-size:0; }");
+  // Past regression: a custom label split the row and removed the group's alignment box.
+  writeFileSync(file, `.composer-controls:is([data-labeled-controls], :not(:has(.composer-plus))) {
+    flex-wrap:wrap;
+    & .composer-actions { display: contents; }
+  }
+  @container composer (max-width:330px) { .composer-controls { flex-flow:row wrap-reverse } }`);
+  const split = check();
+  assert.equal(split.status, 1, split.stdout + split.stderr);
+  assert.match(split.stdout, /composer-row .*note\.css:1/);
+  assert.match(split.stdout, /composer-actions .*note\.css:3/);
+  assert.match(split.stdout, /composer-row .*note\.css:5/);
+  writeFileSync(file, `.composer-controls { flex-wrap:nowrap; }
+    .composer-actions { display:flex; margin-inline-start:auto; }
+    .attachment-list { flex-flow:row wrap; }
+    /* .composer-actions { display:contents; } .old { font-size: 13px; } */
+    .note { font-size:var(--text-sm); } .icon { font-size:0; }`);
   const themed = check();
   assert.equal(themed.status, 0, themed.stdout + themed.stderr);
 });

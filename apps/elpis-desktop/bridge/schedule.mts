@@ -63,7 +63,7 @@ type Client = {
   /** The current model list: the engine's, or one connection's (bridge/client-models.mts). */
   models?: (options?: { provider?: string; cursor?: string; refresh?: boolean }) =>
     Promise<{ data?: { model: string }[]; nextCursor?: string | null }>;
-  readThreadMetadata?: (id: string) => Promise<{ id: string; model?: string | null | undefined }>;
+  readThreadMetadata?: (id: string) => Promise<ListedThread & { model?: string | null | undefined }>;
   settings?: () => Promise<{ managed?: { modelProvider?: string | null } }>;
   /** The subscriptions and their usage (bridge/client-settings.mts impl_providers). */
   providers?: () => Promise<Parameters<typeof workflowModelRoutes>[1]>;
@@ -153,6 +153,36 @@ export function createSchedule({
     // Set iteration visits newly added children too, even when the page lists grandchildren first.
     for (const id of reviewThreads)
       for (const child of children.get(id) ?? []) reviewThreads.add(child);
+  }
+  // Search and restored tabs may supply only a grandchild. Follow recorded links
+  // through metadata without resuming the missing chats or adding them to the page.
+  async function reviewAncestry(threads: readonly ListedThread[]) {
+    if (!reviewThreads.size || !client.readThreadMetadata || !threads.length) return threads;
+    const rows = [...threads];
+    const seen = new Set(rows.map(row => row.id));
+    const pending: string[] = [];
+    function queueParent(row: ListedThread) {
+      if (reviewThreads.has(row.id)) return;
+      const parent = agentParentId(row);
+      if (!parent || reviewThreads.has(parent) || seen.has(parent)) return;
+      seen.add(parent);
+      pending.push(parent);
+    }
+    for (const row of threads) queueParent(row);
+    for (let start = 0; start < pending.length;) {
+      const batch = pending.slice(start, start + 4);
+      start += batch.length;
+      const parents = await Promise.all(batch.map(async id => {
+        const row = await client.readThreadMetadata?.(id).catch(() => undefined);
+        return row?.id === id ? row : undefined;
+      }));
+      for (const parent of parents) {
+        if (!parent) continue;
+        rows.push(parent);
+        queueParent(parent);
+      }
+    }
+    return rows;
   }
   const shown = ({ sourceThreadId: _source, ...task }: Task) => ({
     ...task,
@@ -552,7 +582,7 @@ export function createSchedule({
     async backgroundThreadIds(threads: readonly ListedThread[] = []) {
       // A broken schedule must not break chat navigation.
       await loaded.catch(() => {});
-      rememberChildren(threads);
+      rememberChildren(await reviewAncestry(threads));
       return new Set(reviewThreads);
     },
     async discoveryThreadIds(threads: readonly ListedThread[]) {
