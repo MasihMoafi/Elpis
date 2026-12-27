@@ -18,6 +18,16 @@ const completed = new Map<string, Turn[]>();
 const capacityFailures = new Set<string>();
 const finish = (id: string) => ({ ...call(id, 'update_goal', { status: 'complete' }), namespace: 'goals' });
 
+function checkObjective(input: unknown, expected: string) {
+  assert(Array.isArray(input));
+  // Unchanged context can be reused across turns. A superseded objective can remain in history.
+  const entries = input.filter(item => item.type === 'function_call_output' && item.name === 'goal_objective');
+  console.log('goal_objective history', entries.map(item => [item.namespace, item.output]));
+  const current = entries.at(-1);
+  assert.equal(current?.namespace, 'agent');
+  assert.equal(current.output, expected);
+}
+
 async function run(binary: string, home: string) {
   const cwd = path.join(home, 'workspace');
   fs.mkdirSync(cwd);
@@ -126,7 +136,7 @@ trust_level="trusted"
     server.send({ method: 'initialized' });
     const objective = 'Verify both entries in ledger 742.';
     provider.actions.push(message('Entry one verified. Entry two remains.'), request => {
-      assert(JSON.stringify(request.input).includes(objective));
+      checkObjective(request.input, objective);
       return finish('both-verified');
     }, message('Both ledger entries verified.'));
     const first = await start(objective);
@@ -141,7 +151,7 @@ trust_level="trusted"
     provider.actions.push({ hang: true }, { hang: true });
     const second = await start(original);
     await waitFor('original request', () => provider.hanging.size === 1);
-    assert(JSON.stringify(provider.requests.at(-1)?.body.input).includes(original));
+    checkObjective(provider.requests.at(-1)?.body.input, original);
     await server.request('thread/goal/set', { threadId: second.threadId, objective: revised, status: 'active' });
 
     // finishHeld only returns text. Release a tool call on this exact pre-edit response.
@@ -161,7 +171,7 @@ trust_level="trusted"
     assert(Array.isArray(input) && input.some(item => item.type === 'function_call_output' && item.call_id === 'invoice-complete'));
     await checkGoal(second.threadId, revised, 'active');
     provider.actions.push(request => {
-      assert(JSON.stringify(request.input).includes(revised));
+      checkObjective(request.input, revised);
       return finish('shipment-complete');
     }, message('Shipment verified.'));
     provider.finishHeld('The invoice result does not verify the shipment.');
@@ -190,7 +200,7 @@ trust_level="trusted"
     // Keep the blocked thread open while a separate goal proves that clean failures can recover.
     const clean = 'Verify manifest 801.';
     provider.actions.push(request => {
-      assert(JSON.stringify(request.input).includes(clean));
+      checkObjective(request.input, clean);
       return { hang: true };
     }, finish('manifest-complete'), message('Manifest verified.'));
     const fresh = await start(clean);
@@ -207,11 +217,19 @@ trust_level="trusted"
     const failedTurn = interrupted.turns[0]!.id;
     provider.actions.push(request => {
       assert(Array.isArray(request.input));
-      assert(request.input.some(item => item.type === 'function_call' && item.call_id === 'receipt-plan'
-        && item.arguments.includes(step)));
-      assert(request.input.some(item => item.type === 'message' && item.content.some((part: { text?: string }) =>
-        part.text?.includes(planned) && part.text.includes(`<turn_id>${failedTurn}</turn_id>`)
-        && part.text.includes('Never repeat an action whose effects remain uncertain'))));
+      const plan = request.input.findIndex(item => item.type === 'function_call' && item.call_id === 'receipt-plan'
+        && item.arguments.includes(step));
+      assert(plan >= 0, 'Recovered request lost the receipt plan');
+      checkObjective(request.input, planned);
+      const steering: string | undefined = request.input.slice(plan + 1)
+        .filter(item => item.type === 'message' && item.role === 'user')
+        .flatMap(item => item.content)
+        .findLast(part => part.text?.startsWith('<codex_internal_context source="goal">'))?.text;
+      console.log('goal recovery after receipt plan', steering?.match(/<turn_id>.*/)?.[0]);
+      assert(steering, 'Missing goal steering after the receipt plan');
+      assert(steering.includes(`<turn_id>${failedTurn}</turn_id>`), 'Recovery must identify the failed turn');
+      assert(steering.includes('Never repeat an action whose effects remain uncertain'));
+      assert(!steering.includes(planned), 'The untrusted objective must stay separate from goal steering');
       return finish('receipt-complete');
     }, message('Receipt verified.'));
     await server.request('thread/goal/set', { threadId: interrupted.threadId, status: 'active', origin: 'user' });
