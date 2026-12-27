@@ -89,6 +89,8 @@ jobs:
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - name: Build the bridge resources the bridge imports
         run: node bridge/build-resources.mts
+      - name: Require paired live sibling authorization and exactly-once note delivery
+        run: node --test --test-concurrency=1 ../../tools/elpis-claude/test/{sibling-mail,sibling-mail-authorization}.test.mts
       - name: Check subscription eligibility independently of the add-on balance
         run: node --test --test-name-pattern='zero add-on credits' bridge/canvas-plan-agents.test.mts
       - name: Check context accounting with simulated credit responses

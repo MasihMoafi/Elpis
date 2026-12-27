@@ -70,6 +70,12 @@ if (process.argv.includes('app-server')) {
     if (!msg.method && String(msg.id).startsWith('native-child-approval-')) {
       fs.writeFileSync(path.join(home, 'native-child-decision.json'), JSON.stringify(msg.result)); return;
     }
+    if (!msg.method && /^mail-call-\d+$/.test(String(msg.id))) {
+      const result = path.join(home, String(msg.id));
+      fs.writeFileSync(result + '.pending', JSON.stringify(msg));
+      fs.renameSync(result + '.pending', result);
+      return;
+    }
     if (!msg.method && String(msg.id).startsWith('native-dynamic-')) {
       fs.writeFileSync(path.join(home, 'native-dynamic-response.json'), JSON.stringify(msg)); return;
     }
@@ -84,6 +90,14 @@ if (process.argv.includes('app-server')) {
         if (fs.existsSync(path.join(home, 'requirements-error'))) return send({ id: msg.id, error: { code: -32603, message: 'policy unavailable' } });
         return reply({ requirements: fs.existsSync(path.join(home, 'requirements.json')) ? JSON.parse(fs.readFileSync(path.join(home, 'requirements.json'), 'utf8')) : null });
       case 'config/batchWrite':
+        if (fs.existsSync(path.join(home, 'hold-mail-default'))) {
+          fs.writeFileSync(path.join(home, 'mail-default-held'), '1');
+          const release = () => {
+            if (!fs.existsSync(path.join(home, 'release-mail-default'))) { setTimeout(release, 10); return; }
+            send({ id: msg.id, error: { code: -32600, message: 'fixture refuses default' } });
+          };
+          release(); return;
+        }
         if (fs.existsSync(path.join(home, 'hold-profile'))) fs.writeFileSync(path.join(home, 'permission-defaults.json'), JSON.stringify({ approval_policy: 'never', default_permissions: ':danger-full-access' }));
         return reply({});
       case 'thread/start': {
@@ -156,10 +170,16 @@ if (process.argv.includes('app-server')) {
           send({ method: 'thread/started', params: { thread: child.thread } });
           send({ method: 'turn/started', params: { threadId: id, turn: childTurn } });
         }
+        const mailbox = p.input?.some(item => item.text === '[sibling-mail]') && path.join(home, 'call-' + p.threadId);
         let n = 0;
         timers.set(p.threadId, setInterval(() => {
           n++;
           const params = { threadId: p.threadId, turnId: turn.id };
+          if (mailbox && fs.existsSync(mailbox)) {
+            const { id, tool, args } = JSON.parse(fs.readFileSync(mailbox, 'utf8'));
+            fs.unlinkSync(mailbox);
+            send({ id, method: 'item/tool/call', params: { ...params, callId: id, namespace: null, tool, arguments: args } });
+          }
           const item = { id: `command-${n}`, type: 'commandExecution', command: `printf ${n}`, status: 'completed', exitCode: 0, aggregatedOutput: `${n}\n`, commandActions: [], cwd: activeRow.thread.cwd };
           send({ method: 'item/started', params: { ...params, item: { ...item, status: 'inProgress' } } });
           send({ method: 'item/completed', params: { ...params, item } });

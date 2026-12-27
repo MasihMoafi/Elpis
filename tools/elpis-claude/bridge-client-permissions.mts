@@ -1,6 +1,6 @@
 import type { AskForApproval } from '../../codex-rs/app-server-protocol/schema/typescript/v2/AskForApproval.ts';
 import { wireId, wireObject } from "./bridge-wire.mts";
-import { createHelperPermissions } from "./bridge-helper-permissions.mts";
+import { checkSiblingMail, createHelperPermissions, requestSiblingMailTurn, requireSiblingWorkspace, reserveSiblingMail, revokeSiblingMail } from "./bridge-helper-permissions.mts";
 import type { EngineCall, BridgeError, RequestId, BridgeClient, BridgeMessage, ProviderOwner, Ceiling } from "./bridge-types.mts";
 import type WebSocket from "ws";
 import { defaultPermissionMode, defaultPermissionSettings, permissionSettingsAllowed, permissionSettings, permissionMode } from './permission-policy.mts';
@@ -16,6 +16,10 @@ type Dependencies = Pick<BridgeEnvironment, "automaticThreads" | "blockedAutomat
   toTui: (message: BridgeMessage) => void;
   ws: BridgeClient;
 };
+
+const permissionDefaults = new Set(['approval_policy', 'approvals_reviewer', 'default_permissions', 'sandbox_mode']);
+const affectsMail = (edit: unknown) => wireObject(edit) && typeof edit.keyPath === 'string' &&
+  (permissionDefaults.has(edit.keyPath) || /^(permissions|sandbox_workspace_write|features\.multi_agent|agents\.enabled)(\.|$)/.test(edit.keyPath));
 
 /** Apply the confirmed permission choice before routing a frontend request. */
 export function createClientPermissions({ automaticThreads, blockedAutomaticThreads, boundAccess, ceilingOf, claudeModel, engineCall, explicitChatChoices, handleMessage, helperConns, helperScope, loadStoreSnapshot, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, toTui, updateStore, ws }: Dependencies) {
@@ -34,23 +38,52 @@ export function createClientPermissions({ automaticThreads, blockedAutomaticThre
     };
     let value: unknown;
     try { value = JSON.parse(String(data)); } catch { handleMessage(data); return; }
+    // Never dispatch an authorization request to a different owner. Even
+    // malformed checks terminate here, before legacy engine pass-through.
+    if (wireObject(value) && value.method === 'elpis/siblingMail/check') {
+      if (wireId(value.id)) toTui({ id: value.id, result: checkSiblingMail({ ws, providerOwners, blockedAutomaticThreads }, value.params) });
+      return;
+    }
+    const raw = wireObject(value) && wireObject(value.params) ? value.params : null;
+    const pairing = raw && 'elpisSiblingMailPair' in raw;
+    if (pairing && (!isPermissionMessage(value) || value.method !== 'thread/start' || !helperConns.has(ws))) {
+      if (wireObject(value) && wireId(value.id)) toTui({ id: value.id, error: { code: -32600, message: 'Sibling mailbox unavailable.' } });
+      return;
+    }
+    // A refused write also invalidates the old grant. This must precede owner
+    // forwarding, policy lookups and all other asynchronous work.
+    if (wireObject(value) && raw) {
+      if ((value.method === 'config/batchWrite' && Array.isArray(raw.edits) && raw.edits.some(affectsMail)) ||
+          (value.method === 'config/value/write' && affectsMail(raw))) {
+        revokeSiblingMail(helperScope);
+      }
+      if (typeof raw.threadId === 'string' && typeof value.method === 'string' &&
+          ['thread/settings/update', 'thread/resume', 'turn/interrupt', 'thread/archive', 'thread/delete'].includes(value.method)) {
+        revokeSiblingMail(helperScope, raw.threadId);
+      }
+    }
     if (!isPermissionMessage(value)) { handleMessage(data); return; }
     const msg = value, p = msg.params;
     const method = msg.method, params = msg.params, tid = typeof params.threadId === 'string' ? params.threadId : undefined;
     if (method === 'thread/settings/update' && p.elpisPermissionSource == null && !helperConns.has(ws) && p.model == null
       && ['approvalPolicy', 'permissions', 'sandboxPolicy'].some(key => p[key] != null)) p.elpisPermissionSource = 'chat';
+    const fields = ['approvalPolicy', 'approvalsReviewer', 'permissions', 'sandbox', 'sandboxPolicy'];
+    const hasPermissions = fields.some(key => p[key] != null);
+    const mailTurn = method === 'turn/start' && tid !== undefined
+      ? requestSiblingMailTurn(ws, helperScope.get(tid), hasPermissions || p.model != null || p.elpisPermissionSource != null)
+      : undefined;
     const owner = tid === undefined ? undefined : providerOwners.get(tid);
     if (owner && tid !== undefined && owner.ws !== ws && ['thread/resume', 'thread/settings/update', 'turn/start'].includes(method)) { owner.dispatch({ ...msg, params: { ...params, threadId: tid } }, ws); return; }
-    if (method === 'config/batchWrite' && params.edits?.some(edit => ['approval_policy', 'approvals_reviewer', 'default_permissions', 'sandbox_mode'].includes(edit.keyPath))) permissionRefreshes.add(msg.id);
+    if (method === 'config/batchWrite' && params.edits?.some(edit => permissionDefaults.has(edit.keyPath))) permissionRefreshes.add(msg.id);
     if (!['thread/start', 'thread/resume', 'thread/fork', 'thread/settings/update', 'turn/start'].includes(method)) { handleMessage(data); return; }
     if (method !== 'thread/start' && tid === undefined) { handleMessage(data); return; }
     const source = params.elpisPermissionSource;
-    delete params.elpisPermissionSource;
-    const fields = ['approvalPolicy', 'approvalsReviewer', 'permissions', 'sandbox', 'sandboxPolicy'];
-    const hasPermissions = fields.some(key => p[key] != null);
     const explicit = source === 'chat';
     let automatic = !!params.elpisParentThreadId || helperConns.has(ws) || (tid !== undefined && automaticThreads.has(tid)) || params.ephemeral === true || source === 'automatic';
+    let mailLaunch = mailTurn;
     try {
+      if (pairing) mailLaunch = reserveSiblingMail(ws, msg.id, params);
+      delete params.elpisPermissionSource;
       if (method === 'thread/settings/update') {
         // A model picker may attach its model-specific permission suggestion. A
         // model change does not detach the chat from its permission default.
@@ -95,6 +128,7 @@ export function createClientPermissions({ automaticThreads, blockedAutomaticThre
         const requirements = (await engineCall('configRequirements/read', {})).requirements ?? {};
         if (!permissionSettingsAllowed(chosen, requirements)) throw new Error('This permission mode is restricted by managed settings. Choose an allowed default in Settings.');
         if (automatic) { chosen = { ...chosen, approvalPolicy: 'never', permissions: chosen.permissions === ':bypass-permissions' ? ':danger-full-access' : chosen.permissions }; }
+        if (mailLaunch) requireSiblingWorkspace(ws, mailLaunch, chosen);
         if (scope && tid !== undefined && scope.requested !== 'read-only' && !explicitChatChoices.has(tid)) {
           const ceiling = ({ ':read-only': 'read-only', ':workspace': 'workspace-write', ':danger-full-access': 'danger-full-access' } as Record<string, Ceiling>)[chosen.permissions as string];
           if (ceiling && scope.ceiling !== ceiling) {
@@ -119,6 +153,7 @@ export function createClientPermissions({ automaticThreads, blockedAutomaticThre
             }
           }
           await engineCall('thread/settings/update', { threadId: tid, ...chosen });
+          if (mailLaunch) requireSiblingWorkspace(ws, mailLaunch, chosen);
           blockedAutomaticThreads.delete(tid);
         }
         for (const key of fields) delete p[key];
@@ -132,6 +167,7 @@ export function createClientPermissions({ automaticThreads, blockedAutomaticThre
       }
       handleMessage(JSON.stringify(msg));
     } catch (error) {
+      if (mailLaunch) mailLaunch.revoked = true;
       permissionWrites.delete(msg.id);
       toTui({ id: msg.id, error: { code: Number.isInteger((error as BridgeError).code) ? (error as BridgeError).code : -32600, message: (error as BridgeError).message ?? String(error) } });
     }

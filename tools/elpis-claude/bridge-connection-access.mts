@@ -13,6 +13,7 @@ export function createConnectionAccess({ resumeResults, threadPolicy, chatAccess
     const threadAccess = new Map<string, {
         profile: string | undefined;
         reviewer: string | undefined;
+        sandbox: string | undefined;
     }>();
     const noteAccess = (threadId: string, s: AccessSettings | null | undefined) => {
         if (!threadId || !s)
@@ -31,7 +32,7 @@ export function createConnectionAccess({ resumeResults, threadPolicy, chatAccess
         const profile = s.permissions ?? s.activePermissionProfile?.id
             ?? (sandbox && (({ readOnly: ":read-only", dangerFullAccess: ":danger-full-access" } as Record<string, string>)[sandbox] ?? ":workspace"));
         const prev = threadAccess.get(threadId);
-        const access = { profile: profile ?? prev?.profile, reviewer: s.approvalsReviewer ?? prev?.reviewer };
+        const access = { profile: profile ?? prev?.profile, reviewer: s.approvalsReviewer ?? prev?.reviewer, sandbox };
         threadAccess.set(threadId, access);
         chatAccess.set(threadId, { policy: threadPolicy.get(threadId), profile: access.profile });
         if (threadPolicy.get(threadId) === 'never')

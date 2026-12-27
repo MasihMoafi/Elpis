@@ -87,6 +87,7 @@ const mcpServersFor = (subagents: boolean, parentThreadId: string | null, memory
       { name: "ELPIS_BRIDGE_URL", value: bridgeUrl(wss) },
       { name: "ELPIS_AGENT_TOOLS", value: agents ? "1" : "0" },
       { name: "ELPIS_WORKFLOW_TOOL", value: workflow ? "1" : "0" },
+      ...(agents && !parentThreadId && workflow && process.env.ELPIS_SIBLING_MAIL === "1" ? [{ name: "ELPIS_SIBLING_MAIL", value: "1" }] : []),
       ...(parentThreadId ? [{ name: "ELPIS_PARENT_THREAD", value: parentThreadId }] : []),
       ...(memoryCwd ? [{ name: "ELPIS_MEMORY_CWD", value: memoryCwd }] : []),
       ...(process.env.ELPIS_HOME ? [{ name: "ELPIS_HOME", value: process.env.ELPIS_HOME }] : []),
