@@ -260,9 +260,17 @@ async function check({ binary, output, phase, smoke }: Config, width: number, li
       const reopened = save('reopened');
       result.openWrappingUnchanged = xExtent(reopened) === openExtent;
       must(result.openWrappingUnchanged, 'The open Ledger acquired a closed-tab gutter');
-      key('M-c'); key('Escape'); key('Escape'); await until(text => !ledgerOpen(text));
-      key('Tab'); await until(ledgerOpen);
-      key('Tab'); await until(text => !ledgerOpen(text));
+      // Tab has already focused the Ledger. Alt+C closes it, so sending Esc twice
+      // immediately afterwards would address the composer instead of the Ledger.
+      const closedWithDraft = (text: string) => !ledgerOpen(text) && text.includes('› placement probe');
+      const focusedLedger = (text: string) => ledgerOpen(text) && text.includes('Space/Enter');
+      const requests = provider.requests.length;
+      key('M-c'); await until(closedWithDraft);
+      key('M-c'); await until(focusedLedger);
+      key('Escape'); await until(closedWithDraft);
+      key('Tab'); await until(focusedLedger);
+      key('Tab'); await until(closedWithDraft);
+      must(provider.requests.length === requests, 'Ledger shortcuts submitted the draft');
       result.keyboard = ['Alt+C', 'Escape', 'Tab'];
       key('C-u'); literal('?'); await until(text => text.includes('Keyboard shortcuts'));
       const shortcuts = save('shortcuts');
