@@ -551,7 +551,77 @@ mod thread_processor_behavior_tests {
     }
 
     #[test]
+    fn legacy_turns_page_releases_each_source_item_before_reading_the_next() {
+        use codex_protocol::protocol::ContextCompactedEvent;
+        use codex_protocol::protocol::ErrorEvent;
+        use codex_protocol::protocol::ThreadRolledBackEvent;
+        use codex_protocol::protocol::UserMessageEvent;
+
+        let message = |text: &str| {
+            EventMsg::UserMessage(UserMessageEvent {
+                message: text.to_string(),
+                ..Default::default()
+            })
+        };
+        let events = [
+            message("first"),
+            EventMsg::Error(ErrorEvent {
+                message: "transient".to_string(),
+                codex_error_info: None,
+                misalignment: None,
+            }),
+            EventMsg::ContextCompacted(ContextCompactedEvent),
+            message("withdrawn"),
+            EventMsg::ThreadRolledBack(ThreadRolledBackEvent { num_turns: 1 }),
+            message("replacement"),
+        ];
+        let mut previous = std::sync::Weak::<RolloutItem>::new();
+        let items = events.into_iter().map(|event| {
+            assert_eq!(previous.strong_count(), 0, "retained a replayed item");
+            let item = Arc::new(RolloutItem::EventMsg(event));
+            previous = Arc::downgrade(&item);
+            item
+        });
+        let page = build_thread_turns_page_response(
+            items,
+            ThreadStatus::Idle,
+            /*has_live_running_thread*/ false,
+            /*active_turn*/ None,
+            ThreadTurnsPageOptions {
+                cursor: None,
+                limit: None,
+                sort_direction: SortDirection::Asc,
+                items_view: TurnItemsView::Summary,
+            },
+        )
+        .expect("legacy summary page");
+
+        assert_eq!(previous.strong_count(), 0);
+        assert_eq!(page.data.len(), 2);
+        let first = &page.data[0].turn;
+        assert_eq!(first.status, TurnStatus::Completed);
+        assert_eq!(first.items.len(), 1);
+        assert_eq!(first.items[0].id(), "item-1");
+        let replacement = &page.data[1].turn;
+        assert_eq!(replacement.id, "rollout-4");
+        assert_eq!(
+            replacement.items,
+            [ThreadItem::untimed(ThreadItemPayload::UserMessage {
+                id: "item-3".to_string(),
+                client_id: None,
+                content: vec![V2UserInput::Text {
+                    text: "replacement".to_string(),
+                    text_elements: Vec::new(),
+                }],
+            })]
+        );
+    }
+
+    #[test]
     fn thread_turns_list_merges_in_progress_active_turn_before_agent_status_running() {
+        use codex_app_server_protocol::LiveThreadProjection;
+        use codex_app_server_protocol::TurnStartedNotification;
+
         let persisted_items = vec![RolloutItem::EventMsg(EventMsg::UserMessage(
             codex_protocol::protocol::UserMessageEvent {
                 client_id: None,
@@ -582,14 +652,21 @@ mod thread_processor_behavior_tests {
             duration_ms: None,
         };
 
+        let started = TurnStartedNotification {
+            thread_id: ThreadId::new().to_string(),
+            turn: active_turn,
+        };
+        let mut live = LiveThreadProjection::all_items();
+        live.start_turn(&started, &started.turn.id);
         let turns = reconstruct_thread_turns_for_turns_list(
-            &persisted_items,
+            persisted_items,
             ThreadStatus::Idle,
             /*has_live_running_thread*/ false,
-            Some(active_turn.clone()),
+            live.current_turn_snapshot(TurnItemsView::Full),
         );
 
-        assert_eq!(turns.last(), Some(&active_turn));
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns.last(), Some(&started.turn));
     }
 
     #[test]

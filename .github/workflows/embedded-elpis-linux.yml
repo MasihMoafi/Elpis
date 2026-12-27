@@ -217,10 +217,12 @@ jobs:
           CARGO_INCREMENTAL: '0'
         run: |
           cargo test --profile dev-small --locked -p codex-thread-store --lib -- fork_before_follow_up named_fork_boundaries
+          cargo test --profile dev-small --locked -p codex-app-server --lib -- legacy_turns_page_releases thread_turns_list_merges_in_progress_active_turn
           cargo build --profile dev-small --locked -p codex-rmcp-client --bins
+          cargo test --profile dev-small --locked -p codex-core --lib -- work_graph_tools_follow_enable_fanout_and_the_subagent_switch
           cargo test --profile dev-small --locked -p codex-core --test all -- cached_stdio mcp_tool_cache::mcp_calls_stay_bound_to_each_thread mcp_tool_cache::cached_http_mcp_starts_lazily_for_subagents mcp_refresh_cleanup
           cargo test --profile dev-small --locked -p codex-mcp --lib -- cached_bindings_follow_the_clients_catalog_revision cached_bindings_are_scoped_to_the_published_runtime
-          cargo test --profile dev-small --locked -p codex-app-server --test all -- thread_read::thread_turns_list_
+          cargo test --profile dev-small --locked -p codex-app-server --test all -- thread_read::thread_turns_list_ thread_read::thread_read_can_include_turns thread_read::thread_read_loaded_reads_stored_title_and_requested_history_without_rollout_path thread_read::thread_resume_initial_turns_page_matches_requested_turns_list_page
       - name: Verify workspace selection and recovery with a mock backend
         if: inputs.verification == 'routing'
         working-directory: codex-rs

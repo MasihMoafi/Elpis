@@ -3882,7 +3882,7 @@ impl ThreadRequestProcessor {
             thread_from_stored_thread(stored_thread, fallback_provider, &self.config.cwd)
                 .map_err(ThreadReadViewError::JsonRpc)?;
         if include_turns && let Some(history) = history {
-            thread.turns = build_legacy_api_turns_from_rollout_items(&history.items);
+            thread.turns = build_legacy_api_turns_from_rollout_items(history.items);
         }
         Ok(Some(thread))
     }
@@ -3984,7 +3984,7 @@ impl ThreadRequestProcessor {
                         .load_history(/*include_archived*/ true)
                         .await
                         .map_err(|err| thread_read_history_load_error(thread_id, err))?;
-                    build_legacy_api_turns_from_rollout_items(&history.items)
+                    build_legacy_api_turns_from_rollout_items(history.items)
                 }
             };
         }
@@ -4084,7 +4084,7 @@ impl ThreadRequestProcessor {
             None
         };
         build_thread_turns_page_response(
-            &items,
+            items,
             self.thread_watch_manager
                 .loaded_status_for_thread(&thread_uuid.to_string())
                 .await,
@@ -6497,7 +6497,7 @@ impl ThreadRequestProcessor {
             String::new()
         };
         let ephemeral_turns = if ephemeral && include_turns {
-            build_legacy_api_turns_from_rollout_items(&history_items)
+            build_legacy_api_turns_from_rollout_items(history_items.as_slice())
         } else {
             Vec::new()
         };
@@ -7134,7 +7134,7 @@ struct ThreadTurnsPageOptions<'a> {
 }
 
 fn build_thread_turns_page_response(
-    items: &[RolloutItem],
+    items: impl IntoIterator<Item = impl std::borrow::Borrow<RolloutItem>>,
     loaded_status: ThreadStatus,
     has_live_running_thread: bool,
     active_turn: Option<Turn>,
@@ -7189,7 +7189,7 @@ pub(super) fn apply_thread_turns_items_view(turns: &mut [Turn], items_view: Turn
 }
 
 fn reconstruct_thread_turns_for_turns_list(
-    items: &[RolloutItem],
+    items: impl IntoIterator<Item = impl std::borrow::Borrow<RolloutItem>>,
     loaded_status: ThreadStatus,
     has_live_running_thread: bool,
     active_turn: Option<Turn>,

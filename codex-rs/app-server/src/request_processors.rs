@@ -758,12 +758,16 @@ use self::thread_summary::*;
 pub(crate) use self::thread_lifecycle::populate_thread_turns_from_history;
 pub(crate) use self::thread_summary::thread_settings_updated_notification;
 
-pub(crate) fn build_legacy_api_turns_from_rollout_items(items: &[RolloutItem]) -> Vec<Turn> {
+/// Pass one-use histories by value so each payload drops as replay advances.
+pub(crate) fn build_legacy_api_turns_from_rollout_items(
+    items: impl IntoIterator<Item = impl std::borrow::Borrow<RolloutItem>>,
+) -> Vec<Turn> {
     let mut builder = ThreadHistoryBuilder::new();
     for item in items {
-        if let Some(item) =
-            persisted_rollout_item(item, codex_protocol::protocol::ThreadHistoryMode::Legacy)
-        {
+        if let Some(item) = persisted_rollout_item(
+            item.borrow(),
+            codex_protocol::protocol::ThreadHistoryMode::Legacy,
+        ) {
             builder.handle_rollout_item(item.as_ref());
         }
     }
