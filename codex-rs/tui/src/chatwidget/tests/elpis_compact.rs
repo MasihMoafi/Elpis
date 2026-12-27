@@ -75,7 +75,7 @@ fn complete_turn(chat: &mut ChatWidget, turn_id: &str) {
 fn queue_composer_text(chat: &mut ChatWidget, text: &str) {
     chat.bottom_pane
         .set_composer_text(text.to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::ALT));
 }
 
 #[tokio::test]

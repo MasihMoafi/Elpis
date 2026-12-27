@@ -53,9 +53,20 @@ pub(super) fn choices(command: SlashCommand) -> &'static [&'static str] {
 
 #[derive(PartialEq)]
 enum Source {
-    Values(Vec<String>),
+    Positional(Vec<String>),
+    Named(Vec<String>),
     McpServers(Option<String>),
     Blocked(&'static str),
+}
+
+// The parent-owned policy and the editor must see exactly the same completed draft.
+// Positional choices and name-only login read literal text, including the percent sign.
+fn argument_text(value: &str, literal: bool) -> Option<std::borrow::Cow<'_, str>> {
+    if literal {
+        Some(value.into())
+    } else {
+        shlex::try_quote(value).ok()
+    }
 }
 
 enum ServerNames {
@@ -82,7 +93,8 @@ pub(super) struct ArgumentPopup {
 impl ArgumentPopup {
     fn matches(target: &Target, servers: Option<&ServerNames>) -> Vec<String> {
         let choices = match (&target.source, servers) {
-            (Source::Values(choices), _) | (_, Some(ServerNames::Ready(choices))) => choices,
+            (Source::Positional(choices) | Source::Named(choices), _)
+            | (_, Some(ServerNames::Ready(choices))) => choices,
             _ => return Vec::new(),
         };
         let prefix = target.prefix.to_ascii_lowercase();
@@ -95,7 +107,9 @@ impl ArgumentPopup {
 
     fn new(target: Target, servers: Option<ServerNames>) -> Option<Self> {
         let matches = Self::matches(&target, servers.as_ref());
-        if matches.is_empty() && matches!(target.source, Source::Values(_)) {
+        if matches.is_empty()
+            && matches!(target.source, Source::Positional(_) | Source::Named(_))
+        {
             return None;
         }
         let mut state = ScrollState::new();
@@ -209,8 +223,8 @@ impl ChatComposer {
             return None;
         }
         let end = start + args.find(char::is_whitespace).unwrap_or(args.len());
-        let (range, mut choices) = if on_first_line && cursor <= end && !choices(command).is_empty()
-        {
+        let positional = on_first_line && cursor <= end && !choices(command).is_empty();
+        let (range, mut choices) = if positional {
             (
                 start..end,
                 choices(command)
@@ -252,7 +266,7 @@ impl ChatComposer {
             {
                 return true;
             }
-            let Ok(value) = shlex::try_quote(value) else {
+            let Some(value) = argument_text(value, positional) else {
                 return false;
             };
             let mut completed = text.to_owned();
@@ -267,7 +281,11 @@ impl ChatComposer {
             prefix: text[range.start..cursor].to_owned(),
             identity: format!("{}:{text}", range.start),
             range,
-            source: Source::Values(choices),
+            source: if positional {
+                Source::Positional(choices)
+            } else {
+                Source::Named(choices)
+            },
         })
     }
 
@@ -345,15 +363,12 @@ impl ChatComposer {
                     .cloned()
                 {
                     let range = popup.target.range.clone();
-                    // Name-only login uses the literal tail. With --environment
-                    // the dispatcher shell-parses both the name and the setting.
-                    let value = if popup.target.source == Source::McpServers(None) {
-                        Ok(value.as_str().into())
-                    } else {
-                        shlex::try_quote(&value)
-                    };
+                    let literal = matches!(
+                        popup.target.source,
+                        Source::Positional(_) | Source::McpServers(None)
+                    );
                     if current.as_ref() == Some(&popup.target)
-                        && let Ok(value) = value
+                        && let Some(value) = argument_text(&value, literal)
                     {
                         self.draft.textarea.replace_range(range.clone(), &value);
                         self.draft.textarea.set_cursor(range.start + value.len());
