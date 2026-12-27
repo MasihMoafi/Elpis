@@ -54,6 +54,40 @@ test('compact reports the request, updates the right ring immediately and ignore
   assert.equal(await ring.getAttribute('aria-label'), 'Context window: 20% used');
 });
 
+test('a live update shows agent messages while a slower context refresh is pending', async t => {
+  let block = false, finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const routes = contextRoutes();
+  const f = await fixture({ routes: {
+    ...routes,
+    '/api/threads/chat-a/context': async () => {
+      if (block) await pending;
+      return routes['/api/threads/chat-a/context']();
+    },
+  } });
+  t.after(async () => { finish(); await f.close(); });
+  await open(f);
+  block = true;
+  const panel = popupOf(f.page);
+  const head = panel.locator('.context-ledger-head:enabled').filter({ hasText: 'Context window' });
+  if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+  const report = (threadId: string, agentMessages: number) => f.emit('message', {
+    method: 'thread/tokenUsage/updated', params: { threadId, tokenUsage: {
+      last: { totalTokens: 20000, inputTokens: 19000, cachedInputTokens: 15000 },
+      modelContextWindow: 200000, contextAttribution: { agentMessages, userMessages: 20000 - agentMessages },
+    } },
+  });
+  report('chat-a', 350);
+  const row = panel.locator('li[data-category="agentMessages"]');
+  await row.getByText('≈350', { exact: true }).waitFor({ timeout: 3000 });
+  report('chat-b', 800);
+  await animationFrames(f.page);
+  assert.match(await row.innerText(), /≈350/);
+  report('chat-a', 700);
+  await row.getByText('≈700', { exact: true }).waitFor({ timeout: 3000 });
+  assert.deepEqual(f.errors, []);
+});
+
 test('the compaction button shows a refusal and allows retry in place', async t => {
   const f = await fixture({ routes: {
     ...contextRoutes(),

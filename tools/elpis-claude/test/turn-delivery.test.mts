@@ -802,14 +802,21 @@ test("sending a message while offline retries at once, in place of the timed ret
 
 test("credit context retains assistant messages after reopening and restarting", { timeout: 25000, skip: !standInEngine }, async t => {
   const model = "gpt-6.2-astra";
+  let round = 0;
   const api = createServer((req, res) => {
     if (req.url === "/v1/models") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
       object: "list", data: [{ id: model, object: "model" }],
     }));
     if (req.url !== "/v1/responses") return res.writeHead(404).end();
+    if (round++ === 0) {
+      const output = [{ type: "function_call", id: "fc_1", call_id: "call_1", name: "unavailable_tool", arguments: "{}" }];
+      const response = { id: "resp_tool", status: "completed", output, usage: { input_tokens: 18000, output_tokens: 100, total_tokens: 18100, input_tokens_details: { cached_tokens: 4000 } } };
+      return res.writeHead(200, { "content-type": "text/event-stream" }).end(
+        `data: ${JSON.stringify({ type: "response.completed", response })}\n\ndata: [DONE]\n\n`);
+    }
     const text = "answer ".repeat(200);
     const output = [{ type: "message", role: "assistant", id: "msg_test", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }];
-    const response = { id: "resp_test", status: "completed", output, usage: { input_tokens: 20000, output_tokens: 350, total_tokens: 20350 } };
+    const response = { id: "resp_test", status: "completed", output, usage: { input_tokens: 20000, input_tokens_details: { cached_tokens: 16000 }, output_tokens: 350, total_tokens: 20350 } };
     res.writeHead(200, { "content-type": "text/event-stream" }).end(
       `data: ${JSON.stringify({ type: "response.output_text.delta", delta: text })}\n\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\ndata: [DONE]\n\n`);
   });
@@ -826,7 +833,12 @@ test("credit context retains assistant messages after reopening and restarting",
   const { turn } = await sendTurn(f.client, f.id, { text: "hello", model: `openai-credits/${model}` });
   await until(() => f.ended(turn.id), "credit turn ends");
   assert.equal(f.ended(turn.id)?.params.turn?.status, "completed", f.ended(turn.id)?.params.turn?.error?.message);
-  const live = (await f.client.context(f.id)).ledger;
+  const { ledger: live, cache } = await f.client.context(f.id);
+  assert.equal(round, 2);
+  assert.equal(cache?.last?.prompt, 20000);
+  assert.equal(cache?.last?.cacheRead, 16000);
+  assert.equal(cache?.total?.prompt, 38000);
+  assert.equal(cache?.total?.cacheRead, 20000);
   assert.equal(live.used, 20350);
   assert.equal(live.window, 272000);
   assert.ok(live.categories.some(row => row.id === "agentMessages" && row.tokens > 0));
@@ -835,6 +847,7 @@ test("credit context retains assistant messages after reopening and restarting",
     await client.resume(f.id, {});
     await until(async () => (await client.context(f.id)).ledger.used === live.used, "credit context restored", 2000);
     assert.deepEqual((await client.context(f.id)).ledger, live);
+    assert.deepEqual((await client.context(f.id)).cache, cache);
   }
 });
 

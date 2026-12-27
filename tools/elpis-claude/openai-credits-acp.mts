@@ -219,7 +219,7 @@ const app = agent({ name: "elpis-openai-credits" })
       const items: ResponseInputItem[] = [...s.history.items, { role: "user", content }];
       const size = await creditWindow(s.model);
       const context = creditContext(s.instructions, tools.definitions);
-      let inputTokens = 0, outputTokens = 0;
+      let inputTokens = 0, outputTokens = 0, cachedReadTokens = 0;
       for (;;) {
         const requestParams = buildCreditRequestParams({ model: s.model, effort: s.effort, serviceTier: s.serviceTier, instructions: s.instructions, input: items, tools: tools.definitions });
         const response = await streamCreditResponse(api, requestParams, signal,
@@ -230,9 +230,12 @@ const app = agent({ name: "elpis-openai-credits" })
         }
         // Each tool round re-sends history. Only the latest request occupies the window.
         if (response.usage) {
+          const cached = Math.max(0, Math.min(response.usage.input_tokens, response.usage.input_tokens_details?.cached_tokens ?? 0));
+          cachedReadTokens += cached;
           const used = response.usage.total_tokens ?? response.usage.input_tokens + response.usage.output_tokens;
           if (Number.isSafeInteger(used) && used >= 0) {
-            await notify(id, { sessionUpdate: "usage_update", used, size, _meta: { "elpis/contextWindow": { actual: true }, "elpis/creditParts": context(items) } });
+            await notify(id, { sessionUpdate: "usage_update", used, size, _meta: { "elpis/contextWindow": { actual: true }, "elpis/creditParts": context(items),
+              "elpis/creditRequest": { output: response.usage.output_tokens, cached } } });
           }
         }
         inputTokens += response.usage?.input_tokens ?? 0;
@@ -240,7 +243,7 @@ const app = agent({ name: "elpis-openai-credits" })
         const calls = response.output.filter(item => item.type === "function_call");
         if (!calls.length) {
           if (!s.ephemeral) await saveHistory(id, s, items);
-          return { stopReason: "end_turn", usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens } };
+          return { stopReason: "end_turn", usage: { inputTokens: inputTokens - cachedReadTokens, cachedReadTokens, outputTokens, totalTokens: inputTokens + outputTokens } };
         }
         for (const call of calls) {
           let announced: { title: string; toolName: string; rawInput: Record<string, unknown> } | undefined;

@@ -77,7 +77,17 @@ export function createLaneBuilder({ notify, addChars, lastContext, sendUsage, no
         const window = u._meta?.["elpis/contextWindow"];
         const actual = u.cost || (wireObject(window) && window.actual === true);
         const size = actual && typeof u.size === "number" ? u.size : known;
-        lastContext.set(threadId, { used: u.used, size, parts: readCreditParts(u._meta?.["elpis/creditParts"]) });
+        const parts = readCreditParts(u._meta?.["elpis/creditParts"]);
+        const latest = u._meta?.["elpis/creditRequest"];
+        let request: UsageTotals | undefined;
+        if (parts && wireObject(latest)) {
+          const { output, cached } = latest;
+          if (typeof output === "number" && Number.isSafeInteger(output) && output >= 0
+            && typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0 && output + cached <= u.used) {
+            request = { input: u.used - output - cached, output, cachedRead: cached, cachedWrite: 0, total: u.used };
+          }
+        }
+        lastContext.set(threadId, { used: u.used, size, parts, request });
         sendUsage(threadId, turnId, null);
       } else if (u.sessionUpdate === "plan" && Array.isArray(u.entries)) {
         const step: Record<string, string> = { pending: "pending", in_progress: "inProgress", completed: "completed" };

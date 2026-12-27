@@ -6,7 +6,7 @@ import type { BridgeEnvironment } from "./bridge-server.mts";
 
 import type { CreditParts } from "./credit-context.mts";
 
-export type LastContext = { used?: number; size?: number | null; parts?: CreditParts | undefined };
+export type LastContext = { used?: number; size?: number | null; parts?: CreditParts | undefined; request?: UsageTotals | undefined };
 
 type Dependencies = {
   rememberCredit?: (threadId: string, turnId: string, usage: CreditSnapshot["usage"]) => void;
@@ -53,7 +53,8 @@ export function createUsageTracker({ rememberCredit, sessions, threadCwd, claude
     const ctx = lastContext.get(threadId) ?? {};
     // Elpis reads `last` as the latest request, whose total is the context now. Claude reports
     // a whole turn (or nothing yet): its output stays, the rest of the context is input.
-    const lastB = usageBreakdown(last ?? lastTurnUsage.get(threadId) ?? {});
+    // A credits turn can span many requests. Use only its final request for the live window.
+    const lastB = usageBreakdown(ctx.request ?? last ?? lastTurnUsage.get(threadId) ?? {});
     if (typeof ctx.used === "number") {
       const output = Math.min(lastB.outputTokens, ctx.used);
       const input = ctx.used - output;
