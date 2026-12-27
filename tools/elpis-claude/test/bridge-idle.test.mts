@@ -14,6 +14,7 @@ import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import WebSocket, { WebSocketServer } from "ws";
 import { startToken } from "../shared-runtime.mts";
+import { createDrainServer, requestIdleRetirement } from "../runtime-transport.mts";
 
 const self = fileURLToPath(import.meta.url);
 const source = fileURLToPath(new URL("..", import.meta.url));
@@ -46,6 +47,7 @@ if (process.argv.includes("--elpis-local-bridge")) {
   const trace = (msg: object) => fs.appendFileSync(traceFile, JSON.stringify({ ...msg, engine: process.pid }) + "\n");
   // As the engine: a thread's turn events reach every connection subscribed to it.
   const subscribers = new Set<WebSocket>();
+  const loaded = new Set<string>();
   const server = http.createServer();
   const wss = new WebSocketServer({ server });
   wss.on("connection", ws => ws.on("message", data => {
@@ -54,7 +56,10 @@ if (process.argv.includes("--elpis-local-bridge")) {
     const marked = ws as WebSocket & { unsubscribed?: boolean };
     const send = (message: object) => { if (ws.readyState === 1) ws.send(JSON.stringify(message)); };
     if (msg.id === undefined) return;
-    if (msg.method === "fixture/turn" || msg.method === "thread/resume") subscribers.add(ws);
+    if (msg.method === "fixture/turn" || msg.method === "thread/resume") {
+      subscribers.add(ws);
+      loaded.add("chat");
+    }
     if (msg.method === "fixture/turn") {
       const params = msg.params; assert.ok(params);
       send({ method: "turn/started", params: { threadId: "chat", turn: { id: "running" } } });
@@ -82,6 +87,7 @@ if (process.argv.includes("--elpis-local-bridge")) {
     let result = {};
     if (msg.method === "thread/read" || msg.method === "thread/resume") result = { thread: { id: "chat", cwd: process.env.HOME, turns: [], status: { type: "idle" } } };
     if (msg.method === "thread/list") result = { data: [{ id: "chat", cwd: process.env.HOME, preview: "saved native chat" }], nextCursor: null };
+    if (msg.method === "thread/loaded/list" && !process.env.IDLE_INCOMPLETE_INVENTORY) result = { data: [...loaded], nextCursor: null };
     if (msg.method === "thread/turns/list") result = { data: [], nextCursor: null };
     if (msg.method === "configRequirements/read") result = { requirements: null };
     const answer = () => send({ id: msg.id, result });
@@ -96,6 +102,31 @@ if (process.argv.includes("--elpis-local-bridge")) {
     const deadline = Date.now() + ms;
     while (!predicate()) { assert(Date.now() < deadline, label); await pause(20); }
   }
+
+  test("the socket is already private before the listening callback runs", async () => {
+    const root = createTestTempDir(path.join(os.tmpdir(), "ebs-"));
+    const saved = process.env.ELPIS_BRIDGE_SOCKET;
+    const mask = process.umask(0o022);
+    try {
+      process.env.ELPIS_BRIDGE_SOCKET = path.join(root, "bridge.sock");
+      const drain = createDrainServer();
+      try {
+        const mode = fs.lstatSync(drain.sock).mode & 0o777;
+        const restored = process.umask();
+        await drain.listening;
+        assert.equal(mode, 0o600);
+        assert.equal(restored, 0o022);
+        assert.equal(fs.lstatSync(drain.sock).mode & 0o777, 0o600);
+      } finally {
+        drain.close();
+      }
+    } finally {
+      process.umask(mask);
+      if (saved === undefined) delete process.env.ELPIS_BRIDGE_SOCKET;
+      else process.env.ELPIS_BRIDGE_SOCKET = saved;
+      removeTestTempDir(root);
+    }
+  });
 
   const roots: string[] = []; // every temp home of this run; the last test checks nothing started in one outlives it
   // The pids this run's processes recorded in `name` files (state.json for bridges, engine.json for engines) under root.
@@ -218,7 +249,12 @@ if (process.argv.includes("--elpis-local-bridge")) {
     await c.call("fixture/turn", { hold: true, statusOnly });
     await until(() => f.records().some(record => record.held), "fixture work is held");
     c.ws.close(); await once(c.ws, "close");
-    assert.equal(child.exitCode, null, "running work keeps bridge alive after idle grace");
+    await until(() => fs.readFileSync(f.env.ACP_BRIDGE_LOG, "utf8").includes("tui disconnected"), "the bridge sees its last viewer leave");
+    assert.ok(child.pid);
+    const token = startToken(child.pid); assert.ok(token);
+    assert.equal(await requestIdleRetirement(path.join(f.root, "elpis-bridge", "direct.sock"), child.pid, token), false,
+      "the real owner cannot retire while detached work is held");
+    assert.equal(child.exitCode, null, "running work keeps bridge alive after disconnect");
     fs.writeFileSync(path.join(f.root, "release"), "release");
     await until(() => child.exitCode === 0, "work completion releases idle bridge", 1800);
   });
@@ -310,6 +346,28 @@ if (process.argv.includes("--elpis-local-bridge")) {
     assert.equal((await (await f.connect()).call("thread/read", { threadId: "chat", includeTurns: true })).result?.thread?.turns?.[0]?.items?.[0]?.text, "preserve this answer");
   });
 
+  test("an incomplete loaded chat inventory keeps the running bridge and reply intact", async t => {
+    const f = await setup(t, { IDLE_INCOMPLETE_INVENTORY: "1" });
+    assert.equal((await f.launch(f.first)).exitCode, 0);
+    const [running] = recorded(f.root, "state.json"); assert.ok(running);
+    const c = await f.connect();
+    await c.call("thread/resume", { threadId: "chat" });
+    await c.call("fixture/turn", { hold: true });
+    await until(() => f.records().some(record => record.held), "the original engine holds the turn");
+    const joined = await f.launch(f.bundle("b"));
+    assert.equal(joined.exitCode, 0, joined.errors);
+    await until(() => fs.readFileSync(f.env.ACP_BRIDGE_LOG, "utf8").includes("handover deferred: Incomplete loaded chat inventory"),
+      "the bridge refuses to transfer an unknown set of writers");
+    assert.deepEqual(recorded(f.root, "state.json"), [running]);
+    assert.equal(startToken(running.pid), running.token);
+    assert.equal(c.ws.readyState, WebSocket.OPEN);
+    assert.ok((await c.call("thread/list")).result?.data?.length);
+    fs.writeFileSync(f.env.IDLE_RELEASE, "release");
+    await until(() => c.frames.some(m => m.method === "turn/completed" && m.params?.turn?.id === "running"), "the original client receives the reply");
+    assert.equal(c.frames.filter(m => m.method === "turn/completed").length, 1);
+    assert.equal(f.records().filter(m => m.method === "fixture/turn").length, 1);
+  });
+
   test("a newer bundle takes over within seconds while a turn streams; the turn finishes on the old bridge and reaches the client", { timeout: 60000 }, async t => {
     const f = await setup(t, {}, process.env.ELPIS_IDLE_OLD_BUNDLE ?? source); const second = f.bundle("b");
     assert.equal((await f.launch(f.first)).exitCode, 0);
@@ -338,8 +396,9 @@ if (process.argv.includes("--elpis-local-bridge")) {
     await d.call("thread/resume", { threadId: "chat" });
     await until(() => d.frames.some(m => m.method === "item/agentMessage/delta"), "the turn keeps streaming to the reconnected client", 5000);
     await until(() => d.frames.some(m => m.method === "turn/completed" && m.params?.turn?.id === "running"), "the turn's end reaches the client", 15000);
-    assert.equal(d.frames.filter(m => m.method === "turn/completed").length, 1, "its end arrives once");
     await until(() => !alive(), "the old bridge exits once its turn is done", 10000);
+    assert.equal([...c.frames, ...d.frames].filter(m => m.method === "turn/completed").length, 1, "its end arrives once across reconnect");
+    assert.equal(f.records().filter(m => m.method === "fixture/turn").length, 1, "reconnecting never repeats the turn");
     // The chat now runs on the newer bridge's engine.
     const e = await f.connect();
     await e.call("thread/resume", { threadId: "chat" });
@@ -357,12 +416,28 @@ if (process.argv.includes("--elpis-local-bridge")) {
     assert.ok((await (await f.connect()).call("thread/list", {})).result?.data?.length);
   });
 
-  test("unavailable socket inspection cannot retire a bridge", async t => {
-    const f = await setup(t); const second = f.bundle("b");
-    assert.equal((await f.launch(f.first)).exitCode, 0);
-    const result = await f.launch(second, { PATH: f.root });
-    assert.equal(result.exitCode, 0, result.errors); assert.match(result.errors, /using the Elpis already running/, "it joins instead of retiring");
-    assert.ok((await (await f.connect()).call("thread/list", {})).result?.data?.length);
+  test("missing or stale owner information cannot retire an idle bridge", async t => {
+    const f = await setup(t);
+    const launch = await f.launch(f.first);
+    assert.equal(launch.exitCode, 0, launch.errors);
+    const socket = launch.output.trim().replace(/^unix:\/\//, "");
+    const stateFile = path.join(path.dirname(socket), "state.json");
+    const original = fs.readFileSync(stateFile, "utf8");
+    const owner: Identity = JSON.parse(original);
+    assert.equal(await requestIdleRetirement(socket, owner.pid, owner.token + "-stale"), false);
+    // The launcher can establish liveness without a start token, but cannot prove ownership.
+    const uncertain = JSON.stringify({ ...JSON.parse(original), token: null });
+    fs.writeFileSync(stateFile, uncertain);
+    try {
+      const result = await f.launch(f.first, { HTTP_PROXY: "http://127.0.0.1:1" });
+      assert.equal(result.exitCode, 0, result.errors);
+      assert.match(result.errors, /joining the running Elpis bridge/);
+      assert.equal(startToken(owner.pid), owner.token);
+      assert.equal(fs.readFileSync(stateFile, "utf8"), uncertain);
+      assert.ok((await (await f.connect()).call("thread/list", {})).result?.data?.length);
+    } finally {
+      if (fs.existsSync(stateFile) && fs.readFileSync(stateFile, "utf8") === uncertain) fs.writeFileSync(stateFile, original);
+    }
   });
 
   // 1 Nov, Masih: "make such leftovers don't appear again". The memory guard kills a bridge with SIGKILL; its engine
