@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { measure, reportMemory } from '../scripts/memory-samples.mts';
+import { measure, reportMemory, wholeAppMiB } from '../scripts/memory-samples.mts';
 import { createTestTempDir, removeTestTempDir } from './temp-root.cts';
 
 test('a vanished provider cannot count as one live process using zero memory', t => {
@@ -24,6 +24,36 @@ test('reject a partial tree but tolerate an unrelated exit during discovery', t 
   assert.throws(() => measure(41, proc), { code: 'ENOENT' });
   fs.writeFileSync(path.join(proc, '42/smaps_rollup'), 'Pss: 3072 kB\n');
   assert.deepEqual(measure(41, proc), { count: 2, mib: 5, byProcessKiB: { node: 5120 }, helpers: {} });
+});
+
+function treeWith(...labels: string[]) {
+  return { count: labels.length, mib: labels.length / 1024, helpers: {},
+    byProcessKiB: Object.fromEntries(labels.map(label => [label, 1])) };
+}
+
+test('equal process counts cannot mask a missing part of the five-chat app', () => {
+  const desktop = ['electron', 'renderer', 'utility'];
+  const backend = ['acp-bridge.mts', 'engine', 'elpis-agents-mcp.mts', 'browser-mcp.mts', 'schedule-mcp.mts'];
+  const sample = (missing: string) => {
+    const replace = (label: string) => label === missing ? 'unrelated' : label;
+    return wholeAppMiB('five-chats', '/bin/engine', treeWith(...desktop.map(replace)),
+      treeWith(...backend.map(replace)), treeWith('node'));
+  };
+  assert.equal(sample(''), 9 / 1024);
+  for (const label of ['electron', 'renderer', 'acp-bridge.mts', 'engine', 'elpis-agents-mcp.mts']) {
+    assert.throws(() => sample(label), (error: Error) => error.message.includes(label));
+  }
+});
+
+test('settling may release the agents helper, but only idle releases the provider', () => {
+  const desktop = treeWith('electron', 'renderer', 'utility');
+  const backend = treeWith('acp-bridge.mts', 'engine', 'browser-mcp.mts', 'schedule-mcp.mts');
+  const closed = { count: 0, mib: 0 };
+  assert.equal(wholeAppMiB('settled', 'engine', desktop, backend, treeWith('node')), 8 / 1024);
+  assert.equal(wholeAppMiB('idle', 'engine', desktop, backend, closed), 7 / 1024);
+  assert.throws(() => wholeAppMiB('settled', 'engine', desktop, backend, closed), /provider/);
+  assert.throws(() => wholeAppMiB('one-chat', 'engine', desktop, backend, { count: 1, mib: 0 }), /provider/);
+  assert.throws(() => wholeAppMiB('idle', 'engine', desktop, backend, treeWith('node')), /provider/);
 });
 
 function samples(native: number[]) {
@@ -78,4 +108,19 @@ test('missing phases and nonfinite totals cannot qualify', () => {
 
 test('separated five-chat ranges with unchanged other phases qualify', () => {
   reportMemory(samples([420, 425, 410]));
+});
+
+test('an experimental arm may regress but must report all three trials at each phase', () => {
+  const results = samples([420, 425, 410]);
+  for (const key of [...results.keys()]) {
+    if (key.startsWith('rust ')) results.set('trial' + key.slice(4), [600, 650, 625]);
+  }
+  reportMemory(results, 'trial');
+  delete results.get('trial idle')![1];
+  assert.throws(() => reportMemory(results, 'trial'), /trial idle/);
+  results.set('trial idle', [600, 650, 625]);
+  results.set('trial five-chats', [1, 2]);
+  assert.throws(() => reportMemory(results, 'trial'), /trial five-chats/);
+  results.delete('trial startup');
+  assert.throws(() => reportMemory(results, 'trial'), /trial startup/);
 });

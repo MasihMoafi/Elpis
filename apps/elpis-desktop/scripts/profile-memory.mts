@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import { _electron } from 'playwright-core';
-import { measure, reportMemory } from './memory-samples.mts';
+import { measure, reportMemory, wholeAppMiB } from './memory-samples.mts';
 
 const binary = path.resolve(process.argv[2]!);
 const bridge = path.resolve('../../tools/elpis-claude/acp-bridge.mts');
@@ -26,13 +26,35 @@ const provider = `
 const native = path.resolve('bridge/resources/elpis-desktop-tool');
 const chats = 5;
 let baseline: { browser: number; schedule: number } | undefined;
-const modes = ['node', 'rust', 'rust', 'node', 'node', 'rust'];
+// Rotate each arm through each position to distribute warm-up and runner drift.
+const experiment = 'rust-trim';
+const modes = ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
+// Only the disposable app roots receive this override. Leave the driver and launcher defaults alone.
+const tuning = 'glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=65536';
+// Check the actual launches, including the engine spawned indirectly by the shared bridge.
+function verifyAllocator(home: string, bridgePid: number, desktopPid: number, providerPid: number, expected?: string) {
+  const engines = fs.globSync('engine-*/engine.json', { cwd: home });
+  assert.equal(engines.length, 1);
+  const engine = JSON.parse(fs.readFileSync(path.join(home, engines[0]!), 'utf8'));
+  assert.equal(engine.bridgePid, bridgePid);
+  assert.ok(Number.isSafeInteger(engine.pid) && engine.pid > 0);
+  assert.equal(fs.realpathSync(`/proc/${engine.pid}/exe`), fs.realpathSync(binary));
+  assert.ok(fs.readFileSync(`/proc/${engine.pid}/maps`, 'utf8').includes('/libc.so.6'), 'Expected a glibc engine');
+  for (const pid of [desktopPid, bridgePid, providerPid, engine.pid]) {
+    const entries = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+    assert.deepEqual(entries.filter(entry => entry.startsWith('GLIBC_TUNABLES=')),
+      expected ? [`GLIBC_TUNABLES=${expected}`] : []);
+  }
+}
+
 const results = new Map<string, number[]>();
 for (const mode of modes) {
   if (mode === 'node') fs.renameSync(native, native + '.disabled');
   const home = fs.mkdtempSync('/tmp/elpis-mem-');
   const socket = path.join(home, 'bridge.sock');
-  const env = { PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY: process.env.XAUTHORITY!, HOME: home, LANG: 'C.UTF-8',
+  const env = {
+    ...(mode === experiment ? { GLIBC_TUNABLES: tuning } : {}),
+    PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY: process.env.XAUTHORITY!, HOME: home, LANG: 'C.UTF-8',
     ELPIS_HOME: home, CODEX_HOME: home, ELPIS_ENGINE_BIN: binary, ELPIS_NODE_BIN: process.execPath,
     XDG_RUNTIME_DIR: home, XDG_CONFIG_HOME: path.join(home, 'cfg'), TMPDIR: home };
   fs.writeFileSync(path.join(home, 'config.toml'), 'thread_unload_delay_secs = 15\n');
@@ -41,6 +63,7 @@ for (const mode of modes) {
   fs.writeFileSync(store, JSON.stringify(Object.fromEntries(Array.from({ length: 120 }, (_, i) => [
     `saved-${i}`, { turns: [{ items: [{ type: 'agentMessage', text: `${i}:` + 'history '.repeat(12500) }] }] },
   ]))));
+  const started = performance.now();
   const service = spawn(process.execPath, ['--optimize-for-size', bridge], { cwd: home, stdio: 'inherit', env: {
     ...env, ACP_BRIDGE_STORE: store, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
   } });
@@ -59,11 +82,12 @@ for (const mode of modes) {
     const page = await app.firstWindow();
     await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor({timeout: 15000});
     await page.locator('.startup-splash').waitFor({state:'detached'});
+    const readyMs = performance.now() - started;
     const sample = (phase: string) => {
       const desktop = measure(app!.process().pid!), backend = measure(service.pid!);
       assert.ok(backend.count >= 2 && desktop.count >= 3);
       if (phase === 'five-chats') {
-        const executable = path.basename(mode === 'rust' ? native : process.execPath);
+        const executable = path.basename(mode === 'node' ? process.execPath : native);
         const browser = backend.helpers[executable + '/browser-mcp.mts'] ?? 0;
         const schedule = backend.helpers[executable + '/schedule-mcp.mts'] ?? 0;
         assert.ok(browser >= chats && schedule >= chats && Object.keys(backend.helpers).length === 2, JSON.stringify(backend));
@@ -72,33 +96,41 @@ for (const mode of modes) {
         assert.deepEqual({ browser, schedule }, baseline, JSON.stringify(backend));
       }
       const tools = phase === 'idle' ? { mib: 0, count: 0 } : measure(credit.pid!);
-      assert.equal(tools.count, phase === 'idle' ? 0 : 1);
-      const total = desktop.mib + backend.mib + tools.mib;
+      const total = wholeAppMiB(phase, binary, desktop, backend, tools);
       const key = `${mode} ${phase}`;
       results.set(key, [...(results.get(key) ?? []), total]);
       console.log('memory', mode, phase, JSON.stringify({ total, desktop, backend, tools }));
     };
     await pause(2000);
     sample('startup');
+    const threadIds = new Set<string>();
+    let commandsMs = 0;
     for (let n = 0; n < chats; n++) {
-      await page.evaluate(async ({home, n}) => {
+      const commandStart = performance.now();
+      const id = await page.evaluate(async ({home, n}) => {
         async function request(route: string, body?: object) {
           const response = await fetch('/api/threads' + route, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {});
           if (!response.ok) throw Error(`${route} ${response.status} ${await response.text()}`);
           return response.json();
         }
         const { thread } = await request('', {name: `Memory ${n}`, cwd: home, permissions: 'ask'});
+        if (typeof thread.id !== 'string' || !thread.id) throw Error('Missing thread identifier');
         await request(`/${thread.id}/shell`, { command: `seq 1 10000; printf 'complete-${n}\\n'` });
         for (let k = 0; k < 80; k++) {
           await new Promise(resolve => setTimeout(resolve, 100));
           const page = await request(`/${thread.id}?limit=100`);
-          if (page.data.some((row: {item: {aggregatedOutput?: string}}) => row.item.aggregatedOutput?.includes(`complete-${n}`))) return;
+          if (page.data.some((row: {item: {aggregatedOutput?: string}}) => row.item.aggregatedOutput?.includes(`complete-${n}`))) return thread.id;
         }
         throw Error('Command output missing');
       }, {home,n});
+      commandsMs += performance.now() - commandStart;
+      threadIds.add(id);
       if (!n) sample('one-chat');
     }
+    assert.equal(threadIds.size, chats);
     sample('five-chats');
+    verifyAllocator(home, service.pid!, app.process().pid!, credit.pid!, env.GLIBC_TUNABLES);
+    console.log('workload', mode, JSON.stringify({ readyMs, commandsMs, chats: threadIds.size, glibc: env.GLIBC_TUNABLES }));
     await pause(18000);
     sample('settled');
     const closed = once(credit, 'exit', { signal: AbortSignal.timeout(10000) });
@@ -119,4 +151,4 @@ for (const mode of modes) {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-reportMemory(results);
+reportMemory(results, experiment);
