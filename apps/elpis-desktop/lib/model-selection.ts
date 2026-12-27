@@ -65,11 +65,14 @@ export function modelSelection({ catalogs, models, providerSettings, selected, c
   const turnEffort = switching && preferred && !turnEfforts.includes(preferred)
     ? (turnEfforts.includes(configured) ? configured : "")
     : preferred;
-  // Fast is always on screen; it is only switched off for a chat whose model offers no Fast tier (Claude's Fast bills extra usage, not the plan), so it never vanishes without a reason.
-  const availableSpeedTiers = isOpenAISpeedProvider(dictationProvider, targetModel) ? speedTiers(knownModel) : [];
+  const speedProvider = isOpenAISpeedProvider(dictationProvider, targetModel);
+  const availableSpeedTiers = speedProvider ? speedTiers(knownModel) : [];
   const fastAvailable = availableSpeedTiers.length > 0;
   const activeServiceTier = (selected ? selected.serviceTier : providerSettings?.options?.serviceTier) ?? null;
-  const fastOn = isSpeedTierActive(activeServiceTier);
+  // The catalog controls what can be chosen. A missing offer cannot revoke the
+  // speed acknowledged for this chat, or transfer it to a different model.
+  const confirmedModel = selected && turnModel === selected.model && speedProvider;
+  const fastOn = isSpeedTierActive(activeServiceTier) && (fastAvailable || !!confirmedModel);
   return {
     newChoice,
     missingChoiceNotice,

@@ -298,3 +298,68 @@ test('a Smart Prune report opened from chat closes by mouse or Escape without le
     }
   } finally { await f.close(); }
 });
+
+test('Trajectory keeps the desktop palette, type and controls during a live theme change', async () => {
+  const { STARTER_THEME } = require('../lib/theme-palettes.ts');
+  const custom = {
+    ...STARTER_THEME, id: 'custom-bay', name: 'Bay',
+    light: { ...STARTER_THEME.light, background: '#eaf2fa', foreground: '#18263c', accent: '#355180' },
+    dark: { ...STARTER_THEME.dark, background: '#111f2c', foreground: '#eaf2fa', accent: '#a0d4f9' },
+  };
+  const sample = require('../../elpis-trajectory/fixtures/sample.json');
+  for (const preferences of [
+    {},
+    { selectedPalette: 'palette-teal', interfaceSize: 's', interfaceFont: 'serif', cornerStyle: 'rounded' },
+    { selectedPalette: custom.id, customThemes: JSON.stringify([custom]), interfaceSize: 'l', cornerStyle: 'sharp' },
+  ]) {
+    let reads = 0;
+    const f = await parityFixture({
+      storage: { 'elpis-preferences-v1': JSON.stringify(preferences) },
+      routes: { '/api/trajectory': () => { reads++; return sample; } },
+    });
+    try {
+      const { page } = f;
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await f.open('chat-a');
+      await page.evaluate(() => document.documentElement.style.setProperty('--unrelated', 'private'));
+      await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
+      const frame = page.frameLocator('iframe[title="Trajectory"]');
+      const search = frame.getByRole('searchbox', { name: 'Search trajectory' });
+      await search.fill('tests');
+      for (const theme of ['light', 'dark']) {
+        if (theme === 'dark') await page.getByRole('button', { name: 'Use dark theme', exact: true }).click();
+        await search.focus();
+        await page.waitForFunction((dark: boolean) => {
+          const report = document.querySelector<HTMLIFrameElement>('iframe[title="Trajectory"]')?.contentDocument;
+          const header = report?.querySelector('header');
+          return header && document.documentElement.classList.contains('dark') === dark &&
+            getComputedStyle(header.parentElement!).backgroundColor === getComputedStyle(document.body).backgroundColor;
+        }, theme === 'dark');
+        const workspace = await page.evaluate(() => {
+          const body = getComputedStyle(document.body);
+          const probe = document.createElement('span');
+          probe.className = 'hud-cut';
+          probe.style.color = 'var(--primary)';
+          document.body.append(probe);
+          const appearance = { text: body.color, family: body.fontFamily, size: body.fontSize,
+            focus: getComputedStyle(probe).color, radius: getComputedStyle(probe).borderRadius };
+          probe.remove();
+          return appearance;
+        });
+        const appearance = await search.evaluate((input: HTMLInputElement) => {
+          const field = getComputedStyle(input.parentElement!);
+          const surface = getComputedStyle(document.querySelector('header')!.parentElement!);
+          return { text: surface.color, family: getComputedStyle(input).fontFamily, size: getComputedStyle(document.body).fontSize,
+            focus: field.borderTopColor, radius: field.borderRadius };
+        });
+        assert.deepEqual(appearance, workspace);
+        assert.equal(await search.inputValue(), 'tests');
+        assert.equal(await frame.locator('body').evaluate((body: HTMLElement) => getComputedStyle(body).getPropertyValue('--unrelated')), '');
+        assert.equal(await frame.locator('tbody tr[data-record-index]').first().evaluate((row: HTMLElement) =>
+          getComputedStyle(row).transitionDuration), '0s');
+      }
+      assert.equal(reads, 1, 'a theme change must not reload the rollout');
+      assert.deepEqual(f.errors, []);
+    } finally { await f.close(); }
+  }
+});

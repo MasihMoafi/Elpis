@@ -307,11 +307,11 @@
     & .model-trigger-credits { padding-inline-start:0; border:0; }
   }
 }
-/* Custom labels must never push a control out of the composer. Let complete controls
-   wrap in the same order as keyboard navigation, keeping each recording group intact. */
+/* Keep the action group's automatic start margin when customizing the toolbar.
+   Wrap the group as a unit, then its buttons in keyboard order if it needs more than a line. */
 .composer-controls:is([data-labeled-controls], [data-icon-controls~="plan"], [data-icon-controls~="fast"], :not(:has(.composer-plus))) {
   flex-wrap:wrap;
-  & .composer-actions { display:contents; }
+  & .composer-actions { max-width:100%; flex-wrap:wrap; justify-content:flex-end; }
   & .model-picker-trigger { max-width:min(100%, 260px); }
   & .dictation-buttons { gap:var(--composer-control-gap); }
 }

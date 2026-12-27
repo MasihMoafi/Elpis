@@ -1,17 +1,38 @@
 #!/usr/bin/env node
-import { readdir, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lint, readConfig } from './ui-lint.generated.mjs';
 
 const dir = dirname(dirname(fileURLToPath(import.meta.url)));
 const config = await readConfig(dir);
 if (!config) { console.error(`ui-check: no ui-check.json in ${dir}`); process.exit(2); }
+const local: { rule: string; file: string; line: number; msg: string }[] = [];
+// Theme sheets mix token definitions and ordinary screen styles. Check declarations
+// even where shared lint allows the palette itself to contain literal colours.
+function checkStyles(file: string, css: string) {
+  const styles = css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, part => part.replace(/[^\n]/g, ' '));
+  const fixedSize = /(?<![\w-])font-size\s*:\s*(?!0+(?:\.0+)?[a-z])(?:\d*\.)?\d+(?:px|rem|pt)\b/gi;
+  const literalColour = /(?<![\w-])(?:color|background(?:-color)?|border-color|outline-color|fill|stroke)\s*:\s*(?:#[\da-f]{3,8}\b|(?:rgba?|hsla?|oklch|oklab|lch|lab)\(\s*[.\d]|(?:black|white)\b)/gi;
+  function report(pattern: RegExp, rule: string, msg: string) {
+    for (const match of styles.matchAll(pattern)) {
+      const line = styles.slice(0, match.index).split('\n').length;
+      local.push({ rule, file, line, msg });
+    }
+  }
+  report(fixedSize, 'font-size', 'use a shared text size such as var(--text-sm) so interface scaling applies');
+  if (config.themeFiles?.includes(file) || file.startsWith('components/ui/'))
+    report(literalColour, 'R4', 'use a theme token in this declaration and define the colour on a custom property');
+}
+
 // Older shared walkers treat an unreadable directory as empty. Fail before reporting a clean tree.
-async function requireReadableTree(folder: string) {
+async function checkTree(folder: string) {
   for (const entry of await readdir(folder, { withFileTypes: true })) {
-    if (entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.'))
-      await requireReadableTree(join(folder, entry.name));
+    if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) await checkTree(path);
+    else if (entry.isFile() && /\.s?css$/.test(entry.name))
+      checkStyles(relative(dir, path).replaceAll('\\', '/'), await readFile(path, 'utf8'));
   }
 }
 for (const src of config.src ?? ['src']) {
@@ -20,11 +41,11 @@ for (const src of config.src ?? ['src']) {
     console.error(`ui-check: cannot read source directory ${src}`);
     process.exit(2);
   }
-  await requireReadableTree(join(dir, src));
+  await checkTree(join(dir, src));
 }
 // The remaining visual exceptions describe rendered measurements. They may
 // never excuse a hand-written control or another source violation.
-const fresh = (await lint(dir, config)).map(f => ({ ...f, where: `${f.file}:${f.line}` }));
+const fresh = [...local, ...await lint(dir, config)].map(f => ({ ...f, where: `${f.file}:${f.line}` }));
 if (!fresh.length) {
   console.log("ui-check: pass (no source findings)");
   process.exit(0);

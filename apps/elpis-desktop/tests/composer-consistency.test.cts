@@ -306,6 +306,59 @@ for (const colorScheme of ['light']) for (const running of [false, true]) test(`
   }
   });
 
+test('showing Fast from the right-click menu keeps a running chat’s confirmed speed even when speed changes are unavailable', async (t: import('node:test').TestContext) => {
+  const f = await fixture({ width: 1200, height: 800, running: true, colorScheme: 'dark',
+    storage: { 'elpis-preferences-v1': JSON.stringify({ hiddenComposerControls: 'fast,voice' }) },
+    threads: [{ id: 'chat-a', name: 'Fix the parser', preview: 'Fix the parser', cwd: '/tmp/chat',
+      model: 'sol', modelProvider: 'openai', serviceTier: 'priority', status: { type: 'active' },
+      desktopAccess: { writable: true, mode: 'direct' } }],
+  });
+  t.after(f.close);
+  const { page, composer } = f;
+  await f.open('chat-a');
+  await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+  await composer.fill('Keep this draft — ادامه بده');
+  const add = page.getByRole('button', { name: 'Add files and more', exact: true });
+  const fast = page.getByRole('button', { name: 'Fast mode', exact: true });
+  assert.equal(await fast.count(), 0);
+  await add.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+  await menu.getByText('Show buttons in chat', { exact: true }).waitFor();
+  await menu.getByRole('menuitemcheckbox', { name: 'Fast mode', checked: false, exact: true }).click();
+  await menu.getByRole('menuitemcheckbox', { name: 'Voice chat', checked: false, exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await fast.hover();
+  assert.equal(await fast.isDisabled(), true);
+  assert.equal(await fast.getAttribute('aria-pressed'), 'true');
+  assert.match(await fast.getAttribute('title'), /Fast is on.*unavailable/);
+  assert.equal(await fast.evaluate((button: HTMLElement) => getComputedStyle(button).opacity), '1');
+  assert.equal(await composer.inputValue(), 'Keep this draft — ادامه بده');
+  assert.deepEqual(f.posts.filter(({ path }: { path: string }) => /\/(service-tier|turns|steer|settings)$/.test(path)), []);
+  assert.deepEqual(f.errors, []);
+});
+
+test('choosing the current speed again sends no request, including after switching to Fast', async (t: import('node:test').TestContext) => {
+  const f = await fixture({ routes: {
+    '/api/models': () => ({ data: [{ id: 'sol', model: 'sol', displayName: 'Sol',
+      serviceTiers: [{ id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }] }] }),
+    '/api/threads/chat-a/service-tier': () => ({ serviceTier: 'fast' }),
+  } });
+  t.after(f.close);
+  await f.open('chat-a');
+  const fast = f.page.getByRole('button', { name: 'Fast mode', exact: true });
+  const speedChanges = () => f.posts.filter(({ path }: { path: string }) => path.endsWith('/service-tier'));
+  await fast.click();
+  await f.page.getByRole('menuitem', { name: /Standard/ }).click();
+  assert.deepEqual(speedChanges(), []);
+  await fast.click();
+  await f.page.getByRole('menuitem', { name: 'Fast', exact: true }).click();
+  await f.page.getByRole('button', { name: 'Fast mode', exact: true, pressed: true }).waitFor();
+  await fast.click();
+  await f.page.getByRole('menuitem', { name: 'Fast', exact: true }).click();
+  assert.deepEqual(speedChanges(), [{ path: '/api/threads/chat-a/service-tier', body: { serviceTier: 'priority' } }]);
+  assert.deepEqual(f.errors, []);
+});
+
 test('Fast stays on screen, switched off with its reason, when the chat model offers no Fast tier', async (t: import('node:test').TestContext) => {
   const f = await fixture({ width: 1100, height: 700, colorScheme: 'light', routes: {
     '/api/models': () => ({ data: [{ id: 'sol', model: 'sol', displayName: 'Sol', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], serviceTiers: [] }], nextCursor: null }),
@@ -317,6 +370,7 @@ test('Fast stays on screen, switched off with its reason, when the chat model of
   await fast.waitFor();
   assert.equal(await fast.isDisabled(), true, 'a model without a Fast tier cannot switch Fast on');
   assert.equal(await fast.getAttribute('aria-pressed'), 'false');
+  await fast.hover();
   assert.match(await fast.getAttribute('title'), /not offered for this model/);
   await f.page.locator('.composer').evaluate((element: HTMLElement) => { element.style.width = '520px'; });
   await fast.waitFor({ state: 'hidden' });

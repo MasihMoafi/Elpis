@@ -118,11 +118,12 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
       </ContextMenuTrigger>
       <ContextMenuContent aria-label="Chat controls" className="w-56">
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Show in chat</DropdownMenuLabel>
+          <DropdownMenuLabel>Show buttons in chat</DropdownMenuLabel>
           {controls.map(([key, label]) => (
             <DropdownMenuCheckboxItem
               key={key}
               checked={visible(key)}
+              title={visible(key) ? `Hide the ${label} button` : `Show the ${label} button`}
               closeOnClick={false}
               onCheckedChange={checked => {
                 save(setComposerVisible(current(), key, checked));

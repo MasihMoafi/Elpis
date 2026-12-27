@@ -504,7 +504,9 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .composer-actions :is(.dictation-buttons > button, .stop-button, .send-button) svg { width:var(--action-glyph); height:var(--action-glyph); }
 .composer-actions > .send-button { margin-inline-start:calc((var(--action-box) - var(--action-glyph)) / 2); }
 .composer-right .dictation-control { margin-top:0; }
-.fast-toggle[aria-pressed="true"] { color:var(--accent-text); background:var(--selected); }
+/* Keep the reason under the pointer and the confirmed speed legible while changes are locked. */
+.fast-toggle:disabled { pointer-events:auto; background:transparent; color:var(--muted-foreground); }
+.fast-toggle[aria-pressed="true"] { color:var(--accent-text); background:var(--selected); opacity:1; }
 .composer-pill { display:inline-flex; align-items:center; gap:6px; padding:0 9px; border:1px solid transparent; background:transparent; color:var(--muted-foreground); white-space:nowrap; }
 .composer-pill svg { flex-shrink:0; }
 .plan-pill { color:var(--accent-text); border-color:color-mix(in oklch, var(--primary) 35%, transparent); background:color-mix(in oklch, var(--primary) 8%, transparent); padding-right:4px; }

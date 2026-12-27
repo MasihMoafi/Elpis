@@ -9,6 +9,7 @@ import { ProjectLedger } from "@/components/project-ledger";
 import { Choice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
 import { api, retryableReadError } from "@/lib/api";
+import { followReportAppearance } from "@/lib/report-appearance";
 import { followWindowTheme } from "@/lib/use-appearance";
 import { Churn, Code, Docs, Duplicates, Readiness, Review, Worktrees } from "./reports";
 import "./report.css";
@@ -78,21 +79,7 @@ function Project({ report, hidden, notice }: {
 
 // The embedded page follows the workspace even when the desktop stores preferences outside browser storage.
 function followAppearance() {
-  if (window.parent === window) return followWindowTheme();
-  const source = window.parent.document.documentElement;
-  const root = document.documentElement;
-  const sync = () => {
-    root.classList.toggle("dark", source.classList.contains("dark"));
-    for (const attr of ["data-accent", "data-corners", "data-custom-palette", "style"]) {
-      const value = source.getAttribute(attr);
-      if (value === null) root.removeAttribute(attr);
-      else root.setAttribute(attr, value);
-    }
-  };
-  sync();
-  const observer = new MutationObserver(sync);
-  observer.observe(source, { attributes: true });
-  return () => observer.disconnect();
+  return followReportAppearance(document) ?? followWindowTheme();
 }
 
 function currentRoute() {

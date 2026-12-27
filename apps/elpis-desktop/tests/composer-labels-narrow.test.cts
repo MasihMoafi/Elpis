@@ -2,8 +2,8 @@ import type { Page } from 'playwright-core';
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { controls }: { controls: readonly (readonly [string, string])[] } = require('../lib/composer-display.ts');
-const { fixture } = require('./parity-fixture.cts');
-const { untilTrue } = require('./controls.cts');
+const { fixture, THREADS } = require('./parity-fixture.cts');
+const { captureReview, untilTrue } = require('./controls.cts');
 const fastModels = () => ({ data: [{ id: 'sol', model: 'sol', displayName: 'Sol',
   supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
   serviceTiers: [{ id: 'priority', name: 'Fast' }] }] });
@@ -23,9 +23,20 @@ async function checkFit(page: Page) {
       .filter(node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden')
       .map(node => ({
         name: node.getAttribute('aria-label') || node.innerText || node.title,
+        action: !!node.closest('.composer-actions'),
         frame: node.closest('.composer, .composer-meta')!.getBoundingClientRect(),
         box: node.getBoundingClientRect(),
       }));
+    const actions = items.filter(item => item.action);
+    for (const [index, { name, frame, box }] of actions.entries()) {
+      const next = actions[index + 1]?.box;
+      if (next && Math.abs(next.top - box.top) < 0.5) {
+        if (next.left < box.right - 0.5 || next.left - box.right > 14.5) problems.push(`${name} separated from its group`);
+      } else {
+        const inset = frame.right - box.right;
+        if (inset < 8 || inset > 10) problems.push(`${name} ends ${inset}px from the right edge`);
+      }
+    }
     for (const [index, { name, frame, box }] of items.entries()) {
       if (box.left < Math.max(0, frame.left) - 0.5 || box.right > Math.min(innerWidth, frame.right) + 0.5 ||
           box.top < frame.top - 0.5 || box.bottom > Math.min(innerHeight, frame.bottom) + 0.5) problems.push(`${name} clipped`);
@@ -39,6 +50,87 @@ async function checkFit(page: Page) {
   });
   assert.deepEqual(issues, [], `Controls at ${page.viewportSize()?.width}px`);
 }
+
+test('right-click customization keeps the visible chat actions together at the right edge', async t => {
+  const root = { ...THREADS[0], status: { type: 'active' } };
+  const helper = { ...root, id: 'review', name: 'Check the parser', parentThreadId: root.id, source: 'subAgentThreadSpawn' };
+  const f = await fixture({
+    width: 1376, height: 776, deviceScaleFactor: 1.8, running: true, threads: [root, helper],
+    storage: {
+      'elpis-sidebar-width': '261',
+      'elpis-preferences-v1': JSON.stringify({
+        transcriptWidth: 'compact', transcriptSize: 's', interfaceSize: 's', interfaceFont: 'serif',
+        cornerStyle: 'rounded', selectedPalette: 'palette-teal',
+      }),
+    },
+    routes: {
+      '/api/voice': () => ({ available: true }), '/api/models': fastModels,
+      '/api/threads': (_body: unknown, url: URL) => {
+        const ancestor = url.searchParams.get('ancestorThreadId');
+        const data = ancestor ? [helper].filter(item => item.parentThreadId === ancestor) : [root];
+        return { data: url.searchParams.get('archived') === 'true' ? [] : data, nextCursor: null };
+      },
+    },
+  });
+  t.after(f.close);
+  const page: Page = f.page;
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await f.open('chat-a');
+  await page.locator('.team-panel').waitFor();
+  assert.equal((await page.locator('.composer').boundingBox())?.width, 588);
+  const bar = page.getByRole('group', { name: 'Chat controls', exact: true });
+  const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+  const draft = 'Keep the changes — ادامه بده';
+  await f.composer.fill(draft);
+  await bar.getByRole('button', { name: 'Start voice chat' }).waitFor();
+  await bar.getByRole('button', { name: 'Stop response' }).waitFor();
+  await bar.getByRole('button', { name: 'Send follow-up' }).waitFor();
+  await checkFit(page);
+  await bar.getByRole('button', { name: 'Fast mode', exact: true }).click({ button: 'right' });
+  const fast = menu.getByRole('menuitemcheckbox', { name: 'Fast mode', exact: true });
+  await fast.click();
+  await checkFit(page);
+  await fast.click();
+  await menu.getByRole('menuitem', { name: 'Show labels', exact: true }).click();
+  const labels = page.getByRole('menu', { name: 'Show labels', exact: true });
+  await labels.getByRole('menuitemcheckbox', { name: 'Fast mode', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await labels.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  await checkFit(page);
+  await captureReview(page, 'composer-fast-label-compact');
+
+  await bar.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'All icons', exact: true }).click();
+  await menu.waitFor({ state: 'hidden' });
+  await checkFit(page);
+  await captureReview(page, 'composer-actions-icons');
+  await bar.press('Shift+F10');
+  for (const [, name] of controls) {
+    const item = menu.getByRole('menuitemcheckbox', { name, exact: true });
+    for (const checked of [false, true]) {
+      await item.click();
+      assert.equal(await item.getAttribute('aria-checked'), String(checked), name);
+      await checkFit(page);
+    }
+  }
+  for (const name of ['Add files and more', 'Model', 'Send', 'Stop response']) {
+    await menu.getByRole('menuitemcheckbox', { name, exact: true }).click();
+    await checkFit(page);
+  }
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 776 });
+  await checkFit(page);
+  await bar.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'Show all controls', exact: true }).click();
+  await menu.waitFor({ state: 'hidden' });
+  await bar.getByRole('button', { name: 'Send follow-up' }).click({ trial: true });
+  await checkFit(page);
+  await captureReview(page, 'composer-actions-icons-narrow');
+  assert.equal(await f.composer.inputValue(), draft);
+  assert.deepEqual(f.errors, []);
+});
 
 test('with labels requested for every control, a narrow running chat keeps Stop and Send follow-up usable', async t => {
   const f = await fixture({ width: 1500, height: 800, running: true, storage: preferences(true), routes: {

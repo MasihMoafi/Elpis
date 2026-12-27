@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Voice } from "@/components/voice";
-import { speedTierLabel } from "@/lib/service-tier.mts";
+import { serviceTierById, speedTierLabel } from "@/lib/service-tier.mts";
 import type { Model, ProviderSettings, Thread } from "@/lib/api";
 import { ATTACHMENT_LIMITS } from "@/lib/attachments";
 import type { createCommandActions } from "@/lib/command-actions";
@@ -159,6 +159,21 @@ function ControlsRow({
   const stopLabel = composerLabel(display, "stop");
   const followUp = !!activeTurn && !continues && !shellMode;
   const defaultModel = selected ? null : providerSettings?.main.model;
+  const speedLabel = speedTierLabel(knownModel, activeServiceTier);
+  const speedStatus = fastOn ? `${speedLabel} is on.` : "Fast is off.";
+  const speedLocked = !fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun;
+  const activeTierId = serviceTierById(knownModel, activeServiceTier)?.id;
+  function speedHint(picker = false) {
+    if (!fastAvailable) return fastOn
+      ? `${speedStatus} Speed changes are unavailable for this model.`
+      : "Fast is not offered for this model.";
+    if (readOnlyRun) return `${speedStatus} This chat is read-only.`;
+    if (speedLocked) return `${speedStatus} Speed changes are temporarily unavailable.`;
+    if (picker) return `${speedStatus} Choose speed for the next model request.`;
+    return fastOn ? `${speedStatus} Switch to standard speed.`
+      : `${speedStatus} Turn on Fast for the next model request. It uses plan limits faster.`;
+  }
+  const toggleFast = () => void chooseFast(fastOn ? "off" : "on");
   return (
     <ComposerRow className="composer-controls">
       <div className="model-controls">
@@ -172,10 +187,10 @@ function ControlsRow({
             plain={!!selected?.motherAgent}
             returnFocus={composerRef}
             fast={{
-              ...(!fastAvailable ? { unavailable: "Not offered for this model" } : {}),
-              on: fastAvailable && fastOn,
-              disabled: !fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun,
-              onChange: () => void chooseFast(fastOn ? "off" : "on"),
+              hint: !fastAvailable && !fastOn ? "Not offered for this model" : speedHint(),
+              on: fastOn,
+              disabled: speedLocked,
+              onChange: toggleFast,
             }}
             onAttach={pickFiles}
             onMention={() => {
@@ -257,23 +272,19 @@ function ControlsRow({
                     data-composer-control="fast"
                     aria-label="Fast mode"
                     aria-pressed={fastOn}
-                    title={
-                      fastOn
-                        ? `${speedTierLabel(knownModel, activeServiceTier)} is on. Choose speed tier.`
-                        : "Choose speed tier. Applies from the next model request, including during this turn."
-                    }
-                    disabled={!ready || !connected || busy || projectChanging || readOnlyRun}
+                    title={speedHint(true)}
+                    disabled={speedLocked}
                   />
                 }
               >
                 <Zap size={16} fill={fastOn ? "currentColor" : "none"} aria-hidden="true" />
                 {composerLabel(display, "fast") && (
-                  <span data-control-label="">{fastOn ? speedTierLabel(knownModel, activeServiceTier) : "Speed"}</span>
+                  <span data-control-label="">{fastOn ? speedLabel : "Speed"}</span>
                 )}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="hud-menu w-72" finalFocus={composerRef}>
                 <p className="hud-menu-title">Speed</p>
-                <DropdownMenuItem onClick={() => void chooseFast("default")}>
+                <DropdownMenuItem onClick={() => { if (fastOn) void chooseFast("default"); }}>
                   <span className="hud-option-text">
                     <span className="hud-option-label">Standard</span>
                     <span className="hud-option-description">Default response speed</span>
@@ -281,11 +292,9 @@ function ControlsRow({
                   {!fastOn && <CheckIcon size={14} className="hud-option-check" aria-hidden="true" />}
                 </DropdownMenuItem>
                 {availableSpeedTiers.map(tier => {
-                  const active =
-                    activeServiceTier === tier.id ||
-                    (tier.id === "priority" && activeServiceTier === "fast");
+                  const active = activeTierId === tier.id;
                   return (
-                    <DropdownMenuItem key={tier.id} onClick={() => void chooseFast(tier.id)}>
+                    <DropdownMenuItem key={tier.id} onClick={() => { if (!active) void chooseFast(tier.id); }}>
                       <span className="hud-option-text">
                         <span className="hud-option-label">{tier.name}</span>
                         {tier.description && <span className="hud-option-description">{tier.description}</span>}
@@ -305,19 +314,13 @@ function ControlsRow({
               data-composer-control="fast"
               data-unavailable={fastAvailable ? undefined : ""}
               aria-label="Fast mode"
-              aria-pressed={fastAvailable && fastOn}
-              title={
-                !fastAvailable
-                  ? "Speed tiers are not offered for this model."
-                  : fastOn
-                    ? "Fast is on. Turn off Fast."
-                    : "Turn on Fast. Applies from the next model request, including during this turn."
-              }
-              disabled={!fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun}
-              onClick={() => void chooseFast(fastOn ? "off" : "on")}
+              aria-pressed={fastOn}
+              title={speedHint()}
+              disabled={speedLocked}
+              onClick={toggleFast}
             >
-              <Zap size={16} fill={fastAvailable && fastOn ? "currentColor" : "none"} aria-hidden="true" />
-              {composerLabel(display, "fast") && <span data-control-label="">Fast</span>}
+              <Zap size={16} fill={fastOn ? "currentColor" : "none"} aria-hidden="true" />
+              {composerLabel(display, "fast") && <span data-control-label="">{fastOn ? speedLabel : "Fast"}</span>}
             </Button>
           )
         )}

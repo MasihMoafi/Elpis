@@ -215,7 +215,7 @@ export function PlusMenu({
   /** Only files and mentions: for a chat that takes no commands, plan mode, shell or Fast mode. */
   plain?: boolean;
   returnFocus: RefObject<HTMLElement | null>;
-  fast?: { on: boolean; disabled: boolean; onChange: () => void; unavailable?: string };
+  fast?: { on: boolean; disabled: boolean; onChange: () => void; hint: string };
 }) {
   const [compact, setCompact] = useState(false);
   useEffect(() => {
@@ -313,7 +313,7 @@ export function PlusMenu({
           item(
             Zap,
             "Fast mode",
-            fast.unavailable ?? (fast.on ? "Fast is on" : "Fast is off"),
+            fast.hint,
             { disabled: fast.disabled, onClick: fast.onChange },
             fast.on,
           )}
