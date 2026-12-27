@@ -44,5 +44,9 @@ test('a late replay respects partial answers, legacy answers and a subsequent or
     assert.deepEqual(pendingQuestions([request, ...rows]).map(q => q.id), ['["request_user_input_async","m",1]']);
   }
   assert.deepEqual(pendingQuestions([request, ask, reply('m')]), []);
-  assert.deepEqual(pendingQuestions([request, user('later', 'Change of plan'), ask]), []);
+  const followUp = user('later', 'Change of plan');
+  for (const rows of [[ask, followUp], [followUp, ask], [ask, followUp, ask]]) {
+    assert.deepEqual(pendingQuestions([request, ...rows]).map(q => q.question), ['Audience?', 'Language?']);
+    assert.deepEqual(pendingQuestions([request, ...rows, partial]).map(q => q.question), ['Language?']);
+  }
 });

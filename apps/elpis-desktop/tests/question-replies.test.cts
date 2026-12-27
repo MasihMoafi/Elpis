@@ -163,6 +163,7 @@ test('a pending question appears once, with its history available on Later and a
   const question = { ...ask, text: prompt, questions: [{ title: prompt }] };
   const f = await using(t, { width: 920, height: 760, chat: [
     ['previous', 'Earlier request', 'Earlier answer', [{ ...question, id: 'previous-question' }]],
+    ['answered', envelope({ question: prompt, answer: 'English', questionItemId: 'previous-question' }), 'OK.'],
     ['current', 'Write an announcement', 'Here is the draft.', [question]],
   ] });
   const card = cardOf(f);
@@ -369,12 +370,13 @@ test('a late question stays actionable after completion and accepts a custom ans
   assert.deepEqual(f.errors, []);
 });
 
-test('restored questions survive navigation, excluding already answered siblings and unrelated older requests', async t => {
+test('restored questions survive ordinary messages and navigation, excluding answered siblings', async t => {
   const batch = { ...ask, questions: [...ask.questions, { title: 'What language?', options: null }] };
   const f = await using(t, { chat: [
-    ['old', 'Earlier request', 'Old result', [{ ...ask, id: 'stale' }]],
+    ['old', 'Earlier request', 'Old result'],
     ['current', 'Write the announcement', 'Finished writing.', [batch]],
     ['partial', envelope([audience]), 'Thanks for the audience.'],
+    ['later', 'Keep working on the draft', 'Working on it.'],
   ] });
   const card = cardOf(f);
   const answer = card.getByRole('textbox', { name: 'Answer: What language?' });
@@ -393,5 +395,21 @@ test('restored questions survive navigation, excluding already answered siblings
   await card.waitFor({ state: 'hidden' });
   assert.deepEqual(f.posts.filter(post => post.path.endsWith('/turns')).map(post => post.body.text),
     [envelope([{ questionItemId: '["request_user_input_async","ask",1]', question: 'What language?', answer: 'فارسی' }])]);
+  assert.deepEqual(f.errors, []);
+});
+
+test('sending a separate message preserves an unanswered question and its draft', async t => {
+  const f = await using(t, { chat: [['ask-turn', 'Write the announcement', 'Here is a draft.', [ask]]] });
+  const card = cardOf(f);
+  const answer = card.getByRole('textbox', { name: 'Other answer: Which audience?' });
+  await answer.fill('Local readers');
+  await f.composer.fill('Keep the headline short');
+  await Promise.all([
+    f.page.waitForResponse(response => response.url().endsWith('/api/threads/chat-a/turns')),
+    f.composer.press('Enter'),
+  ]);
+  await f.page.locator('.message.user').last().getByText('Keep the headline short', { exact: true }).waitFor();
+  assert.equal(await answer.inputValue(), 'Local readers');
+  assert.equal(f.posts.find(post => post.path.endsWith('/turns'))?.body.text, 'Keep the headline short');
   assert.deepEqual(f.errors, []);
 });

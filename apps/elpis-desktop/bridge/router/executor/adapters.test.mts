@@ -187,3 +187,21 @@ it("reloading a saved router releases its old private engine without disturbing 
     adapter.close();
   }
 });
+
+it("concurrent reads of a saved session share a single resume and retry after failure", async () => {
+  const server = new FakeServer(), adapter = new ElpisAdapter(server.connect);
+  try {
+    const { threadId } = await adapter.open({ cwd: "/project", name: "Saved", model: null });
+    await adapter.archive(threadId);
+    server.failure = method => method === "thread/resume" ? new Error("offline") : undefined;
+    await assert.rejects(Promise.all([adapter.read(threadId), adapter.read(threadId)]), /offline/);
+    assert.equal(server.connections.size, 0);
+    server.failure = undefined;
+    const [a, b] = await Promise.all([adapter.read(threadId), adapter.read(threadId)]);
+    assert.deepEqual(a, b);
+    assert.equal(server.connections.size, 1);
+    assert.equal(server.calls.filter(call => call.method === "thread/resume").length, 2);
+  } finally {
+    adapter.close();
+  }
+});

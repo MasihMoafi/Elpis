@@ -42,29 +42,19 @@ export function isAsyncQuestion(item: Item): item is Item & { questions: AsyncQu
         (Array.isArray(question.options) && question.options.every(label => typeof label === "string" && !!label.trim()))));
 }
 
-/** A normal follow-up moves on. A structured answer resolves only its own question, even on replay. */
+/** Questions stay pending across ordinary messages. Match by ID even if the answer replays first. */
 export function pendingQuestions(entries: Entry[]): (Question & { source: Item })[] {
   const answered = new Set<string>();
-  const messages = new Map<string, { turnId: string; source: Item & { questions: AsyncQuestion[] } }>();
-  for (let at = entries.length - 1; at >= 0; at--) {
-    const { turnId, item } = entries[at]!;
+  const messages = new Map<string, Item & { questions: AsyncQuestion[] }>();
+  for (const { item } of entries) {
     if (item.type === "userMessage") {
       const text = item.content?.filter(part => part.type === "text").map(part => part.text).join("\n") ?? "";
-      const replies = questionReplies(text);
-      if (!replies) {
-        // A delayed completion from before this request can arrive at the end of the live feed.
-        for (const [id, message] of messages) {
-          if (message.turnId !== turnId && entries.some((row, i) => i < at && row.turnId === message.turnId))
-            messages.delete(id);
-        }
-        break;
-      }
-      for (const reply of replies) answered.add(reply.questionItemId);
+      for (const reply of questionReplies(text) ?? []) answered.add(reply.questionItemId);
     } else if (isAsyncQuestion(item)) {
-      messages.set(item.id, { turnId, source: item });
+      messages.set(item.id, item);
     }
   }
-  return [...messages].reverse().flatMap(([messageId, { source }]) =>
+  return [...messages].flatMap(([messageId, source]) =>
     source.questions.flatMap(({ title, options }, index) => {
       const id = JSON.stringify(["request_user_input_async", messageId, index]);
       if (answered.has(id) || answered.has(messageId)) return [];

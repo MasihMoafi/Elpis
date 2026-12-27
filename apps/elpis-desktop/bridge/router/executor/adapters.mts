@@ -11,9 +11,10 @@ import type { McpRuntime } from "./tool-runtime.mts";
 export class AppServerAdapter implements RuntimeAdapter {
   readonly runtime: Runtime;
   private readonly connections = new Map<string, Connection>();
+  private readonly pending = new Map<string, Promise<Connection>>();
   private readonly owned = new Set<Connection>();
   private closed = false;
-  private readonly disposers = new Set<() => void>();
+  private readonly disposers = new Map<Connection, () => void>();
   private readonly watchers = new Map<string, Set<(message: unknown) => void>>();
   private readonly connect: () => Connection;
   private readonly bindings = new Map<string, ToolBinding>();
@@ -34,11 +35,22 @@ export class AppServerAdapter implements RuntimeAdapter {
   async connection(threadId: string): Promise<Connection> {
     const old = this.connections.get(threadId);
     if (old && !old.closed) return old;
+    const pending = this.pending.get(threadId);
+    if (pending) return pending;
+    const attached = this.resume(threadId);
+    this.pending.set(threadId, attached);
+    try {
+      return await attached;
+    } finally {
+      this.pending.delete(threadId);
+    }
+  }
+  private async resume(threadId: string): Promise<Connection> {
     const conn = this.createConnection();
     try {
       await conn.ready;
       this.attaching(conn);
-      await conn.call("thread/resume", { threadId });
+      await conn.call("thread/resume", { threadId, excludeTurns: true });
       this.attaching(conn);
       this.connections.set(threadId, conn);
       this.watch(conn, threadId);
@@ -146,7 +158,12 @@ export class AppServerAdapter implements RuntimeAdapter {
   async archive(threadId: string): Promise<void> {
     const conn = await this.connection(threadId);
     await conn.call("thread/archive", { threadId });
-    this.connections.delete(threadId);
+    // A router connection owns a private engine. Detach before closing so a
+    // deliberate reload never reports a disconnect to the replacement chat.
+    if (this.connections.get(threadId) === conn) this.connections.delete(threadId);
+    this.disposers.get(conn)?.();
+    this.owned.delete(conn);
+    conn.close();
   }
   async reload(threadId: string): Promise<void> {
     await this.archive(threadId);
@@ -329,9 +346,9 @@ export class AppServerAdapter implements RuntimeAdapter {
       live = false;
       conn.listeners.delete(receive);
       conn.requests?.delete(request);
-      this.disposers.delete(dispose);
+      this.disposers.delete(conn);
     };
-    this.disposers.add(dispose);
+    this.disposers.set(conn, dispose);
   }
   subscribe(threadId: string, listener: (message: unknown) => void): () => void {
     if (!this.connections.has(threadId)) throw new Error("Attach the session before subscribing");
@@ -350,7 +367,7 @@ export class AppServerAdapter implements RuntimeAdapter {
   }
   close(): void {
     this.closed = true;
-    for (const dispose of this.disposers) dispose();
+    for (const dispose of this.disposers.values()) dispose();
     this.bindings.clear();
     this.watchers.clear();
     for (const conn of this.owned) conn.close();
