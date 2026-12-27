@@ -29,7 +29,6 @@ use crate::bottom_pane::selection_popup_common::GenericDisplayRow;
 use crate::bottom_pane::selection_popup_common::measure_rows_height;
 use crate::bottom_pane::selection_popup_common::render_rows;
 use crate::bottom_pane::slash_commands::SlashCommandItem;
-use crate::bottom_pane::slash_commands::builtins_for_input;
 use crate::key_hint::KeyBindingListExt;
 use crate::slash_command::SlashCommand;
 
@@ -204,10 +203,9 @@ impl ChatComposer {
         if command == SlashCommand::Goal && !self.goal_command_enabled {
             return None;
         }
-        if !builtins_for_input(self.builtin_command_flags())
-            .iter()
-            .any(|(_, visible)| *visible == command)
-        {
+        // Exact lookup already checks feature flags. Unlisted commands such as /raw
+        // still accept arguments, but lookup leaves side-conversation policy to dispatch.
+        if self.side_conversation_active && !command.available_in_side_conversation() {
             return None;
         }
         if command == SlashCommand::Mcp

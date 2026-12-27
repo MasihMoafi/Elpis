@@ -277,7 +277,7 @@ async fn cloud_recovery_settles_an_admitted_turn_before_its_stream_start() {
                 tokio_util::task::AbortOnDropHandle::new(tokio::spawn(std::future::pending())),
             ));
             chat.apply_external_edit("Queued behind the live turn".into());
-            chat.handle_key_event(KeyCode::Tab.into());
+            chat.handle_key_event(queue_key());
             assert_eq!(
                 chat.queued_user_message_texts(),
                 ["next prompt", "Queued behind the live turn"]
@@ -329,7 +329,7 @@ async fn cloud_connection_keeps_the_editable_draft_until_its_session_arrives() {
     let hint = popup.lines().find(|line| line.contains("Cloud")).unwrap();
     insta::assert_snapshot!(hint.trim(), @"Connecting to Cloud…");
     chat.fail_cloud_connection();
-    chat.handle_key_event(KeyCode::Tab.into());
+    chat.handle_key_event(queue_key());
     chat.handle_thread_session_quiet(super::app_server::configured_thread_session(ThreadId::new()));
     chat.bottom_pane.question_editor();
     chat.pause_unavailable_thread();
@@ -522,12 +522,12 @@ async fn composer_submission_sends_once_and_requests_latest() {
 }
 #[tokio::test]
 async fn dot_composer_sends_expanded_paste_only_to_the_open_room() {
-    for key in [KeyCode::Tab, KeyCode::Enter] {
+    for key in [queue_key(), KeyEvent::from(KeyCode::Enter)] {
         let (mut chat, mut events, mut operations) =
             make_chatwidget_manual(/*model_override*/ None).await;
         chat.dot_room = Some("review-room".into());
         let text = paste_hidden_shell_payload(&mut chat);
-        chat.handle_key_event(KeyEvent::from(key));
+        chat.handle_key_event(key);
         let sends = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|e| match e {
                 AppEvent::Dot(crate::dot::Event::Send {
@@ -727,14 +727,14 @@ async fn hidden_shell_paste_recalled_from_history_submits_literal_prompt() {
 
 #[tokio::test]
 async fn hidden_shell_paste_queued_during_turn_submits_literal_prompt() {
-    for key in [KeyCode::Tab, KeyCode::Enter] {
+    for key in [queue_key(), KeyEvent::from(KeyCode::Enter)] {
         let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         chat.thread_id = Some(ThreadId::new());
         handle_turn_started(&mut chat, "turn-1");
         let payload = paste_hidden_shell_payload(&mut chat);
 
-        chat.handle_key_event(KeyEvent::new(key, KeyModifiers::NONE));
-        if key == KeyCode::Tab {
+        chat.handle_key_event(key);
+        if key == queue_key() {
             assert_chatwidget_snapshot!(
                 "hidden_shell_paste_queued_preview",
                 normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80))
@@ -754,7 +754,7 @@ async fn hidden_shell_paste_restored_by_queue_edit_submits_literal_prompt() {
     handle_turn_started(&mut chat, "turn-1");
     let payload = paste_hidden_shell_payload(&mut chat);
 
-    chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
+    chat.handle_key_event(queue_key());
     chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
     handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
@@ -769,7 +769,7 @@ async fn hidden_shell_paste_restored_by_interrupt_submits_literal_prompt() {
     handle_turn_started(&mut chat, "turn-1");
     let payload = paste_hidden_shell_payload(&mut chat);
 
-    chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
+    chat.handle_key_event(queue_key());
     chat.on_interrupted_turn(TurnAbortReason::Interrupted);
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
@@ -821,7 +821,7 @@ async fn rejected_hidden_shell_paste_preserves_colliding_draft_paste() {
     let model = chat.current_model().to_string();
     handle_turn_started(&mut chat, "turn-1");
     let payload = paste_hidden_shell_payload(&mut chat);
-    chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
+    chat.handle_key_event(queue_key());
     let draft_payload = format!("draft {}", "y".repeat(1000));
     chat.handle_paste(draft_payload.clone());
     chat.set_model("");
@@ -3389,7 +3389,7 @@ async fn recalling_queued_prompt_replaces_it_instead_of_duplicating_it() {
         assert_eq!(chat.bottom_pane.composer_text(), "repeat me");
 
         // Queue the prompt while the task is running.
-        chat.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        chat.handle_key_event(queue_key());
     }
 
     assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
@@ -4424,8 +4424,8 @@ async fn up_recalls_waiting_steers_only_after_backend_acknowledgement() {
         Vec::new(),
         Vec::new(),
     );
-    for code in [KeyCode::Enter, KeyCode::Tab] {
-        chat.handle_key_event(KeyEvent::new(code, KeyModifiers::NONE));
+    for key in [KeyEvent::from(KeyCode::Enter), queue_key()] {
+        chat.handle_key_event(key);
         assert_eq!(
             chat.bottom_pane.composer_text(),
             "draft typed while waiting"

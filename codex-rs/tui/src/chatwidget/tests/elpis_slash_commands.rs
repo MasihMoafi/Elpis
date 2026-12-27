@@ -61,7 +61,7 @@ async fn personal_command_shows_the_user_file_and_never_overwrites_it() {
 async fn personal_dismissal_does_not_create_a_profile() {
     let (mut chat, mut rx, mut ops) = make_chatwidget_manual(None).await;
     let home = tempfile::TempDir::new().unwrap();
-    chat.config.codex_home = AbsolutePathBuf::from_absolute_path(home.path()).unwrap();
+    chat.local_settings.codex_home = AbsolutePathBuf::from_absolute_path(home.path()).unwrap();
     assert!(codex_skills::personal::show_tip(home.path()));
     let command = SlashCommand::from_str("personal").unwrap();
     chat.dispatch_command_with_args(command, "dismiss".into(), vec![]);
@@ -70,10 +70,8 @@ async fn personal_dismissal_does_not_create_a_profile() {
             .join("\n")
             .contains("Personal tip dismissed")
     );
-    assert!(!codex_skills::personal::path(chat.config.codex_home.as_path()).exists());
-    assert!(!codex_skills::personal::show_tip(
-        chat.config.codex_home.as_path()
-    ));
+    assert!(!codex_skills::personal::path(home.path()).exists());
+    assert!(!codex_skills::personal::show_tip(home.path()));
     assert_matches!(ops.try_recv(), Err(TryRecvError::Empty));
 }
 

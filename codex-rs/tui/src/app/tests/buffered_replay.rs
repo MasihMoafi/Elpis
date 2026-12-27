@@ -692,7 +692,7 @@ async fn switching_back_to_a_long_running_turn_preserves_steering() {
     store.push_notification_ref(&started);
     before_switch.handle_server_notification(started, /*replay_kind*/ None);
     before_switch.apply_external_edit("follow-up".to_string());
-    before_switch.handle_key_event(KeyEvent::from(KeyCode::Tab));
+    before_switch.handle_key_event(queue_key());
     store.input_state = before_switch.capture_thread_input_state();
     store.push_notification(agent_message_delta_notification(
         thread_id, "running", "answer", "Working",
@@ -778,8 +778,7 @@ async fn misalignment_buffered_replay_preserves_input_after_continuation() {
     app.chat_widget
         .set_queue_autosend_suppressed(/*suppressed*/ true);
     app.chat_widget.insert_str("keep queued");
-    app.chat_widget
-        .handle_key_event(KeyEvent::from(KeyCode::Tab));
+    app.chat_widget.handle_key_event(queue_key());
     app.chat_widget
         .restore_user_message_to_composer("keep draft".into());
     let saved_input = app.chat_widget.capture_thread_input_state();

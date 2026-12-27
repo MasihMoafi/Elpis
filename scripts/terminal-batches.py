@@ -44,12 +44,14 @@ def run(binary, names, flags):
             return False
         output.seek(0)
         text = output.read().decode("utf8", errors="replace")
-    totals = re.search(r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;", text)
-    if code or not totals or sum(map(int, totals.groups())) != len(names):
+    # Some checks spawn their own libtest processes. Only the outer summary
+    # accounts for the complete batch, and it always follows its children.
+    totals = re.findall(r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;", text, re.MULTILINE)
+    if code or not totals or sum(map(int, totals[-1])) != len(names):
         print(text, flush=True)
         print(f"::error::Failed or incomplete batch starting with {names[0]} (exit {code})")
         return False
-    print(f"Passed batch of {len(names)} starting with {names[0]}: {totals[0]}", flush=True)
+    print(f"Passed batch of {len(names)} starting with {names[0]}: {totals[-1]}", flush=True)
     return True
 
 

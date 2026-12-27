@@ -12,10 +12,15 @@ use ratatui::backend::TestBackend;
 fn slash_argument_completion_and_dismissal() {
     let (mut composer, _rx) = super::super::tests::new_test_composer();
     composer.set_disable_paste_burst(/*disabled*/ true);
-    composer.draft.textarea.set_text_clearing_elements("/raw");
-    composer.draft.textarea.set_cursor(/*pos*/ 4);
-    composer.sync_popups();
+    set_named_draft(&mut composer, "/ide", "/ide".len());
     composer.handle_key_event(KeyCode::Tab.into());
+    assert_eq!(composer.current_text(), "/ide ");
+    assert!(matches!(composer.popups.active, ActivePopup::Argument(_)));
+
+    // /raw is typeable but unlisted. Space opens its argument menu.
+    set_named_draft(&mut composer, "/raw", "/raw".len());
+    assert!(!composer.popup_active());
+    composer.handle_key_event(KeyCode::Char(' ').into());
     assert_eq!(composer.draft.textarea.text(), "/raw ");
     assert!(matches!(composer.popups.active, ActivePopup::Argument(_)));
 
@@ -162,14 +167,15 @@ fn slash_mcp_login_empty_and_stale_results_do_not_dismiss_or_reopen_picker() {
         composer.handle_key_event(KeyCode::Esc.into());
         composer.on_mcp_server_names(request_id, Some(vec!["sample-files".into()]));
         assert!(!composer.popup_active());
-        let (result, _) = composer.handle_key_event(tab);
+        let queue = crate::chatwidget::tests::helpers::queue_key();
+        let (result, _) = composer.handle_key_event(queue);
         assert!(matches!(result, InputResult::Queued { .. }));
     }
     let (mut composer, _rx) = super::super::tests::new_test_composer();
     let draft = "/mcp verbose ";
     set_named_draft(&mut composer, draft, draft.len());
     assert_eq!(
-        composer.handle_key_event(tab).0,
+        composer.handle_key_event(KeyCode::Enter.into()).0,
         InputResult::CommandWithArgs(SlashCommand::Mcp, "verbose".into(), Vec::new())
     );
 }
@@ -237,13 +243,13 @@ fn slash_argument_popup_gives_modified_down_to_submit_binding() {
 #[test]
 fn slash_argument_respects_catalog_and_unavailable_thread() {
     let (mut composer, _rx) = super::super::tests::new_test_composer();
-    composer
-        .draft
-        .textarea
-        .set_text_clearing_elements("/usage ");
-    composer.draft.textarea.set_cursor(/*pos*/ 7);
-    composer.sync_popups();
+    // /usage is always listed in Elpis. /voice is feature-gated.
+    set_named_draft(&mut composer, "/usage ", "/usage ".len());
+    assert!(matches!(composer.popups.active, ActivePopup::Argument(_)));
+    set_named_draft(&mut composer, "/voice ", "/voice ".len());
     assert!(!composer.popup_active());
+    composer.set_voice_command_enabled(/*enabled*/ true);
+    assert!(matches!(composer.popups.active, ActivePopup::Argument(_)));
 
     composer.set_side_conversation_active(/*active*/ true);
     composer.draft.textarea.set_text_clearing_elements("/mcp ");
@@ -256,7 +262,8 @@ fn slash_argument_respects_catalog_and_unavailable_thread() {
     composer.draft.textarea.set_cursor(/*pos*/ 4);
     composer.sync_popups();
     let mode = super::super::reconnect::RestrictedInputMode::UnavailableThread;
-    composer.handle_restricted_key(KeyCode::Tab.into(), mode);
+    assert!(!composer.popup_active());
+    composer.handle_restricted_key(KeyCode::Char(' ').into(), mode);
     assert!(matches!(composer.popups.active, ActivePopup::Argument(_)));
     composer.sync_popups();
     composer.handle_restricted_key(KeyCode::Tab.into(), mode);
@@ -367,7 +374,7 @@ fn named_setting_completion_preserves_tail_and_respects_shell_context() {
         "/statusline --".len(),
     );
     assert_eq!(
-        composer.handle_key_event(KeyCode::Tab.into()).0,
+        composer.handle_key_event(KeyCode::Enter.into()).0,
         InputResult::CommandWithArgs(SlashCommand::Statusline, "-- model".to_owned(), Vec::new())
     );
 }
@@ -444,9 +451,9 @@ fn slash_argument_respects_parent_owned_policy_before_acceptance() {
     composer.set_parent_owned_thread();
     composer.sync_popups();
     assert!(!composer.popup_active());
-    // With no suggestion to accept, Tab retains ordinary bare-command submission.
+    // Bare commands still submit with Enter when no suggestion is allowed.
     assert_eq!(
-        composer.handle_key_event(KeyCode::Tab.into()).0,
+        composer.handle_key_event(KeyCode::Enter.into()).0,
         InputResult::Command(SlashCommand::Raw)
     );
     assert_eq!(composer.draft.textarea.text(), "");

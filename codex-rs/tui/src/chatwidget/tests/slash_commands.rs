@@ -60,17 +60,11 @@ fn submit_current_composer(chat: &mut ChatWidget) {
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 }
 
-fn queue_composer_text_with_tab(chat: &mut ChatWidget, text: &str) {
-    chat.bottom_pane
-        .set_composer_text(text.to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-}
-
 fn queue_goal_with_large_paste(chat: &mut ChatWidget, paste: String) {
     chat.bottom_pane
         .set_composer_text("/goal ".to_string(), Vec::new(), Vec::new());
     chat.handle_paste(paste);
-    chat.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    chat.handle_key_event(queue_key());
 }
 
 fn recall_latest_after_clearing(chat: &mut ChatWidget) -> String {
@@ -269,7 +263,7 @@ async fn queued_goal_keeps_the_menu_after_catalog_refresh() {
     chat.bottom_pane
         .set_composer_text("/goal".into(), Vec::new(), Vec::new());
     chat.handle_key_event(KeyCode::Esc.into());
-    chat.handle_key_event(KeyCode::Tab.into());
+    chat.handle_key_event(queue_key());
     assert_eq!(chat.queued_user_message_texts(), ["/goal"]);
     assert_eq!(recall_latest_after_clearing(&mut chat), "/goal");
     chat.bottom_pane
@@ -294,8 +288,8 @@ async fn unavailable_queued_persistent_command_drains_next_prompt() {
         chat.sync_model_commands();
         handle_turn_started(&mut chat, "turn-1");
         chat.set_side_conversation_active(side);
-        queue_composer_text_with_tab(&mut chat, command);
-        queue_composer_text_with_tab(&mut chat, "next task");
+        queue_composer_text(&mut chat, command);
+        queue_composer_text(&mut chat, "next task");
         if !side {
             chat.set_model(crate::model_catalog::LUNA_RESERVE_MODEL);
         }
@@ -318,7 +312,7 @@ async fn queued_persistent_command_keeps_draft_images() {
         handle_turn_started(&mut chat, "turn-1");
         let image = "https://example.com/draft.png".to_string();
         chat.set_remote_image_urls(vec![image.clone()]);
-        queue_composer_text_with_tab(&mut chat, command);
+        queue_composer_text(&mut chat, command);
         assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
         complete_turn_with_message(&mut chat, "turn-1", Some("done"));
         assert_eq!(chat.remote_image_urls(), vec![image]);
@@ -340,7 +334,7 @@ async fn queued_slash_compact_dispatches_after_active_turn() {
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "/compact");
+    queue_composer_text(&mut chat, "/compact");
     assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
 
     assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
@@ -444,7 +438,7 @@ async fn queued_slash_review_with_args_dispatches_after_active_turn() {
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "/review check regressions");
+    queue_composer_text(&mut chat, "/review check regressions");
 
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
@@ -465,7 +459,7 @@ async fn queued_slash_review_with_args_restores_for_edit() {
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "/review check regressions");
+    queue_composer_text(&mut chat, "/review check regressions");
     chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
 
     assert_eq!(
@@ -480,7 +474,7 @@ async fn queued_bang_shell_dispatches_after_active_turn() {
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "!echo hi");
+    queue_composer_text(&mut chat, "!echo hi");
 
     assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
     assert_eq!(
@@ -509,8 +503,8 @@ async fn queued_empty_bang_shell_reports_help_when_dequeued_and_drains_next_inpu
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "!");
-    queue_composer_text_with_tab(&mut chat, "hello after help");
+    queue_composer_text(&mut chat, "!");
+    queue_composer_text(&mut chat, "hello after help");
 
     assert!(drain_insert_history(&mut rx).is_empty());
 
@@ -546,8 +540,8 @@ async fn queued_bang_shell_waits_for_user_shell_completion_before_next_input() {
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "!echo hi");
-    queue_composer_text_with_tab(&mut chat, "hello after shell");
+    queue_composer_text(&mut chat, "!echo hi");
+    queue_composer_text(&mut chat, "hello after shell");
 
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
@@ -590,8 +584,8 @@ async fn assert_cancelled_queued_menu_drains_next_input(
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, command);
-    queue_composer_text_with_tab(&mut chat, "hello after menu");
+    queue_composer_text(&mut chat, command);
+    queue_composer_text(&mut chat, "hello after menu");
 
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
@@ -662,8 +656,8 @@ async fn queued_settings_selection_applies_before_next_input() {
     set_test_model_catalog(&mut chat, vec![preset]);
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "/model");
-    queue_composer_text_with_tab(&mut chat, "hello after selection");
+    queue_composer_text(&mut chat, "/model");
+    queue_composer_text(&mut chat, "hello after selection");
 
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
@@ -763,8 +757,8 @@ async fn queued_bare_rename_drains_next_input_after_name_update() {
     chat.thread_id = Some(thread_id);
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "/rename");
-    queue_composer_text_with_tab(&mut chat, "hello after rename");
+    queue_composer_text(&mut chat, "/rename");
+    queue_composer_text(&mut chat, "hello after rename");
 
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
@@ -814,9 +808,9 @@ async fn queued_inline_rename_does_not_drain_again_before_turn_started() {
     chat.thread_id = Some(thread_id);
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "/rename Queued rename");
-    queue_composer_text_with_tab(&mut chat, "first after rename");
-    queue_composer_text_with_tab(&mut chat, "second after rename");
+    queue_composer_text(&mut chat, "/rename Queued rename");
+    queue_composer_text(&mut chat, "first after rename");
+    queue_composer_text(&mut chat, "second after rename");
 
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
@@ -906,7 +900,7 @@ async fn queued_unknown_slash_reports_error_when_dequeued() {
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "/does-not-exist");
+    queue_composer_text(&mut chat, "/does-not-exist");
 
     assert!(drain_insert_history(&mut rx).is_empty());
 
@@ -1229,7 +1223,7 @@ async fn persistent_turn_footer_tracks_work_and_sleep() {
     });
     handle_exec_begin(&mut chat, sleep.clone());
     let sleeping = render_bottom_popup(&chat, /*width*/ 80);
-    queue_composer_text_with_tab(&mut chat, "wake up");
+    queue_composer_text(&mut chat, "wake up");
     assert_matches!(next_submit_op(&mut ops), Op::UserTurn { items, .. }
         if matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == "wake up"));
     handle_exec_end(&mut chat, sleep);
@@ -1292,7 +1286,7 @@ async fn persistent_catalog_preserves_typed_goal_text() {
         let text = "/goal improve benchmark coverage";
         if queued {
             handle_turn_started(&mut chat, "turn-1");
-            queue_composer_text_with_tab(&mut chat, text);
+            queue_composer_text(&mut chat, text);
             chat.set_model(crate::model_catalog::LUNA_RESERVE_MODEL);
             complete_turn_with_message(&mut chat, "turn-1", Some("done"));
         } else {
@@ -1491,7 +1485,7 @@ async fn persistent_goal_prompt_validates_paste_before_queueing() {
     chat.bottom_pane
         .set_composer_text("/goal".into(), Vec::new(), Vec::new());
     chat.handle_paste(format!(" clear{padding}"));
-    chat.handle_key_event(KeyCode::Tab.into());
+    chat.handle_key_event(queue_key());
     assert_eq!(
         chat.input_queue.queued_user_messages[0].action,
         QueuedInputAction::Literal
@@ -2303,7 +2297,7 @@ async fn slash_copy_picker_defers_queued_input_until_selection_or_cancellation_s
             chat.thread_id = Some(ThreadId::new());
             complete_turn_with_message(&mut chat, "previous", Some("Previous response"));
             handle_turn_started(&mut chat, "active");
-            queue_composer_text_with_tab(&mut chat, queued);
+            queue_composer_text(&mut chat, queued);
             chat.dispatch_command(SlashCommand::Copy);
 
             complete_turn_with_message(&mut chat, "active", Some("New response"));
@@ -2459,8 +2453,8 @@ async fn slash_copy_status_yields_to_queued_commands_after_queued_status() {
         chat.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
         chat.thread_id = Some(ThreadId::new());
         handle_turn_started(&mut chat, "turn-1");
-        queue_composer_text_with_tab(&mut chat, "/status");
-        queue_composer_text_with_tab(&mut chat, command);
+        queue_composer_text(&mut chat, "/status");
+        queue_composer_text(&mut chat, command);
         complete_turn_with_message(&mut chat, "turn-1", Some("Original reply"));
         drain_insert_history(&mut rx);
         assert!(chat.input_queue.queued_user_messages.is_empty());
@@ -2884,7 +2878,7 @@ async fn slash_export_opens_destination_picker() {
         ThreadId::from_string("00000000-0000-0000-0000-000000000123").expect("valid thread ID"),
     );
     handle_turn_started(&mut chat, "turn-1");
-    queue_composer_text_with_tab(&mut chat, "/export");
+    queue_composer_text(&mut chat, "/export");
     complete_turn_with_message(&mut chat, "turn-1", /*message*/ None);
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
@@ -3338,7 +3332,7 @@ async fn queued_menu_slash_keeps_agent_turn_complete_notification() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5.2")).await;
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
-    queue_composer_text_with_tab(&mut chat, "/model");
+    queue_composer_text(&mut chat, "/model");
 
     complete_turn_with_message(&mut chat, "turn-1", Some("Done"));
 
@@ -3575,7 +3569,9 @@ async fn slash_mcp_login_targets_the_active_thread() {
         let completed = format!("/mcp login {args}");
         if let Some(prefix) = prefix {
             let draft = format!("/mcp login {prefix}");
-            queue_composer_text_with_tab(&mut chat, &draft);
+            chat.bottom_pane
+                .set_composer_text(draft.clone(), Vec::new(), Vec::new());
+            chat.handle_key_event(KeyCode::Tab.into());
             let AppEvent::FetchMcpServerNames { request_id, .. } = rx.try_recv().unwrap() else {
                 panic!()
             };
@@ -4043,8 +4039,8 @@ async fn rejected_queued_cd_drains_following_input() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
     handle_turn_started(&mut chat, "turn-1");
-    queue_composer_text_with_tab(&mut chat, "/cd /tmp");
-    queue_composer_text_with_tab(&mut chat, "follow-up");
+    queue_composer_text(&mut chat, "/cd /tmp");
+    queue_composer_text(&mut chat, "follow-up");
     complete_turn_with_message(&mut chat, "turn-1", /*message*/ None);
     assert_matches!(next_submit_op(&mut op_rx), Op::UserTurn { .. });
     assert!(chat.input_queue.queued_user_messages.is_empty());
@@ -4319,8 +4315,8 @@ async fn queued_fast_slash_applies_before_next_queued_message() {
     chat.set_feature_enabled(Feature::FastMode, /*enabled*/ true);
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text_with_tab(&mut chat, "/fast");
-    queue_composer_text_with_tab(&mut chat, "hello after fast");
+    queue_composer_text(&mut chat, "/fast");
+    queue_composer_text(&mut chat, "hello after fast");
 
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
@@ -4521,7 +4517,7 @@ async fn owned_copy_guard_defers_queued_input_until_released() {
         chat.thread_id = Some(ThreadId::new());
         complete_turn_with_message(&mut chat, "previous", Some("Previous response"));
         handle_turn_started(&mut chat, "active");
-        queue_composer_text_with_tab(&mut chat, queued);
+        queue_composer_text(&mut chat, queued);
         chat.dispatch_command(SlashCommand::Copy);
         let guard = std::iter::from_fn(|| rx.try_recv().ok())
             .find_map(|event| match event {

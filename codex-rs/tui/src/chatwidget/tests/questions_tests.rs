@@ -113,7 +113,7 @@ async fn async_question_answers_preserve_ambiguous_skill_selection_and_dismiss_r
 }
 
 #[tokio::test]
-async fn ordinary_follow_up_clears_unanswered_questions_after_accepted_input() {
+async fn ordinary_follow_up_keeps_unanswered_questions_available() {
     for queued in [false, true] {
         let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         chat.thread_id = Some(ThreadId::new());
@@ -124,13 +124,13 @@ async fn ordinary_follow_up_clears_unanswered_questions_after_accepted_input() {
         }
         chat.bottom_pane
             .set_composer_text("New prompt".into(), Vec::new(), Vec::new());
-        chat.handle_key_event(KeyEvent::from(if queued {
-            KeyCode::Tab
+        chat.handle_key_event(if queued {
+            queue_key()
         } else {
-            KeyCode::Enter
-        }));
+            KeyEvent::from(KeyCode::Enter)
+        });
 
-        assert_eq!(question_count(&chat), 0);
+        assert_eq!(question_count(&chat), 2);
         if queued {
             assert_eq!(
                 chat.input_queue.queued_user_messages.front().unwrap().text,
@@ -139,18 +139,14 @@ async fn ordinary_follow_up_clears_unanswered_questions_after_accepted_input() {
             assert!(op_rx.try_recv().is_err());
         } else {
             assert_answer(op_rx.try_recv().unwrap(), "New prompt");
-            insta::assert_snapshot!(
-                "questions_cleared_by_follow_up",
-                render_bottom_popup(&chat, /*width*/ 80)
-                    .lines()
-                    .next()
-                    .unwrap()
-            );
+            assert_eq!(chat.bottom_pane.composer_text(), "");
         }
         chat.add_async_questions("old", &questions());
-        assert_eq!(question_count(&chat), 0);
+        assert_eq!(question_count(&chat), 2);
         chat.add_async_questions("new", &[question("New question?", /*options*/ None)]);
-        assert_eq!(question_count(&chat), 1);
+        assert_eq!(question_count(&chat), 3);
+        chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+        assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Which way?"));
     }
 }
 
@@ -171,25 +167,25 @@ async fn local_shell_command_preserves_unanswered_questions() {
 }
 
 #[tokio::test]
-async fn queued_prompt_clears_questions_arriving_after_enqueue_when_it_starts() {
+async fn queued_prompt_keeps_questions_arriving_before_and_after_enqueue() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
     chat.on_task_started();
     chat.add_async_questions("old", &questions());
     chat.bottom_pane
         .set_composer_text("New prompt".into(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
-    assert_eq!(question_count(&chat), 0);
+    chat.handle_key_event(queue_key());
+    assert_eq!(question_count(&chat), 2);
 
     chat.add_async_questions("late", &questions());
-    assert_eq!(question_count(&chat), 2);
+    assert_eq!(question_count(&chat), 4);
     chat.turn_lifecycle.finish();
     chat.update_task_running_state();
     assert!(chat.maybe_send_next_queued_input());
     assert_answer(op_rx.try_recv().unwrap(), "New prompt");
-    assert_eq!(question_count(&chat), 0);
+    assert_eq!(question_count(&chat), 4);
     chat.add_async_questions("late", &questions());
-    assert_eq!(question_count(&chat), 0);
+    assert_eq!(question_count(&chat), 4);
 }
 
 #[tokio::test]
@@ -699,7 +695,7 @@ async fn question_queue_key_does_not_steer_the_running_turn() {
     chat.bottom_pane.handle_paste("kept".into());
     chat.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
     chat.bottom_pane.handle_paste("  later  ".into());
-    chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
+    chat.handle_key_event(queue_key());
     assert_eq!(
         crate::async_question_reply::display_text(
             &chat.input_queue.queued_user_messages.front().unwrap().text
@@ -707,7 +703,7 @@ async fn question_queue_key_does_not_steer_the_running_turn() {
         .unwrap(),
         "> First?\n\nlater"
     );
-    let mut repeat = KeyEvent::from(KeyCode::Tab);
+    let mut repeat = queue_key();
     repeat.kind = KeyEventKind::Repeat;
     chat.handle_key_event(repeat);
     assert_eq!(question_count(&chat), 1);

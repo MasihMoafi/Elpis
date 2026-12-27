@@ -60,20 +60,49 @@ async fn automatic_marketplace_upgrade_failure_shows_warning() -> Result<()> {
         })
         .build()
         .await?;
+    app.config.features.enable(Feature::Plugins)?;
+    let config = app.config.config_layer_stack.effective_config();
+    for name in marketplace_names {
+        let source_type = config
+            .get("marketplaces")
+            .and_then(|entries| entries.get(name))
+            .and_then(|entry| entry.get("source_type"))
+            .and_then(|value| value.as_str());
+        assert_eq!(source_type, Some("git"), "missing Git marketplace {name}");
+    }
     app.local_settings.tui.animations = false;
     app.local_settings.tui.show_tooltips = false;
     while events.try_recv().is_ok() {}
 
-    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let limit = Duration::from_secs(/*secs*/ 20);
+    let mut server = time::timeout(
+        limit,
+        Box::pin(crate::start_embedded_app_server_for_picker(&app.config)),
+    )
+    .await
+    .expect("timed out starting the embedded marketplace server")?;
+    let deadline = time::Instant::now() + limit;
     let mut warnings_received = 0;
     while warnings_received < marketplace_names.len() {
-        let event = server.next_event().await.expect("app-server notification");
+        let event = time::timeout_at(deadline, server.next_event())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "timed out waiting for marketplace warnings, received {warnings_received} of {}",
+                    marketplace_names.len()
+                )
+            })
+            .expect("app-server closed before both marketplace warnings arrived");
         let is_warning = matches!(
             &event.event,
             AppServerEvent::ServerNotification(notification)
-                if matches!(notification.as_ref(), ServerNotification::Warning(_))
+                if matches!(notification.as_ref(), ServerNotification::Warning(warning)
+                    if warning.thread_id.is_none()
+                        && warning.message.starts_with("Codex could not update marketplace `"))
         );
-        app.handle_backend_event(&server, event).await;
+        time::timeout_at(deadline, app.handle_backend_event(&server, event))
+            .await
+            .expect("timed out handling a marketplace startup event");
         if is_warning {
             warnings_received += 1;
         }

@@ -55,7 +55,7 @@ async fn question_turn_end_escapes_command_drafts_before_submission() {
 
             if queued {
                 chat.on_task_started();
-                chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
+                chat.handle_key_event(queue_key());
                 let queued_message = chat.input_queue.queued_user_messages.front().unwrap();
                 assert_eq!(queued_message.text, submitted_text);
                 assert_eq!(queued_message.action, queued_action);

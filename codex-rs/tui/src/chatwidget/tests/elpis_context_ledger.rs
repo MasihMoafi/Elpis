@@ -1193,7 +1193,7 @@ async fn ledger_keeps_codex_right_margin_and_measures_wide_names() -> anyhow::Re
     Ok(())
 }
 
-/// The shared test config binds Tab to queueing; these tests need Elpis's default keymap.
+/// Exercise the shipped Ledger shortcuts with the default composer bindings.
 fn use_default_keymap(chat: &mut ChatWidget) {
     chat.bottom_pane
         .set_keymap_bindings(&crate::keymap::RuntimeKeymap::defaults());

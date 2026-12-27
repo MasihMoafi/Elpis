@@ -168,20 +168,19 @@ impl ChatWidget {
             return (false, None);
         }
         self.dismiss_turn_welcome(/*replay_kind*/ None);
+        // An ordinary follow-up is independent of any question awaiting an answer.
+        let starts_new_context = matches!(
+            source,
+            UserMessageSource::InlinePlan
+                | UserMessageSource::StartupPrompt
+                | UserMessageSource::SafetyRecourse
+        );
         if !self.app_event_tx.view_focused()
             || self.input_queue.rate_limit_recovery_pending
             || (self.daybreak_refresh_pending && !self.turn_lifecycle.agent_turn_running)
             || self.pending_image_submission.is_some()
             || self.safety_recourse.is_some()
         {
-            let model_prompt = matches!(
-                source,
-                UserMessageSource::Prompt
-                    | UserMessageSource::DirectEnter
-                    | UserMessageSource::StartupPrompt
-                    | UserMessageSource::InlinePlan
-            ) && (shell_escape_policy == ShellEscapePolicy::Disallow
-                || !user_message.text.starts_with('!'));
             // A prepared submission was accepted before any messages queued behind it.
             let queue_index = if prepared_images.is_some() {
                 0
@@ -206,20 +205,12 @@ impl ChatWidget {
                 .queued_user_message_history_records
                 .insert(queue_index, history_record);
             self.refresh_pending_input_preview();
-            if model_prompt {
+            if starts_new_context {
                 self.bottom_pane.clear_pending_questions();
             }
             return (true, None);
         }
         if !self.is_session_configured() {
-            let model_prompt = matches!(
-                source,
-                UserMessageSource::Prompt
-                    | UserMessageSource::DirectEnter
-                    | UserMessageSource::StartupPrompt
-                    | UserMessageSource::InlinePlan
-            ) && (shell_escape_policy == ShellEscapePolicy::Disallow
-                || !user_message.text.starts_with('!'));
             tracing::warn!("cannot submit user message before session is configured; queueing");
             self.input_queue
                 .queued_user_messages
@@ -231,7 +222,7 @@ impl ChatWidget {
                 .queued_user_message_history_records
                 .push_front(history_record);
             self.refresh_pending_input_preview();
-            if model_prompt {
+            if starts_new_context {
                 self.bottom_pane.clear_pending_questions();
             }
             return (true, None);
@@ -619,7 +610,7 @@ impl ChatWidget {
         if source != UserMessageSource::SafetyRecourse && !self.submit_op(op.clone()) {
             return (false, None);
         }
-        if source != UserMessageSource::QuestionAnswer {
+        if starts_new_context {
             self.bottom_pane.clear_pending_questions();
         }
         self.dismiss_backend_banner_for_new_turn();

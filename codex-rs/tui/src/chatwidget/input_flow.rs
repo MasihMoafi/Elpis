@@ -7,9 +7,6 @@
 //! except for reversible settings pickers that preserve the reading position.
 
 use super::*;
-use crate::bottom_pane::prompt_args::parse_slash_name;
-use crate::bottom_pane::slash_commands::SlashCommandItem;
-use crate::bottom_pane::slash_commands::find_slash_command;
 
 impl ChatWidget {
     pub(crate) fn set_parent_owned_thread(&mut self) {
@@ -280,31 +277,6 @@ impl ChatWidget {
             self.dismiss_turn_welcome(/*replay_kind*/ None);
         }
         if !should_run_now || action != QueuedInputAction::Plain {
-            let queued_slash_prompt = action == QueuedInputAction::ParseSlash
-                && parse_slash_name(&user_message.text).is_none_or(|(name, args, _)| {
-                    if name.contains('/') {
-                        return true;
-                    }
-                    !args.trim().is_empty()
-                        && find_slash_command(
-                            name,
-                            self.builtin_command_flags(),
-                            &self.current_model_service_tier_commands(),
-                        )
-                        .is_some_and(|command| {
-                            !command.supports_inline_args()
-                                || matches!(
-                                    command,
-                                    SlashCommandItem::Builtin(
-                                        SlashCommand::Plan | SlashCommand::Review
-                                    )
-                                )
-                        })
-                });
-            let model_prompt = source == UserMessageSource::Prompt
-                && (action == QueuedInputAction::Literal
-                    || action == QueuedInputAction::Plain && !user_message.text.starts_with('!')
-                    || queued_slash_prompt);
             // A restored turn's interrupt can arrive through history. Keep a live
             // follow-up tied to that turn, leaving outage input for the next one.
             let delivery = if !self.thread_stream_disconnected
@@ -331,9 +303,6 @@ impl ChatWidget {
                 .queued_user_message_history_records
                 .push_back(UserMessageHistoryRecord::UserMessageText);
             self.refresh_pending_input_preview();
-            if model_prompt && !should_run_now {
-                self.bottom_pane.clear_pending_questions();
-            }
             if should_run_now {
                 self.maybe_send_next_queued_input();
             }
@@ -701,10 +670,13 @@ impl ChatWidget {
             text_elements: Vec::new(),
             mention_bindings: Vec::new(),
         };
-        if should_queue {
-            self.queue_user_message(user_message);
+        let accepted = if should_queue {
+            self.queue_user_message(user_message)
         } else {
-            self.submit_user_message(user_message);
+            self.submit_prompt(user_message, UserMessageSource::Prompt)
+        };
+        if accepted {
+            self.bottom_pane.clear_pending_questions();
         }
     }
 

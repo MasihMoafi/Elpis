@@ -5717,17 +5717,13 @@ mod tests {
                 composer.handle_key_event(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
                 type_chars_humanlike(&mut composer, &['!']);
                 assert!(!composer.draft.is_bash_mode);
+                let key = if should_queue {
+                    crate::chatwidget::tests::helpers::queue_key()
+                } else {
+                    KeyCode::Enter.into()
+                };
                 assert_eq!(
-                    composer
-                        .handle_key_event(KeyEvent::new(
-                            if should_queue {
-                                KeyCode::Tab
-                            } else {
-                                KeyCode::Enter
-                            },
-                            KeyModifiers::NONE,
-                        ))
-                        .0,
+                    composer.handle_key_event(key).0,
                     InputResult::Queued {
                         text: "! I agree.!".to_owned(),
                         text_elements: Vec::new(),

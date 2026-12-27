@@ -8,6 +8,7 @@
 use super::*;
 use crate::app::tests::make_test_app_with_channels;
 use crate::app_command::AppCommand;
+use crate::chatwidget::tests::helpers::queue_key;
 use crate::chatwidget::tests::helpers::render_bottom_popup;
 use crate::elpis_app_event::ElpisAppEvent;
 use codex_model_provider_info::ModelProviderInfo;
@@ -100,7 +101,7 @@ impl Fixture {
         self.app
             .chat_widget
             .restore_user_message_to_composer(text.into());
-        self.key(KeyCode::Tab);
+        self.app.chat_widget.handle_key_event(queue_key());
     }
 
     fn key(&mut self, code: KeyCode) {

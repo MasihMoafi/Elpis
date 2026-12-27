@@ -167,6 +167,7 @@ use crate::chatwidget::ChatWidgetInit;
 use crate::chatwidget::UserMessage;
 use crate::chatwidget::create_initial_user_message;
 use crate::chatwidget::tests::helpers::normalize_snapshot_paths;
+use crate::chatwidget::tests::helpers::queue_key;
 use crate::chatwidget::tests::helpers::render_bottom_popup;
 use crate::chatwidget::tests::helpers::set_active_cell;
 use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
@@ -1471,8 +1472,7 @@ async fn replay_thread_snapshot_restores_draft_and_queued_input() {
     );
     app.chat_widget
         .apply_external_edit("outgoing queued input".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.chat_widget.handle_key_event(queue_key());
     app.chat_widget
         .set_queue_autosend_suppressed(/*suppressed*/ true);
     app.chat_widget.handle_server_notification(
@@ -1587,8 +1587,7 @@ async fn replayed_turn_complete_submits_restored_queued_follow_up() {
     );
     app.chat_widget
         .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.chat_widget.handle_key_event(queue_key());
     let input_state = app
         .chat_widget
         .capture_thread_input_state()
@@ -1663,8 +1662,7 @@ async fn replay_only_thread_keeps_restored_queue_visible() {
     );
     app.chat_widget
         .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.chat_widget.handle_key_event(queue_key());
     let mut input_state = app
         .chat_widget
         .capture_thread_input_state()
@@ -1717,8 +1715,7 @@ async fn replay_thread_snapshot_keeps_queue_when_running_state_only_comes_from_s
     );
     app.chat_widget
         .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.chat_widget.handle_key_event(queue_key());
     let input_state = app
         .chat_widget
         .capture_thread_input_state()
@@ -1768,8 +1765,7 @@ async fn replay_thread_snapshot_in_progress_turn_restores_running_queue_state() 
     );
     app.chat_widget
         .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.chat_widget.handle_key_event(queue_key());
     let input_state = app
         .chat_widget
         .capture_thread_input_state()
@@ -1848,8 +1844,7 @@ async fn replay_thread_snapshot_does_not_submit_queue_before_replay_catches_up()
         .handle_key_event(KeyEvent::from(KeyCode::Enter));
     app.chat_widget
         .apply_external_edit("queued follow-up".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.chat_widget.handle_key_event(queue_key());
     let mut input_state = app
         .chat_widget
         .capture_thread_input_state()

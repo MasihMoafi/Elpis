@@ -1343,9 +1343,9 @@ async fn oversized_plugin_link_preserves_draft_and_pauses_follow_ups() {
         let original = chat.bottom_pane.composer_draft_snapshot();
         if prefix == "/plan /new " {
             handle_turn_started(&mut chat, "turn-1");
-            chat.handle_key_event(KeyCode::Tab.into());
+            chat.handle_key_event(queue_key());
             chat.handle_paste(" !later".into());
-            chat.handle_key_event(KeyCode::Tab.into());
+            chat.handle_key_event(queue_key());
             handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
             chat.on_modal_or_popup_closed();
             let later = chat.pop_latest_queued_composer_state().unwrap();
@@ -1621,7 +1621,7 @@ async fn plan_slash_command_with_hidden_shell_paste_queued_during_turn_submits_l
     handle_turn_started(&mut chat, "turn-1");
     let payload = paste_hidden_plan_shell_payload(&mut chat);
 
-    chat.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    chat.handle_key_event(queue_key());
     assert_eq!(
         chat.input_queue
             .queued_user_messages

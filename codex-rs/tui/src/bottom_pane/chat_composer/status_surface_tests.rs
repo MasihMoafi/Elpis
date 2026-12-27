@@ -898,7 +898,7 @@ fn active_side_action_keeps_plan_expanded_on_the_other_row() {
     let text = frame(&buf);
     let mut rows = text.lines().rev().map(|row| row.trim_matches('|').trim());
     assert_eq!(rows.next(), Some(label));
-    assert!(rows.next().unwrap().contains("Plan mode (⇧tab to cycle)"));
+    assert!(rows.next().unwrap().contains("Plan mode (/plan to exit)"));
 }
 
 #[test]
@@ -998,11 +998,12 @@ fn shortcut_help_stays_above_the_prompt_and_bottom_status() {
             .position(|line| line.contains("Ask Elpis"))
             .unwrap();
         assert!(help_row < prompt_row);
-        assert!(
-            rows[..prompt_row]
-                .iter()
-                .any(|line| line.trim() == "/keymap customize")
-        );
+        let help_footer = if width == 40 {
+            "/keymap customize"
+        } else {
+            "/keymap customize · In chat, Tab shows or hides the Context Ledger"
+        };
+        assert!(rows[..prompt_row].iter().any(|line| line.trim() == help_footer));
         assert_eq!(text.matches("? / esc close").count(), 1);
         assert_eq!(
             (

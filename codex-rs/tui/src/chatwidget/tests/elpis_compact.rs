@@ -72,12 +72,6 @@ fn complete_turn(chat: &mut ChatWidget, turn_id: &str) {
     handle_turn_completed(chat, turn_id, /*duration_ms*/ None);
 }
 
-fn queue_composer_text(chat: &mut ChatWidget, text: &str) {
-    chat.bottom_pane
-        .set_composer_text(text.to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::ALT));
-}
-
 #[tokio::test]
 async fn typed_compact_percent_saves_the_threshold_and_does_not_reach_the_model() {
     let (mut chat, mut rx, mut ops, home) = chat_with_home().await;

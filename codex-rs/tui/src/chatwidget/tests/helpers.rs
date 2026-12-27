@@ -35,12 +35,19 @@ pub(super) async fn test_config() -> (tempfile::TempDir, Config) {
     config.cwd = PathBuf::from(test_path_display("/tmp/project")).abs();
     config.config_layer_stack = ConfigLayerStack::default();
     config.startup_warnings.clear();
-    // These transcript fixtures explicitly bind Tab. The terminal shortcut checks use the
-    // shipped keymap with the Context Ledger enabled.
-    config.tui_keymap.composer.queue = Some(codex_config::types::KeybindingsSpec::One(
-        codex_config::types::KeybindingSpec("tab".to_string()),
-    ));
     (codex_home, config)
+}
+
+pub(crate) fn queue_key() -> KeyEvent {
+    let keys = crate::keymap::RuntimeKeymap::defaults();
+    let (key, modifiers) = keys.composer.queue.first().expect("queue shortcut").parts();
+    KeyEvent::new(key, modifiers)
+}
+
+pub(super) fn queue_composer_text(chat: &mut ChatWidget, text: &str) {
+    chat.bottom_pane
+        .set_composer_text(text.to_string(), Vec::new(), Vec::new());
+    chat.handle_key_event(queue_key());
 }
 
 /// Elpis: the Context Ledger is visible by default and takes the right of a wide composer. The

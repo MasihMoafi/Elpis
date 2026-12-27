@@ -2858,7 +2858,7 @@ async fn fresh_session_saves_input_restored_by_a_queued_interrupt() -> Result<()
     );
     app.chat_widget
         .apply_external_edit("queued follow-up".into());
-    app.chat_widget.handle_key_event(KeyCode::Tab.into());
+    app.chat_widget.handle_key_event(queue_key());
     app.chat_widget.apply_external_edit("source draft".into());
     app.enqueue_thread_notification(
         source,
@@ -2953,7 +2953,7 @@ async fn create_statusline_keeps_the_draft_editable() -> Result<()> {
     );
     app.chat_widget
         .apply_external_edit("queued follow-up".into());
-    app.chat_widget.handle_key_event(KeyCode::Tab.into());
+    app.chat_widget.handle_key_event(queue_key());
     app.chat_widget
         .apply_external_edit("Keep this draft".into());
     app.chat_widget

@@ -1,5 +1,0 @@
----
-source: tui/src/chatwidget/tests/questions_tests.rs
-expression: "render_bottom_popup(&chat, 80).lines().next().unwrap()"
----
-› Ask Elpis to do anything

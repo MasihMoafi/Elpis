@@ -25,6 +25,7 @@ use crate::bottom_pane::slash_commands::ServiceTierCommand;
 use crate::bottom_pane::slash_commands::SlashCommandItem;
 use crate::bottom_pane::slash_commands::find_slash_command;
 use crate::bottom_pane::slash_commands::has_slash_command_prefix;
+use crate::key_hint::KeyBindingListExt;
 use crate::slash_command::SlashCommand;
 
 use super::super::footer::reset_mode_after_activity;
@@ -445,7 +446,10 @@ impl ChatComposer {
                 if !items.is_empty() && !has_selectable_item {
                     return (InputResult::None, true);
                 }
-                if self.is_task_running && mode == SlashPopupInputMode::Normal {
+                if self.is_task_running
+                    && mode == SlashPopupInputMode::Normal
+                    && self.keymap.composer.queue.is_pressed(key_event)
+                {
                     return self.handle_queue_key();
                 }
                 (InputResult::None, true)
@@ -870,6 +874,18 @@ mod tests {
     }
 
     #[test]
+    fn default_tab_does_not_queue_an_exact_shutdown_command() {
+        let (mut composer, _rx) = super::super::tests::new_test_composer();
+        composer.set_task_running(/*running*/ true);
+        composer.draft.textarea.set_text_clearing_elements("/quit");
+        composer.draft.textarea.set_cursor("/quit".len());
+        composer.sync_popups();
+        assert!(composer.popup_active());
+        assert_eq!(press(&mut composer, KeyCode::Tab), InputResult::None);
+        assert_eq!(composer.current_text(), "/quit");
+    }
+
+    #[test]
     fn tab_queues_exact_shutdown_before_trailing_space() {
         let mut composer = composer_with_draft_tail("/quit", " ");
         composer.set_task_running(/*running*/ true);
@@ -1033,16 +1049,23 @@ mod tests {
             ("/PERSISTENT /clear", 5, SlashCommand::Persistent),
             ("/persistent /clear", 0, SlashCommand::Persistent),
         ] {
-            let mut composer = composer_with_text_at_cursor(text, cursor);
-            composer.set_persistent_command_description(Some("enable persistent mode"));
+            let select_command = || {
+                let mut composer = composer_with_text_at_cursor(text, cursor);
+                composer.set_persistent_command_description(Some("enable persistent mode"));
+                // /pers also matches /personal, which remains highlighted on catalog refresh.
+                if command == SlashCommand::Persistent && cursor == "/pers".len() {
+                    assert_eq!(press(&mut composer, KeyCode::Down), InputResult::None);
+                }
+                composer
+            };
+            let mut composer = select_command();
             assert_eq!(
                 press(&mut composer, KeyCode::Enter),
                 InputResult::Command(command)
             );
             assert_eq!(composer.current_text(), " /clear");
 
-            let mut composer = composer_with_text_at_cursor(text, cursor);
-            composer.set_persistent_command_description(Some("enable persistent mode"));
+            let mut composer = select_command();
             assert_eq!(press(&mut composer, KeyCode::Tab), InputResult::None);
             assert_eq!(
                 composer.current_text(),

@@ -4,6 +4,7 @@ use super::*;
 use crate::app::owned_transcript::tests::attach_thread;
 use crate::app::owned_transcript::tests::buffer_text;
 use crate::app::owned_transcript::tests::user_cell;
+use crate::chatwidget::tests::helpers::queue_key;
 use crate::clipboard_copy::worker::PasteSource;
 use chrono::Timelike;
 use codex_config::types::CopyOnSelect;
@@ -162,8 +163,7 @@ async fn working_deadline_rearms_and_hidden_rows_do_not_spend_exposure() {
     );
     app.chat_widget
         .apply_external_edit("queued follow-up".into());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.chat_widget.handle_key_event(queue_key());
     deliver(&mut app, answer(thread, /*turn*/ 3));
     deliver(
         &mut app,

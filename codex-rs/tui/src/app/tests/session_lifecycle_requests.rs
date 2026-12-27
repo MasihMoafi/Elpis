@@ -916,7 +916,7 @@ async fn quiet_cloud_recovery_keeps_the_draft() -> Result<()> {
         tokio::time::pause();
         if local_interrupt {
             app.chat_widget.apply_external_edit("Before Esc".into());
-            app.chat_widget.handle_key_event(KeyCode::Tab.into());
+            app.chat_widget.handle_key_event(queue_key());
         }
         if local_interrupt || long_steer {
             app.chat_widget.handle_key_event(KeyCode::Esc.into());
@@ -3997,7 +3997,7 @@ async fn conventional_steer_defers_review_and_holds_a_lost_reply() -> Result<()>
         let (client_id, input) = (Some(client_user_message_id.clone()), items.clone());
         if review_active {
             app.chat_widget.apply_external_edit("second".into());
-            app.chat_widget.handle_key_event(KeyCode::Tab.into());
+            app.chat_widget.handle_key_event(queue_key());
         }
 
         let (client, mut commands, _server_events) =
@@ -4110,7 +4110,7 @@ async fn queued_start_rejection_restores_the_draft() -> Result<()> {
             /*replay_kind*/ None,
         );
         app.chat_widget.apply_external_edit("queued draft".into());
-        app.chat_widget.handle_key_event(KeyCode::Tab.into());
+        app.chat_widget.handle_key_event(queue_key());
         app.chat_widget.handle_server_notification(
             turn_completed_notification(id, "before-queue", TurnStatus::Completed),
             /*replay_kind*/ None,

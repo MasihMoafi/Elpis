@@ -112,7 +112,7 @@ proxy_url = "http://127.0.0.1:43128"
     for text in ["/permissions", "after permissions"] {
         app.chat_widget
             .restore_user_message_to_composer(text.into());
-        app.chat_widget.handle_key_event(KeyCode::Tab.into());
+        app.chat_widget.handle_key_event(queue_key());
     }
     app.chat_widget.handle_server_notification(
         turn_completed_notification(thread_id, "turn-1", TurnStatus::Completed),
