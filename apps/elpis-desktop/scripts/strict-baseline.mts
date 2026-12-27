@@ -78,7 +78,10 @@ function typeCounts(config: string) {
   const output = ts.formatDiagnostics(diagnostics, { getCurrentDirectory: () => app, getCanonicalFileName: name => name, getNewLine: () => '\n' });
   for (const line of output.split('\n')) {
     const match = /^(.+?)\(\d+,\d+\): error (TS\d+)/.exec(line);
-    if (match?.[1] && match[2]) counts[`${match[1]}:${match[2]}`] = (counts[`${match[1]}:${match[2]}`] ?? 0) + 1;
+    if (match?.[1] && match[2]) {
+      console.error(line);
+      counts[`${match[1]}:${match[2]}`] = (counts[`${match[1]}:${match[2]}`] ?? 0) + 1;
+    }
   }
   return counts;
 }

@@ -607,6 +607,50 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     await start.click(); await status.filter({ hasText: 'Listening' }).waitFor();
     await connection('failed'); await disconnected.waitFor(); await released();
     await start.click(); await page.getByRole('button', { name: 'Mute microphone', exact: true }).waitFor();
+    // A saved Plan icon alone selects the custom layout even when the pill is hidden.
+    // Exercise it with the connected call's two buttons in place of Voice and Dictate.
+    await status.filter({ hasText: 'Listening' }).waitFor();
+    const bar = page.getByRole('group', { name: 'Chat controls', exact: true });
+    const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+    await bar.getByRole('button', { name: 'Add files and more' }).click();
+    await page.getByRole('menuitem', { name: /Plan mode/ }).click();
+    const plan = bar.getByRole('button', { name: 'Turn plan mode off', exact: true });
+    await plan.waitFor();
+    await bar.press('Shift+F10');
+    await menu.getByRole('menuitem', { name: 'Show labels', exact: true }).click();
+    const labels = page.getByRole('menu', { name: 'Show labels', exact: true });
+    await labels.getByRole('menuitemcheckbox', { name: 'Plan mode', checked: true, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await labels.waitFor({ state: 'hidden' });
+    await menu.getByRole('menuitemcheckbox', { name: 'Plan mode', checked: true, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+    await plan.waitFor({ state: 'detached' });
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    for (const width of [viewport.width, 390, viewport.width]) {
+      await page.setViewportSize({ ...viewport, width });
+      const names = ['Mute microphone', 'End voice chat'];
+      if (await bar.getByRole('button', { name: 'Stop response' }).isVisible()) names.push('Stop response');
+      const buttons = names.map(name => bar.getByRole('button', { name, exact: true }));
+      buttons.push(bar.getByRole('button', { name: /^Send (message|follow-up)$/ }));
+      const frame = await box.boundingBox();
+      assert.ok(frame);
+      const row = await bar.boundingBox();
+      assert.ok(row);
+      let previous;
+      for (const button of buttons) {
+        const rect = await button.boundingBox();
+        assert.ok(rect);
+        assert.ok(Math.abs(rect.y + rect.height / 2 - row.y - row.height / 2) <= 0.5, `one row during call at ${width}px`);
+        if (previous) {
+          const gap = rect.x - previous.x - previous.width;
+          assert.ok(Math.abs(rect.y - previous.y) < 1 && gap >= -0.5 && gap <= 14.5, `call actions together at ${width}px`);
+        }
+        previous = rect;
+      }
+      assert.ok(previous && Math.abs(frame.x + frame.width - previous.x - previous.width - 9) <= 1, `Send at right edge at ${width}px`);
+      assert.equal(await dictation.count(), 0);
+    }
     await f.open('chat-b');
     await page.waitForFunction(() => window.voiceTest.tracks.every(track => track.readyState === 'ended') && window.voiceTest.peers.every(peer => peer.connectionState === 'closed'));
     const deadline = Date.now() + 1500;

@@ -482,7 +482,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   & .composer > .composer-toggle[aria-expanded] { top:50%; background:var(--card); }
   & .composer > :not(.composer-toggle, .composer-controls),
   & .composer-controls:not(:has(.stop-button)),
-  & .composer-controls :is(.model-controls, .composer-right > :not(.composer-actions), .composer-actions > :not(.stop-button)) { display:none; }
+  & .composer-controls :is(.composer-right, .composer-actions > :not(.stop-button)) { display:none; }
   & .composer-controls { margin:0; justify-content:flex-end; }
 }
 .stop-button[data-stopping] { color:var(--foreground); background:var(--muted); opacity:1; cursor:progress; }
@@ -490,9 +490,10 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   padding-bottom:var(--space-2);
   max-height:calc(240px + var(--space-3));
 }
-/* Keep Permissions and Context in the same flex row as the pickers and actions. */
+/* Measure options at their natural width. Only this strip can scroll, never the actions. */
 .composer-controls:has(> .composer-right) { justify-content:flex-start; }
-.composer-right { display:contents; }
+.composer-right { display:flex; align-items:center; gap:inherit; flex:none; min-width:0; }
+.composer-right:empty, .composer-actions:empty { display:none; }
 .composer-actions { display:flex; align-items:center; gap:var(--composer-control-gap); flex-shrink:0; margin-inline-start:auto; }
 /* Every control on the composer's row is one --control-h box with one --icon-size glyph, as in ChatGPT (28px send, 9px
  * from the edges). Send is the one filled box, so it also keeps the glyph inset the plain buttons have on each side. */
@@ -503,8 +504,10 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .composer-actions :is(.dictation-buttons > button, .stop-button, .send-button) { height:var(--action-box); min-width:var(--action-box); }
 .composer-actions :is(.dictation-buttons > button, .stop-button, .send-button) svg { width:var(--action-glyph); height:var(--action-glyph); }
 .composer-actions > .send-button { margin-inline-start:calc((var(--action-box) - var(--action-glyph)) / 2); }
-.composer-right .dictation-control { margin-top:0; }
-.fast-toggle[aria-pressed="true"] { color:var(--accent-text); background:var(--selected); }
+.composer-actions .dictation-control { margin-top:0; }
+/* Keep the reason under the pointer and the confirmed speed legible while changes are locked. */
+.fast-toggle:disabled { pointer-events:auto; background:transparent; color:var(--muted-foreground); }
+.fast-toggle[aria-pressed="true"] { color:var(--accent-text); background:var(--selected); opacity:1; }
 .composer-pill { display:inline-flex; align-items:center; gap:6px; padding:0 9px; border:1px solid transparent; background:transparent; color:var(--muted-foreground); white-space:nowrap; }
 .composer-pill svg { flex-shrink:0; }
 .plan-pill { color:var(--accent-text); border-color:color-mix(in oklch, var(--primary) 35%, transparent); background:color-mix(in oklch, var(--primary) 8%, transparent); padding-right:4px; }
@@ -645,8 +648,13 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 [data-icon-controls~="plan"] .plan-pill [data-control-label] { display:none; }
 :is([data-icon-controls~="model"], [data-labeled-controls~="model"]) [data-composer-control="model"] [data-control-glyph],
 :is([data-icon-controls~="effort"], [data-labeled-controls~="effort"]) [data-composer-control="effort"] [data-control-glyph] { display:block; }
-.composer-controls:is([data-icon-controls~="effort"], [data-labeled-controls~="effort"]) [data-composer-control="effort"] [data-slot="select-value"] { display:flex; align-items:center; gap:6px; }
-[data-icon-controls~="effort"] [data-composer-control="effort"] > [data-slot="select-value"] + * { display:none; }
+.composer-controls[data-labeled-controls~="effort"] [data-composer-control="effort"] [data-slot="select-value"] { display:flex; align-items:center; gap:6px; }
+/* The select's value fills the trigger. Center the glyph inside that value in both icon modes. */
+.composer-controls:is([data-icon-controls~="effort"], [data-fit="icons"]) [data-composer-control="effort"] {
+  padding-block:0;
+  & > [data-slot="select-value"] { display:flex; align-items:center; justify-content:center; }
+  & > [data-slot="select-value"] + * { display:none; }
+}
 .feature-chip > [data-control-icon] { display:none; width:var(--icon-size); height:var(--icon-size); }
 :is([data-icon-controls~="smartPrune"], [data-labeled-controls~="smartPrune"]) [data-composer-control="smartPrune"],
 :is([data-icon-controls~="subagents"], [data-labeled-controls~="subagents"]) [data-composer-control="subagents"],

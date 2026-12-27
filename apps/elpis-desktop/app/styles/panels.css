@@ -158,7 +158,7 @@
 .task-tab:not(.chat-tab.active) + .task-tab:not(.active):not(:hover)::before { content:""; position:absolute; left:-2px; top:9px; bottom:9px; width:1px; background:var(--hairline); }
 .task-tab-new { flex-shrink:0; color:var(--muted-foreground); }
 .workspace-body { position:relative; }
-.composer .model-controls { flex-shrink:0; max-width:100%; }
+.composer .model-controls { display:contents; }
 .header-action[aria-pressed="true"], .side-action[aria-pressed="true"] { color:var(--primary); background:var(--selected); }
 /* Slash commands: the menu a leading "/" opens above the composer, as in the ChatGPT app's Codex composer. */
 .slash-menu { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:20; max-height:min(320px, 50vh); overflow-y:auto; }
@@ -198,7 +198,7 @@
 .followup-send-icon { display:none; }
 .composer-pill, .composer .model-select { flex:none; max-width:100%; }
 .composer .model-select [data-slot="select-value"] { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.composer-right :is(.dictation-control, .send-button, .context-ring) { flex-shrink:0; }
+.composer-controls :is(.dictation-control, .send-button, .context-ring) { flex-shrink:0; }
 /* Live status takes the place of the unavailable fold handle, outside the writing area. */
 .live-call-status {
   position:absolute; top:0; left:50%; transform:translate(-50%, -50%);
@@ -291,10 +291,11 @@
 .composer-controls[data-fit="icons"] {
   --composer-control-gap:0px;
   & .model-select { padding-inline:0; }
+  & .plan-pill { gap:0; padding-inline:0; }
   & [data-composer-control="effort"] {
     width:var(--control-h);
     & [data-control-label] { display:none; }
-    & [data-control-glyph] { display:block; margin-inline:auto; }
+    & [data-control-glyph] { display:block; }
   }
 }
 @container composer (max-width:330px) {
@@ -307,14 +308,8 @@
     & .model-trigger-credits { padding-inline-start:0; border:0; }
   }
 }
-/* Custom labels must never push a control out of the composer. Let complete controls
-   wrap in the same order as keyboard navigation, keeping each recording group intact. */
-.composer-controls:is([data-labeled-controls], [data-icon-controls~="plan"], [data-icon-controls~="fast"], :not(:has(.composer-plus))) {
-  flex-wrap:wrap;
-  & .composer-actions { display:contents; }
-  & .model-picker-trigger { max-width:min(100%, 260px); }
-  & .dictation-buttons { gap:var(--composer-control-gap); }
-}
+.composer-controls .model-picker-trigger { max-width:260px; }
+.composer-controls .dictation-buttons { gap:var(--composer-control-gap); }
 .composer-controls[data-labeled-controls~="context"] .context-ring,
 .composer-controls[data-labeled-controls~="fast"] .fast-toggle,
 .composer-controls[data-labeled-controls~="dictation"] [data-composer-control="dictation"],
@@ -336,6 +331,16 @@
 .composer-controls[data-icon-controls~="stop"] .stop-button,
 .composer-controls[data-icon-controls~="send"] .send-button {
   width:var(--control-h); padding-inline:0; gap:0;
+}
+/* Temporary fits never change saved labels. Plan has a separate remove button. */
+.composer-controls [data-composer-control][data-fit-icon] {
+  &:not(.plan-pill) { width:var(--control-h); padding-inline:0; gap:0; justify-content:center; }
+  & :is([data-control-label], [data-control-chevron]) { display:none; }
+}
+/* When even the icons cannot fit, Tab scrolls the focused option into view. */
+.composer-controls[data-fit="icons"] .composer-right {
+  flex-shrink:1; overflow-x:auto; scrollbar-width:none;
+  & :focus-visible { outline-offset:-2px; }
 }
 /* The @ picker names the file or chat, and says which it is at the right edge. */
 .option-list-kind .slash-description { margin-left:auto; flex-shrink:0; }
