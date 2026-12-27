@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { fileAssetUrl } from "@/lib/files-pane";
 import { parseHref, resolveRef } from "@/lib/file-refs";
-import { WindowedFileEditor, type Marks } from "@/components/file-editor";
+import { WindowedFileEditor } from "@/components/windowed-file-editor";
 import { usePreferences } from "@/lib/preferences";
+import type { Marks } from "@/components/file-editor";
 import type { FileRead } from "@/bridge/files.mts";
 
 export function FilePreviewError({ message, retry }: { message: string; retry: () => void }) {
