@@ -27,7 +27,7 @@ type Thread = { id: string; name?: string; cwd: string; model: string; modelProv
 type Params = { threadId?: string; name?: string; cwd?: string; model?: string; modelProvider?: string; config?: object; approvalPolicy?: string; includeTurns?: boolean; limit?: number; input?: { text?: string }[]; outputSchema?: Schema };
 type Wire = { id?: number | string; method?: string; params?: Params };
 type Run = { budget: number | null; spent: number; status: string; model: string; origin: string; notice: { state: string }; result: { a: string; b: unknown }; agents: { state: string; threadId: string; phase: string; label: string }[]; phases: { title: string }[] };
-type Results = { "workflowRun/start": { runId: string }; "initialize": object; "thread/start": { thread: { id: string } }; "thread/read": { thread: { name?: string; status: { type: string }; parentThreadId?: string; workflowRunId?: string } }; "turn/start": object; "turn/interrupt": object; "thread/turns/list": { data: { items: { content: { text: string }[] }[] }[] } };
+type Results = { "workflowRun/read": { run: { notice: string | null } }; "workflowRun/start": { runId: string }; "initialize": object; "thread/start": { thread: { id: string } }; "thread/read": { thread: { name?: string; status: { type: string }; parentThreadId?: string; workflowRunId?: string } }; "turn/start": object; "turn/interrupt": object; "thread/turns/list": { data: { items: { content: { text: string }[] }[] }[] } };
 type Reply<T> = { id?: number | string; result?: T; error?: { code: number; message: string } };
 type AcpEntry = { method: string; params: { mcpServers: { name: string; env: { name: string; value: string }[] }[]; _meta: { claudeCode: { options: { disallowedTools: string[] } } } } };
 type ApiBody = { runId?: string; run?: Run; data?: { id: string }[] };
@@ -404,6 +404,23 @@ return await agent('fail after usage')`;
         await ok("turn/interrupt", { threadId: parent, turnId: "x" });
         await until("budget notice delivered", () => runFile(id).notice.state === "delivered");
       }
+    });
+
+    await t.test("a saved receipt arriving while the parent is busy prevents a duplicate turn", async () => {
+      const parent = (await ok("thread/start", { cwd: root })).thread.id;
+      await ok("turn/start", { threadId: parent, input: [{ type: "text", text: "[hold] keep working", text_elements: [] }] });
+      const script = "export const meta = { name: 'receipt', description: 'handover' }\nreturn 1";
+      const { runId } = await ok("workflowRun/start", { threadId: parent, script });
+      await until("notice waits", () => runFile(runId).notice?.state === "pending");
+      const file = path.join(root, "workflows/runs", runId, "run.json");
+      const receipt = { state: "delivered", turnId: "already-accepted" };
+      fs.writeFileSync(file, JSON.stringify({ ...runFile(runId), notice: receipt }));
+      await ok("turn/interrupt", { threadId: parent, turnId: "x" });
+      await until("bridge observes the existing receipt", async () =>
+        (await ok("workflowRun/read", { runId })).run.notice === "delivered");
+      assert.deepEqual(runFile(runId).notice, receipt);
+      const turns = await ok("thread/turns/list", { threadId: parent, limit: 10, sortDirection: "desc" });
+      assert.equal(turns.data.length, 1, "only the person's original turn");
     });
 
     await t.test("an unconfirmed parent notice is saved and never submitted twice", async () => {

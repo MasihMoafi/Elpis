@@ -126,10 +126,20 @@ export class WorkflowRunner extends EventEmitter {
     };
   }
 
-  async stop(runId: string) {
-    const run = this.#records.runs.get(runId) ?? this.#records.load(runId);
+  #control(runId: string) {
+    const cached = this.#records.runs.get(runId);
+    if (cached?.owner?.instance === this.#owner.instance) return cached;
+    const run = this.#records.reload(runId);
     if (!run) throw new Error(`No workflow run ${runId}.`);
+    if (run.status === "running" && ownerAlive(run.owner))
+      throw new Error("This workflow is still running in another bridge. Try again after handover.");
+    return run;
+  }
+
+  async stop(runId: string) {
+    const run = this.#control(runId);
     if (run.status !== "running") return this.read(runId);
+    run.owner = this.#owner;
     this.#halt(run, "stopped");
     for (const a of run.agents) if (["queued", "running", "retrying"].includes(a.state)) { a.state = "stopped"; a.endedAt = this.#now(); }
     this.#end(run, { status: "stopped", error: null });
@@ -138,8 +148,7 @@ export class WorkflowRunner extends EventEmitter {
 
   // Resume in place: the same run, its journal as the cache.
   async resume(runId: string) {
-    const run = this.#records.runs.get(runId) ?? this.#records.load(runId);
-    if (!run) throw new Error(`No workflow run ${runId}.`);
+    const run = this.#control(runId);
     if (this.#processes.live.has(runId)) return this.read(runId);
     if (run.status === "completed") throw new Error(`Workflow run ${runId} already completed; start it again with resumeFromRunId to re-run edited calls.`);
     const cache = this.#records.journal(run.dir);
@@ -158,27 +167,41 @@ export class WorkflowRunner extends EventEmitter {
     control.abort(Object.assign(new Error("Skipped by the person."), { name: "Skipped" }));
   }
 
-  // A run whose chat is still owed its notice, for the runtime to deliver it now.
+  // A reopened chat must not take over a notice while its original bridge is waiting.
   pending(runId: string) {
-    const run = this.#records.runs.get(runId) ?? this.#records.load(runId);
-    return run?.parentThreadId && run.status !== "running" && run.notice?.state === "pending" ? run : null;
+    const run = this.#records.load(runId);
+    return run?.owner?.instance === this.#owner.instance && run.parentThreadId &&
+      run.status !== "running" && run.notice?.state === "pending" ? run : null;
   }
 
-  markNotice(runId: string, notice: Record<string, unknown>) {
-    const run = this.#records.runs.get(runId);
-    if (!run) return;
+  markNotice(runId: string, notice: Record<string, unknown>, launch?: number) {
+    const previous = this.#records.runs.get(runId);
+    if (previous?.owner?.instance !== this.#owner.instance || previous.status === "running" ||
+        (launch !== undefined && launch !== previous.launches)) return false;
+    // A chat can stay busy across a handover. Check the durable receipt again after waiting,
+    // before starting a turn or writing a late response from an earlier delivery attempt.
+    const run = this.#records.reload(runId);
+    if (!run || run.owner?.instance !== this.#owner.instance || run.launches !== previous.launches ||
+        run.status !== previous.status || run.endedAt !== previous.endedAt || run.notice?.state !== previous.notice?.state ||
+        (run.notice?.state !== "pending" && run.notice?.state !== "unconfirmed")) return false;
     run.notice = { ...run.notice, ...notice };
     this.#records.save(run, true);
+    return true;
   }
 
   // Resume abandoned runs only when their journal accounts for every dispatch.
   recover() {
     this.#records.scan();
     const resumed = [];
-    for (const run of this.#records.runs.values()) {
-      if (this.#processes.live.has(run.id)) continue;
-      const mine = run.owner?.instance === this.#owner.instance;
-      if (!mine && run.owner && ownerAlive(run.owner)) continue;
+    for (const cached of this.#records.runs.values()) {
+      if (this.#processes.live.has(cached.id)) continue;
+      const mine = cached.owner?.instance === this.#owner.instance;
+      if (cached.status !== "running" && (mine || !cached.parentThreadId || cached.notice?.state !== "pending")) continue;
+      // The old bridge may have completed the run, delivered its notice, or released
+      // ownership since our first scan. Never write a claim from that earlier snapshot.
+      const busy = !mine && ownerAlive(cached.owner);
+      const run = mine ? cached : this.#records.reload(cached.id);
+      if (!run || (!mine && run.owner && (busy || ownerAlive(run.owner)))) continue;
       if (run.status === "running") {
         this.#claim(run);
         let cache;

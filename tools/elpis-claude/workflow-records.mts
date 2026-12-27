@@ -28,12 +28,15 @@ export function createRunRecords(home: string, now: () => number, log: (message:
                 load(name);
     }
     function load(id: string): Run | null {
-        if (runs.has(id))
-            return runs.get(id) as Run;
+        return runs.get(id) ?? reload(id);
+    }
+    function reload(id: string): Run | null {
         if (!/^wf_[\w-]+$/.test(id))
             return null;
         const run = readJson<Run>(path.join(runsDir, id, "run.json"));
-        if (!run)
+        const previous = runs.get(id);
+        if (!run || run.id !== id || !Array.isArray(run.agents) || !["running", "completed", "failed", "stopped"].includes(run.status) ||
+            (previous && (run.createdAt !== previous.createdAt || run.parentThreadId !== previous.parentThreadId)))
             return null;
         run.dir = path.join(runsDir, id);
         runs.set(id, run);
@@ -118,5 +121,5 @@ export function createRunRecords(home: string, now: () => number, log: (message:
         }
         return { results, unfinished, known, uncertain, any: lines.length > 0 };
     }
-    return { runs, runsDir, summary, scan, load, save, append, journal };
+    return { runs, runsDir, summary, scan, load, reload, save, append, journal };
 }

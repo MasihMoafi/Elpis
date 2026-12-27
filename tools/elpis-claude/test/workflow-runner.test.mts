@@ -612,6 +612,18 @@ test("a cached running workflow cannot restart after the previous owner finished
   } finally { next.close(); }
 });
 
+test("stale stop and resume requests cannot replace a completed result", async () => {
+  const { next, id, write, file, notices } = await handoverRun();
+  write({ status: "running", notice: null, endedAt: null, result: null });
+  assert.equal(next.read(id)?.status, "running");
+  write({ notice: { state: "delivered" } });
+  const before = fs.readFileSync(file, "utf8");
+  await assert.rejects(next.resume(id), /already completed/);
+  assert.equal((await next.stop(id))?.status, "completed");
+  assert.deepEqual(notices, []);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+});
+
 test("an unreadable or reassigned receipt must not be overwritten, and a real orphan is delivered once", async () => {
   const { next, id, file, write, saved, notices } = await handoverRun();
   write();
