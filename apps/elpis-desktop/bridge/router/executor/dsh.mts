@@ -473,7 +473,7 @@ export class DshExecutor implements Executor {
         // A restart within this process left DSH's Sessions, jobs and subagents running: they stop first. The inbox keeps an
         // Input that was handed over but not yet taken.
         this.host.context.agents.get(workerSessionId(ticket.id))?.cancel({ kind: "user" }, { keepInbox: true });
-        this.settlement.stopWork(ticket.id, "dsh-superagent restarted", true);
+        void this.settlement.stopWork(ticket.id, "dsh-superagent restarted", true);
         this.host.engine.assignmentInterrupted(ticket.id, running.id);
       } else if (latest?.state === "pending" && !waitsForPerson(ticket)) this.start(ticket, latest);
     }

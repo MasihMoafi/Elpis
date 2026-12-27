@@ -112,7 +112,7 @@ export class WorkerSettlement {
    * collected, so none wakes the worker outside a slot, and the worker reads of each at its next turn.
    */
   private handOff(ticketId: string, agent: Agent): void {
-    this.track(ticketId, stopSubagents(this.host.context, agent, true));
+    void this.track(ticketId, stopSubagents(this.host.context, agent, true));
     const left = this.left.get(ticketId) ?? { jobs: new Set<string>(), collect: new AbortController() };
     this.left.set(ticketId, left);
     for (const job of runningJobs(this.host.context, agent.id, left.jobs)) {

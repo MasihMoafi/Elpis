@@ -67,7 +67,7 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts 
             {edit !== undefined ? "Recover unsent edit" : "Recover unsent message"}{rows.length > 1 ? ` ${index + 1}` : ""}
           </DisclosureSummary>
           {uncertain && <p>Delivery unconfirmed. Check the conversation before sending again.</p>}
-          <p className="whitespace-pre-wrap break-words py-2" dir="auto">{text}</p>
+          <pre className="whitespace-pre-wrap break-words py-2 [font:inherit]" dir="auto">{text}</pre>
           {files.length > 0 && <p>Files: {files.map(part => part.name).join(", ")}</p>}
           <div className="flex flex-wrap items-center gap-2">
             {text && <CopyButton label="Copy unsent message" text={() => text} />}
