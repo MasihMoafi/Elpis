@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { once } from "node:events";
+import { createRequire } from "node:module";
 import { createLoveSpot } from "./love-spot-store.cts";
 import { createMatildaCompanion, PYTHON } from "./matilda-companion.mts";
 
@@ -118,7 +119,12 @@ test("one pin choice persists across every page and never changes board contents
   const f = await fixture(t),
     before = await f.store.read();
   assert.equal((await f.companion.read("one")).pinned, false);
-  await Promise.all([f.companion.act({ action: "pin", page: "one" }), f.companion.act({ action: "pin", page: "two" })]);
+  const pins = await Promise.all([f.companion.act({ action: "pin", page: "one" }), f.companion.act({ action: "pin", page: "two" })]);
+  const require = createRequire(import.meta.url);
+  for (const file of ["./matilda-face.cts", "./matilda-board-faces.cts"])
+    assert.equal(require.cache[require.resolve(file)]?.loaded, undefined, `pinning loaded ${file}`);
+  const { FACE_DATA_URL } = (await import("./matilda-face.cts")).default;
+  for (const pin of pins) assert.equal(pin.face, FACE_DATA_URL);
   const peer = createLoveSpot({ directory: f.directory, screenshots: path.join(f.directory, "shots") });
   t.after(() => peer.close());
   const reopened = createMatildaCompanion({ store: peer, env: f.env });

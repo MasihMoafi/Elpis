@@ -15,6 +15,7 @@ import {
 import { internal_chatModel } from "./client-context.mts";
 import { internal_mutate } from "./client-mutation.mts";
 import { internal_browserOptions, internal_rpc } from "./client-rpc.mts";
+import { desktopStart } from "./client-turn-origin.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ClientState } from "./client-state.mts";
 import type { MessageVersions } from "./message-versions.mts";
@@ -418,9 +419,9 @@ export async function internal_startTurn(
   const additionalContext = await delegationContext(this, clientState, thread.id, {
     model, effort: params.effort ?? thread.reasoningEffort, inbox: source === "inbox",
   });
-  const result = await internal_rpc(this, clientState, "turn/start", {
+  const result = await desktopStart(clientState, thread.id, () => internal_rpc(this, clientState, "turn/start", {
     ...params, additionalContext: { ...params.additionalContext, ...additionalContext },
-  });
+  }));
   if (result.turn?.id && typeof model === "string" && model.trim())
     clientState.liveTurnModels.set(`${thread.id}:${result.turn.id}`, model);
   const continuation = await clientState.rewindHistory.invalidate(thread.id);

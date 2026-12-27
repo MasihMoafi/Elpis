@@ -88,6 +88,7 @@ export function internal_attach(
 
 export function internal_forgetSubscription(this: DesktopClient, clientState: ClientState, id: unknown) {
   clientState.owned.delete(id);
+  clientState.desktopTurns.delete(id);
   clientState.delegationContexts.delete(id);
   clientState.historyOnly.delete(id);
   for (const [key, approval] of clientState.approvals)

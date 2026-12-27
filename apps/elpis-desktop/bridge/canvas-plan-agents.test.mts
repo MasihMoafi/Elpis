@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { BridgeError } from "./client.mts";
 import { planCanvas } from "./canvas-plan.mts";
+import { providersSnapshot } from "./provider-projections.mts";
 import { THREAD, FOLDERS, WHY, PLAN, BODY, clone, fakeClient, plan, refused, DIRECT, REFUSALS } from "./canvas-plan.fixtures.mts";
 
 test("plans in one ephemeral, read-only, no-approval conversation on the background model, with a schema for the answer", async () => {
@@ -175,6 +176,50 @@ test("managed policy and exhausted subscriptions stop explicit Mother planning",
   });
   await refused(planCanvas(exhausted, { ...BODY, motherModel: { model: "claude/sonnet" } }), 409, /Mother model/);
   assert.deepEqual(exhausted.sent, []);
+});
+
+test("zero add-on credits leave available ChatGPT plan capacity usable without a billing switch", async () => {
+  const motherModel = { model: "gpt-6-luna", provider: "openai" };
+  const paid = { model: "openai-credits/gpt-6-luna", isDefault: true };
+  const catalog = [paid, motherModel];
+  const clientFor = (usedPercent: number, account: Parameters<typeof providersSnapshot>[0]["account"] = {
+    account: { type: "chatgpt", planType: "pro" },
+  }) => {
+    const client = motherClient();
+    Object.assign(client, {
+      models: async () => ({ data: catalog }),
+      providers: async () => providersSnapshot({
+        account,
+        limits: {
+          rateLimits: {
+            limitId: "codex",
+            primary: { usedPercent },
+            credits: { hasCredits: false, unlimited: false, balance: "0" },
+          },
+        },
+        models: catalog,
+        env: {},
+      }),
+    });
+    return client;
+  };
+  const starts = (client: ReturnType<typeof motherClient>) =>
+    client.sent.filter(row => row.method === "thread/start").map(({ params }) => [params.model, params.modelProvider]);
+  const available = clientFor(89);
+  assert.deepEqual(await planCanvas(available, { ...BODY, motherModel }), PLAN);
+  assert.deepEqual(starts(available), [[motherModel.model, "openai"]]);
+
+  const full = clientFor(100);
+  await refused(planCanvas(full, { ...BODY, motherModel }), 409, /usage limits/);
+  assert.deepEqual(full.sent, []);
+  for (const account of [{ error: "Sign-in expired" }, { account: null }]) {
+    const disconnected = clientFor(89, account);
+    await refused(planCanvas(disconnected, { ...BODY, motherModel }), 409, /reconnect/);
+    assert.deepEqual(disconnected.sent, []);
+  }
+
+  assert.deepEqual(await planCanvas(full, { ...BODY, motherModel: { model: paid.model } }), PLAN);
+  assert.deepEqual(starts(full), [[paid.model, undefined]]);
 });
 
 test("an explicit Mother turn failure never retries on a default model", async () => {

@@ -34,12 +34,30 @@ export function measure(root: number, proc = '/proc') {
   return { mib: kib / 1024, count: pids.length, byProcessKiB, helpers };
 }
 
-export function reportMemory(results: ReadonlyMap<string, number[]>) {
+type Tree = ReturnType<typeof measure>;
+
+export function wholeAppMiB(phase: string, binary: string, desktop: Tree, backend: Tree,
+  tools: Pick<Tree, 'count' | 'mib'>) {
+  // Process counts alone let unrelated children stand in for the engine or renderer.
+  function requireProcess(tree: Tree, label: string) {
+    assert.ok((tree.byProcessKiB[label] ?? 0) > 0, `${phase}: missing memory for ${label}`);
+  }
+  requireProcess(desktop, 'electron');
+  requireProcess(desktop, 'renderer');
+  requireProcess(backend, 'acp-bridge.mts');
+  requireProcess(backend, path.basename(binary));
+  // The agents helper may exit when chats unload.
+  if (phase === 'five-chats') requireProcess(backend, 'elpis-agents-mcp.mts');
+  assert.ok(phase === 'idle' ? tools.count === 0 && tools.mib === 0 : tools.count === 1 && tools.mib > 0,
+    `${phase}: unexpected provider memory or process count`);
+  return desktop.mib + backend.mib + tools.mib;
+}
+
+export function reportMemory(results: ReadonlyMap<string, number[]>, experiment?: string) {
   function range(key: string) {
-    const samples = results.get(key);
-    assert.ok(samples?.length === 3 && samples.every(n => Number.isSafeInteger(n * 1024) && n > 0),
+    const sorted = [...(results.get(key) ?? [])].sort((a, b) => a - b);
+    assert.ok(sorted.length === 3 && sorted.every(n => Number.isSafeInteger(n * 1024) && n > 0),
       `Expected three positive MiB totals at KiB precision for ${key}`);
-    const sorted = [...samples].sort((a, b) => a - b);
     console.log('median MiB', key, sorted[1], 'range', sorted[0], sorted[2]);
     return { min: sorted[0]!, max: sorted[2]! };
   }
@@ -47,6 +65,7 @@ export function reportMemory(results: ReadonlyMap<string, number[]>) {
   for (const phase of ['startup', 'one-chat', 'five-chats', 'settled', 'idle']) {
     const node = range('node ' + phase);
     const rust = range('rust ' + phase);
+    if (experiment) range(experiment + ' ' + phase);
     assert.ok(rust.min <= node.max, `${phase}: every native run used more memory than every Node run`);
     if (phase === 'five-chats') {
       assert.ok(rust.max < node.min, 'five-chats: overlapping memory ranges, savings inconclusive');

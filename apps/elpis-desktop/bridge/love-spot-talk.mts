@@ -25,7 +25,7 @@ import { splitPainting, withoutPainting } from "./love-spot-painting.cts";
 import { LOVE_SPOT_AUDIO } from "../lib/love-spot-audio.mts";
 import { loveSpotContextIndices } from "../lib/love-spot-context.mts";
 import loveSpotModel from "../lib/love-spot-model.cts";
-import { replyPortrait } from "./matilda-face.cts";
+import { parsePortrait } from "./matilda-portrait.cts";
 import voiceHandoff from "./voice-handoff.cts";
 
 const { LOVE_SPOT_EFFORT, LOVE_SPOT_MODEL, loveSpotEffort, preferLoveSpotAstra } = loveSpotModel;
@@ -174,7 +174,7 @@ function createSession({
       item: {
         ...entry.item,
         ...(notice ? { noticeSource: noticeLookup(entry.item.id, raw) } : {}),
-        portrait: replyPortrait(raw).expression,
+        portrait: parsePortrait(raw).expression,
         text: visible,
       },
     };
@@ -358,13 +358,13 @@ function createSession({
         .join("\n\n")
         .trim();
       const affectionate = (completed &&
-        answers.findLast(item => ["kissSoft", "kissPuckered"].includes(replyPortrait(item.text).expression))) as
+        answers.findLast(item => ["kissSoft", "kissPuckered"].includes(parsePortrait(item.text).expression))) as
         Item | undefined;
       if (affectionate?.id && threadId)
         heartReaction = {
           threadId,
           itemId: affectionate.id,
-          portrait: replyPortrait(affectionate.text).expression,
+          portrait: parsePortrait(affectionate.text).expression,
         };
       const { note, shapes } = splitPainting(final);
       const origin = turnPages.get(turn.id);

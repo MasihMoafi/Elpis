@@ -49,6 +49,7 @@ export function WorkspaceAlertArea({
   const conversationError = stopError ?? (selected ? runtimeNotices[selected.id] : undefined);
   return (
     <WorkspaceNotices
+      threadId={selected?.id}
       {...(connection !== undefined ? { connection } : {})}
       rewind={
         selected &&

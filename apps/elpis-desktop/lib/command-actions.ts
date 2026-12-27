@@ -127,11 +127,7 @@ export function createCommandActions({
     focusComposer();
   }
   function compactChat(thread: Thread, guidance?: string) {
-    const cancel = beginCompaction(thread.id);
-    api(`/threads/${encodeURIComponent(thread.id)}/compact`, guidance ? { instructions: guidance } : {}).catch(e => {
-      cancel();
-      setError(errorText(e));
-    });
+    void beginCompaction(thread.id, guidance).catch(e => setError(errorText(e)));
   }
   async function exportChat(thread: Thread) {
     try {

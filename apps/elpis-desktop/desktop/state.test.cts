@@ -493,3 +493,16 @@ test("pinned chats, Matilda position and terminal height persist across a deskto
   await assert.rejects(store.set("elpis-pinned-chats-v2", pins), /Unsupported/);
   await assert.rejects(store.set("elpis-terminal-height:other", "360"), /Unsupported/);
 });
+
+test("a context reminder follows one chat across windows and restarts", async t => {
+  const f = windows(t), a = f.open(1), b = f.open(2);
+  const key = "elpis-context-reminder-v1:chat-1";
+  await a.storage.saveItem(key, "armed");
+  await f.settle();
+  assert.equal(b.storage.getItem(key), "armed");
+  assert.equal(b.storage.getItem("elpis-context-reminder-v1:chat-2"), null);
+  await b.storage.saveItem(key, "dismissed");
+  await f.settle();
+  assert.equal(createStateStore(f.file).read()[key], "dismissed");
+  await assert.rejects(() => createStateStore(f.file).set("elpis-context-reminder-v1:../work", "armed"), /Unsupported/);
+});

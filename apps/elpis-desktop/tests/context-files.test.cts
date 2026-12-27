@@ -450,3 +450,221 @@ for (const slow of ['files', 'usage'] as const) test(`Context opens before slow 
     assert.deepEqual(f.errors, []);
   } finally { release(); await f.close(); }
 });
+
+for (const hidden of [false, true]) test(`context reminder warns once, without sending or compacting (${hidden ? 'hidden ring' : 'visible ring'})`, async t => {
+  let used = 249999;
+  const f = await fixture({
+    width: hidden ? 900 : 916, height: hidden ? 730 : 625, colorScheme: hidden ? 'dark' : 'light',
+    storage: { 'elpis-preferences-v1': JSON.stringify({ showContextUsage: !hidden, accent: hidden ? 'teal' : 'violet',
+      interfaceFont: 'serif', chatFont: 'serif', interfaceSize: 's' }) },
+    routes: {
+      ...contextRoutes(),
+      '/api/threads/chat-a/context': () => ({
+        threadId: 'chat-a', ledger: { used, window: 828400, categories: [{ id: 'agentMessages', label: 'Agent messages', tokens: used }] },
+        compact: { available: true },
+      }),
+      '/api/threads/chat-a/compact': () => ({}),
+    },
+  });
+  t.after(() => f.close());
+  const { page, composer } = f;
+  const popup = popupOf(page);
+  const reminder = popup.getByRole('switch', { name: 'Notify at 250k tokens' });
+  const dismiss = page.getByRole('button', { name: 'Dismiss context reminder' });
+  const ring = page.locator('.composer .context-ring');
+  const show = async () => {
+    if (hidden) {
+      await composer.fill('/context');
+      await composer.press('Enter');
+    } else await ring.click();
+    await popup.waitFor();
+    await reminder.waitFor({ timeout: 3000 });
+  };
+  const measure = (threadId: string, totalTokens: number) => {
+    if (threadId === 'chat-a') used = totalTokens;
+    f.emit('message', { method: 'thread/tokenUsage/updated', params: { threadId,
+      tokenUsage: { last: { totalTokens }, total: { totalTokens: 7000000 }, modelContextWindow: 828400 } } });
+  };
+  await f.open('chat-a');
+  if (hidden) await page.setViewportSize({ width: 600, height: 730 });
+  await show();
+  assert.equal(await reminder.isChecked(), false);
+  await reminder.focus();
+  await reminder.press('Space');
+  await popup.getByRole('switch', { name: 'Notify at 250k tokens', checked: true }).waitFor();
+  const file = popup.getByRole('switch', { name: 'Include GOAL.md', exact: true });
+  const a = await reminder.boundingBox(), b = await file.boundingBox();
+  assert(a && b);
+  assert.deepEqual([a.x, a.width, a.height], [b.x, b.width, b.height]);
+  console.log('Context switch geometry', hidden ? 'narrow' : 'laptop', [a.x, a.width, a.height], [b.x, b.width, b.height]);
+  await captureReview(page, hidden ? 'context-reminder-narrow' : 'context-reminder');
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  await composer.fill('Draft متن');
+  const send = page.locator('.composer .composer-controls button:visible').last();
+  const edge = await send.boundingBox();
+  assert(edge);
+  measure('chat-b', 300000);
+  measure('chat-a', 249999);
+  await animationFrames(page);
+  assert.equal(await dismiss.count(), 0, 'another chat, rounded 250k and lifetime usage do not trigger it');
+  measure('chat-a', 250000);
+  await dismiss.waitFor();
+  assert(await focused(composer));
+  assert.equal(await composer.inputValue(), 'Draft متن');
+  assert.deepEqual(await send.boundingBox(), edge, 'the notice stays out of the composer');
+  const gap = await dismiss.evaluate(button => {
+    const row = button.closest('.error-banner')!, fold = document.querySelector('.composer-toggle')!;
+    return fold.getBoundingClientRect().top - row.getBoundingClientRect().bottom;
+  });
+  assert.ok(gap >= 8, `Fold handle needs 8px clear of the reminder, got ${gap}`);
+  console.log('Reminder clearance', hidden ? 'narrow' : 'laptop', gap);
+  await captureReview(page, hidden ? 'context-alert-narrow' : 'context-alert');
+  await dismiss.click();
+  measure('chat-a', 260000);
+  await animationFrames(page);
+  assert.equal(await dismiss.count(), 0);
+  if (hidden) await page.setViewportSize({ width: 900, height: 730 });
+  await page.reload();
+  await f.open('chat-a');
+  if (hidden) await page.setViewportSize({ width: 600, height: 730 });
+  await show();
+  assert(await reminder.isChecked(), 'opt-in survived reopening');
+  assert.equal(await dismiss.count(), 0, 'dismissal survives reopening');
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  measure('chat-a', 63000);
+  await animationFrames(page);
+  measure('chat-a', 252000);
+  await dismiss.waitFor();
+  assert.equal(f.posts.filter(post => /\/(compact|turns)$/.test(post.path)).length, 0);
+  await show();
+  const compact = popup.getByRole('button', { name: 'Compact session' });
+  await compact.waitFor();
+  await captureReview(page, hidden ? 'context-choice-narrow' : 'context-choice');
+  await compact.click();
+  await popup.waitFor({ state: 'hidden' });
+  assert.equal(f.posts.filter(post => post.path.endsWith('/compact')).length, 1, 'only a deliberate click compacts');
+  assert.equal(f.posts.filter(post => post.path.endsWith('/turns')).length, 0);
+  await show();
+  await reminder.click();
+  await dismiss.waitFor({ state: 'hidden' });
+  await popup.getByRole('switch', { name: 'Notify at 250k tokens', checked: false }).waitFor();
+  assert.deepEqual(f.errors, []);
+});
+
+test('queued compaction stays visible while drafting, belongs to one chat and clears on handoff', async t => {
+  const f = await fixture({ routes: {
+    ...contextRoutes(),
+    '/api/threads/chat-a/compact': () => ({}),
+    '/api/threads/chat-b/context': () => ({ threadId: 'chat-b', ledger: { used: 10000, window: 200000, categories: [] } }),
+    '/api/threads/chat-b/session-context': () => ({ files: [], goal: null }),
+  } });
+  t.after(() => f.close());
+  const { page, composer } = f;
+  const ring = page.locator('.composer .context-ring');
+  const popup = popupOf(page);
+  const queued = 'Compaction queued for the end of this reply.';
+  await f.open('chat-a');
+  f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 'working' } } });
+  await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+  for (const command of ['/compact keep decisions', '/compact']) {
+    await composer.fill(command);
+    await composer.press('Enter');
+  }
+  await composer.fill('Draft متن');
+  await ring.hover();
+  await page.getByRole('tooltip').getByText(queued, { exact: true }).waitFor();
+  assert.ok(await focused(composer));
+  assert.equal(await composer.inputValue(), 'Draft متن');
+  await captureReview(page, 'context-queued-tooltip');
+  await ring.click();
+  await popup.getByText(queued, { exact: true }).waitFor();
+  await captureReview(page, 'context-queued');
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  assert.equal(await composer.inputValue(), 'Draft متن');
+  await f.open('chat-b');
+  await ring.click();
+  await popup.getByText(/10k \/ 200k/).waitFor();
+  assert.equal(await popup.getByText(queued).count(), 0);
+  assert.equal(f.posts.filter(post => post.path.endsWith('/compact')).length, 0);
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  const handoff = page.waitForResponse('**/api/threads/chat-a/compact');
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 'working', status: 'completed' } } });
+  await handoff;
+  await f.open('chat-a');
+  await ring.click();
+  await popup.getByText(/50k \/ 200k/).waitFor();
+  assert.equal(await popup.getByText(queued).count(), 0);
+  assert.deepEqual(f.posts.filter(post => /\/(compact|turns|steer)$/.test(post.path)),
+    [{ path: '/api/threads/chat-a/compact', body: { instructions: 'keep decisions' } }]);
+  assert.deepEqual(f.errors, []);
+});
+
+test('hidden ring exposes the armed threshold through /context until cancellation', async t => {
+  const f = await fixture({ width: 900, height: 730, colorScheme: 'dark', routes: contextRoutes(),
+    storage: { 'elpis-preferences-v1': JSON.stringify({ showContextUsage: false }) } });
+  t.after(() => f.close());
+  const { page, composer } = f;
+  const popup = popupOf(page);
+  const command = async (text: string) => { await composer.fill(text); await composer.press('Enter'); };
+  await f.open('chat-a');
+  await page.setViewportSize({ width: 600, height: 730 });
+  await command('/compact 200k');
+  await composer.fill('Draft متن');
+  assert.equal(await page.locator('.composer .context-ring').count(), 0);
+  await command('/context');
+  await popup.getByText('Compacts once at 200,000 tokens.', { exact: true }).waitFor();
+  await captureReview(page, 'context-armed-narrow');
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  assert.ok(await focused(composer));
+  await command('/compact cancel');
+  await command('/context');
+  await popup.getByText(/50k \/ 200k/).waitFor();
+  assert.equal(await popup.getByText(/Compacts once/).count(), 0);
+  assert.equal(f.posts.filter(post => /\/(compact|turns|steer)$/.test(post.path)).length, 0);
+  assert.deepEqual(f.errors, []);
+});
+
+test('the ring and slash command share one compaction even while its turn is starting', async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ routes: {
+    ...contextRoutes(),
+    '/api/threads/chat-a/context': () => ({ threadId: 'chat-a',
+      ledger: { used: 140000, window: 200000, categories: [] }, compact: { available: true } }),
+    '/api/threads/chat-a/compact': async () => { await held; return {}; },
+  } });
+  t.after(async () => { release(); await f.close(); });
+  const { page, composer } = f;
+  const popup = popupOf(page);
+  const ring = page.locator('.composer .context-ring');
+  const compact = popup.getByRole('button', { name: 'Compact session' });
+  const command = async (text: string) => { await composer.fill(text); await composer.press('Enter'); };
+  const writes = () => f.posts.filter(post => /\/(compact|turns|steer)$/.test(post.path));
+  await f.open('chat-a');
+  await command('/compact 180');
+  await ring.click();
+  await popup.getByText('Compacts once at 180,000 tokens.', { exact: true }).waitFor();
+  await compact.click();
+  await popup.getByRole('button', { name: 'Starting compaction…', disabled: true }).waitFor();
+  f.emit('message', { method: 'thread/tokenUsage/updated', params: { threadId: 'chat-a',
+    tokenUsage: { last: { totalTokens: 180000 }, modelContextWindow: 200000 } } });
+  release();
+  await popup.waitFor({ state: 'hidden' });
+  await command('/compact');
+  await page.getByText('Compaction already requested.', { exact: true }).waitFor();
+  await ring.click();
+  await popup.getByRole('button', { name: 'Starting compaction…', disabled: true }).waitFor();
+  assert.equal(await popup.getByText(/Compacts once/).count(), 0);
+  assert.deepEqual(writes(), [{ path: '/api/threads/chat-a/compact', body: {} }]);
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a',
+    turn: { id: 'compact-once', status: 'completed', items: [{ type: 'contextCompaction', id: 'compact-item' }] } } });
+  await compact.waitFor();
+  assert.ok(await compact.isEnabled());
+  assert.equal(writes().length, 1);
+  assert.deepEqual(f.errors, []);
+});

@@ -1,24 +1,12 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { recordChatStep } from "@/lib/chat-undo";
+import { deviceItemSubscription } from "@/lib/device-item-subscription";
 import { appStorage } from "@/lib/projects";
 
 const changed = "elpis-message-visibility";
 const prefix = "elpis-hidden-messages-v1:";
 
-function subscribe(refresh: () => void) {
-  const update = (key: string | null) => {
-    if (!key || key.startsWith(prefix)) refresh();
-  };
-  const storage = (event: StorageEvent) => update(event.key);
-  const off = window.elpisDesktop?.storage?.onChange?.(update);
-  window.addEventListener("storage", storage);
-  window.addEventListener(changed, refresh);
-  return () => {
-    off?.();
-    window.removeEventListener("storage", storage);
-    window.removeEventListener(changed, refresh);
-  };
-}
+const subscribe = deviceItemSubscription(prefix, changed);
 
 function read(raw: string | null) {
   try {

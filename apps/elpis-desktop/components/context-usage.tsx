@@ -8,9 +8,12 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSy
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Switch } from "@/components/ui/switch";
+import { measureContextReminder, REMINDER_LABEL, REMINDER_TOKENS, setContextReminder, useContextReminder } from "@/lib/context-reminder";
 import { ContextFiles, contextRequest, contextSaveIssue, type ContextSaveIssue } from "@/components/context-files";
-import { api, retryableReadError } from "@/lib/api";
+import { retryableReadError } from "@/lib/api";
 import { cacheUse, reconciledCategories } from "@/bridge/token-accounting.mts";
+import { beginCompaction, useAwaitingCompaction, useCompactionPlan } from "@/lib/follow-ups";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
 import { useComposerDisplay } from "@/components/composer-visibility";
@@ -145,7 +148,13 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       window.removeEventListener(TOGGLE_CONTEXT_EVENT, toggle);
     };
   }, []);
-  const watching = Boolean(threadId) && (showContextUsage || opened);
+  const plan = useCompactionPlan(threadId);
+  const starting = useAwaitingCompaction(threadId ?? "");
+  const compactionStatus = plan === "queued"
+    ? "Compaction queued for the end of this reply."
+    : typeof plan === "number" ? `Compacts once at ${plan.toLocaleString("en-US")} tokens.` : null;
+  const reminder = useContextReminder(threadId);
+  const watching = Boolean(threadId) && (showContextUsage || opened || reminder !== null);
   useEffect(() => {
     if (!threadId || !watching) return;
     let disposed = false,
@@ -216,6 +225,9 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   }, [threadId, watching, opened]);
   const current = threadId && read?.threadId === threadId ? read : null,
     ledger = current?.ledger ?? null;
+  useEffect(() => {
+    if (threadId && current) measureContextReminder(threadId, current.ledger.used);
+  }, [threadId, current]);
   const contentReady = !threadId || (filesReady && current !== null);
   useEffect(() => {
     if (!opened) {
@@ -273,11 +285,11 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     setOpened(next);
   };
   const compact = async () => {
-    if (!threadId || (request && !request.error)) return;
+    if (!threadId || plan === "queued" || starting || (request && !request.error)) return;
     const pending = { threadId };
     setRequest(pending);
     try {
-      await api(`/threads/${encodeURIComponent(threadId)}/compact`, {});
+      await beginCompaction(threadId);
       setRequest(previous => previous === pending ? null : previous);
       if (ringRef.current?.dataset.owner === threadId) setOpened(false);
     } catch (e) {
@@ -304,7 +316,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   };
   return (
     <Popover open={opened} onOpenChange={onOpenChange} triggerId={triggerId}>
-      <Tooltip content={tooltip} suppressed={opened}>
+      <Tooltip content={tooltip} detail={compactionStatus} suppressed={opened}>
         <PopoverTrigger
           ref={ringRef}
           id={triggerId}
@@ -331,6 +343,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
         className="context-ledger"
         style={{ visibility: revealed ? undefined : "hidden" }}
       >
+        {compactionStatus && <p className="context-ledger-note" role="status">{compactionStatus}</p>}
         <LedgerView
           ledger={ledger}
           cache={current?.cache ?? null}
@@ -339,10 +352,11 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
           expanded={expanded}
           onToggle={() => setExpanded(value => !value)}
           compact={
-            ledger && used !== null && capacity && pct >= COMPACT_FROM_PERCENT && current?.compact
+            ledger && used !== null && capacity && (pct >= COMPACT_FROM_PERCENT || (reminder && used >= REMINDER_TOKENS)) && current?.compact
               ? {
                   ...current.compact,
-                  ...(request && !request.error ? { starting: true, available: false } : {}),
+                  ...(plan === "queued" ? { available: false, reason: "Compaction is already queued." } : {}),
+                  ...(starting || (request && !request.error) ? { starting: true, available: false } : {}),
                   run: () => {
                     void compact();
                   },
@@ -350,6 +364,19 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
               : null
           }
         />
+        {threadId && (reminder || (capacity && capacity >= REMINDER_TOKENS)) && (
+          <label className="context-ledger-reminder">
+            <Switch
+              size="sm"
+              checked={reminder !== null}
+              onCheckedChange={enabled => {
+                const state = used !== null && used >= REMINDER_TOKENS ? "reached" : "armed";
+                setContextReminder(threadId, enabled ? state : null);
+              }}
+            />
+            Notify at {REMINDER_LABEL}
+          </label>
+        )}
         {request?.error && <p className="context-ledger-note" role="alert">{request.error}</p>}
         {opened && threadId && (
           <ContextFiles

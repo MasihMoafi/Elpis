@@ -15,7 +15,7 @@ import { z } from "zod";
 type Connection = ReturnType<typeof connectAppServer>;
 type Model = { id: string; description?: string; displayName?: string; supportedReasoningEfforts?: { reasoningEffort: string }[] };
 type Notification = { threadId?: string; delta?: string; turn?: { id?: string; status?: string; error?: unknown }; item?: { type?: string; command?: string; text?: string } };
-type Run = { label: string; model?: string | undefined; conn: Connection; status?: string; text?: string; commands?: (string | undefined)[]; error?: unknown; turnId?: string | null; done?: Promise<void>; parentThreadId?: string; recovered?: boolean; released?: boolean };
+type Run = { mailbox?: { leave: () => void; turnId: string | null }; label: string; model?: string | undefined; conn: Connection; status?: string; text?: string; commands?: (string | undefined)[]; error?: unknown; turnId?: string | null; done?: Promise<void>; parentThreadId?: string; recovered?: boolean; released?: boolean };
 type ActiveRun = Run & { status: string; text: string; commands: (string | undefined)[]; turnId: string | null; done: Promise<void> };
 type ReportRun = Pick<ActiveRun, 'label' | 'model' | 'status' | 'text' | 'commands'> & { error?: unknown };
 type MemoryResult = { error?: string; enabled?: boolean; description?: string; memoryEditsDescription?: string; checkpointDescription?: string; memoryChanged?: boolean; checkpointChanged?: boolean };
@@ -94,6 +94,9 @@ registerMatildaTools(server);
 
 // One entry per delegated thread this server has run: its active turn and what it produced.
 const runs = new Map<string, Run>();
+// Private host opt-in. Ordinary, resumed and provider-backed delegates never join.
+const prepareMail = BRIDGE && process.env.ELPIS_SIBLING_MAIL === "1"
+  ? (await import("./sibling-mail.mts")).createSiblingMail() : undefined;
 
 function report(threadId: string, run: ReportRun = runs.get(threadId) as ReportRun) {
   return [
@@ -114,6 +117,8 @@ function startTurn(threadId: string, task: string) {
     const finish = (status: string, error?: unknown) => {
       if (run.status !== "running") return;
       clearTimeout(timer);
+      run.mailbox?.leave();
+      delete run.mailbox;
       run.conn.listeners.delete(l);
       Object.assign(run, { status, error: error ?? null, turnId: null });
       // Keep the report, not a private engine. A follow-up reopens the saved
@@ -129,7 +134,10 @@ function startTurn(threadId: string, task: string) {
     const l: Parameters<Connection['listeners']['add']>[0] = (m) => {
       const params = m.params as Notification | undefined;
       if (params?.threadId !== threadId) return;
-      if (m.method === "turn/started") run.turnId = params.turn?.id ?? run.turnId;
+      if (m.method === "turn/started") {
+        if (run.mailbox && (!params.turn?.id || (run.turnId && run.turnId !== params.turn.id))) run.mailbox.leave();
+        run.turnId = params.turn?.id ?? run.turnId;
+      }
       if (m.method === "item/agentMessage/delta") run.text += params.delta ?? "";
       // A provider can deliver a final answer with no deltas. A completed message
       // replaces its streamed preview so the answer is never counted twice.
@@ -140,7 +148,17 @@ function startTurn(threadId: string, task: string) {
     };
     run.conn.listeners.add(l);
     run.conn.call("turn/start", { threadId, input: [{ type: "text", text: task, text_elements: [] }] })
-      .then((r) => { run.turnId ??= r?.turn?.id ?? null; })
+      .then((r) => {
+        if (run.status !== "running") return;
+        const id = r?.turn?.id;
+        // Only the reply to this launch pins a mailbox. Notifications must agree
+        // with it and may never transfer a queue to a later turn.
+        if (run.mailbox) {
+          if (typeof id !== "string" || !id || id.trim() !== id || (run.turnId && run.turnId !== id)) run.mailbox.leave();
+          else run.mailbox.turnId = id;
+        }
+        run.turnId ??= id ?? null;
+      })
       .catch((e) => finish("failed", e));
   });
 }
@@ -212,6 +230,22 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
     },
   );
 
+  const directDelegate = z.object({
+    label: z.string().optional().describe("For a new helper, give a short, distinct assignment title for the agent list, such as 'Review imports'. Omit paths and setup instructions."),
+    task: z.string().describe("Complete instructions for the agent; it does not see this conversation."),
+    thread_id: z.string().optional().describe("Continue this earlier delegated thread instead of starting a new one."),
+    wait: z.boolean().default(true).describe("Wait for the answer (true) or return the thread id at once (false)."),
+    model: z.string().default("gpt-6.1-sol").describe("A model id from list_models, e.g. gpt-6-luna, gpt-6-astra, agy/gemini-3.8-flash-high, claude/haiku."),
+    provider: z.string().default("openai").describe("Only for engine models: openai (sign-in) or another configured Elpis provider."),
+    effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]).optional().describe("Reasoning effort, if the model has levels; omit for its default."),
+    cwd: z.string().optional().describe("Working folder; defaults to Claude's folder."),
+    allow_writes: z.boolean().default(true).describe("Let the agent change files in the folder (the default); false keeps it read-only."),
+  });
+  const pairedDelegate = directDelegate.extend({
+    sibling_mail: z.union([z.literal(true), z.string().min(1)]).optional().describe(
+      "Only for an authorized pair in this turn. Start the first new helper with true and wait=false, then give its exact ID for the second. Both must stay active."),
+  });
+  const delegateSchema: z.ZodType<z.output<typeof pairedDelegate>> = prepareMail ? pairedDelegate : directDelegate.strict();
   server.registerTool(
     "delegate",
     {
@@ -221,24 +255,19 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
         "or Claude (claude/...). It works in the given folder with its own tools and returns its final answer and the commands it ran. " +
         "Pass thread_id only for a direct child this chat spawned; it keeps that conversation. " +
         "Pass wait=false to return at once and follow it with delegate_status, delegate_steer and delegate_stop.",
-      inputSchema: {
-        label: z.string().optional().describe("For a new helper, give a short, distinct assignment title for the agent list, such as 'Review imports'. Omit paths and setup instructions."),
-        task: z.string().describe("Complete instructions for the agent; it does not see this conversation."),
-        thread_id: z.string().optional().describe("Continue this earlier delegated thread instead of starting a new one."),
-        wait: z.boolean().default(true).describe("Wait for the answer (true) or return the thread id at once (false)."),
-        model: z.string().default("gpt-6.1-sol").describe("A model id from list_models, e.g. gpt-6-luna, gpt-6-astra, agy/gemini-3.8-flash-high, claude/haiku."),
-        provider: z.string().default("openai").describe("Only for engine models: openai (sign-in) or another configured Elpis provider."),
-        effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]).optional().describe("Reasoning effort, if the model has levels; omit for its default."),
-        cwd: z.string().optional().describe("Working folder; defaults to Claude's folder."),
-        allow_writes: z.boolean().default(true).describe("Let the agent change files in the folder (the default); false keeps it read-only."),
-      },
+      inputSchema: delegateSchema,
     },
-    async ({ task, label, thread_id, wait, model, provider, effort, cwd, allow_writes }, extra) => {
+    async ({ task, label, thread_id, wait, model, provider, effort, cwd, allow_writes, sibling_mail }, extra) => {
       const blocked = await delegationBlock();
       if (blocked) return blocked;
       // A Claude chat's server is started for that chat; an engine chat's names its thread in each call (A37).
       const parent = callingChat(extra);
       if (!parent && (thread_id || BRIDGE)) return denied();
+      const unavailable = () => ({ content: [{ type: "text" as const, text: "Sibling mailbox unavailable." }], isError: true });
+      const invitation = sibling_mail !== undefined && parent && thread_id === undefined && allow_writes &&
+          provider === "openai" && !bridgedModel(model) && !(sibling_mail === true && wait)
+        ? prepareMail?.(parent, extra._meta, sibling_mail) : undefined;
+      if (sibling_mail !== undefined && !invitation) return unavailable();
       let threadId = thread_id;
       let opened: Run | undefined;
       if (threadId) {
@@ -279,6 +308,7 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
           await conn.ready;
           started = await conn.call("thread/start", {
             cwd: folder, model, ...(bridgedModel(model) ? {} : { modelProvider: provider }), approvalPolicy: "never",
+            ...invitation?.start,
             sandbox: allow_writes ? "workspace-write" : "read-only",
             ...(effort && { config: { model_reasoning_effort: effort } }),
             // Through the bridge, which also scopes the helper; on the engine alone, the engine
@@ -287,6 +317,7 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
           });
         } catch (error) {
           conn.close();
+          if (invitation) return unavailable();
           return { content: [{ type: "text", text: `Could not start helper: ${(error as Error).message ?? JSON.stringify(error)}` }], isError: true };
         }
         threadId = started.thread.id;
@@ -300,7 +331,16 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
         opened?.conn.close();
         return changed ?? { content: [{ type: "text", text: `Thread ${threadId} is already working.` }], isError: true };
       }
-      if (opened) runs.set(threadId, { ...opened, ...(parent ? { parentThreadId: parent } : {}) });
+      if (invitation && opened) {
+        const run = opened;
+        const leave = invitation.join({ id: threadId, conn: run.conn, turn: () => run.mailbox?.turnId ?? null });
+        if (!leave) { run.conn.close(); return unavailable(); }
+        run.mailbox = { leave, turnId: null };
+      }
+      if (opened) {
+        if (parent) opened.parentThreadId = parent;
+        runs.set(threadId, opened);
+      }
       startTurn(threadId, task);
       if (wait) await (runs.get(threadId) as ActiveRun).done;
       const run = runs.get(threadId) as ActiveRun;
@@ -343,6 +383,7 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
       if (!turnId) {
         return { content: [{ type: "text", text: `Thread ${thread_id} is not working now (${run.status}).` }] };
       }
+      run.mailbox?.leave();
       try {
         await run.conn.call("turn/interrupt", { threadId: thread_id, turnId });
       } catch (error) {

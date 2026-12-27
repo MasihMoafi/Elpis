@@ -1,3 +1,4 @@
+import { revokeSiblingMail } from "./bridge-helper-permissions.mts";
 import { addSubscriptionModels } from "./bridge-model-list.mts";
 import { listField } from "./bridge-thread-list.mts";
 import type { ResumeResult,HelperScope,EngineThread,Ceiling } from "./bridge-types.mts";
@@ -98,6 +99,7 @@ export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscrip
         await permissionChoices.write(th.id, { ...settings, automatic: true });
       } catch (error) {
         blockedAutomaticThreads.add(th.id);
+        revokeSiblingMail(helperScope, th.id);
         const turnId = engineTurns.get(th.id);
         if (turnId) void engineCall('turn/interrupt', { threadId: th.id, turnId }).catch(error => log(`automatic agent interrupt: ${error.message ?? error}`));
         notify('warning', { threadId: th.id, message: errorMessage(error) });
@@ -127,8 +129,13 @@ export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscrip
     const helperId = parsed?.params?.threadId;
     const helperOwner = helperId === undefined ? undefined : providerOwners.get(helperId);
     const helper = helperId !== undefined && helperOwner?.nativeHelper && helperOwner.ws === ws ? helperScope.get(helperId) : null;
-    if (helper) {
+    if (helper && helperId !== undefined) {
       const turn = parsed.params?.turn;
+      if (helper.lastTurn && (parsed.method === "model/rerouted" || parsed.method === "thread/settings/updated" || parsed.method === "turn/started" ||
+          parsed.method === "turn/completed" || parsed.method === "thread/closed" ||
+          (parsed.method === "thread/status/changed" && ["idle", "notLoaded"].includes(parsed.params?.status?.type ?? "")))) {
+        revokeSiblingMail(helperScope, helperId);
+      }
       if (parsed.method === "turn/started" && turn?.id) {
         helper.lastTurn = { ...turn, items: [], itemsView: "notLoaded" };
         helper.activeOwner = restrictHelper;
@@ -287,7 +294,7 @@ export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscrip
       if (thread) {
         const tid = thread.id;
         // Every connection uses this helper's resolved scope.
-        const { ceiling } = openHelper(tid, d, d.ceiling);
+        const { ceiling } = openHelper(tid, d, d.ceiling, parsed.id);
         if (ceiling !== d.sandbox) restrictHelper(tid);
         const run = d.workflowRunId ? { workflowRunId: d.workflowRunId, ...(d.workflowAgentId === undefined ? {} : { workflowAgentId: d.workflowAgentId }) } : {};
         updateStore((st) => { st._delegations = { ...st._delegations, [tid]: { parentThreadId: d.parentThreadId, model: d.model, startedAt: Math.floor(now() / 1000), requested: d.requested, ceiling, ...run } }; });

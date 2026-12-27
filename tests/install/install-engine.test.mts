@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -89,6 +89,49 @@ test('installs a self-contained local package and preserves rollback across two 
   execFileSync('bash', [`${bundle}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
   assert.deepEqual(readFileSync(`${f.bin}/elpis`), before);
   assert.equal(readlinkSync(`${f.bin}/elpis-next`), `${f.old}/elpis-next`);
+});
+
+test('rollback refuses independent engine changes before touching the wrapper or credits', t => {
+  const f = fixture(t, true);
+  const engine = `${f.bin}/elpis-next`;
+  const credits = `${f.bin}/elpis-credits`;
+  writeFileSync(`${f.old}/tools/elpis-claude/elpis-credits`, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const previous = path.relative(f.bin, readlinkSync(engine));
+  unlinkSync(engine);
+  symlinkSync(previous, engine);
+  const result = f.run('guard');
+  assert.equal(result.status, 0, result.stderr);
+  const bundle = f.bundle();
+  const rollback = () => spawnSync('bash', [`${bundle}/rollback.sh`], { env: { ...process.env, HOME: f.home }, encoding: 'utf8' });
+  const wrapper = readFileSync(`${f.bin}/elpis`);
+  assert.equal(readlinkSync(credits), `${bundle}/tools/elpis-claude/elpis-credits`);
+  const assertRefused = () => {
+    const before = snapshot(f.bin);
+    const refused = rollback();
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Engine changed/);
+    assert.deepEqual(snapshot(f.bin), before);
+  };
+  unlinkSync(engine);
+  symlinkSync(`${f.frontend}/elpis-next`, engine);
+  assertRefused();
+  assert.equal(execFileSync(engine, { encoding: 'utf8' }).trim(), 'old-frontend');
+  copyFileSync(`${bundle}/previous-wrapper`, `${f.bin}/elpis`);
+  assertRefused();
+  writeFileSync(`${f.bin}/elpis`, wrapper);
+  unlinkSync(engine);
+  assertRefused();
+  writeFileSync(engine, 'later work\n');
+  assertRefused();
+
+  // A switch interrupted after updating only the wrapper must still be reversible.
+  unlinkSync(engine);
+  symlinkSync(previous, engine);
+  const recovered = rollback();
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(readlinkSync(engine), previous);
+  assert.equal(execFileSync(`${f.bin}/elpis`, ['--version'], { encoding: 'utf8' }).trim(), 'old-engine');
+  assert.equal(lstatSync(credits, { throwIfNoEntry: false }), undefined);
 });
 
 test('engine bundle takes tracked ACP tools from the selected source', (t) => {

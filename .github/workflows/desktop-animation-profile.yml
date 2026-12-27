@@ -10,6 +10,14 @@ on:
         description: 'Exercise custom controls, chat history and report appearance'
         type: boolean
         default: false
+      context_only:
+        description: 'Exercise context usage, reminders and manual compaction only'
+        type: boolean
+        default: false
+      sibling_mail:
+        description: 'Check private sibling delivery with the shipped Rust engine and offline inference'
+        type: boolean
+        default: false
       stream_base:
         description: 'For a streaming comparison instead of animation, supply the baseline commit SHA'
         type: string
@@ -24,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   controls:
-    if: inputs.controls
+    if: inputs.controls || inputs.context_only
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     defaults:
@@ -47,11 +55,19 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm run -s build
-          node --test --test-concurrency=2 --test-name-pattern='a provisional inline edit|two refusals|a decoded image survives|question draft recovery|an unanswered question in a split page|pending question navigation|Shift.Tab leaves|Tab queues typed text|queued image keeps|shell draft|empty shell' tests/{chat-feedback,history-paging,question-replies,mode-cycle,follow-up-queue}.test.cts
+          node --test tests/follow-ups.test.mts
+          node --test tests/palette-visibility.test.cts
+          node --test --test-name-pattern='two refusals|a decoded image survives' tests/chat-feedback.test.cts
+          node --test --test-concurrency=2 tests/{context-files,context-ring-contrast,elpis-features}.test.cts
+          node --test --test-name-pattern='compact|compaction|context threshold|live threshold' tests/{slash-commands,preferences}.test.cts
+          node --test --test-name-pattern='a continued chat hides|a continued chat can hide|a failed local hide' tests/rewind-parity.test.cts
+          node --test --test-name-pattern='a context reminder follows' desktop/state.test.cts
+          if [[ "${{ inputs.context_only }}" == 'true' ]]; then exit 0; fi
+          node --test --test-concurrency=2 --test-name-pattern='a provisional inline edit|question draft recovery|an unanswered question in a split page|pending question navigation|Shift.Tab leaves|Tab queues typed text|queued image keeps|shell draft|empty shell' tests/{chat-feedback,history-paging,question-replies,mode-cycle,follow-up-queue}.test.cts
           node --test tests/{async-question-paste,send-feedback-ui}.test.cts
           node --test --test-concurrency=2 tests/{composer-labels-narrow,composer-labels,composer-visibility,composer-voice-errors,control-menu-focus,composer-consistency}.test.cts
-          node --test --test-concurrency=2 --test-name-pattern='moved branches stay visible|the Agents panel follows|working status keeps the layout steady|scroll-to-bottom button|a new Board plans directly|voice controls release the microphone|a number key answers|removing a sibling keeps|Trajectory keeps|later replies leave questions|a second question preserves|sending a separate message|keyboard opens Context|a live update shows|the bar and open Matilda' \
-            tests/{chat-organize,chat-working-layout,scroll-to-bottom,canvas-basics,voice,observability,chat-question-history,question-replies,context-files,matilda-companion}.test.cts
+          node --test --test-concurrency=2 --test-name-pattern='moved branches stay visible|the Agents panel follows|working status keeps the layout steady|scroll-to-bottom button|a new Board plans directly|voice controls release the microphone|a number key answers|removing a sibling keeps|Trajectory keeps|later replies leave questions|a second question preserves|sending a separate message|the bar and open Matilda' \
+            tests/{chat-organize,chat-working-layout,scroll-to-bottom,canvas-basics,voice,observability,chat-question-history,question-replies,matilda-companion}.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -104,6 +120,36 @@ jobs:
         run: |
           (cd engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
           A124_ENGINE="$PWD/engine/elpis-linux-x86_64" node --test --test-name-pattern='closing five provider side chats' tools/elpis-claude/test/turn-delivery.test.mts
+  sibling-mail:
+    if: inputs.sibling_mail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: elpis-linux-x86_64
+          run-id: 51924351753
+          github-token: ${{ github.token }}
+          path: engine
+      - name: Confirm the two active owners and reject stale grants
+        run: |
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
+          node apps/elpis-desktop/bridge/build-resources.mts --bridge-only
+          node --test --test-concurrency=1 tools/elpis-claude/test/{sibling-mail,sibling-mail-authorization}.test.mts
+      - name: Exercise actual runtime tool calls with only loopback available
+        run: |
+          (cd engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin CI=true ELPIS_MAIL_RUNTIME_REQUIRED=1 A124_ENGINE="$2" "$3" --test tools/elpis-claude/test/sibling-mail-runtime.test.mts
+          ' sh "$(id -un)" "$PWD/engine/elpis-linux-x86_64" "$(command -v node)"
   memory:
     if: inputs.memory
     runs-on: ubuntu-24.04
@@ -133,6 +179,8 @@ jobs:
           node bridge/build-resources.mts
           npm run -s build
           node --test tests/memory-samples.test.mts ../../tools/elpis-claude/test/workflow-agents.test.mts
+          node --test --test-name-pattern='an empty desktop|opening a board replaces|one pin choice|each approved reply portrait|the package holds every local file|normal Love Spot chat turns|Matilda sends a heart reaction|board replies retain|a pinned chat can reconnect|the pinned chat can reconnect' \
+            bridge/{love-spot-pages,matilda-companion,love-spot-changing,love-spot-talk-matilda,love-spot-talk-note}.test.mts bridge/love-spot-painting.test.cts desktop/package.test.mts
           bash scripts/build-desktop-tool.sh
           node node_modules/electron/install.js
           node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
@@ -177,7 +225,7 @@ jobs:
             --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
             tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
-    if: inputs.stream_base == '' && !inputs.memory && !inputs.controls
+    if: inputs.stream_base == '' && !inputs.memory && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

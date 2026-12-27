@@ -96,12 +96,13 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
   // Font discovery and unrelated preference changes must not reset an unfinished theme.
   const savedThemes = useMemo(() => parseCustomThemes(preferences.customThemes), [preferences.customThemes]);
   const themes = [...BUILT_IN_THEMES, ...savedThemes];
-  const selectedId = themes.some(item => item.id === preferences.selectedPalette)
-    ? preferences.selectedPalette
-    : "elpis";
+  const active = themes.find(item => item.id === preferences.selectedPalette);
+  const selectedId = active?.id ?? "elpis";
+  // In a short menu, keep the current palette beside the default without duplicating either.
+  const paletteChoices = active ? [active, ...themes.filter(item => item !== active)] : themes;
   const selectedTheme = savedThemes.find(item => item.id === selectedId) ?? null;
   const createTheme = () => {
-    const source = themes.find(item => item.id === selectedId) ?? STARTER_THEME;
+    const source = active ?? STARTER_THEME;
     const id = `theme-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const created = {
       ...source,
@@ -186,8 +187,8 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
               label="Theme palette"
               value={selectedId}
               options={[
-                { value: "elpis", label: "Elpis" },
-                ...themes.map(item => ({ value: item.id, label: item.name })),
+                { value: "elpis", label: "Elpis (default)" },
+                ...paletteChoices.map(item => ({ value: item.id, label: item.name })),
               ]}
               onChange={selectedPalette => save({ selectedPalette, selectedCharacter: "" })}
             />

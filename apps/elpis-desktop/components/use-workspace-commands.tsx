@@ -11,6 +11,8 @@ import { usePersonal } from "@/components/personal-tip";
 import { createSlashCommands } from "@/lib/slash-commands";
 import { createCommandActions } from "@/lib/command-actions";
 import { sessionRows as makeSessionRows } from "@/lib/session-rows";
+import { useNextCompaction } from "@/lib/follow-ups";
+import { useCompactionRequests } from "@/lib/use-compaction-requests";
 import { useComposerPanelScope } from "@/lib/use-composer-panels";
 import type { WorkspaceChatActions } from "./use-workspace-chat-actions";
 
@@ -125,18 +127,20 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
   });
   const { chooseEffort, startReview, compactChat, exportChat, turnSmartPruneOn, chooseFast, chooseGoal } =
     conversationCommands;
+  const requestCompaction = useCompactionRequests(connected && ready, idle, setQueuedCompact, setSlashNotice);
+  const nextCompact = useNextCompaction(queuedCompact.filter(({ threadId }) => {
+    if (!connected || !ready || runtime.activeTurns[threadId]) return false;
+    return selected?.id === threadId ? idle : threads.find(thread => thread.id === threadId)?.status?.type === "idle";
+  }));
   useEffect(() => {
-    if (!queuedCompact.length || !connected || !ready) return;
-    // A pending command belongs to its original chat even when another is on screen.
-    for (const command of queuedCompact) {
-      const visible = selected?.id === command.threadId;
-      const owner = visible ? selected : threads.find(thread => thread.id === command.threadId);
-      if (!owner || runtime.activeTurns[owner.id] || (visible ? !idle : owner.status?.type !== "idle")) continue;
-      setQueuedCompact(previous => previous.filter(item => item !== command));
-      if (visible) setSlashNotice("");
-      compactChat(owner, command.guidance);
-    }
-  }, [queuedCompact, selected, idle, runtime.activeTurns, threads, ready, connected]);
+    if (!nextCompact || runtime.activeTurnsRef.current[nextCompact.threadId]) return;
+    const visible = selected?.id === nextCompact.threadId;
+    const owner = visible ? selected : threads.find(thread => thread.id === nextCompact.threadId);
+    if (!owner) return;
+    setQueuedCompact(previous => previous.filter(item => item !== nextCompact));
+    if (visible) setSlashNotice("");
+    compactChat(owner, nextCompact.guidance);
+  }, [nextCompact, selected, threads]);
   const sessionRows = makeSessionRows(session, selectedModel, models, providerSettings, permissionMode, chatFolder);
   const slashCommands = createSlashCommands({
     selected,
@@ -168,8 +172,7 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     forkFrom,
     continues,
     send,
-    compactChat,
-    setQueuedCompact,
+    requestCompaction,
     setSlashNotice,
     turnSmartPruneOn,
     planMode,

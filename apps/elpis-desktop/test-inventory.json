@@ -328,6 +328,7 @@
   ],
   "ui": [
     "tests/palette-teal-surfaces.test.cts",
+    "tests/palette-visibility.test.cts",
     "tests/router-history.test.cts",
     "tests/sessions-map.test.cts",
     "tests/page-frame.test.cts",
@@ -529,6 +530,7 @@
     "tests/composer-model-loading.test.cts",
     "tests/context-files.test.cts",
     "tests/context-menu.test.cts",
+    "tests/context-ring-contrast.test.cts",
     "tests/desktop-small-fixes.test.cts",
     "tests/failed-turn.test.cts",
     "tests/docx-preview.test.cts",
