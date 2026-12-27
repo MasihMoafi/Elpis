@@ -21,7 +21,7 @@ type TextShape = BaseShape & { type: "text"; text: string; fontSize: number; fon
 type LineShape = BaseShape & { type: "line" | "arrow"; points: [number, number][] };
 type Shape = TextShape | LineShape | (BaseShape & { type: "rectangle" | "ellipse" | "diamond" });
 
-const { replyPortrait } = require("./matilda-face.cts");
+const { parsePortrait }: typeof import("./matilda-portrait.cts") = require("./matilda-portrait.cts");
 // How an agent paints on the Love Spot board: a fenced ```excalidraw block in its reply holds a JSON list of simple shapes. The bridge
 // removes the block from the note, validates each shape and draws editable Excalidraw elements beside the note.
 // The block contains only bounded data and has no access to the file system or model.
@@ -166,7 +166,7 @@ function splitPaintingImpl(reply: unknown) {
 /** What the person reads while a reply streams: the note without the block, finished or not. */
 const withoutPaintingImpl = (reply: string) =>
   plainNote(
-    replyPortrait(reply)
+    parsePortrait(reply)
       .text.replace(FENCE, "")
       .replace(OPEN_FENCE, "")
       .replace(/\n{3,}/g, "\n\n")

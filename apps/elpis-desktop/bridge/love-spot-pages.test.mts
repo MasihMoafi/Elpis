@@ -4,10 +4,56 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { createLoveSpot } from "./love-spot-store.cts";
-import { PNG, element, fixture } from "./love-spot.fixtures.mts";
+import { PNG, element, eventReader, fixture } from "./love-spot.fixtures.mts";
 import type { StoreEvent } from "./love-spot.fixtures.mts";
+
+test("an empty desktop loads only the art needed for a new reply and a live legacy board", { timeout: 10000 }, async t => {
+  const require = createRequire(import.meta.url);
+  const f = await fixture(t);
+  const { scene } = await f.load();
+  const companion = await (await f.request("/companion")).json();
+  assert.equal(companion.pinned, false);
+  assert.equal(companion.face, undefined);
+  const unloaded = (file: string) => assert.equal(require.cache[require.resolve(file)]?.loaded, undefined, `loaded ${file} early`);
+  unloaded("./matilda-face.cts");
+  unloaded("./matilda-clothes.cts");
+  unloaded("./matilda-board-faces.cts");
+
+  const writer = createLoveSpot({ directory: f.directory, screenshots: f.screenshots });
+  t.after(() => writer.close());
+  await writer.reply("first", "Hello", () => false);
+  const current = await f.load();
+  const { DARK } = (await import("./matilda-board-faces.cts")).default;
+  assert.equal(current.scene.files["matilda-face-listening"]?.dataURL, DARK.listening);
+  const reader = eventReader(await f.request(`/events?revision=${current.revision}`));
+  t.after(() => reader.cancel());
+  unloaded("./matilda-face.cts");
+  unloaded("./matilda-clothes.cts");
+
+  const { LIGHT } = (await import("./matilda-clothes.cts")).default;
+  const id = "matilda-face-wink";
+  const saved = JSON.stringify({
+    ...scene,
+    elements: [element("love-face-legacy", 1, { type: "image", fileId: id })],
+    files: { [id]: { id, dataURL: LIGHT.wink, mimeType: "image/webp", created: 1 } },
+  });
+  const file = path.join(f.directory, "scene.excalidraw");
+  await fs.writeFile(file + ".tmp", saved);
+  await fs.rename(file + ".tmp", file);
+  const decoder = new TextDecoder();
+  let events = "";
+  while (!events.includes('"type":"scene"') || !events.endsWith("\n\n")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    events += decoder.decode(chunk.value, { stream: true });
+  }
+  assert.ok(events.includes(DARK.wink), "the first scene event contains the migrated portrait");
+  assert.equal((await f.load()).scene.files[id]?.dataURL, DARK.wink);
+  assert.equal(await fs.readFile(file, "utf8"), saved, "viewing the migration preserves the saved drawing");
+});
 
 for (const barrier of ["owner-read", "owner-unlink", "empty-claim"])
   test(`a stale lock waiter cannot reap its live successor after ${barrier}`, { timeout: 15000 }, async t => {

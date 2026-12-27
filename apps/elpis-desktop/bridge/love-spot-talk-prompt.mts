@@ -1,6 +1,6 @@
 import type { Scene } from "./love-spot-talk-types.mts";
 import { createHash } from "node:crypto";
-import { PORTRAIT_INSTRUCTIONS } from "./matilda-face.cts";
+import { PORTRAIT_INSTRUCTIONS } from "./matilda-portrait.cts";
 import { PAINTING_SIGNATURE } from "../lib/love-spot-context.mts";
 // How she paints; sent with every turn as well, because a chat keeps the instructions it was created with.
 export const PAINTING =

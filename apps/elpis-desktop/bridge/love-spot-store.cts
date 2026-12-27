@@ -15,7 +15,7 @@ const { LOVE_SPOT_EFFORT }: typeof import("../lib/love-spot-model.cts") = requir
 const { newer: newerImpl } = require("./love-spot-order.cts") as typeof import("./love-spot-order.cts");
 const { paintElements, splitPainting } =
   require("./love-spot-painting.cts") as typeof import("./love-spot-painting.cts");
-const { BOARD_FACE, OLD_BOARD_FACES, OLD_BOARD_SHOTS, replyPortrait } = require("./matilda-face.cts");
+const { boardPortrait }: typeof import("./matilda-portrait.cts") = require("./matilda-portrait.cts");
 const WELCOME_SHAPES = splitPainting(
   "```excalidraw\n" +
     JSON.stringify([
@@ -107,14 +107,18 @@ function createLoveSpotImpl({
           originalText: redHearts(element.originalText),
         };
       });
-      // Existing replies share this preset asset; an older face is replaced, a custom portrait kept.
-      if (OLD_BOARD_FACES.includes(scene.files["matilda-face"]?.dataURL)) {
-        scene.files["matilda-face"] = { ...scene.files["matilda-face"], ...BOARD_FACE };
-      }
-      // Each reply's expression face moves to its raster picture the same way.
+      // The watcher reads the board at startup, even when there are no portraits to migrate.
       for (const [id, file] of Object.entries(scene.files)) {
-        const expression = id.startsWith("matilda-face-") && OLD_BOARD_SHOTS[file?.dataURL];
-        if (expression) scene.files[id] = { ...file, ...replyPortrait(`<!--matilda:${expression}-->`).board };
+        if ((id !== "matilda-face" && !id.startsWith("matilda-face-")) || typeof file?.dataURL !== "string") continue;
+        const { DARK, LIGHT }: typeof import("./matilda-board-faces.cts") = require("./matilda-board-faces.cts");
+        if (Object.values(DARK).includes(file.dataURL) || Object.values(LIGHT).includes(file.dataURL)) continue;
+        const { BOARD_FACE, OLD_BOARD_FACES, OLD_BOARD_SHOTS }: typeof import("./matilda-face.cts") = require("./matilda-face.cts");
+        if (id === "matilda-face") {
+          if (OLD_BOARD_FACES.includes(file.dataURL)) scene.files[id] = { ...file, ...BOARD_FACE };
+        } else {
+          const expression = OLD_BOARD_SHOTS[file.dataURL];
+          if (expression) scene.files[id] = { ...file, ...boardPortrait(expression) };
+        }
       }
       if (!scene.page) {
         const pageFiles = await names(pages),

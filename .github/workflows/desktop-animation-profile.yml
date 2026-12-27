@@ -133,6 +133,8 @@ jobs:
           node bridge/build-resources.mts
           npm run -s build
           node --test tests/memory-samples.test.mts ../../tools/elpis-claude/test/workflow-agents.test.mts
+          node --test --test-name-pattern='an empty desktop|opening a board replaces|one pin choice|each approved reply portrait|the package holds every local file|normal Love Spot chat turns|Matilda sends a heart reaction|board replies retain|a pinned chat can reconnect|the pinned chat can reconnect' \
+            bridge/{love-spot-pages,matilda-companion,love-spot-changing,love-spot-talk-matilda,love-spot-talk-note}.test.mts bridge/love-spot-painting.test.cts desktop/package.test.mts
           bash scripts/build-desktop-tool.sh
           node node_modules/electron/install.js
           node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
