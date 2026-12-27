@@ -71,8 +71,8 @@ async function fixture(t: TestContext, { directMode = null, locks = false }: { d
   if (directMode === "positive" || directMode === "mixed") for (const name of proxyNames) delete nextEnv[name];
   if (directMode === "nonproxy" || directMode === "mixed") nextEnv.AGY_DEFAULT_MODEL = "changed-fixture";
   if (directMode === "reverse") for (const name of proxyNames) nextEnv[name] = /^no_proxy$/i.test(name) ? "localhost,127.0.0.1,::1,example.invalid" : "http://127.0.0.1:9";
-  const launchResult = async (dir: string, launchEnv: NodeJS.ProcessEnv = env) => {
-    const child = spawn(process.execPath, [path.join(dir, "shared-runtime.mts"), path.join(dir, "acp-bridge.mts")], { env: launchEnv, stdio: ["ignore", "pipe", "pipe"] });
+  const launchResult = async (dir: string, launchEnv: NodeJS.ProcessEnv = env, handover = false) => {
+    const child = spawn(process.execPath, [path.join(dir, "shared-runtime.mts"), ...(handover ? ["--handover"] : []), path.join(dir, "acp-bridge.mts")], { env: launchEnv, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = ""; child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
     await once(child, "exit");
     return { code: child.exitCode, out, err };
@@ -159,6 +159,41 @@ for (const mode of ["nonproxy", "mixed", "reverse"] as const) {
     assert.equal(state().pid, before);
     assert.ok(oldAlive());
     assert.equal(fs.existsSync(path.join(path.dirname(socketPath), "successor")), false);
+  });
+}
+
+for (const mode of ["install", "launch", "proxy"] as const) {
+  test(`a detached turn stays reachable during ${mode} with no viewer`, { timeout: 45000 }, async t => {
+    const { client, id, first, second, agentLog, oldAlive, old, release, root, socketPath, nextEnv, launchResult, state } = await fixture(t);
+    const sent = await client.send(id, { text: "[wait] finish with no window" });
+    assert.ok("turn" in sent);
+    await until(() => lines(agentLog).some(entry => entry.method === "session/prompt"), "provider started");
+    client.close();
+    await until(() => {
+      const result = spawnSync("ss", ["-xHn", "state", "connected", "src", socketPath], { encoding: "utf8" });
+      return result.status === 0 && !result.stdout.trim();
+    }, "the last viewer disconnected");
+    const result = mode === "proxy"
+      ? await launchResult(first, { ...nextEnv, HTTP_PROXY: "http://127.0.0.1:9" })
+      : await launchResult(second, nextEnv, mode === "install");
+    assert.equal(result.code, 0, result.err);
+    assert.ok(oldAlive(), "a detached turn still has an owner");
+    if (mode === "proxy") assert.equal(state().pid, old.pid);
+    else await until(() => Boolean(state().pid && state().pid !== old.pid && fs.existsSync(socketPath)), "new bridge serving", 10000);
+    const viewer = await DesktopClient.connect({ socketPath, timeoutMs: 5000, reconnectDelayMs: 50,
+      rewindHome: path.join(root, "rewind"), archiveDirectory: path.join(root, "archive") });
+    try {
+      const finished: string[] = [];
+      viewer.on("event", (event: ClientEvent) => {
+        if (event.type === "message" && event.data.method === "turn/completed" && event.data.params?.turn)
+          finished.push(event.data.params.turn.id);
+      });
+      assert.equal((await viewer.resume(id, {})).activeTurnId, sent.turn.id);
+      fs.writeFileSync(release, "");
+      await until(() => finished.includes(sent.turn.id), "original turn finished", 10000);
+      assert.deepEqual(finished, [sent.turn.id]);
+      assert.equal(lines(agentLog).filter(entry => entry.method === "session/prompt").length, 1);
+    } finally { viewer.close(); }
   });
 }
 
