@@ -709,6 +709,9 @@ inherits = "test"
 opt-level = 0
 
 [patch.crates-io]
+# Keep encrypted Secret Service support without the inactive zbus 4 backend.
+# Remove when the upstream keyring feature no longer resolves both implementations.
+keyring = { path = "vendor/keyring" }
 # Temporary Hickory backport; remove when the Rama proxy can use an upstream fixed release.
 rama-dns = { path = "vendor/rama-dns" }
 # Uncomment to debug local changes.
