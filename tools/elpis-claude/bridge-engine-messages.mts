@@ -131,7 +131,7 @@ export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscrip
     const helper = helperId !== undefined && helperOwner?.nativeHelper && helperOwner.ws === ws ? helperScope.get(helperId) : null;
     if (helper && helperId !== undefined) {
       const turn = parsed.params?.turn;
-      if (helper.lastTurn && (parsed.method === "thread/settings/updated" || parsed.method === "turn/started" ||
+      if (helper.lastTurn && (parsed.method === "model/rerouted" || parsed.method === "thread/settings/updated" || parsed.method === "turn/started" ||
           parsed.method === "turn/completed" || parsed.method === "thread/closed" ||
           (parsed.method === "thread/status/changed" && ["idle", "notLoaded"].includes(parsed.params?.status?.type ?? "")))) {
         revokeSiblingMail(helperScope, helperId);

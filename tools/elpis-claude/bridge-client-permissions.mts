@@ -18,8 +18,15 @@ type Dependencies = Pick<BridgeEnvironment, "automaticThreads" | "blockedAutomat
 };
 
 const permissionDefaults = new Set(['approval_policy', 'approvals_reviewer', 'default_permissions', 'sandbox_mode']);
-const affectsMail = (edit: unknown) => wireObject(edit) && typeof edit.keyPath === 'string' &&
-  (permissionDefaults.has(edit.keyPath) || /^(permissions|sandbox_workspace_write|features\.multi_agent|agents\.enabled)(\.|$)/.test(edit.keyPath));
+function affectsMail(edit: unknown) {
+  if (!wireObject(edit) || typeof edit.keyPath !== 'string') return true;
+  // Settings quotes feature keys. Check both table replacements and individual
+  // members. An escaped key needs the full TOML parser, so invalidate the pair.
+  if (edit.keyPath.includes("\\")) return true;
+  const key = edit.keyPath.replace(/["'\s]/g, "");
+  return permissionDefaults.has(key) || key === "features" || key === "agents" ||
+    /^(permissions|sandbox_workspace_write|features\.multi_agent|agents\.enabled)(\.|$)/.test(key);
+}
 
 /** Apply the confirmed permission choice before routing a frontend request. */
 export function createClientPermissions({ automaticThreads, blockedAutomaticThreads, boundAccess, ceilingOf, claudeModel, engineCall, explicitChatChoices, handleMessage, helperConns, helperScope, loadStoreSnapshot, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, toTui, updateStore, ws }: Dependencies) {
@@ -57,8 +64,11 @@ export function createClientPermissions({ automaticThreads, blockedAutomaticThre
           (value.method === 'config/value/write' && affectsMail(raw))) {
         revokeSiblingMail(helperScope);
       }
+      // The active reviewer or model can change without a thread settings event.
+      const turnAuthorityChanged = value.method === 'turn/settings/update' &&
+        (raw.approvalsReviewer != null || raw.model != null);
       if (typeof raw.threadId === 'string' && typeof value.method === 'string' &&
-          ['thread/settings/update', 'thread/resume', 'turn/interrupt', 'thread/archive', 'thread/delete'].includes(value.method)) {
+          (turnAuthorityChanged || ['thread/settings/update', 'thread/resume', 'turn/interrupt', 'thread/archive', 'thread/delete'].includes(value.method))) {
         revokeSiblingMail(helperScope, raw.threadId);
       }
     }

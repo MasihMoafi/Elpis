@@ -14,6 +14,10 @@ on:
         description: 'Exercise context usage, reminders and manual compaction only'
         type: boolean
         default: false
+      sibling_mail:
+        description: 'Check private sibling delivery with the shipped Rust engine and offline inference'
+        type: boolean
+        default: false
       stream_base:
         description: 'For a streaming comparison instead of animation, supply the baseline commit SHA'
         type: string
@@ -116,6 +120,36 @@ jobs:
         run: |
           (cd engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
           A124_ENGINE="$PWD/engine/elpis-linux-x86_64" node --test --test-name-pattern='closing five provider side chats' tools/elpis-claude/test/turn-delivery.test.mts
+  sibling-mail:
+    if: inputs.sibling_mail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: elpis-linux-x86_64
+          run-id: 51924351753
+          github-token: ${{ github.token }}
+          path: engine
+      - name: Confirm the two active owners and reject stale grants
+        run: |
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
+          node apps/elpis-desktop/bridge/build-resources.mts --bridge-only
+          node --test --test-concurrency=1 tools/elpis-claude/test/{sibling-mail,sibling-mail-authorization}.test.mts
+      - name: Exercise actual runtime tool calls with only loopback available
+        run: |
+          (cd engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin CI=true ELPIS_MAIL_RUNTIME_REQUIRED=1 A124_ENGINE="$2" "$3" --test tools/elpis-claude/test/sibling-mail-runtime.test.mts
+          ' sh "$(id -un)" "$PWD/engine/elpis-linux-x86_64" "$(command -v node)"
   memory:
     if: inputs.memory
     runs-on: ubuntu-24.04
@@ -189,7 +223,7 @@ jobs:
             --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
             tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
-    if: inputs.stream_base == '' && !inputs.memory && !inputs.controls && !inputs.context_only
+    if: inputs.stream_base == '' && !inputs.memory && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

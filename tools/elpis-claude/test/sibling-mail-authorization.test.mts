@@ -165,6 +165,20 @@ test('a live reviewer change closes only its pair, even while pending or after r
   await verifyClosed(b);
 });
 
+test('quoted feature edits revoke mail when Subagents changes', { timeout: 30000 }, async t => {
+  const { connect, pair } = await fixture(t);
+  const { sender, recipient, granted } = await pair();
+  const desktop = await connect('settings');
+  const disable = (key: string) => desktop.call('config/batchWrite', {
+    edits: [{ keyPath: 'features.' + JSON.stringify(key), value: false, mergeStrategy: 'replace' }],
+  });
+  await disable('shell_tool');
+  assert.deepEqual(await check(sender.client, request(sender, recipient)), granted);
+  await disable('multi_agent');
+  assert.deepEqual(await check(sender.client, request(sender, recipient)), denied);
+  assert.deepEqual(await check(recipient.client, request(recipient, sender)), denied);
+});
+
 test('a pending or refused permission change revokes only the affected pair before confirmation', { timeout: 40000 }, async t => {
   const { root, connect, pair } = await fixture(t);
   const a = await pair(), b = await pair();
