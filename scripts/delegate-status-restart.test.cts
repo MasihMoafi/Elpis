@@ -169,9 +169,13 @@ async function main() {
 
     threads.set('unrelated-helper', { id: 'unrelated-helper', parentThreadId: 'another-chat',
       status: { type: 'active' }, turns: [{ id: 'unrelated-turn', status: 'inProgress', items: [] }] });
-    for (const name of ['delegate_steer', 'delegate_stop', 'delegate']) {
+    for (const [name, args] of [
+      ['delegate_steer', { message: 'Change course.' }],
+      ['delegate_stop', {}],
+      ['delegate', { task: 'Follow up.' }],
+    ] as const) {
       const attempt = methods.length;
-      const refused = await fresh.call(name, { thread_id: 'unrelated-helper', task: 'Follow up.', message: 'Change course.' });
+      const refused = await fresh.call(name, { thread_id: 'unrelated-helper', ...args });
       assert.equal(refused.isError, true);
       assert.match((refused.content[0] as ToolContent).text, /Cannot verify a direct child/);
       assert(!methods.slice(attempt).some(method =>
