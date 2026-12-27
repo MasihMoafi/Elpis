@@ -551,11 +551,13 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .select-option { display:grid; gap:2px; }
 .context-ring { display:inline-flex; align-items:center; justify-content:center; width:var(--control-h); height:var(--control-h); padding:0; border:1px solid transparent; background:transparent; cursor:pointer; }
 .context-ring:hover, .context-ring[data-popup-open] { background:var(--hover); border-color:var(--hairline); }
-.context-ring:focus-visible { outline:1.5px solid var(--ring); outline-offset:1px; }
-/* The context ring fills clockwise in its chat accent at every usage level. */
+.context-ring:focus-visible { outline:1.5px solid var(--accent-text); outline-offset:1px; }
+/* Keep an empty ring visible. Once usage appears, let the readable chat accent lead. */
 .context-ring-icon circle { fill:none; stroke-width:2; }
 .context-ring-icon .context-ring-track { stroke:var(--muted-foreground); }
-.context-ring-icon .context-ring-fill { stroke:var(--primary); stroke-linecap:round; transition:stroke-dashoffset .3s; }
+.context-ring .context-ring-track { stroke-opacity:.8; }
+.context-ring .context-ring-track:has(+ .context-ring-fill) { stroke-opacity:.33; }
+.context-ring-icon .context-ring-fill { stroke:var(--accent-text); stroke-linecap:round; transition:stroke-dashoffset .3s; }
 /* Claude's tooltip on its icon buttons: the text, and a quieter line under it. */
 .hud-tooltip { border-radius:var(--radius-lg); corner-shape:round; overflow-wrap:anywhere; white-space:pre-line; display:grid; gap:2px; max-width:260px; padding:6px 10px; border:1px solid var(--hud-edge); background:var(--card); color:var(--foreground); font-size:var(--text-small); line-height:1.35; box-shadow:var(--shadow); pointer-events:none; }
 .hud-tooltip small { color:var(--muted-foreground); font-size:var(--text-small); }
@@ -566,15 +568,15 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
  * bar and the categories below it. It shows the TUI Context Ledger's CONTEXT WINDOW section on one full-window scale. */
 .context-ledger { display:flex; flex-direction:column; gap:4px; width:360px; max-width:calc(100vw - 2rem); max-height:min(var(--available-height, 640px), 640px); overflow-y:auto; padding:8px 0; font-size:var(--text-small); line-height:1.4; }
 .context-ledger p { margin:0; }
-.context-ledger-head { display:flex; align-items:center; gap:8px; min-height:20px; padding:4px 16px; border:0; background:transparent; color:var(--muted-foreground); font:inherit; text-align:left; cursor:pointer; }
+.context-ledger-head { display:flex; align-items:center; gap:8px; min-height:20px; padding:4px var(--space-4); border:0; background:transparent; color:var(--muted-foreground); font:inherit; text-align:left; cursor:pointer; }
 .context-ledger-head:disabled { cursor:default; }
 .context-ledger-head:focus-visible { outline:1.5px solid var(--ring); outline-offset:-2px; border-radius:4px; }
 .context-ledger-summary { margin-left:auto; font-variant-numeric:tabular-nums; }
 .context-ledger-caret { flex:none; transition:transform .15s; }
 .context-ledger-caret[data-expanded] { transform:rotate(90deg); }
 .context-ledger-head:hover:not(:disabled) .context-ledger-caret { color:var(--foreground); }
-.context-ledger-note { padding:0 16px; line-height:1.35; color:var(--muted-foreground); }
-.context-bar { display:flex; height:4px; margin:2px 16px; border-radius:999px; overflow:hidden; background:var(--muted); }
+.context-ledger-note { padding:0 var(--space-4); line-height:1.35; color:var(--muted-foreground); }
+.context-bar { display:flex; height:4px; margin:2px var(--space-4); border-radius:999px; overflow:hidden; background:var(--muted); }
 /* Stable chart colours: category identity stays recognisable across themes and accents. */
 .context-ledger [data-category="userMessages"] { --context-category:#3b82f6; }
 .context-ledger [data-category="agentMessages"] { --context-category:#22c55e; }
@@ -588,7 +590,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .context-bar-segment { flex:none; height:100%; background:var(--context-category, var(--primary)); }
 .context-bar-segment:not(:first-child) { box-shadow:-1px 0 0 var(--card); }
 .context-bar-segment:only-child:not([data-category]) { min-width:4px; }
-.context-ledger-rows { display:grid; gap:4px; margin:2px 0 0; padding:0 16px; list-style:none; }
+.context-ledger-rows { display:grid; gap:4px; margin:2px 0 0; padding:0 var(--space-4); list-style:none; }
 .context-ledger-row { display:flex; align-items:center; gap:8px; }
 .context-ledger-row::before { content:""; flex:none; width:10px; height:10px; border-radius:2px; background:var(--context-category, var(--primary)); }
 .context-ledger-row-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -597,7 +599,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .context-ledger-row[data-category="free"] { color:var(--muted-foreground); }
 .context-ledger-row[data-category="free"] .context-ledger-row-share { color:inherit; }
 .context-ledger-row[data-category="free"]::before { background:var(--muted); box-shadow:inset 0 0 0 1px var(--border); }
-.context-ledger-compact { display:flex; justify-content:flex-end; padding:4px 16px 0; }
+.context-ledger-compact { display:flex; justify-content:flex-end; padding:4px var(--space-4) 0; }
 /* Markdown adds newlines around a loose list's paragraphs. Preserving them on the list item
  * creates a blank line before its first paragraph and strands the marker above the text. */
 .message.agent p { white-space:pre-line; }

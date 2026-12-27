@@ -229,7 +229,7 @@ test('the main chat shows Elpis features under the message box, one click each, 
       if (!ring) throw new Error('Context ring missing');
       const composer = ring.closest('.composer');
       if (!composer) throw new Error('Composer missing');
-      composer.append(probe); probe.style.color = 'var(--primary)';
+      composer.append(probe); probe.style.color = 'var(--accent-text)';
       const expected = getComputedStyle(probe).color; probe.remove();
       return { actual: getComputedStyle(ring).stroke, expected };
     });
