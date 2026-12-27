@@ -388,6 +388,67 @@ test("opening a chat and finishing background work release idle chats, keeping s
   assert.equal(reopened.thread.id, CREATED, "the released chat can be resumed from its durable history");
 });
 
+for (const outcome of ["idle", "active", "selected", "queued", "started during read"]) {
+  test(`completion while following a listed agent rechecks after subscription (${outcome})`, async t => {
+    const { client, socket, threads } = fixture();
+    t.after(() => client.close());
+    await client.initialize();
+    const child = required(threads.get(CHILD));
+    const send = socket.send;
+    const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+    const released = () => socket.sent.filter(row => row.method === "thread/unsubscribe").map(row => row.params?.threadId);
+    const notify = (method: string, params: object) =>
+      socket.emit("message", JSON.stringify({ method, params: { threadId: CHILD, ...params } }));
+    let subscribe: string | undefined;
+    const stops: string[] = [];
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (request.method === "thread/subscribe" && request.params.threadId === CHILD) subscribe = raw;
+      else if (request.method === "turn/interrupt") stops.push(raw);
+      else {
+        send(raw);
+        if (outcome === "started during read" && request.method === "thread/read" && request.params.threadId === CHILD) {
+          child.status = { type: "active" };
+          notify("turn/started", { turn: { id: "successor", status: "inProgress", items: [] } });
+        }
+      }
+    };
+    await client.listThreads({ includeAgentRuns: true });
+    assert.ok(subscribe);
+    child.status = { type: "idle" };
+    notify("turn/completed", { turn: { id: "running-turn", status: "completed", items: [] } });
+    notify("thread/status/changed", { status: child.status });
+    if (outcome === "selected") {
+      const metadata = await client.readThreadMetadata(CHILD);
+      client.readThreadMetadata = async () => metadata;
+    }
+    const opening = outcome === "selected" ? client.resume(CHILD, {}) : undefined;
+    const stopping = outcome === "queued"
+      ? [client.interrupt(CHILD, { turnId: "running-turn" }), client.interrupt(CHILD, {})]
+      : [];
+    await tick();
+    assert.deepEqual(released(), [], "attachment is still pending");
+    send(subscribe);
+    // The fixture captured an idle reply. The fresh read must see the successor.
+    if (outcome === "active") child.status = { type: "active" };
+    await opening;
+    await tick();
+    if (outcome === "queued") {
+      assert.equal(stops.length, 1);
+      assert.deepEqual(released(), [], "the first Stop is pending");
+      send(required(stops.shift()));
+      child.status = { type: "active" };
+      await tick();
+      child.status = { type: "idle" };
+      assert.deepEqual(released(), [], "the second Stop still owns the subscription");
+      send(required(stops.shift()));
+      await Promise.all(stopping);
+      await tick();
+    }
+    assert.deepEqual(released(), outcome === "idle" || outcome === "queued" ? [CHILD] : []);
+  });
+}
+
 test("background Stop receives idle before its reply and releases the chat exactly once (A47)", async t => {
   const { client, socket } = fixture();
   t.after(() => client.close());

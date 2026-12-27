@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deferred, waitFor } from "./executor/fixtures.mts";
 import { fixture } from "./fixtures/app.mts";
+import { RecordSchema } from "./executor/sessions.mts";
 import { savePrompts } from "./app/prompts.mts";
 import { z } from "zod";
 import { SettingsSchema } from "./policy.mts";
@@ -75,6 +76,85 @@ test("an unresolved decision reattaches on restart without replaying the deliver
     await h.app.pump();
     assert.equal(h.server.connections.size, 1);
     assert.equal(h.main(), main);
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
+for (const failedMethod of ["thread/resume", "thread/archive", "thread/unarchive"]) {
+  test(`retrying a restart after a failed ${failedMethod} keeps the original candidate receipt`, async () => {
+    const h = fixture();
+    try {
+      await h.app.start();
+      const trigger = h.message("pending", "Inspect this project");
+      await h.app.pump();
+      const main = h.main();
+      const candidate = h.app.engine.candidate(trigger);
+      assert.ok(candidate);
+      const receipts = () => RecordSchema.parse(h.app.store.session(h.app.masterId)).messages;
+      const before = receipts();
+      assert.ok(before.some(item => item.id === `router:candidate:${candidate.evalId}` && item.state === "sent"));
+      await h.app.close();
+      h.server.failure = (method, params) => {
+        if (method !== failedMethod || params.threadId !== main) return;
+        h.server.failure = undefined;
+        return failedMethod === "thread/archive"
+          ? Object.assign(new Error("Thread busy"), { code: -32600 })
+          : Object.assign(new Error("Response lost"), { code: -32603, connectionClosed: true });
+      };
+      await assert.rejects(h.restart(), /Thread busy|Response lost/);
+      await h.restart();
+      await h.app.pump();
+      assert.equal(h.main(), main);
+      assert.deepEqual(receipts(), before);
+      assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 1);
+      assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+      assert.equal(h.server.calls.filter(call => call.method === "turn/steer").length, 0);
+    } finally {
+      await h.close();
+    }
+  });
+}
+
+test("a confirmed missing router can still be replaced to finish a pending decision", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    h.message("pending", "Inspect this project");
+    await h.app.pump();
+    const main = h.main();
+    await h.app.close();
+    h.server.failure = (method, params) =>
+      method === "thread/resume" && params.threadId === main
+        ? Object.assign(new Error(`no rollout found for thread id ${main}`), { code: -32600 })
+        : undefined;
+    await h.restart();
+    await h.app.pump();
+    assert.notEqual(h.main(), main);
+    assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 2);
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("replacing a missing router keeps an unacknowledged prompt blocked", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    const prompt = () => h.app.workers.sessions.prompt(h.app.masterId, "once", "Inspect", "steer");
+    h.server.failure = method => method === "turn/start" ? new Error("Response lost") : undefined;
+    await assert.rejects(prompt(), /Response lost/);
+    const main = h.main();
+    await h.app.close();
+    h.server.failure = (method, params) =>
+      method === "thread/resume" && params.threadId === main
+        ? Object.assign(new Error(`thread not found: ${main}`), { code: -32600 })
+        : undefined;
+    await h.restart();
+    assert.notEqual(h.main(), main);
+    await assert.rejects(prompt(), /unknown outcome/);
     assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
   } finally {
     await h.close();

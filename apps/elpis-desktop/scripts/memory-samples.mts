@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export function measure(root: number, proc = '/proc') {
+  const children = new Map<number, number[]>();
+  for (const pid of fs.readdirSync(proc).filter(name => /^\d+$/.test(name))) {
+    try {
+      const row = fs.readFileSync(`${proc}/${pid}/stat`, 'utf8');
+      const parent = Number(row.slice(row.lastIndexOf(') ') + 2).split(' ')[1]);
+      children.set(parent, [...(children.get(parent) ?? []), Number(pid)]);
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  }
+  const tree = (pid: number): number[] => [pid, ...(children.get(pid) ?? []).flatMap(tree)];
+  const pids = tree(root);
+  const byProcessKiB: Record<string, number> = {};
+  const helpers: Record<string, number> = {};
+  let kib = 0;
+  for (const pid of pids) {
+    // Once selected, every process must contribute. A partial tree understates memory.
+    const rollup = fs.readFileSync(`${proc}/${pid}/smaps_rollup`, 'utf8');
+    const args = fs.readFileSync(`${proc}/${pid}/cmdline`, 'utf8').split('\0');
+    const kind = /(?:^| )--type=([a-z-]+)/.exec(args.join(' '))?.[1];
+    const label = kind ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!).split(' ')[0]!;
+    const size = Number(/^Pss:\s+(\d+)/m.exec(rollup)![1]);
+    kib += size;
+    byProcessKiB[label] = (byProcessKiB[label] ?? 0) + size;
+    if (label === 'browser-mcp.mts' || label === 'schedule-mcp.mts') {
+      const key = path.basename(fs.readlinkSync(`${proc}/${pid}/exe`)) + '/' + label;
+      helpers[key] = (helpers[key] ?? 0) + 1;
+    }
+  }
+  return { mib: Math.round(kib / 1024), count: pids.length, byProcessKiB, helpers };
+}
+
+export function reportMemory(results: ReadonlyMap<string, number[]>) {
+  function range(key: string) {
+    const samples = results.get(key);
+    assert.ok(samples?.length === 3 && samples.every(n => Number.isSafeInteger(n) && n > 0),
+      `Expected three positive whole MiB totals for ${key}`);
+    const sorted = [...samples].sort((a, b) => a - b);
+    console.log('median MiB', key, sorted[1], 'range', sorted[0], sorted[2]);
+    return { min: sorted[0]!, max: sorted[2]! };
+  }
+
+  for (const phase of ['startup', 'one-chat', 'five-chats', 'settled', 'idle']) {
+    const node = range('node ' + phase);
+    const rust = range('rust ' + phase);
+    assert.ok(rust.min <= node.max, `${phase}: every native run used more memory than every Node run`);
+    if (phase === 'five-chats') {
+      assert.ok(rust.max < node.min, 'five-chats: overlapping memory ranges, savings inconclusive');
+    }
+  }
+}

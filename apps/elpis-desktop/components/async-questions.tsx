@@ -33,7 +33,7 @@ export function AsyncQuestions({
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   if (!threadId || !questions.length) return null;
   const owner = threadId;
-  const key = JSON.stringify(questions.map(question => question.id));
+  const collapseKey = JSON.stringify(questions.map(question => question.id));
   const draft = drafts[owner] ?? empty;
   const save = (update: (current: Draft) => Draft) =>
     setDrafts(previous => ({ ...previous, [owner]: update(previous[owner] ?? empty) }));
@@ -91,13 +91,13 @@ export function AsyncQuestions({
   }
   return (
     <div className="composer-card async-questions mb-2">
-      {draft.collapsed === key ? (
+      {draft.collapsed === collapseKey ? (
         <Button size="sm" variant="ghost" onClick={() => save(current => ({ ...current, collapsed: "" }))}>
           {questions.length === 1 ? "Answer question" : `Answer ${questions.length} questions`}
         </Button>
       ) : (
         <QuestionCard
-          key={JSON.stringify([owner, key])}
+          key={owner}
           className="approval"
           busy={busy}
           error={draft.error}
@@ -115,7 +115,7 @@ export function AsyncQuestions({
             })),
           }}
           onChange={(id, value) => save(current => ({ ...current, answers: { ...current.answers, [id]: value }, error: "" }))}
-          onCollapse={() => save(current => ({ ...current, collapsed: key }))}
+          onCollapse={() => save(current => ({ ...current, collapsed: collapseKey }))}
           onSubmit={() => void submit()}
         />
       )}

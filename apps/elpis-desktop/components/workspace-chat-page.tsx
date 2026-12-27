@@ -167,6 +167,7 @@ export function WorkspaceChatPage({
             {transcriptAlerts}
           </WorkspaceTranscript>
           <WorkspaceComposer
+            composer={composer}
             clearing={clearing}
             entries={shownEntries}
             session={session}

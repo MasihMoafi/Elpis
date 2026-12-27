@@ -18,6 +18,7 @@ import type { createCommandActions } from "@/lib/command-actions";
 import type { createConversationActions } from "@/lib/conversation-actions";
 import type { createProjectActions } from "@/lib/project-actions";
 import type { createReplyActions } from "@/lib/reply-actions";
+import type { useComposerState } from "@/lib/use-composer-state";
 import type { useConversationSession } from "@/lib/use-conversation-session";
 import type { useProjectState } from "@/lib/use-project-state";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -58,6 +59,7 @@ type Props = {
   addProject: ReturnType<typeof createProjectActions>["addProject"];
   moveChat: ReturnType<typeof createProjectActions>["moveChat"];
   moveChatToFolder: ReturnType<typeof createProjectActions>["moveChatToFolder"];
+  composer: Pick<ReturnType<typeof useComposerState>, "shellMode" | "occupied" | "setShellMode">;
   children: React.ReactNode;
 };
 
@@ -96,9 +98,16 @@ export function WorkspaceComposer({
   addProject,
   moveChat,
   moveChatToFolder,
+  composer,
   children,
 }: Props) {
   const visible = composerVisibility(useComposerDisplay());
+  const { shellMode, occupied, setShellMode } = composer;
+  // The tray takes the row before calling onEdit. Keep it queued while Bash has a draft.
+  const editInChat: Props["editQueued"] = item => {
+    if (shellMode) setShellMode(false);
+    editQueued(item);
+  };
   const { selected, busy, loading } = session;
   const { ready, connected, plans, activeTurns, historyOnly } = runtime;
   const { projects, project } = projectState;
@@ -214,7 +223,7 @@ export function WorkspaceComposer({
         onComplete={origin => {
           if (session.selectedRef.current?.id === selected?.id) restoreComposerFocus(origin);
         }}
-        onEdit={editQueued}
+        {...(shellMode && occupied ? {} : { onEdit: editInChat })}
       />
       <ComposerRow className="composer-frame">
         {readOnlyRun ? (

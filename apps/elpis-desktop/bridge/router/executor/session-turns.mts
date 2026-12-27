@@ -59,11 +59,25 @@ export async function runOpen(
   // router said "orchestrator_route is unavailable" to every message). Archiving unloads it and keeps its history.
   if (record.runtime === "elpis" && record.threadId && !record.creating && this.options.tools) {
     const threadId = record.threadId;
-    if (!this.startedThreads.has(threadId))
-      await this.adapter(record.runtime)
-        .reload?.(threadId)
-        .catch(() => resetSession.call(this, record));
-    if (record.threadId) this.startedThreads.add(record.threadId);
+    if (!this.startedThreads.has(threadId)) {
+      const adapter = this.adapter(record.runtime);
+      try {
+        await adapter.reload?.(threadId);
+        this.startedThreads.add(threadId);
+      } catch (error) {
+        // A failed archive or lost reply says nothing about delivery. Confirm absence on a separate read.
+        const missing = (failure: unknown) => {
+          const { code, message, connectionClosed } = object(failure);
+          return (
+            code === -32600 &&
+            !connectionClosed &&
+            (message === `thread not found: ${threadId}` || message === `no rollout found for thread id ${threadId}`)
+          );
+        };
+        if (!missing(error) || !(await adapter.read(threadId).then(() => false, missing))) throw error;
+        clearBinding(record);
+      }
+    }
   }
   if (!record.threadId && !record.creating) {
     record.model = model;
@@ -353,8 +367,13 @@ async function resetSession(this: Sessions, record: SessionRecord): Promise<void
   await this.adapter(record.runtime)
     .archive?.(record.threadId!)
     .catch(() => {});
+  clearBinding(record);
+}
+
+function clearBinding(record: SessionRecord): void {
   record.threadId = null;
-  record.messages = [];
+  // A replacement has no history to resolve an unacknowledged send. Keep the delivery guard.
+  record.messages = record.messages.filter(message => message.state === "sending");
   delete record.tools;
 }
 

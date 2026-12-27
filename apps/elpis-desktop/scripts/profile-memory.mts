@@ -7,38 +7,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import { _electron } from 'playwright-core';
-
-function measure(root: number) {
-  const children = new Map<number, number[]>();
-  for (const pid of fs.readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
-    try {
-      const row = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-      const parent = Number(row.slice(row.lastIndexOf(') ') + 2).split(' ')[1]);
-      children.set(parent, [...(children.get(parent) ?? []), Number(pid)]);
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-  }
-  const tree = (pid: number): number[] => [pid, ...(children.get(pid) ?? []).flatMap(tree)];
-  const pids = tree(root);
-  const byProcessKiB: Record<string, number> = {};
-  const helpers: Record<string, number> = {};
-  let kib = 0;
-  for (const pid of pids) {
-    try {
-      const rollup = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
-      const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
-      const kind = /(?:^| )--type=([a-z-]+)/.exec(args.join(' '))?.[1];
-      const label = kind ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!).split(' ')[0]!;
-      const size = Number(/^Pss:\s+(\d+)/m.exec(rollup)![1]);
-      kib += size;
-      byProcessKiB[label] = (byProcessKiB[label] ?? 0) + size;
-      if (label === 'browser-mcp.mts' || label === 'schedule-mcp.mts') {
-        const key = path.basename(fs.readlinkSync(`/proc/${pid}/exe`)) + '/' + label;
-        helpers[key] = (helpers[key] ?? 0) + 1;
-      }
-    } catch (error) { if (!['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
-  }
-  return { mib: Math.round(kib / 1024), count: pids.length, byProcessKiB, helpers };
-}
+import { measure, reportMemory } from './memory-samples.mts';
 
 const binary = path.resolve(process.argv[2]!);
 const bridge = path.resolve('../../tools/elpis-claude/acp-bridge.mts');
@@ -150,7 +119,4 @@ for (const mode of modes) {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-for (const [key, samples] of results) {
-  assert.equal(samples.length, 3);
-  console.log('median MiB', key, samples.sort((a, b) => a - b)[1]);
-}
+reportMemory(results);

@@ -20,6 +20,7 @@ type Locator = {
   boundingBox(): Promise<Bounds | null>
 };
 type Page = Locator & {
+  keyboard: { press(key: string): Promise<void> };
   setViewportSize(size: { width: number; height: number }): Promise<void>;
   waitForResponse(predicate: (response: { url(): string }) => boolean): Promise<unknown>;
   screenshot(options: { path: string }): Promise<void>;
@@ -157,6 +158,36 @@ async function submitAnswer(f: Fixture, route: 'turns' | 'steer') {
 }
 const emitItem = (f: Fixture, item: object) =>
   f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 't4', item } });
+
+test('a second question preserves the first answer’s focus and caret until both are submitted together', async t => {
+  const f = await using(t, { running: true, routes: { '/api/threads/chat-a/steer': () => ({ turnId: 't4' }) } });
+  await f.composer.fill('Unsent');
+  const card = cardOf(f);
+  emitItem(f, { ...ask, text: 'Which code?', questions: [{ title: 'Which code?' }] });
+  const code = card.getByRole('textbox', { name: 'Answer: Which code?' });
+  await code.fill('ac');
+  await code.press('ArrowLeft');
+  emitItem(f, { ...ask, id: 'language', text: 'Which language?', questions: [{ title: 'Which language?' }] });
+  const language = card.getByRole('textbox', { name: 'Answer: Which language?' });
+  await language.waitFor();
+  await f.page.keyboard.press('b');
+  assert.equal(await code.evaluate(node => node === document.activeElement), true);
+  assert.equal(await code.inputValue(), 'abc');
+  assert.equal(await language.inputValue(), '');
+  assert.equal(await f.composer.inputValue(), 'Unsent');
+  const submissions = () => f.posts.filter(post => /\/(steer|turns)$/.test(post.path)).map(post => post.body.text);
+  assert.deepEqual(submissions(), []);
+
+  await language.fill('English');
+  await submitAnswer(f, 'steer');
+  await card.waitFor({ state: 'hidden' });
+  assert.deepEqual(submissions(), [envelope([
+    { questionItemId: '["request_user_input_async","ask",0]', question: 'Which code?', answer: 'abc' },
+    { questionItemId: '["request_user_input_async","language",0]', question: 'Which language?', answer: 'English' },
+  ])]);
+  assert.equal(await f.composer.inputValue(), 'Unsent');
+  assert.deepEqual(f.errors, []);
+});
 
 test('a pending question appears once, with its history available on Later and after answering', async t => {
   const prompt = 'What language should we use?';

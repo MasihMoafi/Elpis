@@ -277,6 +277,44 @@ const finishTurn = (f: Fixture, id: string, status = 'completed') =>
   f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id, status, items: [] } } });
 const starts = (f: Fixture) => f.posts.filter(post => post.path === '/api/threads/chat-a/turns').map(post => post.body.text);
 
+test('editing a queued message in empty Bash mode sends it as chat on Enter', () => using({}, async f => {
+  const { page, composer } = f;
+  await queueMany(f, 'pwd');
+  const tray = queueList(page);
+  await tray.getByText('pwd', { exact: true }).waitFor();
+  finishTurn(f, 't4', 'interrupted');
+  await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor({ state: 'detached' });
+  await composer.pressSequentially('!');
+  await page.getByRole('button', { name: 'Run shell command', exact: true }).waitFor();
+  assert.equal(await composer.inputValue(), '');
+  await tray.getByRole('button', { name: 'Edit in composer' }).click();
+  await tray.waitFor({ state: 'detached' });
+  assert.equal(await composer.inputValue(), 'pwd');
+  const sent = page.waitForResponse(/\/api\/threads\/chat-a\/(turns|steer|shell)$/);
+  await composer.press('Enter');
+  await sent;
+  assert.deepEqual(f.posts.filter(post => post.path.endsWith('/shell')), []);
+  assert.deepEqual(starts(f), ['pwd']);
+  assert.deepEqual(steered(f), []);
+}));
+
+test('a Bash draft keeps queued text separate until returning to chat', () => using({}, async f => {
+  const { page, composer } = f;
+  await queueMany(f, 'queued text');
+  const tray = queueList(page);
+  const edit = tray.getByRole('button', { name: 'Edit in composer' });
+  await edit.waitFor();
+  await composer.pressSequentially('!pwd');
+  await page.getByRole('button', { name: 'Run shell command', exact: true }).waitFor();
+  assert.equal(await edit.count(), 0);
+  await tray.getByText('queued text', { exact: true }).waitFor();
+  assert.equal(await composer.inputValue(), 'pwd');
+  await composer.press('Escape');
+  await edit.click();
+  assert.equal(await composer.inputValue(), 'queued text\n\npwd');
+  assert.deepEqual(f.posts.filter(post => post.path.endsWith('/shell')), []);
+}));
+
 test('a late compacting reply catches up once, without consuming the next draft', async () => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });

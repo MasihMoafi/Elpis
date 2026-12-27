@@ -1,5 +1,6 @@
 {
   "fast": [
+    "tests/memory-samples.test.mts",
     "tests/codebase-metrics.test.mts",
     "tests/session-team-map.test.mts",
     "tests/working-shapes.test.mts",
