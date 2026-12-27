@@ -206,7 +206,7 @@ function markUnconfirmed(threadId: string, id: string, unconfirmed: boolean) {
 async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: string) {
   const first = batch[0];
   if (!first || batch.some(item => item.imageRead) || pending.has(threadId) || awaitingCompaction(threadId) || (activeTurnId && stopping.get(threadId) === activeTurnId)) return;
-  const sending = { id: first.id, halted: false };
+  const sending: Delivery = { id: first.id, halted: false };
   pending.set(threadId, sending);
   completed.delete(threadId);
   try {
