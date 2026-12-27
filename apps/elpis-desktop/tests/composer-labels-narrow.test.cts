@@ -62,6 +62,37 @@ async function checkFit(page: Page) {
   assert.deepEqual(issues, [], `Controls at ${page.viewportSize()?.width}px`);
 }
 
+async function checkIconCenters(page: Page) {
+  const buttons = page.locator(':is(.composer-controls, .composer-meta, .composer-tray) [data-composer-control]:is(button, [role=combobox]):visible');
+  const measured = new Set<string>();
+  for (const button of await buttons.all()) {
+    // Disabled controls can ignore pointer events. Move the real pointer over their target too.
+    await button.hover({ force: true });
+    const result = await button.evaluate(node => {
+      const key = node.getAttribute('data-composer-control')!;
+      const box = node.getBoundingClientRect();
+      const icons = [...node.querySelectorAll<SVGSVGElement | HTMLImageElement>('svg, img')].filter(icon =>
+        icon.getClientRects().length && getComputedStyle(icon).visibility !== 'hidden');
+      if (icons.length !== 1) throw Error(`${key}: expected one visible icon, found ${icons.length}`);
+      const icon = icons[0]!;
+      // Measure the artwork inside the viewBox. A model's own image keeps its intrinsic framing.
+      const ink = icon instanceof SVGSVGElement ? icon.getBBox() : icon.getBoundingClientRect();
+      const center = new DOMPoint(ink.x + ink.width / 2, ink.y + ink.height / 2);
+      const point = icon instanceof SVGSVGElement ? center.matrixTransform(icon.getScreenCTM()!) : center;
+      return {
+        key, hovered: node.matches(':hover') || getComputedStyle(node).pointerEvents === 'none',
+        dx: point.x - box.left - box.width / 2, dy: point.y - box.top - box.height / 2,
+        width: box.width, height: box.height,
+      };
+    });
+    assert.ok(result.hovered && Math.abs(result.dx) <= 1 && Math.abs(result.dy) <= 1, JSON.stringify(result));
+    assert.deepEqual([result.width, result.height], [28, 28], result.key);
+    measured.add(result.key);
+  }
+  for (const key of ['add', 'permissions', 'context', 'model', 'effort', 'fast', 'voice', 'dictation', 'stop', 'send'])
+    assert.ok(measured.has(key), `missing icon measurement for ${key}`);
+}
+
 test('right-click customization keeps the visible chat actions together at the right edge', async t => {
   const root = { ...THREADS[0], model: 'gpt-6.3-astra', reasoningEffort: 'ultra', status: { type: 'active' } };
   const helper = { ...root, id: 'review', name: 'Check the parser', parentThreadId: root.id, source: 'subAgentThreadSpawn' };
@@ -122,6 +153,9 @@ test('right-click customization keeps the visible chat actions together at the r
   await menu.waitFor({ state: 'hidden' });
   await checkFit(page);
   await captureReview(page, 'composer-actions-icons');
+  await checkIconCenters(page);
+  await bar.getByRole('combobox', { name: 'Reasoning effort', exact: true }).hover();
+  await captureReview(page, 'composer-effort-icon-hover');
   await bar.press('Shift+F10');
   await menu.getByRole('menuitemcheckbox', { name: 'Add files and more', exact: true }).click();
   await menu.getByRole('menuitem', { name: 'Icons and text', exact: true }).click();
@@ -157,6 +191,7 @@ test('right-click customization keeps the visible chat actions together at the r
   await bar.getByRole('button', { name: 'Send follow-up' }).click({ trial: true });
   await checkFit(page);
   await captureReview(page, 'composer-actions-icons-narrow');
+  await checkIconCenters(page);
   assert.equal(await f.composer.inputValue(), draft);
   assert.deepEqual(f.errors, []);
 });

@@ -4,6 +4,37 @@ const assert = require('node:assert/strict');
 const { fixture, CWD } = require('./parity-fixture.cts');
 const { captureReview } = require('./controls.cts');
 
+test('button visibility scrolls independently of label and restore actions on a short screen', async t => {
+  const f = await fixture({ width: 1100, height: 540, colorScheme: 'dark', showScrollbars: true });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  const bar = page.getByRole('group', { name: 'Chat controls', exact: true });
+  await bar.press('Shift+F10');
+  const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+  const labels = menu.getByRole('menuitem', { name: 'Show labels', exact: true });
+  await menu.getByText('Show buttons in chat', { exact: true }).waitFor();
+  const actions = () => menu.getByRole('menuitem').evaluateAll(items => items.map(item => {
+    const box = item.getBoundingClientRect();
+    const frame = item.closest('[role="menu"]')!.getBoundingClientRect();
+    return { top: box.top, inView: box.top >= frame.top && box.bottom <= frame.bottom };
+  }));
+  const before = await actions();
+  assert.ok(before.length >= 4 && before.every(item => item.inView), 'all common actions appear on opening');
+  await captureReview(page, 'composer-controls-short');
+  await menu.getByRole('menuitemcheckbox', { name: 'RAG', exact: true }).click();
+  assert.deepEqual(await actions(), before, 'scrolling to the last button keeps the actions in place');
+  await labels.click();
+  const submenu = page.getByRole('menu', { name: 'Show labels', exact: true });
+  await submenu.getByText('Button labels', { exact: true }).waitFor();
+  await captureReview(page, 'composer-controls-labels-short');
+  await page.keyboard.press('Escape');
+  await submenu.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  assert.deepEqual(f.errors, []);
+});
+
 test('All icons leaves hidden controls, their label choices and a draft intact', async t => {
   const f = await fixture({ width: 1440, height: 980, storage: {
     'elpis-preferences-v1': JSON.stringify({

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { dictationErrorMessage, type DictationSelection } from "@/lib/dictation";
 import { DICTATION_CHANGED } from "@/lib/api";
 
-/** The main composer reserves a separate line for speech feedback. Other controls keep it inline. */
+/** Live voice and compact audio controls can place feedback in a separate host. */
 export function AudioStatus({
   host,
   message,
@@ -53,6 +53,7 @@ type Props = {
   onTranscript: (selection: DictationSelection, text: string) => void;
   onBusy: (busy: boolean) => void;
   statusHost?: HTMLElement | null;
+  statusOnButton?: boolean;
   showLabel?: boolean;
   purpose?: string;
 };
@@ -64,6 +65,7 @@ export function Dictation({
   onTranscript,
   onBusy,
   statusHost,
+  statusOnButton = false,
   showLabel = false,
   purpose = "Inserts text without sending.",
 }: Props) {
@@ -136,10 +138,10 @@ export function Dictation({
   }, [providerQuery]);
   useEffect(() => disposeRecording, []);
   useEffect(() => {
-    if (!error) return;
+    if (!error || statusOnButton) return;
     const timeout = window.setTimeout(() => setError(""), 5000);
     return () => window.clearTimeout(timeout);
-  }, [error]);
+  }, [error, statusOnButton]);
   useEffect(() => {
     onBusy(phase !== "idle");
     return () => onBusy(false);
@@ -247,7 +249,7 @@ export function Dictation({
 
   const active = phase !== "idle";
   const processing = phase === "transcribing" || phase === "preparing";
-  // Without a usable transcriber the button stays focusable and hoverable so its title can say why; a click shows the same reason.
+  // Keep the unavailable control focusable so the reason is accessible without a pointer.
   const unavailable = !active && !route?.available,
     reason = route?.reason || "Checking dictation…";
   const label =
@@ -256,46 +258,67 @@ export function Dictation({
       : phase === "transcribing"
         ? "Transcribing"
         : "Opening microphone";
+  const failure = statusOnButton && error && !unavailable ? error : "";
+  const hint = processing ? (statusOnButton ? `${label}. Click to cancel.` : "Cancel dictation")
+    : active ? (statusOnButton ? `${label}. Click to transcribe. Escape cancels.` : label)
+    : unavailable ? reason
+    : disabled && statusOnButton ? "Dictation is temporarily unavailable."
+    : failure || (route?.label ? `Dictate with ${route.label}. ${purpose}` : `Dictate message. ${purpose}`);
   return (
     <div className="dictation-control">
       <div className="dictation-buttons">
         <Button
           type="button"
           size="icon"
-          variant={phase === "recording" ? "secondary" : "ghost"}
+          variant={phase === "recording" ? "secondary" : failure ? "destructive" : "ghost"}
           disabled={!active && disabled}
+          className={statusOnButton ? "disabled:pointer-events-auto" : undefined}
           data-composer-control="dictation"
           aria-disabled={unavailable || undefined}
           aria-label={processing ? label : phase === "recording" ? "Stop recording and transcribe" : "Dictate message"}
-          aria-description={processing ? "Cancel dictation" : undefined}
-          title={processing ? "Cancel dictation" : active ? label : route?.available ? `Dictate with ${route.label}. ${purpose}` : reason}
+          aria-description={processing ? "Cancel dictation" : statusOnButton ? hint : undefined}
+          aria-keyshortcuts={statusOnButton && active ? "Escape" : undefined}
+          title={hint}
+          onKeyDown={event => {
+            if (!statusOnButton || event.key !== "Escape" || event.nativeEvent.isComposing || (!active && !failure)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (active) cancel();
+            else setError("");
+          }}
           onClick={() => {
             if (processing) cancel();
             else if (phase === "recording") recorder.current?.stop();
-            else if (unavailable) setError(reason);
-            else void start();
+            else if (!unavailable) void start();
+            else if (!statusOnButton) setError(reason);
           }}
         >
           {phase === "recording" ? (
             <StopIcon size={16} className="text-[var(--dictation-stop)]" />
           ) : active ? (
-            <LoaderCircle size={16} className="animate-spin" />
+            <LoaderCircle size={16} className="motion-safe:animate-spin" />
           ) : (
             <MicIcon size={16} />
           )}
-          {showLabel && !processing && <span data-control-label="">{phase === "recording" ? "Stop" : "Dictate"}</span>}
+          {showLabel && (statusOnButton || !processing) && (
+            <span data-control-label="">{!statusOnButton && phase === "recording" ? "Stop" : "Dictate"}</span>
+          )}
         </Button>
-        {phase === "recording" && (
+        {!statusOnButton && phase === "recording" && (
           <Button type="button" size="icon" variant="ghost" aria-label="Cancel dictation" title="Cancel dictation" onClick={cancel}>
             <X size={15} />
           </Button>
         )}
       </div>
-      <AudioStatus
-        host={statusHost}
-        message={error || (phase === "recording" ? label : "")}
-        onDismiss={error ? () => setError("") : undefined}
-      />
+      {statusOnButton ? (
+        <span className="sr-only" role="status">{failure || (processing ? label : active ? "Recording" : "")}</span>
+      ) : (
+        <AudioStatus
+          host={statusHost}
+          message={error || (phase === "recording" ? label : "")}
+          onDismiss={error ? () => setError("") : undefined}
+        />
+      )}
     </div>
   );
 }

@@ -648,8 +648,13 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 [data-icon-controls~="plan"] .plan-pill [data-control-label] { display:none; }
 :is([data-icon-controls~="model"], [data-labeled-controls~="model"]) [data-composer-control="model"] [data-control-glyph],
 :is([data-icon-controls~="effort"], [data-labeled-controls~="effort"]) [data-composer-control="effort"] [data-control-glyph] { display:block; }
-.composer-controls:is([data-icon-controls~="effort"], [data-labeled-controls~="effort"]) [data-composer-control="effort"] [data-slot="select-value"] { display:flex; align-items:center; gap:6px; }
-[data-icon-controls~="effort"] [data-composer-control="effort"] > [data-slot="select-value"] + * { display:none; }
+.composer-controls[data-labeled-controls~="effort"] [data-composer-control="effort"] [data-slot="select-value"] { display:flex; align-items:center; gap:6px; }
+/* The select's value fills the trigger. Center the glyph inside that value in both icon modes. */
+.composer-controls:is([data-icon-controls~="effort"], [data-fit="icons"]) [data-composer-control="effort"] {
+  padding-block:0;
+  & > [data-slot="select-value"] { display:flex; align-items:center; justify-content:center; }
+  & > [data-slot="select-value"] + * { display:none; }
+}
 .feature-chip > [data-control-icon] { display:none; width:var(--icon-size); height:var(--icon-size); }
 :is([data-icon-controls~="smartPrune"], [data-labeled-controls~="smartPrune"]) [data-composer-control="smartPrune"],
 :is([data-icon-controls~="subagents"], [data-labeled-controls~="subagents"]) [data-composer-control="subagents"],

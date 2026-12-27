@@ -343,7 +343,7 @@ function ControlsRow({
             key={selected?.id || newDraftKey.current}
             provider={dictationProvider}
             disabled={!ready || !connected || busy || projectChanging || voiceBusy}
-            statusHost={statusHost}
+            statusOnButton
             showLabel={composerLabel(display, "dictation") === true}
             onBusy={setDictating}
             selection={() => ({
