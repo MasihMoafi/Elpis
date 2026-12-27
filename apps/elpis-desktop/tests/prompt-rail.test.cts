@@ -37,6 +37,12 @@ test('a hidden rail releases its gutter in narrow windows and panes', async () =
       await f.page.setViewportSize({ width, height: 800 });
       assert.equal(await f.page.locator('.prompt-rail').isVisible(), false);
       assert.equal(await f.page.locator('.chat-scroll').evaluate((node: HTMLElement) => parseFloat(getComputedStyle(node).paddingLeft)), padding);
+      const message = await f.page.locator('.chat-content').boundingBox();
+      const editor = await f.page.locator('.composer').boundingBox();
+      assert.ok(message && editor);
+      assert.ok(Math.abs(message.x - editor.x) <= 1, 'Hiding the rail must preserve the left edge');
+      assert.ok(Math.abs(message.x + message.width - editor.x - editor.width) <= 1,
+        'Hiding the rail must preserve the right edge');
     }
     await f.page.setViewportSize({ width: 1130, height: 800 });
     await f.page.locator('.prompt-rail').waitFor({ state: 'visible', timeout: 2000 });

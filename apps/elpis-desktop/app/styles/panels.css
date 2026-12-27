@@ -224,6 +224,7 @@
 .composer-audio-status > .dictation-status:not(:empty) { padding-top:var(--chat-control-gap); }
 .pill-short { display:none; }
 /* Follow the chat pane's width when the browser or another session is beside it. */
+@media (max-width:760px) { .chat-view { --chat-column-inset:var(--space-4); } }
 @container workspace (max-width:640px) { .chat-view { --chat-column-inset:22px; } }
 @container workspace (max-width:520px) { .chat-view { --chat-column-inset:12px; } }
 @container workspace (max-width:380px) { .chat-view { --chat-column-inset:6px; } }
