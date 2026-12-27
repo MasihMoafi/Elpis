@@ -24,12 +24,13 @@ expression: text
   esc esc  Edit last message
 
   Session
-  ⌥n    Send or queue
-  ⇧tab  Permissions
-  ⌥,    Less reasoning
-  ⌥.    More reasoning
-  f4    Inspect activity
-  ⌃c    Quit
+  ⌥n       Send or queue
+  ⇧tab     Permissions
+  ⌥,       Less reasoning
+  ⌥.       More reasoning
+  ⌥← / ⌥→  Subagents (empty prompt)
+  f4       Inspect activity
+  ⌃c       Quit
 
   Transcript (open first)
   ⌃t            Open transcript
@@ -40,7 +41,8 @@ expression: text
   ⇧⌥, / ⇧⌥.     Top / latest
 
   /keymap customize
-  Tab shows or hides the Context Ledger
+  In chat, Tab shows or hides the
+  Context Ledger
 
 › Ask Elpis
 

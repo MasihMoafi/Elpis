@@ -5899,7 +5899,7 @@ mod tests {
             },
         );
         snapshot_composer_state_with_width(
-            "footer_collapse_plan_empty_mode_cycle_without_context",
+            "footer_collapse_plan_empty_short_with_context",
             /*width*/ 44,
             /*enhanced_keys_supported*/ true,
             |composer| {

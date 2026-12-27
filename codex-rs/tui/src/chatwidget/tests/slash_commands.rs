@@ -36,30 +36,6 @@ fn fast_tier_command() -> ServiceTierCommand {
     }
 }
 
-fn complete_turn_with_message(chat: &mut ChatWidget, turn_id: &str, message: Option<&str>) {
-    if let Some(message) = message {
-        complete_assistant_message(
-            chat,
-            &format!("{turn_id}-message"),
-            message,
-            Some(MessagePhase::FinalAnswer),
-        );
-    }
-    handle_turn_completed(chat, turn_id, /*duration_ms*/ None);
-}
-
-fn submit_composer_text(chat: &mut ChatWidget, text: &str) {
-    chat.bottom_pane
-        .set_composer_text(text.to_string(), Vec::new(), Vec::new());
-    submit_current_composer(chat);
-}
-
-fn submit_current_composer(chat: &mut ChatWidget) {
-    chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-}
-
 fn queue_goal_with_large_paste(chat: &mut ChatWidget, paste: String) {
     chat.bottom_pane
         .set_composer_text("/goal ".to_string(), Vec::new(), Vec::new());
