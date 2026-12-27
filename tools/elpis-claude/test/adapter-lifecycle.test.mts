@@ -237,7 +237,7 @@ async function setupFixture(t: TestContext, opts: { preCache?: boolean; acpAdapt
     removeTestTempDir(root);
   });
 
-  return { root, tag, stateDir, socketPath, agentLog, agyLog, release, env };
+  return { root, tag, stateDir, socketPath, agentLog, agyLog, engineLog, release, env };
 }
 
 
@@ -297,6 +297,36 @@ test("cold discovery deduplicates across connections, deletes scratch session, a
     const c = adapterCounts(tag);
     return c.claude.length === 0 && c.agyAcp.length === 0 && c.agyWorker.length === 0;
   }, "temporary discovery adapters close and exit promptly");
+});
+
+test("native subscription follows the last provider viewer, queued work and a fresh resume", { timeout: 30000 }, async t => {
+  const { root, socketPath, agentLog, engineLog, release } = await setupFixture(t, { preCache: true });
+  const owner = await RpcClient.connect(socketPath);
+  const viewer = await RpcClient.connect(socketPath);
+  t.after(async () => { await viewer.close(); await owner.close(); });
+  const start = await owner.request("thread/start", { model: "claude/sonnet", cwd: root });
+  const threadId = (start.thread as { id: string }).id;
+  const records = () => fixtureLog<RpcMessage & { subscribers?: { threadId: string; count: number } }>(engineLog);
+  const count = () => records().filter(e => e.subscribers?.threadId === threadId).at(-1)?.subscribers?.count;
+  await viewer.request("thread/resume", { threadId });
+  await owner.request("thread/unsubscribe", { threadId });
+  await viewer.request("turn/start", { threadId, input: [{ type: "text", text: "[wait] first" }] });
+  await until(() => fixtureLog(agentLog).some(e => e.method === "session/prompt"), "provider is working");
+  assert.equal(count(), 1, "the viewer still uses the original native subscription");
+  await viewer.request("thread/queue/add", { threadId, input: [{ type: "text", text: "second" }] });
+  await viewer.request("thread/unsubscribe", { threadId });
+  assert.equal(count(), 1, "the last viewer left before completion");
+  fs.writeFileSync(release, "go");
+  await until(() => count() === 0, "native engine released after both turns");
+  const history = records().filter(e => e.params?.threadId === threadId &&
+    ["thread/inject_items", "thread/unsubscribe"].includes(e.method ?? ""));
+  assert.deepEqual(history.map(e => e.method), ["thread/inject_items", "thread/inject_items", "thread/unsubscribe"]);
+  const offset = records().length;
+  await owner.request("thread/resume", { threadId });
+  assert.equal(count(), 1);
+  const reopened = records().slice(offset).filter(e => e.params?.threadId === threadId);
+  assert.ok(reopened.some(e => e.method === "thread/settings/update" && e.params?.permissions));
+  assert.ok(reopened.some(e => e.method === "thread/resume"), "the native resume is never served from stale cache");
 });
 
 test("starts only the requested provider and releases on switch, unsubscribe, archive, and delete", { timeout: 35000 }, async (t) => {

@@ -10,7 +10,7 @@ export type BridgeMessage = { id?: RequestId; method?: string; params?: { thread
 export type NoticeParams = { threadId?: string; thread?: { id?: string; [key: string]: unknown }; [key: string]: unknown };
 export type ResumeResult = { thread: EngineThread; model?: string | undefined; [key: string]: unknown };
 export type HelperScope = SavedHelper & { requested: string; ceiling: Ceiling; owners: Set<(id: string) => Promise<boolean>>; activeOwner?: ((id: string) => Promise<boolean>) | null; lastTurn?: TranscriptTurn };
-export type ProviderOwner = { ws: BridgeClient; nativeHelper?: boolean; model: () => string | null | undefined; effort: () => string | null; status: () => { type: string; activeFlags?: string[] }; decorate: (thread: EngineThread) => void; lastTurn?: () => TranscriptTurn | undefined; dispatch: (message: BridgeMessage & { id: RequestId }, client: BridgeClient) => void };
+export type ProviderOwner = { ws: BridgeClient; viewerLeft?: () => void; nativeHelper?: boolean; model: () => string | null | undefined; effort: () => string | null; status: () => { type: string; activeFlags?: string[] }; decorate: (thread: EngineThread) => void; lastTurn?: () => TranscriptTurn | undefined; dispatch: (message: BridgeMessage & { id: RequestId }, client: BridgeClient) => void };
 export type StartPick = { model?: string | undefined; effort?: string | null; forkOf?: ForkLink; forkTurns?: TranscriptTurn[] };
 export type LiveSession = { id: string; mode: string; sandbox?: Ceiling; subagents: boolean; agent: string; accountId: string | null; prune: boolean; instructions: string; mcp: string; environment: string };
 export type RelayReply = { result?: unknown; error?: unknown };

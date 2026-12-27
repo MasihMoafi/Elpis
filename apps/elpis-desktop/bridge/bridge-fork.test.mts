@@ -388,6 +388,38 @@ test("opening a chat and finishing background work release idle chats, keeping s
   assert.equal(reopened.thread.id, CREATED, "the released chat can be resumed from its durable history");
 });
 
+for (const outcome of ["failed", "inProgress", "selected", "unavailable", "restarted"]) {
+  test(`system error releases only a hidden terminal chat (${outcome})`, async t => {
+    const { client, socket, threads } = fixture();
+    t.after(() => client.close());
+    await client.initialize();
+    await client.models();
+    await client.createThread({ model: MODEL }, "composer");
+    await client.send(CREATED, { text: "Work", model: MODEL });
+    if (outcome !== "selected") await client.resume(ROOT, {});
+    const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+    await tick();
+    const notify = (method: string, params: object) =>
+      socket.emit("message", JSON.stringify({ method, params: { threadId: CREATED, ...params } }));
+    const send = socket.send;
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (request.method !== "thread/turns/list" || request.params.threadId !== CREATED) return send(raw);
+      const turn = { id: "new-turn", status: outcome === "inProgress" ? "inProgress" : "failed" };
+      const body = outcome === "unavailable" ? { error: { code: -32603, message: "Unavailable" } } : { result: { data: [turn] } };
+      queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, ...body })));
+      if (outcome === "restarted") notify("turn/started", { turn: { id: "next", status: "inProgress", items: [] } });
+    };
+    const status = { type: "systemError" };
+    required(threads.get(CREATED)).status = status;
+    if (outcome !== "inProgress") notify("turn/completed", { turn: { id: "new-turn", status: "failed", items: [] } });
+    notify("thread/status/changed", { status });
+    await tick();
+    const released = socket.sent.filter(row => row.method === "thread/unsubscribe").map(row => row.params?.threadId);
+    assert.deepEqual(released, outcome === "failed" ? [CREATED] : []);
+  });
+}
+
 for (const outcome of ["idle", "active", "selected", "queued", "started during read"]) {
   test(`completion while following a listed agent rechecks after subscription (${outcome})`, async t => {
     const { client, socket, threads } = fixture();

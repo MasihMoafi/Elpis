@@ -17,22 +17,27 @@ type Draft = {
 };
 const empty: Draft = { answers: {}, images: {}, reading: 0, collapsed: "", error: "" };
 
+export function usePendingQuestions(threadId: string | null, entries: Entry[]) {
+  return useMemo(() => {
+    if (!threadId) return null;
+    const questions = pendingQuestions(entries);
+    return questions.length ? { threadId, questions } : null;
+  }, [threadId, entries]);
+}
+
 /** Async questions are messages, so a response uses the chat's own send path, never an approval request. */
 export function AsyncQuestions({
-  entries,
-  threadId,
+  pending,
   busy,
   send,
 }: {
-  entries: Entry[];
-  threadId: string | null;
+  pending: ReturnType<typeof usePendingQuestions>;
   busy: boolean;
   send: ReturnType<typeof createChatSend>;
 }) {
-  const questions = useMemo(() => pendingQuestions(entries), [entries]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  if (!threadId || !questions.length) return null;
-  const owner = threadId;
+  if (!pending) return null;
+  const { threadId: owner, questions } = pending;
   const collapseKey = JSON.stringify(questions.map(question => question.id));
   const draft = drafts[owner] ?? empty;
   const save = (update: (current: Draft) => Draft) =>

@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import { redactSecrets } from "./log-redaction.mts";
 
 // A lock file naming its holder's pid and start token; one whose holder is gone is taken over.
-async function acquireLock(file: string) {
+export async function acquireLock(file: string) {
   const me = `${process.pid} ${startToken(process.pid)}`;
   const deadline = Date.now() + 30000;
   for (;;) {
@@ -181,6 +181,16 @@ async function ensureBridge(
   if (directSuccessor && PROXY_ENV_NAMES.some(name => process.env[name] !== undefined)) {
     throw new Error("The direct handover cannot start with proxy variables.");
   }
+  // Only the validated direct attempt owns this marker. Revoke it under the launch lock
+  // on early exit, startup failure or timeout, so an ordinary rollback keeps its own proxy.
+  try {
+    await startBridge(rt, bridgeScript, identity);
+  } finally {
+    if (directSuccessor && isDirectSuccessor(rt, identity.script)) fs.rmSync(rt.successorDirect, { force: true });
+  }
+}
+
+async function startBridge(rt: Runtime, bridgeScript: string, identity: CodeIdentity) {
   // Nothing living: remove what a crashed bridge left.
   fs.rmSync(rt.state, { force: true });
   fs.rmSync(rt.successor, { force: true });
@@ -209,10 +219,7 @@ async function ensureBridge(
       fs.rmSync(rt.state, { force: true });
       throw new Error(`the bridge ${early ?? "exited"} before it listened.\n${tailOf(rt.log, from)}`);
     }
-    if ((await probe(rt.sock)).ok) {
-      if (directSuccessor) fs.rmSync(rt.successorDirect, { force: true });
-      return;
-    }
+    if ((await probe(rt.sock)).ok) return;
     if (Date.now() > deadline) {
       try { process.kill(child.pid, "SIGTERM"); } catch {}
       fs.rmSync(rt.state, { force: true });

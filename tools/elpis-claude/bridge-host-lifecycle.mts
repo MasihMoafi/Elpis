@@ -1,9 +1,10 @@
 import type { BridgeClient, BridgeContext } from "./bridge-types.mts";
-import { createBridgeServer, stopBridgeListener, shutdownRuntime, createDrainServer, drainFile, probe, startToken, allowEngines } from "./shared-runtime.mts";
+import { createBridgeServer, stopBridgeListener, shutdownRuntime, createDrainServer, drainFile, probe, startToken, allowEngines, acquireLock, runtimeDir } from "./shared-runtime.mts";
 import { closeWhenQuiet, currentDrain } from "./handover.mts";
 import { WorkflowRunner } from "./workflow-runner.mts";
 import { spawn } from "node:child_process";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { join, dirname } from "node:path";
 export function createHostLifecycle({ HOME, wss, clients, contexts, helperConns, sendClient, storeChain, log, workflows, noticesDue }: {
     HOME: string;
@@ -14,7 +15,7 @@ export function createHostLifecycle({ HOME, wss, clients, contexts, helperConns,
     sendClient(client: BridgeClient, message: object): void;
     storeChain(): Promise<void>;
     log(message: string): void;
-    workflows(): Pick<WorkflowRunner, 'close' | 'release' | 'busy'>;
+    workflows(): Pick<WorkflowRunner, 'close' | 'release' | 'busy' | 'recover'>;
     noticesDue(): number;
 }) {
     let idleTimer: NodeJS.Timeout | undefined, stopping = false;
@@ -63,35 +64,93 @@ export function createHostLifecycle({ HOME, wss, clients, contexts, helperConns,
         writeFileSync(`${file}.tmp`, JSON.stringify({ pid: process.pid, token: startToken(process.pid), sock: active.server.sock, threads: [...new Set([...active.threads, ...active.held])] }), { mode: 0o600 });
         renameSync(`${file}.tmp`, file);
     }
+    let switching = false;
     async function startDrain(successor: string) {
-        if (stopping || draining || currentDrain())
-            return;
-        const launchSuccessor = () => spawn(process.execPath, [join(dirname(successor), "shared-runtime.mts"), successor], { detached: true, stdio: ["ignore", "ignore", "inherit"], cwd: HOME }).unref();
-        workflows().release(); // the newer runtime resumes the runs from their journals
-        if (![...contexts].some((c) => c.busy()))
+        if (stopping || switching || draining || currentDrain()) return;
+        switching = true;
+        try {
+            await handover(successor);
+        } catch (error) {
+            log(`handover deferred: ${(error as Error).message}`);
+        } finally {
+            switching = false;
+            checkIdle();
+        }
+    }
+
+    async function handover(successor: string) {
+        if (![...contexts].some(c => c.busy())) {
+            workflows().release();
             return void stopBridge(successor);
+        }
+        // Never hand locked chats to a second writer on an incomplete inventory. The
+        // periodic successor check retries after failure, with the original listener intact.
+        const owners = [...contexts];
+        const held = new Set((await Promise.all(owners.map(c => c.loadedThreads()))).flat());
+        if (stopping || currentDrain() || [...contexts].some(c => !owners.includes(c))) return;
+        const rt = runtimeDir();
+        const previous = readFileSync(rt.state, "utf8");
+        if (JSON.parse(previous).pid !== process.pid || readFileSync(rt.successor, "utf8").trim() !== successor) return;
         const server = createDrainServer();
         server.wss.on("connection", (socket) => { const ws = socket as BridgeClient; ws.drainShadow = true; wss.emit("connection", ws); });
-        const held = new Set((await Promise.all([...contexts].map((c) => c.loadedThreads()))).flat());
-        draining = { threads: busyThreads(), held, released: new Set(), server };
+        try {
+            await server.listening;
+            if (stopping) { server.close(); return; }
+            draining = { threads: busyThreads(), held, released: new Set(), server };
+            writeDrain();
+        } catch (error) {
+            draining = null;
+            server.close();
+            throw error;
+        }
         const started = Date.now();
-        await server.listening;
-        writeDrain();
         log(`handing over to ${successor} while ${draining.threads.size} chats work`);
+        workflows().release();
         await stopBridgeListener();
+        if (stopping) return;
         allowEngines();
-        launchSuccessor();
-        for (let i = 0; i < 300 && !(await probe(process.env.ELPIS_BRIDGE_SOCKET as string)).ok; i++)
-            await new Promise((r) => setTimeout(r, 100));
+        const launcher = spawn(process.execPath, [join(dirname(successor), "shared-runtime.mts"), successor],
+            { detached: true, stdio: ["ignore", "ignore", "inherit"], cwd: HOME });
+        let failed = false;
+        launcher.once("error", () => { failed = true; });
+        launcher.once("exit", code => { if (code !== 0) failed = true; });
+        launcher.unref();
+        let ready = false;
+        while (!stopping && Date.now() - started < 30000) {
+            if ((await probe(rt.sock)).ok) { ready = true; break; }
+            if (failed) break;
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (stopping) return;
+        if (!ready) {
+            // Keep every connected client. A failed launcher has released its lock by
+            // now. Restore discovery only if no later launch currently owns the path.
+            const release = await acquireLock(rt.lock);
+            try {
+                if (stopping) return;
+                if ((await probe(rt.sock)).ok) ready = true;
+                else if (!existsSync(rt.state)) {
+                    const replacement = createBridgeServer();
+                    replacement.on("connection", (socket, req) => wss.emit("connection", socket, req));
+                    await once(replacement, "listening");
+                    writeFileSync(rt.state, previous, { mode: 0o600, flag: "wx" });
+                    if (JSON.parse(readFileSync(drainFile(), "utf8")).pid === process.pid)
+                        rmSync(drainFile(), { force: true });
+                    server.close();
+                    draining = null;
+                    log("handover failed before readiness; restored original listener");
+                    workflows().recover();
+                    return;
+                }
+            } finally { release(); }
+            if (!ready) { log("successor not ready; keeping connected clients"); return; }
+        }
         log(`the newer bridge answers after ${Date.now() - started} ms; moving the clients`);
-        // The delegate tool's connections never reconnect: they stay until their chats are done.
         for (const ws of clients)
-            if (!ws.drainShadow && !helperConns.has(ws))
-                closeWhenQuiet(ws, "Session backend changed");
-        checkDrain();
+            if (!ws.drainShadow && !helperConns.has(ws)) closeWhenQuiet(ws, "Session backend changed");
     }
     function checkDrain() {
-        if (!draining || stopping)
+        if (!draining || stopping || switching)
             return;
         const now = busyThreads();
         // Work a remaining delegate connection started meanwhile stays here too.

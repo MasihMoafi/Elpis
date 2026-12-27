@@ -8,6 +8,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
+import { EngineProxy } from "../runtime-transport.mts";
+import type { EngineEntry } from "../runtime-types.mts";
 import { createTestTempDir, removeTestTempDir } from "./temp-root.mts";
 
 const source = fileURLToPath(new URL("..", import.meta.url));
@@ -176,4 +178,31 @@ test("handover flag is a no-op when idle, allows proxy-only version handover, an
   });
   assert.equal(joinV2.code, 0, joinV2.stderr);
   assert.equal(joinV2.stdout.trim(), `unix://${sock}`);
+});
+
+test("late engine cleanup touches only its original connection", async t => {
+  const entry = (): EngineEntry => ({ promise: null, child: null, sock: null, dir: null });
+  const previous = entry(), replacement = entry();
+  const closed: string[] = [];
+  const socket = (id: string) => ({ terminate() { closed.push(id); }, close() {} }) as WebSocket;
+  const proxy = (id: string) => {
+    const p = new EngineProxy();
+    t.after(() => p.kill());
+    p.mode = "shared";
+    p.engine = previous;
+    p.socket = socket(id);
+    p.engineGone(previous);
+    return p;
+  };
+  const replaced = proxy("old");
+  replaced.engine = replacement;
+  replaced.socket = socket("new");
+  replaced.engineGone(previous);
+  const opening = proxy("opening");
+  opening.socket = null;
+  opening.engine = replacement;
+  const active = proxy("active");
+  await pause(1200);
+  assert.deepEqual(closed, ["active"]);
+  assert.ok(!replaced.gone && !opening.gone && !active.gone);
 });

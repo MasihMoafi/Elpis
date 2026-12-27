@@ -97,6 +97,11 @@ export function internal_forgetSubscription(this: DesktopClient, clientState: Cl
     }
 }
 
+export function canReleaseStatus(status: unknown) {
+  return status !== null && typeof status === "object" && "type" in status &&
+    (status.type === "idle" || status.type === "systemError");
+}
+
 /** Once background work is idle, release this client's subscription so the engine's
  * existing idle-unload path can discard its history and tool servers. */
 export async function internal_releaseIdle(this: DesktopClient, clientState: ClientState, id: unknown) {
@@ -129,7 +134,14 @@ export async function internal_releaseIdle(this: DesktopClient, clientState: Cli
   const { thread } = await internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false }).catch(
     () => ({ thread: undefined }),
   );
-  if (!thread || thread.status?.type !== "idle" || retained()) return;
+  if (!thread || thread.id !== id || !canReleaseStatus(thread.status) || retained()) return;
+  // A system error can also arrive mid-turn. Require a fresh, successful turn check.
+  if (thread.status?.type === "systemError") {
+    const page = await internal_rpc(this, clientState, "thread/turns/list", {
+      threadId: id, limit: 1, sortDirection: "desc", itemsView: "notLoaded",
+    }).catch(() => null);
+    if (!page || page.data.some(turn => !["completed", "failed", "interrupted"].includes(turn.status ?? "")) || retained()) return;
+  }
   // Forget before sending: a simultaneous reopen must attach again, in order after this unsubscribe.
   internal_forgetSubscription.call(this, clientState, id);
   try {

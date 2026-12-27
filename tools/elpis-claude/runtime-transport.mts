@@ -265,7 +265,7 @@ export function startSharedEngine() {
             if (sharedEngine === entry)
                 sharedEngine = null;
             for (const p of [...proxies])
-                p.engineGone();
+                p.engineGone(entry);
             cleanEngineDir(entry.dir);
         });
         const failed = new Promise((resolve) => child.once("error", (e) => resolve(`failed to start: ${e.message}`)));
@@ -349,6 +349,7 @@ export class EngineProxy {
     declare inflight: Map<string, unknown>;
     declare scan: string;
     declare socket: WebSocket | null;
+    declare engine: EngineEntry | undefined;
     declare child: PrivateChild | null;
     declare gone: boolean;
     declare closing: boolean;
@@ -455,7 +456,7 @@ export class EngineProxy {
     // then never opens. It waits for that engine to exit and joins a fresh one, once (2 Nov: about one
     // run in four of shared-provider-sessions refused a client right after the engine was killed).
     #connect(retried: boolean) {
-        const entry = sharedEngine ?? startSharedEngine();
+        const entry = this.engine = sharedEngine ?? startSharedEngine();
         const ready = entry.promise as Promise<EngineEntry>;
         ready.then((engine) => {
             if (this.gone)
@@ -513,11 +514,14 @@ export class EngineProxy {
         this.stdout.emit("exit", why);
     }
     // The shared engine's process ended. Its connection reports it after the last message arrived.
-    engineGone() {
-        if (this.mode !== "shared" || this.gone)
+    engineGone(entry: EngineEntry) {
+        if (this.mode !== "shared" || this.gone || this.engine !== entry)
             return;
-        if (this.socket)
-            setTimeout(() => (this.socket as WebSocket).terminate(), 1000).unref();
+        const socket = this.socket;
+        if (socket)
+            setTimeout(() => {
+                if (!this.gone && this.engine === entry && this.socket === socket) socket.terminate();
+            }, 1000).unref();
         else
             this.#end("the shared native engine exited");
     }

@@ -62,7 +62,7 @@ async function fixture(t: TestContext, { directMode = null, locks = false }: { d
     XDG_RUNTIME_DIR: root, XDG_CONFIG_HOME: root, TMPDIR: root, ELPIS_NO_AGY: "1", ACP_BRIDGE_NO_AGENTS: "1",
     ELPIS_ENGINE_BIN: firstBundle.engine ?? process.env.A124_ENGINE ?? path.join(source, "test/fake-app-server.mts"), ACP_ADAPTER: path.join(source, "test/fake-acp-agent.mts"),
     ACP_BRIDGE_STORE: path.join(root, "sessions.json"), ACP_BRIDGE_LOG: path.join(root, "bridge.log"), FAKE_ENGINE_STATE: path.join(root, "native.json"),
-    FAKE_ACP_LOG: agentLog, FAKE_ACP_MODELS: "sonnet", FAKE_ACP_NAME: "Claude", FAKE_ACP_RELEASE: release };
+    FAKE_INVENTORY_DELAY: path.join(root, "inventory-delay"), FAKE_ACP_LOG: agentLog, FAKE_ACP_MODELS: "sonnet", FAKE_ACP_NAME: "Claude", FAKE_ACP_RELEASE: release };
   if (locks) env.FAKE_ENGINE_LOCKS = path.join(root, "locks");
   const proxyNames = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"];
   if (directMode && directMode !== "reverse") for (const name of proxyNames) env[name] = /^no_proxy$/i.test(name) ? "localhost,127.0.0.1,::1,example.invalid" : "http://127.0.0.1:9";
@@ -112,7 +112,7 @@ async function fixture(t: TestContext, { directMode = null, locks = false }: { d
     // The desktop is asked to reconnect and does so by itself, as the app does.
     await until(() => connection.slice(from).includes(false) && connection.at(-1) === true, "the desktop reconnects to the newer bridge", 10000);
   };
-  return { client, events, id, agentLog, release, env, old, oldAlive, install, socketPath, state, root, launchResult, second, nextEnv, proxyNames };
+  return { client, events, id, agentLog, release, env, old, oldAlive, install, socketPath, state, root, launchResult, first, second, nextEnv, proxyNames, connection };
 }
 
 test("direct handover keeps a running turn and starts the new engine without proxy variables", { timeout: 60000 }, async (t) => {
@@ -311,4 +311,59 @@ test("a second update joins the current bridge until its predecessor finishes", 
     return next.pid !== undefined && next.pid !== current;
   }, "the deferred update can take over after the predecessor exits", 10000);
   await until(async () => client.connected && (await client.resume(idle, {}).catch(() => null))?.thread.id === idle, "the chat opens after the deferred update", 10000);
+});
+
+test("an early direct successor failure leaves the prior chat connected and rollback usable", { timeout: 60000 }, async t => {
+  const { root, client, id, release, agentLog, first, second, nextEnv, env, launchResult, socketPath, state, old, connection, install } =
+    await fixture(t, { directMode: "positive" });
+  const result = await client.send(id, { text: "[wait] finish once" });
+  assert.ok("turn" in result);
+  await until(() => lines(agentLog).some(entry => entry.method === "session/prompt"), "provider started");
+  const script = path.join(second, "acp-bridge.mts");
+  const good = fs.readFileSync(script);
+  fs.writeFileSync(script, "process.exit(3);\n");
+  const count = connection.length;
+  assert.equal((await launchResult(second, nextEnv)).code, 0);
+  const marker = path.join(path.dirname(socketPath), "successor-direct");
+  await until(() => fs.existsSync(marker), "direct handover scheduled");
+  await until(() => fs.existsSync(path.join(root, "bridge.log")) &&
+    fs.readFileSync(path.join(root, "bridge.log"), "utf8").includes("restored original listener"),
+    "restore service after the new process failed", 16000);
+  assert.equal(state().pid, old.pid);
+  assert.ok(!fs.existsSync(marker));
+  assert.ok(!connection.slice(count).includes(false));
+  assert.equal((await launchResult(first, env)).code, 0);
+  assert.equal((await client.resume(id, {})).activeTurnId, result.turn.id);
+  fs.writeFileSync(script, good);
+  await install();
+  assert.equal((await client.resume(id, {})).activeTurnId, result.turn.id);
+  fs.writeFileSync(release, "");
+  await until(() => lines(agentLog).filter(entry => entry.method === "session/prompt").length === 1, "one provider call");
+});
+
+test("incomplete handover inventory is retried once without dropping an idle writer", { timeout: 60000 }, async t => {
+  const { root, client, id, agentLog, release, nextEnv, second, launchResult, state, old, socketPath, connection, oldAlive } =
+    await fixture(t, { locks: true });
+  const idle = (await client.createThread({ model: "luna-test", cwd: root })).thread.id;
+  const result = await client.send(id, { text: "[wait] hold inventory open" });
+  assert.ok("turn" in result);
+  await until(() => lines(agentLog).some(entry => entry.method === "session/prompt"), "provider started");
+  const delay = path.join(root, "inventory-delay");
+  const log = () => fs.readFileSync(path.join(root, "bridge.log"), "utf8");
+  fs.writeFileSync(delay, "3800");
+  const before = connection.length;
+  assert.equal((await launchResult(second, nextEnv)).code, 0);
+  await until(() => log().includes("handover deferred:"), "inventory can time out safely", 12000);
+  assert.equal(state().pid, old.pid);
+  assert.equal(fs.existsSync(path.join(path.dirname(socketPath), "drain.json")), false);
+  assert.ok(!connection.slice(before).includes(false));
+  fs.writeFileSync(delay, "2400");
+  await until(() => state().pid !== undefined && state().pid !== old.pid && connection.slice(before).includes(false) && client.connected,
+    "one successful handover after a slow inventory", 18000);
+  fs.unlinkSync(delay);
+  assert.equal((log().match(/handing over to /g) ?? []).length, 1);
+  assert.equal((await client.resume(idle, {})).thread.id, idle);
+  assert.equal((await client.resume(id, {})).activeTurnId, result.turn.id);
+  fs.writeFileSync(release, "");
+  await until(() => !oldAlive(), "predecessor released", 12000);
 });

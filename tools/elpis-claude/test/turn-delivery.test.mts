@@ -2,6 +2,7 @@
 // Default: deterministic engine contract; A124_ENGINE=/absolute/native/binary: real runtime gate.
 // A124: follow-ups, late steering replies and reconnects must retain answers and completion.
 import assert from "node:assert/strict";
+import WebSocket from "ws";
 import { fixtureLog } from "./fixture-log.mts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -149,6 +150,61 @@ async function fixture(t: TestContext, extra: NodeJS.ProcessEnv = {}, { model = 
     releaseBetweenTools: () => fs.writeFileSync(env.FAKE_ACP_BETWEEN_TOOL_RELEASE, ""),
     ended: (turnId: string) => desktop.events.find(e => e.method === "turn/completed" && e.params.turn?.id === turnId) };
 }
+
+test("closing five provider side chats releases their native subscriptions and preserves the parent", { timeout: 30000 }, async t => {
+  const f = await fixture(t, {}, { prepare: (_root, env) => {
+    const file = path.join(env.ELPIS_HOME, "config.toml");
+    fs.writeFileSync(file, "thread_unload_delay_secs = 1\n" + fs.readFileSync(file, "utf8"));
+  } });
+  await f.client.resume(f.id, {});
+  const { turn } = await sendTurn(f.client, f.id, { text: "Parent history" });
+  await until(() => f.ended(turn.id), "parent answer");
+  const children = new Set<string>();
+  for (let i = 0; i < 5; i++) {
+    const { threadId } = await f.client.createSideChat(f.id, {});
+    children.add(threadId);
+    await f.client.closeSideChat(threadId, {});
+  }
+  assert.equal(children.size, 5);
+  if (standInEngine) {
+    const counts = () => new Map(fixtureLog<{ subscribers?: { threadId: string; count: number } }>(f.env.FAKE_ENGINE_LOG)
+      .flatMap(row => row.subscribers ? [[row.subscribers.threadId, row.subscribers.count] as const] : []));
+    await until(() => [...children].every(id => counts().get(id) === 0), "each native fork lost its subscriber");
+    assert.equal(counts().get(f.id), 1);
+  } else {
+    const observer = new WebSocket(`ws+unix://${f.env.ELPIS_BRIDGE_SOCKET}:/`);
+    t.after(() => observer.close());
+    await once(observer, "open");
+    let sequence = 0;
+    async function request(method: string, params: object) {
+      const id = ++sequence;
+      return new Promise<{ data?: string[] }>((resolve, reject) => {
+        function receive(raw: WebSocket.RawData) {
+          const response = JSON.parse(String(raw));
+          if (response.id !== id || response.method) return;
+          observer.off("message", receive);
+          if (response.error) reject(new Error(response.error.message));
+          else resolve(response.result);
+        }
+        observer.on("message", receive);
+        observer.send(JSON.stringify({ id, method, params }));
+      });
+    }
+    await request("initialize", { clientInfo: { name: "unload-observer", version: "1" } });
+    await until(async () => {
+      const { data } = await request("thread/loaded/list", {});
+      return data?.length === 1 && data[0] === f.id;
+    }, "only the selected parent stays loaded", 10000);
+    await f.client.setPermissions(f.id, { permissions: "ask" });
+    const next = await f.client.createThread({ model: "claude/sonnet", cwd: f.root }, "composer");
+    await until(async () => {
+      const { data } = await request("thread/loaded/list", {});
+      return data?.includes(next.thread.id) && !data.includes(f.id);
+    }, "switching away unloads the saved parent", 10000);
+    assert.equal((await f.client.resume(f.id, {})).permissions, "ask");
+  }
+  assert.equal((await f.client.readThreadMetadata(f.id)).id, f.id);
+});
 
 test("native nullable instructions reach Claude, refresh between turns and reject malformed fields", { timeout: 20000, skip: !standInEngine && "scripted schema responses, including malformed native output" }, async t => {
   const f = await fixture(t, {}, { prepare: (root, env) => {

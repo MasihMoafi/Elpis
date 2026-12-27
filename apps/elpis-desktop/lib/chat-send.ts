@@ -7,7 +7,10 @@ import { TEXT_ONLY_NOTICE, type Attachment } from "@/lib/attachments";
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import type { ChatTabs } from "@/lib/chat-tabs";
 import { errorText } from "@/lib/error-text.mts";
-import { awaitingCompaction, deliverAfterCompletion, queueFollowUp, sendAllFollowUps, type FollowUpOptions } from "@/lib/follow-ups";
+import {
+  awaitingCompaction, deliverAfterCompletion, finishQueuedImages, queueFollowUp, removeFollowUp,
+  reserveQueuedImages, sendAllFollowUps, type FollowUpOptions,
+} from "@/lib/follow-ups";
 import { imageFailure, restoreImageDraft, type ImageRetry } from "@/lib/image-submission";
 import { usedMentions } from "@/lib/mentions";
 import { newChatFolder, type Preferences } from "@/lib/preferences";
@@ -190,6 +193,7 @@ export function createChatSend({
       saveAttachments(originalId, []);
     }
     const queued = activeTurn && !continues && (followUp ?? preferences.followUp) === "queue";
+    const queuedTurn = retry?.queuedTurn ?? (!retry && read && queued ? activeTurn : undefined);
     if (!queued || withImages) {
       stickToBottom.current = true;
       announceScrollIntent();
@@ -226,6 +230,8 @@ export function createChatSend({
     let unconfirmed = false;
     try {
       if (read) {
+        if (queuedTurn && !retry)
+          reserveQueuedImages(originalId, submissionKey, sentText, sentAttachments, read.files, sentMentions);
         const result = await (retry ? read.retry() : read.ready);
         if (result.problems.length) throw Error(result.problems.join("\n"));
         sentAttachments.push(...result.added);
@@ -236,6 +242,7 @@ export function createChatSend({
           const occupied = here && !!(textRef.current || attachmentsRef.current.length || attachments.readingFiles.current);
           const target = restoreImageDraft(originalId, sentText, sentAttachments, sentMentions, drafts, occupied);
           if (!target) throw Error("Chat changed before sending. Your other drafts were kept.");
+          if (queuedTurn) removeFollowUp(originalId, submissionKey);
           if (here && target === originalId) {
             setText(sentText);
             setAttachments(sentAttachments);
@@ -295,7 +302,13 @@ export function createChatSend({
       const compacting = awaitingCompaction(thread.id);
       // The card owns an unanswered question until the server accepts it. Never also put it in the queue.
       if (question && compacting && !continues) throw Error(retryQuestion);
-      if (
+      if (queuedTurn) {
+        const ready = finishQueuedImages(thread.id, submissionKey, sentAttachments, {
+          ...turnOptions, ...(sentMentions.length ? { mentions: sentMentions } : {}),
+        });
+        if (ready) queuedWhileBusy(thread.id, queuedTurn);
+        else setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+      } else if (
         (activeTurn || compacting) &&
         !continues &&
         queueFollowUp(
@@ -408,11 +421,15 @@ export function createChatSend({
       const uncertain = unconfirmed || (!!errorThreadId && unconfirmedDelivery(e));
       const restore = browserNote || (!selected && errorThreadId && !shown);
       if (withImages && (!restore || uncertain || read || retry || (newer && occupied(`recovery-${scope}`)))) {
-        if (read && originalRequest === request.current && !textRef.current && !attachmentsRef.current.length) {
+        if (queuedTurn && !finishQueuedImages(scope, submissionKey, null)) {
+          setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+          return;
+        }
+        if (!queuedTurn && read && originalRequest === request.current && !textRef.current && !attachmentsRef.current.length) {
           setText(sentText);
           pickedMentions.current = new Map(sentMentions.map(mention => [mention.path, mention]));
         }
-        const snapshot = { key: submissionKey, scope, text: sentText, files: sentAttachments, mentions: sentMentions, read };
+        const snapshot = { key: submissionKey, scope, text: sentText, files: sentAttachments, mentions: sentMentions, read, ...(queuedTurn ? { queuedTurn } : {}) };
         updateSubmission(imageFailure(snapshot, errorText(e), retryImage, uncertain));
         return;
       }

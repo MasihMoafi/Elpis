@@ -1,5 +1,5 @@
 import { ComposerRow, composerVisibility, useComposerDisplay } from "@/components/composer-visibility";
-import { AsyncQuestions } from "@/components/async-questions";
+import { AsyncQuestions, type usePendingQuestions } from "@/components/async-questions";
 import type React from "react";
 import { BackgroundProcesses } from "@/components/background-processes";
 import { BranchChip } from "@/components/branch-chip";
@@ -27,6 +27,7 @@ import type { ComposerPanel, SideChatState } from "@/lib/use-composer-panels";
 type Props = {
   clearing: boolean;
   entries: Entry[];
+  pending: ReturnType<typeof usePendingQuestions>;
   session: ReturnType<typeof useConversationSession>;
   runtime: ReturnType<typeof useRuntimeState>;
   projectState: ReturnType<typeof useProjectState>;
@@ -66,6 +67,7 @@ type Props = {
 export function WorkspaceComposer({
   clearing,
   entries,
+  pending,
   session,
   runtime,
   projectState,
@@ -208,8 +210,7 @@ export function WorkspaceComposer({
         </div>
       )}
       <AsyncQuestions
-        entries={entries}
-        threadId={!readOnlyRun && selected && selected.id === session.displayedThreadId ? selected.id : null}
+        pending={pending}
         busy={!ready || !connected || loading || busy || clearing}
         send={send}
       />

@@ -38,7 +38,7 @@ export function createConnectionRequests(BusyMap: BridgeEnvironment['BusyMap']) 
     const permissionRefreshes = new Set<RequestId>();
     const forkParent = new Map<string, ForkLink>();
     const reconnects = new Map<string, NodeJS.Timeout>();
-    const pendingMirrors = new Map<string, Promise<void>>();
+    const pendingMirrors = new BusyMap<string, Promise<void>>();
     const pendingAdopt = new Map<RequestId, SavedHelper & {
         ceiling: Ceiling;
         stored: Ceiling | undefined;

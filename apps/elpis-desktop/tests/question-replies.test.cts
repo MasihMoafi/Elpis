@@ -159,6 +159,62 @@ async function submitAnswer(f: Fixture, route: 'turns' | 'steer') {
 const emitItem = (f: Fixture, item: object) =>
   f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 't4', item } });
 
+for (const key of ['Shift+Tab', 'Tab']) test(`pending question navigation with ${key} keeps the draft and permissions intact`, async t => {
+  const f = await using(t, { running: true });
+  const { page, composer } = f;
+  const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+  await stop.waitFor();
+  const mode = page.getByRole('button', { name: 'Change permissions', exact: true });
+  assert.match(await mode.evaluate(node => node.getAttribute('title') ?? ''), /^Ask for approval\./);
+  const draft = 'Keep this unrelated draft';
+  await composer.fill(draft);
+  emitItem(f, ask);
+  const card = cardOf(f);
+  await card.waitFor();
+  const checkDraft = async () => {
+    assert.equal(await composer.inputValue(), draft);
+    assert.equal(await page.getByRole('list', { name: 'Queued follow-ups' }).count(), 0);
+    assert.deepEqual(f.posts.filter(post => /\/(permissions|steer|turns)$/.test(post.path)), []);
+  };
+  const focused = (target: Locator) => target.evaluate(node => node === document.activeElement);
+  const traverse = async (target: Locator) => {
+    assert.equal(await focused(composer), true);
+    await page.keyboard.press(key);
+    assert.equal(await focused(composer), false);
+    await checkDraft();
+    if (key === 'Shift+Tab') {
+      // The composer toggle can precede the editor in the native tab order.
+      for (let i = 0; i < 4 && !await focused(target); i++) await page.keyboard.press(key);
+      assert.equal(await focused(target), true);
+    } else {
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await focused(composer), true);
+    }
+  };
+  const later = card.getByRole('button', { name: 'Later', exact: true });
+  await traverse(card.getByRole('textbox', { name: 'Other answer: Which audience?' }));
+  const shots = process.env.ELPIS_REVIEW_SHOTS;
+  if (shots && key === 'Shift+Tab') {
+    await fs.mkdir(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/pending-question-navigation.png` });
+  }
+  if (key === 'Shift+Tab') {
+    await page.keyboard.press('Tab');
+    assert.equal(await focused(later), true);
+    await page.keyboard.press('Enter');
+  } else await later.click();
+  const reopen = page.getByRole('button', { name: 'Answer question', exact: true });
+  await reopen.waitFor();
+  await composer.fill(draft + '!');
+  await page.keyboard.press('Backspace');
+  await traverse(reopen);
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'completed', items: [] } } });
+  await stop.waitFor({ state: 'hidden' });
+  await checkDraft();
+  assert.match(await mode.evaluate(node => node.getAttribute('title') ?? ''), /^Ask for approval\./);
+  assert.deepEqual(f.errors, []);
+});
+
 test('a second question preserves the first answer’s focus and caret until both are submitted together', async t => {
   const f = await using(t, { running: true, routes: { '/api/threads/chat-a/steer': () => ({ turnId: 't4' }) } });
   await f.composer.fill('Unsent');

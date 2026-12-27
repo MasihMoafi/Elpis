@@ -1,3 +1,4 @@
+import { canReleaseStatus } from "./client-thread-read.mts";
 import { internal_rpc } from "./client-rpc.mts";
 export { internal_browserOptions, internal_rpc } from "./client-rpc.mts";
 import { readDesktopMessage } from "./client-wire.mts";
@@ -376,8 +377,7 @@ function internal_receive(this: DesktopClient, clientState: ClientState, raw: un
   }
   if (message.method === "turn/completed" && id && turnId) clientState.liveTurnModels.delete(`${id}:${turnId}`);
   const status = message.params?.status;
-  const idle = status !== null && typeof status === "object" && "type" in status && status.type === "idle";
-  if (id && (message.method === "turn/completed" || (message.method === "thread/status/changed" && idle)))
+  if (id && (message.method === "turn/completed" || (message.method === "thread/status/changed" && canReleaseStatus(status))))
     void internal_releaseIdle.call(this, clientState, id);
 }
 

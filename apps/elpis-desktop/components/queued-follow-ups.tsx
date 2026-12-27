@@ -53,8 +53,12 @@ function Action({ label, children, disabled, run, expanded, sendQueue }: {
   );
 }
 
-const preview = (item: FollowUp) =>
-  item.text.trim() ? item.text : item.attachments.map(file => file.name).join(", ");
+const preview = (item: FollowUp) => {
+  const read = item.imageRead;
+  if (!read) return item.text.trim() ? item.text : item.attachments.map(file => file.name).join(", ");
+  const status = read.state === "interrupted" ? "Edit to reattach" : read.state === "failed" ? "Retry in chat" : "Preparing";
+  return [status, read.names.join(", "), item.text].filter(Boolean).join(" · ");
+};
 
 const row = "flex items-center gap-(--chat-control-gap) px-(--chat-content-inset) py-1";
 
@@ -105,7 +109,7 @@ function Tray({
               <Trash2 />
             </Action>
           )}
-          <Action label="Send all" sendQueue disabled={busy || compacting || !!sendDisabled} run={origin => send(origin)}>
+          <Action label="Send all" sendQueue disabled={busy || compacting || !!sendDisabled || items.some(item => item.imageRead)} run={origin => send(origin)}>
             {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <SendIcon size={18} />}
           </Action>
         </div>
@@ -128,11 +132,11 @@ function Tray({
                   </span>
                 </div>
               </div>
-              <Action label="Send now" sendQueue={!multiple} disabled={busy || compacting || !!sendDisabled} run={origin => send(origin, item)}>
+              <Action label="Send now" sendQueue={!multiple} disabled={busy || compacting || !!sendDisabled || !!item.imageRead} run={origin => send(origin, item)}>
                 {sending === item.id ? <LoaderCircle className="motion-safe:animate-spin" /> : <CornerDownLeft />}
               </Action>
               {onEdit && (
-                <Action label="Edit in composer" disabled={busy} run={() => {
+                <Action label="Edit in composer" disabled={busy || (!!item.imageRead && item.imageRead.state !== "interrupted")} run={() => {
                   const draft = takeFollowUp(threadId, item.id);
                   if (draft) onEdit(draft);
                 }}>

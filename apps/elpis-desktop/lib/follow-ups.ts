@@ -11,7 +11,13 @@ import { errorText } from "./error-text.mts";
 /** Settings → General → Follow-up behavior: Queue holds messages sent during a running turn
  * and sends them, one turn each, after it completes. Steer (the default) adds them to the running turn. */
 export type FollowUpOptions = { model?: string; effort?: string; mode?: "plan" | "default"; mentions?: Mention[] };
-export type FollowUp = { id: string; text: string; attachments: Attachment[]; unconfirmed?: boolean } & FollowUpOptions;
+export type FollowUp = {
+  id: string;
+  text: string;
+  attachments: Attachment[];
+  unconfirmed?: boolean;
+  imageRead?: { names: string[]; state: "reading" | "failed" | "interrupted" };
+} & FollowUpOptions;
 const EMPTY: FollowUp[] = [];
 /** Queued messages are saved, so a reload or restart never loses them (R4); they still wait for a completed turn or Send now. */
 const KEY = "elpis-follow-ups-v1";
@@ -35,6 +41,14 @@ function saved(): Record<string, FollowUp[]> {
   }
 }
 let queues: Record<string, FollowUp[]> = saved();
+// The renderer that owned the original File objects has gone away. Keep
+// the draft in place, but never send just its text after a restart.
+for (const items of Object.values(queues))
+  for (const item of items)
+    if (item.imageRead) {
+      const names = Array.isArray(item.imageRead.names) ? item.imageRead.names.filter(name => typeof name === "string") : [];
+      item.imageRead = { names, state: "interrupted" };
+    }
 const listeners = new Set<() => void>();
 type Delivery = { id: string; halted: boolean };
 const pending = new Map<string, Delivery>();
@@ -87,13 +101,18 @@ export function pauseQueuedDeliveries() {
 const notify = () => {
   for (const listener of listeners) listener();
 };
-const set = (threadId: string, items: FollowUp[]) => {
+// Submit each snapshot immediately, in edit order. Both desktop write methods
+// share the native store's serial queue and participate in its close-time flush.
+const set = (threadId: string, items: FollowUp[], acknowledge = false) => {
   queues = { ...queues, [threadId]: items };
-  appStorage().setItem(
-    KEY,
-    JSON.stringify(Object.fromEntries(Object.entries(queues).filter(([, queued]) => queued.length))),
-  );
-  notify();
+  const raw = JSON.stringify(Object.fromEntries(Object.entries(queues).filter(([, queued]) => queued.length)));
+  const storage = window.elpisDesktop?.storage;
+  try {
+    if (acknowledge && storage?.saveItem) return storage.saveItem(KEY, raw);
+    appStorage().setItem(KEY, raw);
+  } finally {
+    notify();
+  }
 };
 export const queuedFollowUps = (threadId?: string) => (threadId ? (queues[threadId] ?? EMPTY) : EMPTY);
 type Receipt = { turn?: { id: string }; turnId?: string; compacting?: boolean; sendError?: string };
@@ -132,6 +151,24 @@ export function queueFollowUp(
   set(threadId, [...(queues[threadId] ?? []), { id: crypto.randomUUID(), text, attachments, ...options }]);
   return true;
 }
+export function reserveQueuedImages(
+  threadId: string, id: string, text: string, attachments: Attachment[], files: readonly File[], mentions: Mention[],
+) {
+  const imageRead = { names: files.map(file => file.name), state: "reading" as const };
+  set(threadId, [...queuedFollowUps(threadId), { id, text, attachments: [...attachments], mentions, imageRead }]);
+}
+
+export function finishQueuedImages(threadId: string, id: string, attachments: Attachment[] | null, options: FollowUpOptions = {}) {
+  const items = queuedFollowUps(threadId);
+  const row = items.find(item => item.id === id);
+  if (!row?.imageRead) return false; // Removed while decoding.
+  const next: FollowUp = attachments
+    ? { id, text: row.text, attachments, ...options }
+    : { ...row, imageRead: { ...row.imageRead, state: "failed" } };
+  set(threadId, items.map(item => item === row ? next : item));
+  return true;
+}
+
 export function removeFollowUp(threadId: string, id: string) {
   set(
     threadId,
@@ -150,14 +187,14 @@ export function clearFollowUps(threadId: string) {
 
 // Save the in-flight marker before posting. After a reload the server may already have the message.
 function markUnconfirmed(threadId: string, id: string, unconfirmed: boolean) {
-  set(threadId, queuedFollowUps(threadId).map(item => item.id === id ? { ...item, unconfirmed } : item));
+  return set(threadId, queuedFollowUps(threadId).map(item => item.id === id ? { ...item, unconfirmed } : item), true);
 }
 
 /** Manual and automatic sends share one owner per chat, including across tray remounts.
  * Keep the original queue persisted until each acknowledgement. New arrivals stay outside the batch. */
 async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: string) {
   const first = batch[0];
-  if (!first || pending.has(threadId) || awaitingCompaction(threadId) || (activeTurnId && stopping.get(threadId) === activeTurnId)) return;
+  if (!first || batch.some(item => item.imageRead) || pending.has(threadId) || awaitingCompaction(threadId) || (activeTurnId && stopping.get(threadId) === activeTurnId)) return;
   const sending = { id: first.id, halted: false };
   pending.set(threadId, sending);
   completed.delete(threadId);
@@ -166,7 +203,18 @@ async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: strin
       if (sending.halted) break;
       if (!queuedFollowUps(threadId).some(entry => entry.id === item.id)) continue;
       sending.id = item.id;
-      markUnconfirmed(threadId, item.id, true);
+      try {
+        await markUnconfirmed(threadId, item.id, true);
+      } catch (error) {
+        // Only roll back this claim. Edits made while saving still belong to the queue.
+        queues = { ...queues, [threadId]: queuedFollowUps(threadId).map(entry => entry.id === item.id ? item : entry) };
+        throw Error(`Queued message was not sent. Could not save the queue. Try again. ${errorText(error)}`);
+      }
+      if (!queuedFollowUps(threadId).some(entry => entry.id === item.id)) continue;
+      if (sending.halted || awaitingCompaction(threadId)) {
+        if (!item.unconfirmed) await markUnconfirmed(threadId, item.id, false);
+        break;
+      }
       let reply: Receipt | undefined;
       try {
         reply = activeTurnId
@@ -180,11 +228,11 @@ async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: strin
       } catch (error) {
         const status = (error as { status?: number })?.status;
         if (!unconfirmedDelivery(error) && status && status < 500 && status !== 408)
-          markUnconfirmed(threadId, item.id, false);
+          await markUnconfirmed(threadId, item.id, false);
         throw error;
       }
       if (!reply || reply.compacting || reply.sendError) {
-        markUnconfirmed(threadId, item.id, false);
+        await markUnconfirmed(threadId, item.id, false);
         if (reply?.sendError) throw new Error(reply.sendError);
         break;
       }
@@ -192,7 +240,12 @@ async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: strin
       if (!activeTurnId && !reply.turn?.id)
         throw new Error("Elpis did not acknowledge the new turn. Check the conversation before retrying.");
       activeTurnId = reply.turn?.id ?? reply.turnId ?? activeTurnId;
-      removeFollowUp(threadId, item.id);
+      try {
+        await set(threadId, queuedFollowUps(threadId).filter(entry => entry.id !== item.id), true);
+      } catch (error) {
+        // The last durable snapshot still has the claim. Never requeue an accepted message.
+        throw Error(`Message sent. Could not save its removal. Check the chat before resending. ${errorText(error)}`);
+      }
     }
   } finally {
     pending.delete(threadId);
@@ -205,7 +258,7 @@ async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: strin
 export async function deliverAfterCompletion(threadId: string, turnId: string) {
   if (completed.get(threadId) !== turnId || pending.has(threadId)) return;
   const first = queuedFollowUps(threadId)[0];
-  if (first && !first.unconfirmed) await deliver(threadId, [first]);
+  if (first && !first.imageRead && !first.unconfirmed) await deliver(threadId, [first]);
 }
 
 /** Only a normally completed turn advances the queue. */
