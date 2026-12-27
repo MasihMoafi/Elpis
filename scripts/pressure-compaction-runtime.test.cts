@@ -38,7 +38,9 @@ const server = http.createServer(async (req, res) => {
   let item;
   if (optimizer) {
     item = {type:'compaction',id:'fixture_compact',encrypted_content:
-      mode==='ineffective' ? 'a'.repeat(384000) : 'fixture-pressure-state'};
+      // 0.179 estimates twelve encoded bytes per compacted token. Keep the
+      // replacement above the 70k pressure boundary and below the 90k hard limit.
+      mode==='ineffective' ? 'a'.repeat(75_000 * 12) : 'fixture-pressure-state'};
   } else if (mainCalls++ < (mode==='ineffective'?2:1)) {
     item = {type:'function_call', id:'fc_fixture_'+mainCalls, call_id:'pressure-fixture-'+mainCalls, name:'shell_command',
       arguments:JSON.stringify({command:'printf tool-completed', timeout_ms:2000, login:false})};

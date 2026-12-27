@@ -369,7 +369,14 @@ async function main() {
 
       const claude = await claudeHelper(delegate, { allow_writes: true });
       const claudeBefore = await listed(claude.threadId);
-      assert.equal(claudeBefore?.status?.type, 'idle', 'the Claude helper is idle after its turn');
+      assert(claudeBefore);
+      // A completed helper may release its process. Verify the actual last turn
+      // before accepting an unloaded thread as finished.
+      const lastClaude = await request('thread/turns/list', {
+        threadId: claude.threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded',
+      });
+      assert.equal(lastClaude.data[0]?.status, 'completed', 'the last Claude turn finished');
+      assert(['idle', 'notLoaded'].includes(claudeBefore.status.type), 'the Claude helper is no longer working');
 
       const steerText = 'A50 steer delivered to the running helper';
       const before = provider.requests.length;
@@ -743,7 +750,10 @@ async function main() {
       delegate = await delegateServer(parentId);
       const reopened = await engineHelper(delegate, { thread_id: h.threadId });
       assert.equal(reopened.wrote, false, 'a failed helper-choice save must not silently restore write access');
-      pass('a failed helper-choice save is reported and does not silently restore writes');
+      await select(h.threadId, 'default');
+      const restored = await engineHelper(delegate, { thread_id: h.threadId });
+      assert.equal(restored.wrote, true, 'an explicit saved choice permits a later write');
+      pass('a failed helper-choice save is reported and only a confirmed change restores writes');
     });
     if (failures.length) process.exitCode = 1;
   } finally {
