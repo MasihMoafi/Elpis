@@ -17,7 +17,7 @@ import { useLoveWorkspace } from "@/lib/use-love-workspace";
 import { useWorkspacePanels } from "@/lib/use-workspace-panels";
 import { useComposerAttachments } from "@/lib/use-composer-attachments";
 import { useComposerState } from "@/lib/use-composer-state";
-import { useApprovalDrafts, useDraftStore, useMessageEdits, useSubmitOnce } from "@/lib/use-drafts";
+import { useApprovalDrafts, useDraftStore, useSubmitOnce } from "@/lib/use-drafts";
 import { useDesktopCapabilities } from "@/lib/use-desktop-capabilities";
 import { useSidebarSearch } from "@/lib/use-sidebar-search";
 import { useWorkspaceStores } from "@/lib/use-workspace-stores";
@@ -126,13 +126,12 @@ export function useWorkspaceState() {
   const { menuText, setText, shellMode, textRef, composerRef, caret, setCaret, pickedMentions, dictating, voiceBusy } =
     composer;
   const [agentRunsOpen, setAgentRunsOpen] = useState(false);
-  const [messageEdits, setMessageEdits] = useMessageEdits(setError);
   const approvalSubmissions = useSubmitOnce(),
     { pending: pendingDrafts, submit: submitDraft } = approvalSubmissions;
   const approvalDrafts = useApprovalDrafts(),
     { clearApprovalDraft } = approvalDrafts;
   const draftStore = useDraftStore(setError),
-    { saveDraft, savedAttachments, saveAttachments } = draftStore;
+    { saveDraft, savedAttachments, saveAttachments, messageEdits, setMessageEdits } = draftStore;
   const newDraftKey = useRef("new");
   const runtime = useRuntimeState();
   const { connected, ready, setRuntimeNotices, activity } = runtime;

@@ -253,3 +253,32 @@ for (const uncertain of [false, true]) test(`a decoded image survives reload wit
     assert.deepEqual(f.errors, []);
   } finally { held.release(); await f.close(); }
 });
+
+test('a provisional inline edit remains recoverable after reload without changing recorded messages', async () => {
+  const f = await fixture({ routes: { '/api/threads/chat-a/turns': () => ({ turn: { id: 't-new' } }) } });
+  try {
+    const page: import('playwright-core').Page = f.page;
+    await f.open('chat-a');
+    const text = 'Keep the earlier prompt intact';
+    await f.composer.fill(text);
+    await f.composer.press('Enter');
+    const message = page.locator('.user-turn').filter({ hasText: text });
+    await message.getByRole('button', { name: 'Edit message', exact: true }).click();
+    const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+    const revision = 'Unsent revision for later';
+    await edit.fill(revision);
+    await page.reload();
+    await page.locator('.startup-splash').waitFor({ state: 'detached' });
+    await f.open('chat-a');
+    const recover = page.getByText('Recover unsent edit', { exact: true });
+    await recover.click();
+    const card = page.locator('details').filter({ hasText: revision });
+    assert.equal(await edit.count(), 0);
+    await card.getByRole('button', { name: 'Use in composer' }).click();
+    await recover.waitFor({ state: 'detached' });
+    assert.equal(await f.composer.inputValue(), revision);
+    const sent = f.posts.filter((post: { path: string }) => /\/(turns|steer|revert|shell)$/.test(post.path));
+    assert.equal(sent.length, 1);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

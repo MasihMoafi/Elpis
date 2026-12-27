@@ -25,7 +25,7 @@ function readEdits(): MessageEdits {
   return parsed as MessageEdits;
 }
 
-export function useMessageEdits(onError: (message: string) => void) {
+function useMessageEdits(onError: (message: string) => void) {
   const [edits, setEdits] = useState<MessageEdits>(() => {
     if (typeof window === "undefined") return {};
     try { return readEdits(); } catch { return {}; }
@@ -70,6 +70,10 @@ function readRecoveries(id: string): Recovery[] {
 
 /** Message text and attachments per chat (or new-chat key), read once from the store and written through. */
 export function useDraftStore(onError: (message: string) => void) {
+  const [messageEdits, setMessageEdits] = useMessageEdits(onError);
+  // Only edits restored at startup have lost the temporary submission that owned them.
+  // Never bind these to an older message on text equality.
+  const [unbound] = useState(() => Object.keys(messageEdits).filter(key => JSON.parse(key)[1] === ""));
   const drafts = useRef<Record<string, string>>({});
   const mentions = useRef<Record<string, Mention[]>>({});
   const attachmentDrafts = useRef<Record<string, Attachment[]>>({});
@@ -128,9 +132,13 @@ export function useDraftStore(onError: (message: string) => void) {
   }, [recoveries, saveAttachments, saveDraft, updateIndex]);
   const recoveryRows = (scope: string) => {
     const legacy = `recovery-${scope}`;
-    const rows: { key?: string; slot: string; uncertain: boolean }[] =
+    const rows: { key?: string; slot: string; uncertain: boolean; edit?: string }[] =
       recoveries(scope).map(row => ({ ...row, slot: recoverySlot(row.key) }));
     if (savedDraft(legacy) || heldAttachments(legacy)?.length) rows.unshift({ slot: legacy, uncertain: false });
+    for (const slot of unbound) {
+      const edit = messageEdits[slot];
+      if (edit && JSON.parse(slot)[0] === scope) rows.push({ slot, edit, uncertain: false });
+    }
     return rows;
   };
   const forget = useCallback((ids: Iterable<string>) => {
@@ -149,7 +157,7 @@ export function useDraftStore(onError: (message: string) => void) {
   }, [recoveries]);
   return {
     savedDraft, saveDraft, savedMentions, savedAttachments, saveAttachments, heldAttachments, forget,
-    keepRecovery, removeRecovery, recoveryRows,
+    keepRecovery, removeRecovery, recoveryRows, messageEdits, setMessageEdits,
   };
 }
 

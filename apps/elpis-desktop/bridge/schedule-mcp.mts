@@ -103,7 +103,7 @@ export const tools = [
 ];
 
 export function scheduleMcpConfig(connectionFile: string, capability: string, node = process.env.ELPIS_NODE_BIN || "node") {
-  const command = desktopTransport(node);
+  const command = desktopTransport(node, fileURLToPath(import.meta.url), tools, RULE.description);
   return {
     "mcp_servers.elpis_automations": {
       command,

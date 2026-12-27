@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { without } from "@/lib/utils";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/markdown-text";
@@ -29,18 +30,18 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts 
     !submissions.some(sent => sent.key === row.key && (sent.pendingImages || sent.recorded)),
   );
   const busy = occupied || attachments.length > 0 || attaching || session.loading;
-  return rows.map(({ key, slot, uncertain }, index) => {
-    const text = savedDraft(slot);
+  return rows.map(({ key, slot, uncertain, edit }, index) => {
+    const text = edit ?? savedDraft(slot);
     let files: ReturnType<typeof savedAttachments>;
     try {
-      files = savedAttachments(slot);
+      files = edit !== undefined ? [] : savedAttachments(slot);
     } catch {
       return <div key={slot} className="error-banner">Could not read the unsent files. The saved message was kept.</div>;
     }
     const restore = async () => {
       if (session.selectedRef.current?.id !== selected.id || composer.textRef.current ||
         attachmentsState.attachmentsRef.current.length || attachmentsState.readingFiles.current || session.loading) return;
-      const mentions = savedMentions(slot);
+      const mentions = edit !== undefined ? [] : savedMentions(slot);
       setShellMode(false);
       pickedMentions.current = new Map(mentions.map(mention => [mention.path, mention]));
       setText(text);
@@ -54,16 +55,19 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts 
         // The desktop reports write failures. Retain the original for another attempt.
         return;
       }
-      removeRecovery(selected.id, key);
+      if (edit !== undefined) drafts.setMessageEdits(previous => previous[slot] === edit ? without(previous, slot) : previous);
+      else removeRecovery(selected.id, key);
     };
     return (
-      <div key={slot} className="error-banner">
-        <Disclosure className="min-w-0 w-full">
+      <div key={slot} className="error-banner notice">
+        <Disclosure className="min-w-0 w-full" onToggle={event => {
+          if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
+        }}>
           <DisclosureSummary>
-            Recover unsent message{rows.length > 1 ? ` ${index + 1}` : ""}
+            {edit !== undefined ? "Recover unsent edit" : "Recover unsent message"}{rows.length > 1 ? ` ${index + 1}` : ""}
           </DisclosureSummary>
           {uncertain && <p>Delivery unconfirmed. Check the conversation before sending again.</p>}
-          <pre className="whitespace-pre-wrap break-words py-2" dir="auto">{text}</pre>
+          <p className="whitespace-pre-wrap break-words py-2" dir="auto">{text}</p>
           {files.length > 0 && <p>Files: {files.map(part => part.name).join(", ")}</p>}
           <div className="flex flex-wrap items-center gap-2">
             {text && <CopyButton label="Copy unsent message" text={() => text} />}

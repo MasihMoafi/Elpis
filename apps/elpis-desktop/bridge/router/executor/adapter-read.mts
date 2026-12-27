@@ -1,10 +1,8 @@
 import { object, string, messages } from "./adapter-config.mts";
-import type { WorkerSession } from "./adapter-config.mts";
+import type { Connection, WorkerSession } from "./adapter-config.mts";
 import type { TranscriptEvent } from "../app/host.mts";
-import type { AppServerAdapter } from "./adapters.mts";
 
-export async function runRead(this: AppServerAdapter, threadId: string): Promise<WorkerSession> {
-  const conn = await this.connection(threadId);
+export async function runRead(conn: Connection, threadId: string): Promise<WorkerSession> {
   const response = object(await conn.call("thread/read", { threadId, includeTurns: false }));
   const thread = object(response.thread),
     turns: unknown[] = [];

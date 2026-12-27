@@ -97,6 +97,10 @@ export interface RuntimeAdapter {
   readonly runtime: Runtime;
   open(options: OpenOptions): Promise<WorkerSession>;
   read(threadId: string): Promise<WorkerSession>;
+  /** Read an unloaded thread without installing a persistent connection or subscribing to it. */
+  readSaved(threadId: string): Promise<WorkerSession>;
+  /** Disconnect just this worker, retaining its native thread and history. */
+  release(threadId: string): void;
   archive?(threadId: string): Promise<void>;
   /** Reopens the saved session with current tools on a fresh private engine. */
   reload?(threadId: string, mcp?: McpRuntime, environment?: Record<string, string | undefined>): Promise<void>;
@@ -113,7 +117,7 @@ export interface RuntimeAdapter {
   subscribe(threadId: string, listener: (message: unknown) => void): () => void;
   bind?(threadId: string, binding: ToolBinding): void;
   configure?(threadId: string, mcp: McpRuntime, environment?: Record<string, string | undefined>): Promise<void>;
-  drain?(): Promise<void>;
+  drain?(threadId?: string): Promise<void>;
   close(): void;
 }
 

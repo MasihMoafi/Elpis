@@ -85,7 +85,7 @@ export interface ExecutorHost {
   readonly machine: Pick<Machine, "stateDir">;
   readonly lifetime: AbortSignal;
   /** Session manager for worker sessions and for relaying worker reports to the main Session. */
-  readonly sessions: Pick<Sessions, "ensure" | "prompt" | "promptedId" | "relay" | "holds">;
+  readonly sessions: Pick<Sessions, "ensure" | "prompt" | "promptedId" | "relay" | "holds" | "releaseWorker">;
   closing(): boolean;
   /** Whether processing is paused, which holds launches and input deliveries. */
   paused(): boolean;
@@ -276,7 +276,8 @@ export class DshExecutor implements Executor {
       this.settlement.abort(ticket.id);
       if (!ownTurn) this.host.context.agents.get(sessionId)?.cancel({ kind: "user" }, { keepInbox: false });
       // Its shell jobs and subagents stop with it, also those of a worker that ends its own turn.
-      this.settlement.stopWork(ticket.id, reason);
+      const stopped = this.settlement.stopWork(ticket.id, reason);
+      if (ticket.ended) this.host.sessions.releaseWorker(ticket.id, ticket.ended.at, stopped);
       this.settlement.forget(ticket.id);
     });
   }

@@ -515,3 +515,37 @@ test("desktop peer starts only after consent, keeps credits and never resends on
   assert.equal((await start() as { startedTurn: unknown }).startedTurn, false);
   assert.equal(sends, 2);
 });
+
+test("an unusable native desktop tool falls back before any call and a repaired binary is rechecked", {
+  skip: process.platform !== "linux" || process.arch !== "x64",
+}, async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "desktop-probe-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const file = path.join(home, "tool");
+  const script = path.join(home, "bridge/browser-mcp.mts");
+  const catalog = [{ name: "fixture" }];
+  const select = () => desktopTransport(process.execPath, script, catalog, undefined, file);
+  const write = async (body: string) => {
+    await fs.writeFile(file + ".new", "#!/bin/sh\n" + body, { mode: 0o755 });
+    await fs.rename(file + ".new", file);
+  };
+  assert.equal(select(), process.execPath, "absent");
+  await write("exit 3");
+  assert.equal(select(), process.execPath, "incompatible");
+  await write("echo invalid");
+  assert.equal(select(), process.execPath, "invalid response");
+  const serve = (name: string) => [
+    'test -z "$ELPIS_BROWSER_CAPABILITY$ELPIS_BROWSER_SOCKET$ELPIS_BROWSER_CONNECTION" || exit 4',
+    'read -r init && read -r list || exit 5',
+    'case "$init$list" in *tools/call*) exit 6 ;; esac',
+    'echo \'{"id":1,"result":{"protocolVersion":"2024-11-05"}}\'',
+    `echo '{"id":2,"result":{"tools":[{"name":"${name}"}]}}'`,
+    'echo checked >> "$0.count"',
+  ].join("\n");
+  await write(serve("wrong"));
+  assert.equal(select(), process.execPath, "wrong tool catalog");
+  await write(serve("fixture"));
+  assert.equal(select(), file);
+  assert.equal(select(), file);
+  assert.equal(await fs.readFile(file + ".count", "utf8"), "checked\nchecked\n", "one probe for each version");
+});

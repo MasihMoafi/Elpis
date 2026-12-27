@@ -23,6 +23,7 @@ export class RuntimeBackground {
     const owner = this.owner(id);
     if (!owner || this.lifetime.signal.aborted) return;
     const work = await owner.adapter.background(owner.threadId);
+    if (this.lifetime.signal.aborted || this.owner(id)?.threadId !== owner.threadId) return;
     const previous = this.jobsByOwner.get(id) ?? new Map<string, Job>();
     const live = new Set(work.jobs.map(job => job.id));
     let ended = false;
@@ -132,6 +133,13 @@ export class RuntimeBackground {
       if (failures.length) throw new AggregateError(failures, "Stopping worker descendants failed");
     },
   };
+  release(id: string): void {
+    clearTimeout(this.polls.get(id));
+    this.polls.delete(id);
+    this.listeners.delete(id);
+    this.jobsByOwner.delete(id);
+    this.children.delete(id);
+  }
   dispose(): void {
     this.lifetime.abort();
     for (const timer of this.polls.values()) clearTimeout(timer);

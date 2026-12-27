@@ -6,7 +6,8 @@ export type { SessionRecord } from "./session-turns.mts";
 import { runOpen, runPrompt, runFlush, runReceive } from "./session-turns.mts";
 
 import type { SubprocessRuntime } from "../infra/types.mts";
-import type { Jobs, Subagents } from "./background.mts";
+import { until, untilQuiet, type Jobs, type Subagents } from "./background.mts";
+import { workerSessionId } from "./messages.mts";
 import { type Runtime, type RuntimeAdapter, type WorkerSession } from "./adapters.mts";
 import type { Agent, Context, RuntimeEvents } from "./runtime.mts";
 import type { ExecutorStore } from "./store.mts";
@@ -336,9 +337,52 @@ export class Sessions implements Context {
   }
   async inspect(id: string): Promise<{ events: TranscriptEvent[] }> {
     const agent = this.agents.get(id);
-    if (!agent?.record.threadId) throw new Error("This managed session is unavailable");
-    const remote = await this.adapter(agent.record.runtime).read(agent.record.threadId);
+    const record = agent?.record ?? RecordSchema.safeParse(this.options.store.session(id)).data;
+    if (!record?.threadId) throw new Error("This managed session is unavailable");
+    const adapter = this.adapter(record.runtime);
+    const remote = agent ? await adapter.read(record.threadId) : await adapter.readSaved(record.threadId);
     return { events: remote.transcript ?? [] };
+  }
+  /** A terminal report can precede the last tool reply, turn completion and delivery receipt. */
+  releaseWorker(ticketId: string, endedAt: string, stopped: Promise<void>): void {
+    const id = workerSessionId(ticketId);
+    const attaching = this.ensuring.get(id) ?? this.agents.get(id);
+    if (!attaching || id === this.options.mainSessionId) return;
+    const release = async () => {
+      const signal = this.lifetime.signal;
+      const ready = await until(Promise.all([attaching, stopped]), signal);
+      if (!ready) return;
+      const [agent] = ready;
+      const threadId = agent.record.threadId;
+      const current = () =>
+        !this.disposed && this.agents.get(id) === agent && this.options.store.tickets.get(ticketId)?.ended?.at === endedAt;
+      if (!threadId || !current()) return;
+      const adapter = this.adapter(agent.record.runtime);
+      for (;;) {
+        if ((await until(agent.whenIdle(), signal)) === false || !current()) return;
+        const sending = this.sending.get(id);
+        if (sending) {
+          await until(sending.catch(() => {}), signal);
+          if (!current()) return;
+          continue;
+        }
+        await Promise.all([adapter.drain?.(threadId), this.toolRuntime?.drain(id)]);
+        if (!current()) return;
+        if (!(await untilQuiet(this, agent, signal)) || !current()) return;
+        if (!this.sending.has(id) && agent.status === "idle") break;
+      }
+      // No await between ownership checks and detach. A reopened ticket keeps its existing worker.
+      this.subscriptions.get(id)?.();
+      this.subscriptions.delete(id);
+      this.agents.delete(id);
+      this.startedThreads.delete(threadId);
+      this.preferred.delete(id);
+      this.retryTurns.delete(id);
+      this.backgroundWork.release(id);
+      this.toolRuntime?.release(id);
+      adapter.release(threadId);
+    };
+    this.background(release());
   }
   /** Reattach saved running workers before DshExecutor.resume interrupts or recovers Assignments. */
   async recover(): Promise<void> {

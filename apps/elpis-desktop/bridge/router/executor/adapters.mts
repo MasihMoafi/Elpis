@@ -18,7 +18,7 @@ export class AppServerAdapter implements RuntimeAdapter {
   private readonly watchers = new Map<string, Set<(message: unknown) => void>>();
   private readonly connect: () => Connection;
   private readonly bindings = new Map<string, ToolBinding>();
-  private readonly toolCalls = new Set<Promise<void>>();
+  private readonly pendingWork = new Map<Promise<unknown>, string>();
   constructor(runtime: Runtime, connect: () => Connection) {
     this.runtime = runtime;
     this.connect = connect;
@@ -155,6 +155,12 @@ export class AppServerAdapter implements RuntimeAdapter {
       });
     }
   }
+  release(threadId: string): void {
+    this.bindings.delete(threadId);
+    this.watchers.delete(threadId);
+    const conn = this.connections.get(threadId);
+    if (conn) this.detach(threadId, conn);
+  }
   async archive(threadId: string): Promise<void> {
     const conn = await this.connection(threadId);
     await conn.call("thread/archive", { threadId });
@@ -178,7 +184,24 @@ export class AppServerAdapter implements RuntimeAdapter {
     await this.connection(threadId, mcp ? this.toolConfig(mcp, environment) : undefined);
   }
   async read(threadId: string): Promise<WorkerSession> {
-    return runRead.call(this, threadId);
+    const work = this.connection(threadId).then(conn => runRead(conn, threadId));
+    this.pendingWork.set(work, threadId);
+    try {
+      return await work;
+    } finally {
+      this.pendingWork.delete(work);
+    }
+  }
+  async readSaved(threadId: string): Promise<WorkerSession> {
+    const conn = this.createConnection();
+    try {
+      await conn.ready;
+      this.attaching(conn);
+      return await runRead(conn, threadId);
+    } finally {
+      this.owned.delete(conn);
+      conn.close();
+    }
   }
   async send(
     threadId: string,
@@ -335,8 +358,8 @@ export class AppServerAdapter implements RuntimeAdapter {
         }
         if (!conn.closed) conn.respond?.(id, result);
       };
-      const work = run().finally(() => this.toolCalls.delete(work));
-      this.toolCalls.add(work);
+      const work = run().finally(() => this.pendingWork.delete(work));
+      this.pendingWork.set(work, threadId);
       return true;
     };
     conn.requests?.add(request);
@@ -385,8 +408,8 @@ export class AppServerAdapter implements RuntimeAdapter {
     this.owned.clear();
     this.connections.clear();
   }
-  async drain(): Promise<void> {
-    await Promise.allSettled([...this.toolCalls]);
+  async drain(threadId?: string): Promise<void> {
+    await Promise.allSettled([...this.pendingWork].flatMap(([work, id]) => !threadId || id === threadId ? [work] : []));
   }
 }
 export class ElpisAdapter extends AppServerAdapter {
