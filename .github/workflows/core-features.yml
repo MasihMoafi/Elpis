@@ -40,7 +40,7 @@ jobs:
         if: always()
         run: |
           ffmpeg=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')
-          for item in workflows map ledger observability; do
+          for item in trajectory; do
             case "$item" in
               workflows) input=(-i ../../website/assets/technical/plan-tour.webm);;
               map) input=(-i ../../website/assets/technical/map-guide.webm);;
@@ -53,6 +53,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: core-feature-loops
+          name: trajectory-loop
           path: apps/elpis-desktop/preview
           retention-days: 1

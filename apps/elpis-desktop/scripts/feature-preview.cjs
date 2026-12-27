@@ -1,4 +1,4 @@
-const { fixture } = require('../tests/parity-fixture.cts');
+const { fixture, THREADS } = require('../tests/parity-fixture.cts');
 const { report } = require('../tests/codebase-report-fixture.cts');
 const fs = require('node:fs/promises');
 const project = { root: '/work/Atlas', name: 'Atlas', usedAt: 1, hasLedger: true, committedAt: 1 };
@@ -21,8 +21,35 @@ const stats = {
   churnLog: Array.from({length:84},(_,i)=>[new Date(Date.now()-i*86400000).toISOString().slice(0,10),
     [[i%6, 8+(i*19)%57],[(i+2)%6, 2+Math.floor(85*Math.sin(i/6)**2)]]]),
 };
+async function sampleTrajectory() {
+  const { project: projectRollout } = await import('../bridge/trajectory-projection.mts');
+  const log = [];
+  function record(ms, type, payload) {
+    log.push(JSON.stringify({timestamp:new Date(Date.UTC(2026,10,5,10)+ms).toISOString(),type,payload}));
+  }
+  record(0,'session_meta',{id:'chat-a',cwd:project.root,model_provider:'openai',base_instructions:{text:'Check the release guide.'}});
+  record(0,'turn_context',{model:'gpt-6.1-sol'});
+  const turns = [
+    ['Check the links in the release guide.', 'All 14 links point to live pages.', 8400, 0, 56, 4100],
+    ['Did both examples pass?', 'The second example failed. The sample file is missing.', 9240, 7800, 64, 3400],
+    ['How do I fix it?', 'Restore the sample file, then rerun the second example.', 10160, 8900, 78, 2800],
+  ];
+  turns.forEach(([prompt,answer,input,cached,output,duration],i)=>{
+    const start=i*30000;
+    record(start,'event_msg',{type:'task_started',model_context_window:128000});
+    record(start+50,'response_item',{type:'message',role:'user',content:[{type:'input_text',text:prompt}]});
+    record(start+duration,'response_item',{type:'message',role:'assistant',content:[{type:'output_text',text:answer}]});
+    record(start+duration,'token_usage_record',{usage:{input_tokens:input,cached_input_tokens:cached,cache_write_input_tokens:0,output_tokens:output,reasoning_output_tokens:8,total_tokens:input+output}});
+    record(start+duration+50,'event_msg',{type:'task_complete',time_to_first_token_ms:600});
+  });
+  return projectRollout(log.join('\n'));
+}
 async function capture(name) {
-  const f = await fixture({width:1210,height:800,colorScheme:'dark', cwd:project.root, routes:{
+  const trajectory = name === 'trajectory';
+  const chat = await sampleTrajectory();
+  const f = await fixture({width:1210,height:800,colorScheme:'dark', cwd:project.root,
+    threads:THREADS.map((t,i)=>i?t:{...t,name:'Release guide',preview:'Release guide'}), routes:{
+    '/api/trajectory':()=>chat,
     '/api/codebase/projects':()=>({projects:[project], current:project.root}),
     '/api/codebase/ledger':()=>({name:project.name,tasks}),
     '/api/codebase/report':()=>stats,
@@ -31,10 +58,14 @@ async function capture(name) {
   try {
     p.setDefaultTimeout(7500);
     const ledger=name==='ledger';
+    if (trajectory) await f.open('chat-a');
     await p.locator('.nav-list').getByRole('button',{name:ledger?'Ledger':'Observability',exact:true}).click();
+    const timeline=p.frameLocator('iframe[title="Trajectory"]');
+    const request=timeline.getByRole('button',{name:'Request #3',exact:true}).first();
     const frame=p.frameLocator('iframe[title="Codebase"]');
     const weeks=frame.locator('.source-weeks button');
     if(ledger) await p.locator('.ledger-rows [data-pick="links"]').waitFor();
+    else if(trajectory) await request.waitFor();
     else {
       await p.getByRole('radio',{name:'Codebase',exact:true}).click();
       await weeks.first().waitFor();
@@ -80,6 +111,11 @@ async function capture(name) {
       await choose(p.getByRole('button',{name:'Trace this path'}),20);
       await choose(p.locator('.ledger-dependencies [data-pick="review"]'),22);
       await p.locator('.ledger-details h2').getByText('Review the guide').or(p.locator('.ledger-details h2').filter({hasText:'Review the guide'})).first().waitFor();
+    } else if(trajectory) {
+      await choose(request,13);
+      await choose(timeline.getByRole('tab',{name:'Timing',exact:true}),24);
+      await choose(timeline.getByRole('tab',{name:'Usage',exact:true}),28);
+      await timeline.locator('#trajectory-detail-usage[aria-selected="true"]').waitFor();
     } else {
       const n=await weeks.count();
       await choose(weeks.nth(n-5));
@@ -93,4 +129,4 @@ async function capture(name) {
     throw e;
   } finally { await f.close(); }
 }
-(async()=>{for(const name of ['ledger','observability'])try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();
+(async()=>{for(const name of ['trajectory'])try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();
