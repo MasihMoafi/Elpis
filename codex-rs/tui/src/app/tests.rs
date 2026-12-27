@@ -9866,22 +9866,21 @@ async fn owned_stream_reflows_at_allocated_width_without_reporting_activity() ->
         app.local_settings.tui.max_conversation_width = Some(64);
         for (available, width) in [(80_u16, 64_u16), (44, 44), (70, 64)] {
             let frame = draw(&mut app, available)?;
-            let mut expected = Vec::new();
-            let reserved = if kind == "plan" { 4 } else { 2 };
-            crate::markdown::append_markdown_agent(
-                table,
-                Some(usize::from(width) - reserved),
-                &mut expected,
-            );
-            let separator = expected
-                .iter()
-                .map(ToString::to_string)
-                .find(|line| line.contains('━'))
-                .unwrap();
+            // Both column rules must be on the same row, even when the scrollbar
+            // appears. Check the rendered frame independently of the table renderer.
+            let mut rules = frame.lines().filter(|row| row.contains('━'));
+            let rule = rules.next().expect("table separator");
+            assert!(rules.next().is_none(), "{kind} at {width}: {frame}");
+            let columns = rule.split_whitespace().filter(|part| part.contains('━'));
+            assert_eq!(columns.count(), 2, "{kind} at {width}: {frame}");
+            assert!(rule.trim_end().chars().count() <= usize::from(width));
             assert!(
-                frame.lines().any(|line| line.trim() == separator.trim()),
+                frame
+                    .lines()
+                    .any(|row| row.contains("Left") && row.contains("Right")),
                 "{kind} at {width}: {frame}"
             );
+            assert!(frame.contains("seven") && frame.contains("orange"), "{frame}");
             if kind == "answer" && width == 44 {
                 insta::assert_snapshot!(
                     "allocated_stream_table",

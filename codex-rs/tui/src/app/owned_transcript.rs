@@ -145,7 +145,6 @@ impl PreparedConversation {
             }
             selection.render(frame.buffer);
         }
-        chat_widget.note_rendered_width(self.area.width);
         if let Some(position) = bottom.cursor_pos(bottom_area)
             && self.area.contains(position.into())
             && (self.ledger_area.is_empty() || !chat_widget.context_ledger_has_focus())
@@ -321,14 +320,19 @@ impl App {
         true
     }
 
-    pub(super) fn sync_owned_transcript(&mut self, width: u16) -> bool {
-        let width = self.chat_widget.history_wrap_width(width).min(width);
-        let width = width.saturating_sub(u16::from(self.transcript_view.reserves_scrollbar()));
+    /// Use the same columns for streaming, history wrapping and painting. Otherwise
+    /// the scrollbar takes the last column of a table that has already been laid out.
+    pub(super) fn sync_owned_transcript(&mut self, width: u16) -> (u16, u16) {
+        let scrollbar = u16::from(self.transcript_view.reserves_scrollbar()).min(width);
+        let available = width - scrollbar;
+        self.resize_owned_conversation(available);
+        let body = self.chat_widget.history_wrap_width(available).min(available);
         self.thread_views.current_mut().sync_transcript_body(
-            width,
+            body,
             &self.local_settings,
             &self.keymap,
-        )
+        );
+        (body, scrollbar)
     }
 
     pub(crate) fn render_owned_transcript(
@@ -934,7 +938,6 @@ impl App {
         self.conversation_frame.restore_header = None;
         self.chat_widget.fit_context_ledger_column();
         let (area, ledger_area) = self.conversation_columns(viewport);
-        self.resize_owned_conversation(area.width);
         self.sync_warnings();
         let motion = MotionMode::from_animations_enabled(
             self.local_settings.tui.animations && self.local_settings.tui.effects.shimmer,
@@ -945,14 +948,7 @@ impl App {
         } else {
             "esc latest"
         };
-        self.sync_owned_transcript(area.width);
-        let transcript_width = self
-            .chat_widget
-            .history_wrap_width(area.width)
-            .min(area.width);
-        let scrollbar_width =
-            u16::from(self.transcript_view.reserves_scrollbar()).min(transcript_width);
-        let transcript_width = transcript_width.saturating_sub(scrollbar_width);
+        let (transcript_width, scrollbar_width) = self.sync_owned_transcript(area.width);
         let composer_hint = if self
             .chat_widget
             .rendered_selection
@@ -1357,7 +1353,6 @@ impl App {
             .borrow_mut()
             .areas
             .clear();
-        thread_view.chat_widget.note_rendered_width(area.width);
         let first_image = frame.image_placements.len();
         frame.image_placements.extend(view.image_placements());
         let tick = (view.is_loading_history()

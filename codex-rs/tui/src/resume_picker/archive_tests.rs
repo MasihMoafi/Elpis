@@ -49,19 +49,31 @@ fn archive_picker_state() -> (PickerState, Arc<Mutex<Vec<ThreadId>>>) {
 }
 
 fn set_selected_session(state: &mut PickerState, thread_id: ThreadId) {
-    state.all_rows = vec![Row {
-        backend_id: None,
-        history_mode: None,
-        path: None,
-        preview: String::from("Selected session"),
-        thread_id: Some(thread_id),
-        thread_name: None,
-        created_at: None,
-        updated_at: None,
-        cwd: None,
-        git_branch: None,
-    }];
-    state.apply_filter();
+    state.all_rows.clear();
+    state.seen_rows.clear();
+    state.ingest_page(super::super::PickerPage {
+        rows: vec![Row {
+            backend_id: None,
+            history_mode: None,
+            path: None,
+            preview: String::from("Selected session"),
+            thread_id: Some(thread_id),
+            thread_name: None,
+            created_at: None,
+            updated_at: None,
+            cwd: state.active_cwd_filter(),
+            git_branch: None,
+        }],
+        read_states: Default::default(),
+        history_modes: Default::default(),
+        next_cursor: None,
+        num_scanned_files: 1,
+        reached_scan_cap: false,
+    });
+    assert_eq!(
+        state.filtered_rows[state.selected].thread_id,
+        Some(thread_id)
+    );
 }
 
 #[tokio::test]
