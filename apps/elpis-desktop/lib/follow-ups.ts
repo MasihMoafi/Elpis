@@ -103,7 +103,9 @@ const notify = () => {
 };
 // Submit each snapshot immediately, in edit order. Both desktop write methods
 // share the native store's serial queue and participate in its close-time flush.
-const set = (threadId: string, items: FollowUp[], acknowledge = false) => {
+function set(threadId: string, items: FollowUp[]): void;
+function set(threadId: string, items: FollowUp[], acknowledge: true): Promise<void> | void;
+function set(threadId: string, items: FollowUp[], acknowledge = false) {
   queues = { ...queues, [threadId]: items };
   const raw = JSON.stringify(Object.fromEntries(Object.entries(queues).filter(([, queued]) => queued.length)));
   const storage = window.elpisDesktop?.storage;
@@ -113,7 +115,7 @@ const set = (threadId: string, items: FollowUp[], acknowledge = false) => {
   } finally {
     notify();
   }
-};
+}
 export const queuedFollowUps = (threadId?: string) => (threadId ? (queues[threadId] ?? EMPTY) : EMPTY);
 type Receipt = { turn?: { id: string }; turnId?: string; compacting?: boolean; sendError?: string };
 const sendTurn = async (threadId: string, item: FollowUp, sending: Delivery) => {

@@ -185,13 +185,6 @@ export function createChatSend({
       browserDraft = `draft:${tabsRef.current.activeId}`;
     const submissionKey = retry?.key ?? crypto.randomUUID();
     const clearsComposer = !retry && own === undefined;
-    if (clearsComposer) {
-      pickedMentions.current = new Map();
-      setText("");
-      saveDraft(originalId, "");
-      setAttachments([]);
-      saveAttachments(originalId, []);
-    }
     const queued = activeTurn && !continues && (followUp ?? preferences.followUp) === "queue";
     const queuedTurn = retry?.queuedTurn ?? (!retry && read && queued ? activeTurn : undefined);
     if (!queued || withImages) {
@@ -228,7 +221,41 @@ export function createChatSend({
     let errorThreadId = selected?.id;
     let checkingFolder = !!draftCheck;
     let unconfirmed = false;
+    // A restart between the post and its receipt must look uncertain. The live
+    // image bubble owns Retry until it is reconciled or the renderer is closed.
+    const protectImage = selected && withImages && !queued && !queuedTurn && !question && (clearsComposer || retry);
+    let protectedImage = false;
+    const saveImage = async () => {
+      if (!drafts.keepRecovery(originalId, submissionKey, sentText, sentAttachments, sentMentions, true))
+        throw Error("Could not save your image. Check available storage and try again.");
+      await window.elpisDesktop?.storage?.flush?.();
+      protectedImage = true;
+    };
     try {
+      if (protectImage && !read) {
+        try {
+          await saveImage();
+        } catch (error) {
+          if (!clearsComposer) throw error;
+          drafts.removeRecovery(originalId, submissionKey);
+          setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+          setError(`Message not sent. Could not save your image. ${errorText(error)}`);
+          return;
+        }
+        if (clearsComposer && (request.current !== originalRequest || selectedRef.current?.id !== originalId ||
+          textRef.current !== sentText || attachmentsRef.current !== files || attachments.readingFiles.current)) {
+          drafts.removeRecovery(originalId, submissionKey);
+          setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+          return;
+        }
+      }
+      if (clearsComposer) {
+        pickedMentions.current = new Map();
+        setText("");
+        saveDraft(originalId, "");
+        setAttachments([]);
+        saveAttachments(originalId, []);
+      }
       if (read) {
         if (queuedTurn && !retry)
           reserveQueuedImages(originalId, submissionKey, sentText, sentAttachments, read.files, sentMentions);
@@ -252,6 +279,7 @@ export function createChatSend({
           return;
         }
       }
+      if (protectImage && !protectedImage) await saveImage();
       const attached = {
         ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
         ...(sentMentions.length ? { mentions: sentMentions } : {}),
@@ -363,9 +391,12 @@ export function createChatSend({
           const forkDraft = savedDraft(result.thread.id);
           const hasNewerForkDraft =
             (!!forkDraft.trim() && forkDraft !== sentText) || savedAttachments(result.thread.id).length > 0;
-          const targetKey = hasNewerForkDraft ? `recovery-${result.thread.id}` : result.thread.id;
-          saveDraft(targetKey, sentText, sentMentions);
-          saveAttachments(targetKey, sentAttachments);
+          if (hasNewerForkDraft)
+            drafts.keepRecovery(result.thread.id, submissionKey, sentText, sentAttachments, sentMentions, false);
+          else {
+            saveDraft(result.thread.id, sentText, sentMentions);
+            saveAttachments(result.thread.id, sentAttachments);
+          }
           upsertThread(result.thread);
           setRuntimeNotices(previous => ({
             ...previous,
@@ -397,6 +428,7 @@ export function createChatSend({
           patchThread(thread.id, effective);
         }
         if (result.thread) {
+          if (protectedImage) drafts.removeRecovery(originalId, submissionKey);
           if (withImages) updateSubmission({ pendingImages: undefined });
           upsertThread(result.thread);
           if (selectedRef.current?.id === thread.id && request.current === originalRequest)
@@ -404,6 +436,7 @@ export function createChatSend({
           return;
         }
       }
+      if (protectedImage) drafts.removeRecovery(originalId, submissionKey);
       if (withImages) updateSubmission({ pendingImages: undefined });
     } catch (e) {
       if (question) {
@@ -420,7 +453,9 @@ export function createChatSend({
       const browserNote = sentAttachments.some(file => file.type === "text" && (file.name === BROWSER_COMMENTS || file.name === DRAWING_NOTE));
       const uncertain = unconfirmed || (!!errorThreadId && unconfirmedDelivery(e));
       const restore = browserNote || (!selected && errorThreadId && !shown);
-      if (withImages && (!restore || uncertain || read || retry || (newer && occupied(`recovery-${scope}`)))) {
+      if (withImages && (!restore || uncertain || read || retry)) {
+        if (!read && !queuedTurn)
+          drafts.keepRecovery(scope, submissionKey, sentText, sentAttachments, sentMentions, uncertain);
         if (queuedTurn && !finishQueuedImages(scope, submissionKey, null)) {
           setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
           return;
@@ -440,9 +475,12 @@ export function createChatSend({
           setAttachments(sentAttachments);
           pickedMentions.current = new Map(sentMentions.map(mention => [mention.path, mention]));
         }
-        const target = newer ? `recovery-${scope}` : scope;
-        saveDraft(target, sentText, sentMentions);
-        saveAttachments(target, sentAttachments);
+        if (newer) drafts.keepRecovery(scope, submissionKey, sentText, sentAttachments, sentMentions, uncertain);
+        else {
+          saveDraft(scope, sentText, sentMentions);
+          saveAttachments(scope, sentAttachments);
+          if (protectedImage) drafts.removeRecovery(originalId, submissionKey);
+        }
       }
       if (errorThreadId) setRuntimeNotices(previous => ({ ...previous, [errorThreadId!]: errorText(e) }));
       else if (!checkingFolder && originalRequest === request.current) setError(errorText(e));

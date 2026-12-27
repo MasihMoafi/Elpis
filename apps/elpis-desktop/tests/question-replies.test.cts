@@ -20,13 +20,14 @@ type Locator = {
   boundingBox(): Promise<Bounds | null>
 };
 type Page = Locator & {
+  reload(): Promise<unknown>;
   keyboard: { press(key: string): Promise<void> };
   setViewportSize(size: { width: number; height: number }): Promise<void>;
   waitForResponse(predicate: (response: { url(): string }) => boolean): Promise<unknown>;
   screenshot(options: { path: string }): Promise<void>;
   waitForFunction(fn: () => boolean): Promise<void>
 };
-type Post = { path: string; body: { text: string; beforeTurnId?: string } };
+type Post = { path: string; body: { text: string; attachments?: { dataUrl: string }[]; beforeTurnId?: string } };
 type Fixture = {
   emit(event: string, data: unknown): void;
   page: Page;
@@ -37,8 +38,8 @@ type Fixture = {
   close(): Promise<void>;
   copied(): Promise<string>
 };
-type Options = { height?: number; width?: number; colorScheme?: string; running?: boolean; chat?: [string, string, string, unknown[]?][]; routes?: Record<string, () => object> };
-const { fixture } = require('./parity-fixture.cts') as { fixture(options: Options & { height: number }): Promise<Fixture> };
+type Options = { nativeClipboard?: boolean; height?: number; width?: number; colorScheme?: string; running?: boolean; chat?: [string, string, string, unknown[]?][]; routes?: Record<string, () => object> };
+const { fixture, THREADS } = require('./parity-fixture.cts') as { THREADS: object[]; fixture(options: Options & { height: number }): Promise<Fixture> };
 
 const first = {
   answer: 'Reusable agent instructions (Recommended)',
@@ -212,6 +213,89 @@ for (const key of ['Shift+Tab', 'Tab']) test(`pending question navigation with $
   await stop.waitFor({ state: 'hidden' });
   await checkDraft();
   assert.match(await mode.evaluate(node => node.getAttribute('title') ?? ''), /^Ask for approval\./);
+  assert.deepEqual(f.errors, []);
+});
+
+async function reopenQuestions(f: Fixture) {
+  await f.page.reload();
+  await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
+  await f.open('chat-a');
+}
+
+test('question draft recovery keeps Later, a pasted image and a refused reply until explicit retry', async t => {
+  const question = { ...ask, text: 'What did you see?', questions: [{ title: 'What did you see?' }] };
+  let refuse = true;
+  const f = await using(t, {
+    nativeClipboard: true, chat: [['t4', 'Check this', 'Waiting for details.', [question]]],
+    routes: { '/api/threads/chat-a/turns': () => refuse
+      ? { __http: 400, error: 'Could not accept this image' } : { turn: { id: 't5' } } },
+  });
+  const card = cardOf(f);
+  const input = card.getByRole('textbox', { name: 'Answer: What did you see?' });
+  const preview = card.locator('[data-slot="attachment-thumb"] img');
+  const sent = () => f.posts.filter(post => /\/(steer|turns)$/.test(post.path));
+  await f.composer.fill('Unrelated draft');
+  await input.fill('تصویر');
+  await input.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    canvas.getContext('2d')!.fillRect(0, 0, 8, 8);
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!)));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  });
+  await input.press('Control+v');
+  const image = await preview.evaluate(node => node.getAttribute('src'));
+  assert.ok(image);
+  await card.getByRole('button', { name: 'Later' }).click();
+  await reopenQuestions(f);
+  await f.page.getByRole('button', { name: 'Answer question', exact: true }).click();
+  const restored = async () => {
+    assert.equal(await input.inputValue(), 'تصویر');
+    assert.equal(await preview.evaluate(node => node.getAttribute('src')), image);
+    assert.equal(await f.composer.inputValue(), 'Unrelated draft');
+  };
+  await restored();
+  assert.equal(sent().length, 0);
+  await submitAnswer(f, 'turns');
+  await card.getByText('Could not accept this image', { exact: false }).waitFor();
+  refuse = false;
+  await reopenQuestions(f);
+  await restored();
+  assert.equal(sent().length, 1);
+  await input.fill('Edited reply');
+  await submitAnswer(f, 'turns');
+  await f.page.locator('.message.user').last().getByText('Edited reply', { exact: true }).waitFor();
+  assert.equal(sent().length, 2);
+  assert.equal(sent()[1]?.body.attachments?.[0]?.dataUrl, image);
+  // History deliberately still presents the same question. Its accepted draft must now be gone.
+  await reopenQuestions(f);
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await preview.count(), 0);
+  assert.equal(await f.composer.inputValue(), 'Unrelated draft');
+  assert.equal(sent().length, 2);
+  assert.deepEqual(f.errors, []);
+});
+
+test('question draft recovery isolates the same question in two chats and a new question in one chat', async t => {
+  const f = await using(t, {
+    chat: [['t4', 'Check this', 'Waiting for details.', [ask]]],
+    routes: { '/api/threads/chat-b': () => ({ thread: THREADS[1], data: [{ turnId: 'other', item: ask }], nextCursor: null }) },
+  });
+  const card = cardOf(f);
+  const choice = (name: string) => card.getByRole('radio', { name, exact: true });
+  const checked = (name: string) => choice(name).evaluate(node => node.getAttribute('aria-checked'));
+  await choice('Customers').click();
+  await f.open('chat-b');
+  assert.equal(await checked('Customers'), 'false');
+  await choice('Team').click();
+  await reopenQuestions(f);
+  assert.equal(await checked('Customers'), 'true');
+  emitItem(f, { ...ask, id: 'another', text: 'New audience?', questions: [{ title: 'New audience?', options: ['A', 'B'] }] });
+  assert.equal(await checked('A'), 'false');
+  assert.equal(await checked('Customers'), 'true');
+  await f.open('chat-b');
+  assert.equal(await checked('Team'), 'true');
+  assert.deepEqual(f.posts.filter(post => /\/(steer|turns)$/.test(post.path)), []);
   assert.deepEqual(f.errors, []);
 });
 

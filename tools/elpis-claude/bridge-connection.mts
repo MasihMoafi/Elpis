@@ -134,7 +134,9 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
         }
         if (activeTurns.has(tid) || engineTurns.has(tid) || structured.has(tid) || queues.get(tid)?.length ||
             reconnects.has(tid) || pendingMirrors.has(tid) || [...pendingResume.values()].includes(tid) ||
-            [...relayed.values()].some(relay => relay.threadId === tid) ||
+            [...permissionWrites.values()].some(write => write.threadId === tid) ||
+            [...pendingNativeRoutes.values()].some(route => route.threadId === tid) ||
+            [...relayed.values()].some(relay => relay.threadId === tid || relay.message.params.threadId === tid) ||
             [...helperScope].some(([id, scope]) => scope.parentThreadId === tid && providerOwners.get(id)?.status().type === "active")) continue;
         unviewed.delete(tid);
         // Invalidate before writing. A concurrent reopen must be ordered after
@@ -201,6 +203,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       checkReleases();
       releaseUnusedAcps();
       if (ws.readyState === 1 || context.busy() || [...relayed.values()].some((r) => r.origin === ws)
+        || [...unviewed].some(tid => queues.get(tid)?.length || pendingMirrors.has(tid) || reconnects.has(tid))
         // Let detached requests finish during the idle grace, without extending it forever.
         || pendingStart.size || pendingResume.size || pendingDelegation.size || pendingHelperTurns.size || engineReqs.size
         || [...providerOwners].some(([tid, owner]) => owner.ws === ws && viewers(tid, true).length)) return;

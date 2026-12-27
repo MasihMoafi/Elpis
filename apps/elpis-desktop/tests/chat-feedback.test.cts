@@ -153,3 +153,103 @@ test('a late image echo clears unconfirmed delivery without resending or replaci
     assert.deepEqual(f.errors, []);
   } finally { held.release(); await f.close(); }
 });
+
+test('two refusals survive reload independently and restoring one leaves the other intact', async () => {
+  const first = gate(), second = gate();
+  let attempts = 0;
+  const f = await fixture({ routes: { '/api/threads/chat-a/turns': async () => {
+    const attempt = ++attempts;
+    if (attempt > 2) return { turn: { id: 'resent' } };
+    await (attempt === 1 ? first : second).wait;
+    return { __http: 400, error: `Refusal ${attempt}` };
+  } } });
+  try {
+    const page: import('playwright-core').Page = f.page;
+    await f.open('chat-a');
+    await f.composer.fill('first caption');
+    for (const [name, next, hold, index] of [
+      ['one.txt', 'second caption', first, 1], ['two.txt', 'a newer draft', second, 2],
+    ] as const) {
+      await page.locator('input[aria-label="Choose files"]').setInputFiles({
+        name, mimeType: 'text/plain', buffer: Buffer.from('contents of ' + name),
+      });
+      await page.locator('.composer').getByText(name, { exact: true }).waitFor();
+      await Promise.all([page.waitForRequest('**/api/threads/chat-a/turns'), f.composer.press('Enter')]);
+      await f.composer.fill(next);
+      hold.release();
+      await page.getByText(`Refusal ${index}`, { exact: true }).waitFor();
+    }
+    await f.open('chat-b');
+    await f.open('chat-a');
+    await page.reload();
+    await page.locator('.startup-splash').waitFor({ state: 'detached' });
+    await f.open('chat-a');
+    assert.equal(await f.composer.inputValue(), 'a newer draft');
+    const summaries = page.getByText(/^Recover unsent message/);
+    await summaries.nth(1).waitFor();
+    await summaries.first().click();
+    await summaries.nth(1).click();
+    const firstRow = page.locator('details').filter({ hasText: 'first caption' });
+    const secondRow = page.locator('details').filter({ hasText: 'second caption' });
+    await firstRow.getByText('Files: one.txt').waitFor();
+    await secondRow.getByText('Files: two.txt').waitFor();
+    const restore = firstRow.getByRole('button', { name: 'Use in composer' });
+    assert.equal(await restore.isDisabled(), true);
+    if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/two-recoveries.png` });
+    await f.composer.fill('');
+    await f.composer.pressSequentially('!draft');
+    assert.equal(await restore.isDisabled(), true);
+    await f.composer.fill('');
+    await page.getByRole('button', { name: 'Run shell command', exact: true }).waitFor();
+    await restore.click();
+    await firstRow.waitFor({ state: 'detached' });
+    await secondRow.getByText('Files: two.txt').waitFor();
+    assert.equal(await f.composer.inputValue(), 'first caption');
+    await page.locator('.composer').getByText('one.txt', { exact: true }).waitFor();
+    assert.equal(attempts, 2);
+    await Promise.all([page.waitForRequest('**/api/threads/chat-a/turns'), f.composer.press('Enter')]);
+    assert.equal(f.posts.some((post: { path: string }) => post.path.endsWith('/shell')), false);
+    assert.deepEqual(f.errors, []);
+  } finally { first.release(); second.release(); await f.close(); }
+});
+
+for (const uncertain of [false, true]) test(`a decoded image survives reload without automatic retry (uncertain: ${uncertain})`, async () => {
+  const held = gate();
+  const path = '/api/threads/chat-a/turns';
+  const f = await fixture({ routes: { [path]: async () => {
+    await held.wait;
+    return uncertain ? {} : { __http: 400, error: 'Image refused.' };
+  } } });
+  try {
+    const page: import('playwright-core').Page = f.page;
+    const sends = () => f.posts.filter((post: { path: string }) => post.path === path);
+    await f.open('chat-a');
+    await f.composer.fill('Describe this image');
+    await pasteImage(f.composer, 'diagram.png');
+    await page.getByRole('button', { name: 'Remove diagram.png', exact: true }).waitFor();
+    await Promise.all([page.waitForRequest('**/api/threads/chat-a/turns'), f.composer.press('Enter')]);
+    await f.composer.fill('Keep this draft');
+    held.release();
+    await page.locator('.message.user').getByRole('button', { name: 'Retry' }).waitFor();
+    await page.reload();
+    await page.locator('.startup-splash').waitFor({ state: 'detached' });
+    await f.open('chat-a');
+    await page.getByText('Recover unsent message', { exact: true }).click();
+    const recovery = page.locator('details').filter({ hasText: 'Describe this image' });
+    await recovery.getByText('Files: diagram.png').waitFor();
+    assert.equal(await recovery.getByText(/Delivery unconfirmed/).count(), uncertain ? 1 : 0);
+    assert.equal(await f.composer.inputValue(), 'Keep this draft');
+    const restore = recovery.getByRole('button', { name: 'Use in composer' });
+    assert.equal(await restore.isDisabled(), true);
+    await f.composer.fill('');
+    await restore.click();
+    await recovery.waitFor({ state: 'detached' });
+    assert.equal(await f.composer.inputValue(), 'Describe this image');
+    assert.equal(await page.locator('.composer [data-slot="attachment-chip"] img').getAttribute('src'), sends()[0].body.attachments[0].dataUrl);
+    assert.equal(sends().length, 1);
+    await Promise.all([page.waitForRequest('**/api/threads/chat-a/turns'), f.composer.press('Enter')]);
+    assert.deepEqual(sends()[1].body.attachments, sends()[0].body.attachments);
+    assert.equal(sends()[1].body.text, 'Describe this image');
+    assert.deepEqual(f.errors, []);
+  } finally { held.release(); await f.close(); }
+});

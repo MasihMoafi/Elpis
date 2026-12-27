@@ -47,7 +47,8 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm run -s build
-          node --test --test-concurrency=2 --test-name-pattern='pending question navigation|Shift.Tab leaves|Tab queues typed text|queued image keeps|shell draft|empty shell' tests/{question-replies,mode-cycle,follow-up-queue}.test.cts
+          node --test --test-concurrency=2 --test-name-pattern='two refusals|a decoded image survives|question draft recovery|an unanswered question in a split page|pending question navigation|Shift.Tab leaves|Tab queues typed text|queued image keeps|shell draft|empty shell' tests/{chat-feedback,history-paging,question-replies,mode-cycle,follow-up-queue}.test.cts
+          node --test tests/{async-question-paste,send-feedback-ui}.test.cts
           node --test --test-concurrency=2 tests/{composer-labels-narrow,composer-labels,composer-visibility,composer-voice-errors,control-menu-focus,composer-consistency}.test.cts
           node --test --test-concurrency=2 --test-name-pattern='moved branches stay visible|the Agents panel follows|working status keeps the layout steady|scroll-to-bottom button|a new Board plans directly|voice controls release the microphone|a number key answers|removing a sibling keeps|Trajectory keeps|later replies leave questions|a second question preserves|sending a separate message|keyboard opens Context|a live update shows|the bar and open Matilda' \
             tests/{chat-organize,chat-working-layout,scroll-to-bottom,canvas-basics,voice,observability,chat-question-history,question-replies,context-files,matilda-companion}.test.cts
@@ -76,7 +77,7 @@ jobs:
           node apps/elpis-desktop/bridge/build-resources.mts
       - name: Queue persistence and shutdown
         working-directory: apps/elpis-desktop
-        run: node --test tests/follow-ups.test.mts desktop/love-spot-quit.test.cts
+        run: node --test tests/follow-ups.test.mts tests/transcript-cache.test.mts desktop/love-spot-quit.test.cts
       - name: Handle delayed engine recovery and failed successors
         if: always()
         run: node --test --test-concurrency=1 tools/elpis-claude/test/{shared-runtime-handover,handover-claude}.test.mts

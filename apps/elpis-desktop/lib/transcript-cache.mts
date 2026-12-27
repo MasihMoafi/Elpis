@@ -1,6 +1,6 @@
 import type { Entry } from "./api.ts";
 
-type Transcript = { entries: Entry[]; cursor: string | null; liveKeys?: ReadonlySet<string> };
+type Transcript = { entries: Entry[]; held?: Entry[] | undefined; cursor: string | null; liveKeys?: ReadonlySet<string> };
 const MAX_CHARS = 2 * 1024 * 1024;
 const MAX_CHATS = 4;
 
@@ -45,8 +45,8 @@ export class TranscriptCache {
   }
   set(id: string, transcript: Transcript) {
     this.delete(id);
-    if (transcript.entries.length > 2000) return;
-    const chars = textSize(transcript.entries, this.maxChars);
+    if (transcript.entries.length + (transcript.held?.length ?? 0) > 2000) return;
+    const chars = textSize([transcript.entries, transcript.held], this.maxChars);
     if (chars > this.maxChars) return;
     this.values.set(id, { transcript, chars });
     this.chars += chars;

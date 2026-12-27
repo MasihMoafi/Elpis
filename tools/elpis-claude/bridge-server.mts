@@ -210,6 +210,7 @@ function settleRelay(id: RequestId, reply?: RelayReply) {
   const relay = relayed.get(id);
   if (!relay) return;
   relayed.delete(id);
+  queueMicrotask(checkIdle);
   for (const client of relay.clients) sendClient(client, { method: 'serverRequest/resolved', params: { threadId: relay.message.params.threadId, requestId: id } });
   if (reply !== undefined) relay.answer(reply);
 }

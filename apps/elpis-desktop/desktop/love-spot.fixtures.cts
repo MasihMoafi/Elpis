@@ -103,7 +103,10 @@ async function launch(
     sessions,
     openers,
     testStore: { get: () => null, flush: async () => calls.push("workspace-flush") },
-    testServer: { restartBlocker: async () => await canRestart() ? null : "End the voice call to restart.", close: async () => { calls.push("board-close"); await closeServer?.(); } },
+    testServer: {
+      restartBlocker: async () => await canRestart() ? null : "End the voice call to restart.",
+      close: async () => { calls.push("board-close"); await closeServer?.(); },
+    },
     require: (name: string) =>
       name === "./app-updates.cts"
         ? { executableLauncher: (file: string) => file, createAppUpdates: () => ({ setRunningEngine() {} }) }

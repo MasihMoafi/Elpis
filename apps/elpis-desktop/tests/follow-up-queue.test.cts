@@ -388,8 +388,9 @@ test('Stop during a slow Send all keeps the untouched items queued until the nex
 });
 
 for (const early of [true, false]) test(`a queued image keeps its place when decoding finishes ${early ? 'before' : 'after'} completion`, () =>
-  using({ width: early ? 1130 : 680, colorScheme: early ? 'light' : 'dark' }, async f => {
+  using({ width: 1130, colorScheme: early ? 'light' : 'dark' }, async f => {
     const { page, composer } = f;
+    if (!early) await page.setViewportSize({ width: 680, height: 760 });
     await composer.fill('first picture');
     const finishReading = await pasteImage(composer, 'diagram.png', true);
     await composer.press('Alt+Enter');

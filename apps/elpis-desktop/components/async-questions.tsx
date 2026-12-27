@@ -1,21 +1,13 @@
-import { useMemo, useState } from "react";
-import { QuestionCard, type QuestionAnswers } from "@/components/approval-card";
+import { useMemo, useRef, useState } from "react";
+import { QuestionCard } from "@/components/approval-card";
 import { Button } from "@/components/ui/button";
 import type { Entry } from "@/lib/api";
 import { attachFiles, fitAttachments, type Attachment } from "@/lib/attachments";
 import type { createChatSend } from "@/lib/chat-send";
 import { errorText } from "@/lib/error-text.mts";
+import { readQuestionDraft, saveQuestionDraft, type QuestionDraft } from "@/lib/question-drafts";
 import { pendingQuestions, questionReplyMessage } from "@/lib/question-reply";
 import { questionState } from "@/lib/questions";
-
-type Draft = {
-  answers: QuestionAnswers;
-  images: Record<string, Attachment[]>;
-  reading: number;
-  collapsed: string;
-  error: string;
-};
-const empty: Draft = { answers: {}, images: {}, reading: 0, collapsed: "", error: "" };
 
 export function usePendingQuestions(threadId: string | null, entries: Entry[]) {
   return useMemo(() => {
@@ -35,13 +27,21 @@ export function AsyncQuestions({
   busy: boolean;
   send: ReturnType<typeof createChatSend>;
 }) {
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  if (!pending) return null;
+  const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
+  const latest = useRef(drafts);
+  const threadId = pending?.threadId;
+  const restored = useMemo(() => threadId ? readQuestionDraft(threadId) : null, [threadId]);
+  if (!pending || !restored) return null;
   const { threadId: owner, questions } = pending;
   const collapseKey = JSON.stringify(questions.map(question => question.id));
-  const draft = drafts[owner] ?? empty;
-  const save = (update: (current: Draft) => Draft) =>
-    setDrafts(previous => ({ ...previous, [owner]: update(previous[owner] ?? empty) }));
+  const draft = drafts[owner] ?? restored;
+  const save = (update: (current: QuestionDraft) => QuestionDraft) => {
+    // Paste and submission may finish after a switch. Always update the initiating chat's latest draft.
+    const before = latest.current[owner] ?? restored;
+    const next = saveQuestionDraft(owner, before, update(before));
+    latest.current = { ...latest.current, [owner]: next };
+    setDrafts(latest.current);
+  };
 
   async function add(id: string, files: File[]) {
     save(current => ({ ...current, reading: current.reading + 1, error: "" }));
@@ -85,6 +85,7 @@ export function AsyncQuestions({
       save(current => {
         const images = { ...current.images }, answers = { ...current.answers };
         for (const { id } of questions) {
+          if (current.answers[id] !== draft.answers[id] || current.images[id] !== draft.images[id]) continue;
           delete images[id];
           delete answers[id];
         }

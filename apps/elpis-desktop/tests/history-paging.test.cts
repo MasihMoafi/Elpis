@@ -248,3 +248,39 @@ test('a complete chat shows no missing-history note', async () => {
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+for (const more of [false, true]) test(`an unanswered question in a split page survives reopening, further history: ${more}`, async () => {
+  const thread = { id: 'chat-a', name: 'History', cwd: '/history', model: 'sol' };
+  const pageOf = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => {
+    const n = first + index;
+    return [
+      { turnId: 'p' + n, item: { id: 'u' + n, type: 'userMessage', content: [{ type: 'text', text: 'History request ' + n }] } },
+      { turnId: 'p' + n, item: { id: 'a' + n, type: 'agentMessage', text: 'Reply ' + n + '. ' + 'Some detail. '.repeat(60),
+        ...(n === 1 ? { delivery: 'async', phase: 'final_answer', questions: [{ title: 'What should we keep?', options: ['First choice', 'Second choice'] }] } : {}) } },
+    ];
+  }).flat().reverse();
+  const f = await fixture({ width: 1160, height: 660, routes: {
+    '/api/threads/chat-a': (_: unknown, url: URL) => {
+      const cursor = url.searchParams.get('cursor');
+      if (cursor === 'split') return { thread, data: pageOf(1, 15), nextCursor: more ? 'before' : null };
+      if (cursor === 'before') return { thread, data: pageOf(0, 0), nextCursor: null };
+      return { thread, data: pageOf(16, 25), nextCursor: 'split' };
+    },
+  } });
+  try {
+    await f.open('chat-a');
+    const messages = f.page.locator('.chat-content .message.user');
+    await messages.last().waitFor();
+    await scrollToLoadEarlier(f.page);
+    assert.equal(await messages.count(), 20);
+    await f.open('chat-b');
+    await f.open('chat-a');
+    await f.page.locator('.chat-content').getByText('History request 6', { exact: true }).waitFor();
+    await scrollToLoadEarlier(f.page);
+    await f.page.getByRole('radio', { name: 'First choice', exact: true }).waitFor();
+    const seen = await messages.allTextContents();
+    assert.equal(new Set(seen).size, more ? 26 : 25);
+    assert.equal(seen.length, new Set(seen).size);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

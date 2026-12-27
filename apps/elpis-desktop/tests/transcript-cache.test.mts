@@ -23,3 +23,15 @@ test('transcript cache honours custom chat and text budgets for desktop switchin
   assert.equal(cache.has('t-0'), true);
   assert.equal(cache.has('t-11'), true);
 });
+
+test('unshown page prefixes share both the transcript entry and text limits', () => {
+  const part = transcript('small');
+  const cache = new TranscriptCache({ maxChars: 100 });
+  cache.set('room', { ...part, held: part.entries });
+  assert.deepEqual(cache.get('room')?.held, part.entries);
+  cache.set('large', { ...part, held: transcript('x'.repeat(100)).entries });
+  assert.equal(cache.has('large'), false);
+  cache.set('many', { ...part, held: Array(2000).fill(part.entries[0]) });
+  assert.equal(cache.has('many'), false);
+  assert.equal(cache.has('room'), true);
+});

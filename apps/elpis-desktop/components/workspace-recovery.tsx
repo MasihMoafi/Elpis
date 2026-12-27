@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/markdown-text";
@@ -14,51 +15,71 @@ type Props = {
   editDraft: (value: string) => void;
 };
 
-export function WorkspaceRecovery({ session, composer, attachmentsState, drafts, editDraft }: Props) {
-  const { selected } = session,
-    { hasText, pickedMentions } = composer,
-    { attachments, setAttachments } = attachmentsState;
-  const { savedDraft, savedMentions, saveDraft, saveAttachments } = drafts;
-  const recoveredEdit = selected ? savedDraft(`recovery-${selected.id}`) : "";
-  const recoveryAttachments = selected ? (drafts.heldAttachments(`recovery-${selected.id}`) ?? []) : [];
-  return (
-    selected &&
-    (recoveredEdit || recoveryAttachments.length > 0) && (
-      <div className="error-banner">
+export function WorkspaceRecovery({ session, composer, attachmentsState, drafts }: Props) {
+  const { selected, submissions } = session;
+  const { pickedMentions, occupied, setShellMode, setText } = composer;
+  const { attachments, attaching, setAttachments } = attachmentsState;
+  const { savedDraft, savedMentions, saveDraft, savedAttachments, saveAttachments, removeRecovery } = drafts;
+  // A late recorded echo resolves an uncertain image even if the request itself failed.
+  useEffect(() => {
+    for (const sent of submissions) if (sent.recorded) removeRecovery(sent.scope, sent.key);
+  }, [submissions, removeRecovery]);
+  if (!selected) return null;
+  const rows = drafts.recoveryRows(selected.id).filter(row =>
+    !submissions.some(sent => sent.key === row.key && (sent.pendingImages || sent.recorded)),
+  );
+  const busy = occupied || attachments.length > 0 || attaching || session.loading;
+  return rows.map(({ key, slot, uncertain }, index) => {
+    const text = savedDraft(slot);
+    let files: ReturnType<typeof savedAttachments>;
+    try {
+      files = savedAttachments(slot);
+    } catch {
+      return <div key={slot} className="error-banner">Could not read the unsent files. The saved message was kept.</div>;
+    }
+    const restore = async () => {
+      if (session.selectedRef.current?.id !== selected.id || composer.textRef.current ||
+        attachmentsState.attachmentsRef.current.length || attachmentsState.readingFiles.current || session.loading) return;
+      const mentions = savedMentions(slot);
+      setShellMode(false);
+      pickedMentions.current = new Map(mentions.map(mention => [mention.path, mention]));
+      setText(text);
+      setAttachments(files);
+      const textSaved = saveDraft(selected.id, text, mentions);
+      const filesSaved = saveAttachments(selected.id, files);
+      if (!textSaved || !filesSaved) return;
+      try {
+        await window.elpisDesktop?.storage?.flush?.();
+      } catch {
+        // The desktop reports write failures. Retain the original for another attempt.
+        return;
+      }
+      removeRecovery(selected.id, key);
+    };
+    return (
+      <div key={slot} className="error-banner">
         <Disclosure className="min-w-0 w-full">
-          <DisclosureSummary>Recover unsent message</DisclosureSummary>
-          <pre className="whitespace-pre-wrap break-words py-2" dir="auto">
-            {recoveredEdit}
-          </pre>
-          {recoveryAttachments.length > 0 && <p>Files: {recoveryAttachments.map(part => part.name).join(", ")}</p>}
+          <DisclosureSummary>
+            Recover unsent message{rows.length > 1 ? ` ${index + 1}` : ""}
+          </DisclosureSummary>
+          {uncertain && <p>Delivery unconfirmed. Check the conversation before sending again.</p>}
+          <pre className="whitespace-pre-wrap break-words py-2" dir="auto">{text}</pre>
+          {files.length > 0 && <p>Files: {files.map(part => part.name).join(", ")}</p>}
           <div className="flex flex-wrap items-center gap-2">
-            {recoveredEdit && <CopyButton label="Copy unsent message" text={() => recoveredEdit} />}
+            {text && <CopyButton label="Copy unsent message" text={() => text} />}
             <Button
               variant="outline"
               size="sm"
-              disabled={hasText || attachments.length > 0}
-              title={
-                hasText || attachments.length
-                  ? "Keep or clear your current draft before restoring this message."
-                  : undefined
-              }
-              onClick={() => {
-                pickedMentions.current = new Map(savedMentions(`recovery-${selected.id}`).map(mention => [mention.path, mention]));
-                saveDraft(`recovery-${selected.id}`, "");
-                saveAttachments(`recovery-${selected.id}`, []);
-                editDraft(recoveredEdit);
-                setAttachments(recoveryAttachments);
-                saveAttachments(selected.id, recoveryAttachments);
-              }}
+              disabled={busy}
+              title={busy ? "Keep or clear your current draft before restoring this message." : undefined}
+              onClick={() => void restore()}
             >
               Use in composer
             </Button>
-            {(hasText || attachments.length > 0) && (
-              <span>Your current draft is kept. Save it, or clear it to restore the unsent message.</span>
-            )}
+            {busy && <span>Your current draft is kept. Save it, or clear it to restore the unsent message.</span>}
           </div>
         </Disclosure>
       </div>
-    )
-  );
+    );
+  });
 }
