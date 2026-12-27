@@ -666,9 +666,17 @@ test('a saved checklist opened over the local preview server reads its own task 
   try {
     const { page } = f;
     const template = await page.evaluate(async () => (await fetch('/codebase/ledger.html')).text());
-    const seed = { tasks: [{ id: 'proof', title: 'Verify release', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }] };
+    const note = 'Verified in https://example.com/verification/runs/' + 'a'.repeat(64);
+    const seed = { tasks: [{ id: 'proof', title: 'Verify release', area: 'Delivery', priority: 0, status: 'Open', note, needs: [] }] };
     await page.setContent(template.replace('id="seed">null', 'id="seed">' + JSON.stringify(seed)));
     await page.locator('#rows [data-mark=proof]:disabled').waitFor();
+    const detail = page.locator('#detail');
+    for (const width of [1280, 900, 400]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.equal(await detail.locator('p').innerText(), note);
+      assert.ok(await detail.evaluate((panel: HTMLElement) => panel.scrollWidth <= panel.clientWidth),
+        `Evidence must fit the details column at ${width}px`);
+    }
     await page.locator('#find').focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
