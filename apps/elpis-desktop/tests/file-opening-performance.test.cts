@@ -60,15 +60,29 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
   await progress('preparing');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'elpis-file-open-'));
   const files = await import('../bridge/files.mts');
+  const rust = path.resolve(__dirname, '../../../codex-rs');
+  // The configuration tests now live in separate modules. Keep at least the old
+  // 13,538 lines and 431,506 bytes, still on the non-paged editor path.
+  const config = path.join(rust, 'core/src/config');
+  const modules = (await fs.readdir(config)).filter(file => file.endsWith('_tests.rs')).sort();
+  let sample = '';
+  for (const file of modules) {
+    sample += await fs.readFile(path.join(config, file), 'utf8') + '\n';
+    if (Buffer.byteLength(sample) >= 431_506 && sample.split('\n').length > 13_538) break;
+  }
+  assert.ok(Buffer.byteLength(sample) >= 431_506 && Buffer.byteLength(sample) <= files.MAX_VIEW);
+  assert.ok(sample.split('\n').length > 13_538);
   const sourceFiles = [
     'core/src/session/tests.rs', 'tui/src/bottom_pane/chat_composer.rs',
-    'core/src/config/config_tests.rs', 'tui/src/app/tests.rs', 'core/tests/suite/code_mode.rs',
+    null, 'tui/src/app/tests.rs', 'core/tests/suite/code_mode.rs',
   ];
   const names: string[] = [];
   await fs.mkdir(path.join(root, 'src'));
   for (const [index, file] of sourceFiles.entries()) {
     const name = `real-${index}.rs`; names.push(name);
-    await fs.copyFile(path.resolve(__dirname, '../../../codex-rs', file), path.join(root, 'src', name));
+    const destination = path.join(root, 'src', name);
+    if (file === null) await fs.writeFile(destination, sample);
+    else await fs.copyFile(path.join(rust, file), destination);
   }
   const generated = Array.from({ length: 20_000 }, (_, line) => `// Rust line ${line + 1}`).join('\n');
   await fs.writeFile(path.join(root, 'src/generated.rs'), generated); names.push('generated.rs');
