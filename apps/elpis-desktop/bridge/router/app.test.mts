@@ -82,8 +82,8 @@ test("an unresolved decision reattaches on restart without replaying the deliver
   }
 });
 
-for (const failedMethod of ["thread/resume", "thread/archive", "thread/unarchive"]) {
-  test(`retrying a restart after a failed ${failedMethod} keeps the original candidate receipt`, async () => {
+for (const busy of [false, true]) {
+  test(`retrying a restart after ${busy ? "a busy thread" : "a lost resume reply"} keeps the original candidate receipt`, async () => {
     const h = fixture();
     try {
       await h.app.start();
@@ -97,9 +97,9 @@ for (const failedMethod of ["thread/resume", "thread/archive", "thread/unarchive
       assert.ok(before.some(item => item.id === `router:candidate:${candidate.evalId}` && item.state === "sent"));
       await h.app.close();
       h.server.failure = (method, params) => {
-        if (method !== failedMethod || params.threadId !== main) return;
+        if (method !== "thread/resume" || params.threadId !== main) return;
         h.server.failure = undefined;
-        return failedMethod === "thread/archive"
+        return busy
           ? Object.assign(new Error("Thread busy"), { code: -32600 })
           : Object.assign(new Error("Response lost"), { code: -32603, connectionClosed: true });
       };
@@ -116,6 +116,33 @@ for (const failedMethod of ["thread/resume", "thread/archive", "thread/unarchive
     }
   });
 }
+
+test("a previously archived router stays archived and keeps its original receipt across restarts", async () => {
+  const h = fixture();
+  try {
+    await h.app.start();
+    h.message("pending", "Inspect this project");
+    await h.app.pump();
+    const main = h.main();
+    const saved = RecordSchema.parse(h.app.store.session(h.app.masterId)).messages;
+    await h.app.close();
+    h.server.archived.add(main);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await assert.rejects(h.restart(), /is archived/);
+      assert.ok(h.server.archived.has(main));
+    }
+    h.server.archived.delete(main); // Restored explicitly outside the router.
+    await h.restart();
+    await h.app.pump();
+    assert.equal(h.main(), main);
+    assert.deepEqual(RecordSchema.parse(h.app.store.session(h.app.masterId)).messages, saved);
+    assert.equal(h.server.calls.filter(call => call.method === "turn/start").length, 1);
+    assert.equal(h.server.calls.filter(call => call.method === "thread/start").length, 1);
+    assert.equal(h.server.calls.some(call => call.method === "thread/unarchive"), false);
+  } finally {
+    await h.close();
+  }
+});
 
 test("a confirmed missing router can still be replaced to finish a pending decision", async () => {
   const h = fixture();
@@ -218,6 +245,7 @@ test("routes through native tools, delivers the complete goal, and recovers a wo
       JSON.stringify(h.server.calls.find(call => call.method === "turn/start")?.params.collaborationMode),
       /Assess proactive candidates yourself/,
     );
+    const restartingAt = h.server.calls.length;
     await h.restart();
     await h.app.pump();
     assert.equal(
@@ -225,25 +253,12 @@ test("routes through native tools, delivers the complete goal, and recovers a wo
       2,
       "Router and worker sessions are reused",
     );
-    // Each is unloaded and restored first, so the engine takes the new tool server instead of the dead one (10 Nov).
-    const reloaded = h.server.calls
-      .filter(call => call.method === "thread/unarchive")
-      .map(call => call.params.threadId);
-    assert.ok(reloaded.includes(worker), "The worker session is reloaded after a restart");
-    const unarchived = h.server.calls.findIndex(
-      call => call.method === "thread/unarchive" && call.params.threadId === worker,
-    );
-    assert.ok(
-      h.server.calls
-        .slice(unarchived)
-        .some(
-          call =>
-            call.method === "thread/resume" &&
-            call.params.threadId === worker &&
-            (call.params.config as Record<string, unknown> | undefined)?.["mcp_servers.elpis_mother"],
-        ),
-      "The reloaded worker gets the new tool server",
-    );
+    const restarted = h.server.calls.slice(restartingAt);
+    for (const threadId of [h.main(), worker]) {
+      const first = restarted.find(call => call.method === "thread/resume" && call.params.threadId === threadId);
+      assert.ok((first?.params.config as Record<string, unknown> | undefined)?.["mcp_servers.elpis_mother"]);
+    }
+    assert.equal(restarted.some(call => ["thread/archive", "thread/unarchive"].includes(call.method)), false);
     await h.call(worker, "orchestrator_report", { state: "ready", summary: "Focused checks passed." });
     await h.app.pump();
     assert.equal(h.app.store.tickets.get(ticket.id)?.ended?.outcome, "completed");

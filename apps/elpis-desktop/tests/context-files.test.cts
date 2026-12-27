@@ -6,17 +6,91 @@ type ContextFile = { name: string; path: string; group: string; estimatedTokens:
 type ContextUpdate = { path: string; included: boolean };
 type ContextRoutes = Record<string, (body?: ContextUpdate) => unknown> & { '/api/threads/chat-a/context'(): unknown };
 type Fixture = {
-  page: Page; errors: string[]; posts: { path: string; body: unknown }[];
+  page: Page; composer: Locator; errors: string[]; posts: { path: string; body: unknown }[];
   open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, value: object): void;
 };
-const { fixture }: { fixture(options?: { staticDir?: string | undefined; width?: number; height?: number; colorScheme?: 'light' | 'dark'; routes?: ContextRoutes }): Promise<Fixture> } = require('./parity-fixture.cts');
+const { fixture }: { fixture(options?: { staticDir?: string | undefined; width?: number; height?: number; colorScheme?: 'light' | 'dark'; storage?: Record<string, string>; routes?: ContextRoutes }): Promise<Fixture> } = require('./parity-fixture.cts');
 const { files, contextRoutes }: { files(): [ContextFile, ContextFile, ContextFile, ...ContextFile[]]; contextRoutes(): ContextRoutes } = require('./context-files-fixture.cts');
 const { assertUiFit }: { assertUiFit(container: Locator, label: string): Promise<void> } = require('./ui-fit.cts');
-const { openSettings, leaveSettings, chooseOption } = require('./controls.cts');
+const { openSettings, leaveSettings, chooseOption, captureReview } = require('./controls.cts');
 type Box = [number, number, number, number];
 type Frame = { popup: Box | null; app: Box | null; composer: Box | null };
 type TraceWindow = typeof window & { __contextOpeningFrames: Frame[]; __traceContextOpening: boolean };
 const popupOf = (page: Page) => page.getByRole('dialog', { name: 'Context window usage', exact: true });
+
+const focused = (target: Locator) => target.evaluate(element => document.activeElement === element);
+for (const entry of ['hidden-ring-slow-files', 'hidden-ring-slow-usage', 'visible-ring-command', 'ring'] as const)
+  test(`keyboard opens Context via ${entry} and Escape returns to the opener`, async t => {
+    const hidden = entry.startsWith('hidden');
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const routes = contextRoutes();
+    const f = await fixture({
+      width: hidden ? 900 : 1130, height: hidden ? 520 : 700, colorScheme: hidden ? 'dark' : 'light',
+      storage: { 'elpis-preferences-v1': JSON.stringify({ showContextUsage: !hidden }) },
+      routes: {
+        ...routes,
+        '/api/threads/chat-a/context': async () => {
+          if (entry === 'hidden-ring-slow-usage') await held;
+          return routes['/api/threads/chat-a/context']();
+        },
+        '/api/threads/chat-a/session-context': async () => {
+          if (entry === 'hidden-ring-slow-files') await held;
+          return routes['/api/threads/chat-a/session-context']!();
+        },
+      },
+    });
+    t.after(async () => { release(); await f.close(); });
+    const { page, composer } = f;
+    await f.open('chat-a');
+    const ring = page.locator('.composer .context-ring'), popup = popupOf(page);
+    if (hidden) assert.equal(await ring.count(), 0);
+    else await ring.waitFor();
+    const origin = entry === 'ring' ? ring : composer;
+    await origin.focus();
+    if (entry !== 'ring') await page.keyboard.type('/context');
+    await page.keyboard.press('Enter');
+    await popup.waitFor();
+    if (entry === 'hidden-ring-slow-files') {
+      await popup.getByText(/Loading context files/).waitFor();
+      assert.ok(await focused(popup.locator('.context-ledger-head').first()));
+      await captureReview(page, 'context-keyboard-loading-files');
+      release();
+    }
+    const memory = popup.getByRole('switch', { name: 'Include MEMORY.md', exact: true });
+    await memory.waitFor();
+    for (let tabs = 0; tabs < 10 && !await focused(memory); tabs++) {
+      await page.keyboard.press('Tab');
+      assert.ok(await popup.isVisible(), 'forward traversal stays in Context until the file switch');
+    }
+    assert.ok(await focused(memory));
+    if (entry === 'hidden-ring-slow-usage') {
+      await popup.getByText(/Loading context usage/).waitFor();
+      release();
+      await popup.getByText(/50k \/ 200k/).waitFor();
+      assert.ok(await focused(memory), 'late usage cannot reset keyboard navigation');
+    }
+    await captureReview(page, `context-keyboard-${entry}`);
+    await page.keyboard.press('Space');
+    await popup.locator('[aria-label="Include MEMORY.md"][aria-checked="true"]').waitFor();
+    assert.deepEqual(f.posts.filter(post => post.path.endsWith('/context-files')).map(post => post.body),
+      [{ path: files()[1].path, included: true }]);
+    await page.keyboard.press('Escape');
+    await popup.waitFor({ state: 'hidden' });
+    assert.ok(await focused(origin));
+    if (hidden) assert.equal(await ring.count(), 0);
+    assert.equal(await composer.inputValue(), '');
+    assert.equal(f.posts.some(post => post.path.endsWith('/turns')), false);
+    if (entry === 'ring') {
+      await ring.click();
+      await popup.waitFor();
+      assert.ok(await focused(ring), 'pointer open keeps focus on the trigger');
+      await composer.click();
+      await popup.waitFor({ state: 'hidden' });
+      assert.ok(await focused(composer), 'outside click keeps its own destination');
+    }
+    assert.deepEqual(f.errors, []);
+  });
 
 test('compact reports the request, updates the right ring immediately and ignores an older read', async t => {
   let release!: () => void, finish!: () => void, sawRead!: () => void;

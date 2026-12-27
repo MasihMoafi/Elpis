@@ -32,12 +32,12 @@ export class AppServerAdapter implements RuntimeAdapter {
   private attaching(conn: Connection): void {
     if (this.closed || conn.closed) throw new Error("The runtime adapter stopped while attaching the session");
   }
-  async connection(threadId: string): Promise<Connection> {
+  async connection(threadId: string, config?: object): Promise<Connection> {
     const old = this.connections.get(threadId);
     if (old && !old.closed) return old;
     const pending = this.pending.get(threadId);
     if (pending) return pending;
-    const attached = this.resume(threadId);
+    const attached = this.resume(threadId, config);
     this.pending.set(threadId, attached);
     try {
       return await attached;
@@ -45,12 +45,12 @@ export class AppServerAdapter implements RuntimeAdapter {
       this.pending.delete(threadId);
     }
   }
-  private async resume(threadId: string): Promise<Connection> {
+  private async resume(threadId: string, config?: object): Promise<Connection> {
     const conn = this.createConnection();
     try {
       await conn.ready;
       this.attaching(conn);
-      await conn.call("thread/resume", { threadId, excludeTurns: true });
+      await conn.call("thread/resume", { threadId, excludeTurns: true, ...(config ? { config } : {}) });
       this.attaching(conn);
       this.connections.set(threadId, conn);
       this.watch(conn, threadId);
@@ -158,6 +158,9 @@ export class AppServerAdapter implements RuntimeAdapter {
   async archive(threadId: string): Promise<void> {
     const conn = await this.connection(threadId);
     await conn.call("thread/archive", { threadId });
+    this.detach(threadId, conn);
+  }
+  private detach(threadId: string, conn: Connection): void {
     // A router connection owns a private engine. Detach before closing so a
     // deliberate reload never reports a disconnect to the replacement chat.
     if (this.connections.get(threadId) === conn) this.connections.delete(threadId);
@@ -165,9 +168,14 @@ export class AppServerAdapter implements RuntimeAdapter {
     this.owned.delete(conn);
     conn.close();
   }
-  async reload(threadId: string): Promise<void> {
-    await this.archive(threadId);
-    await (await this.connection(threadId)).call("thread/unarchive", { threadId });
+  async reload(threadId: string, mcp?: McpRuntime, environment?: Record<string, string | undefined>): Promise<void> {
+    // The helper gets a private engine. Its first resume must carry the new tool server.
+    // Archiving here would also archive descendants and prevent the next resume.
+    const attaching = this.pending.get(threadId);
+    if (attaching) await attaching;
+    const old = this.connections.get(threadId);
+    if (old) this.detach(threadId, old);
+    await this.connection(threadId, mcp ? this.toolConfig(mcp, environment) : undefined);
   }
   async read(threadId: string): Promise<WorkerSession> {
     return runRead.call(this, threadId);
@@ -239,11 +247,14 @@ export class AppServerAdapter implements RuntimeAdapter {
     await conn.call("thread/resume", {
       threadId,
       excludeTurns: true,
-      config: {
-        "mcp_servers.elpis_mother": this.toolServer(mcp),
-        ...shellConfig({ ...environment, ELPIS_MOTHER_ROLE: mcp.env.ELPIS_MOTHER_ROLE ?? "worker" }),
-      },
+      config: this.toolConfig(mcp, environment),
     });
+  }
+  private toolConfig(mcp: McpRuntime, environment?: Record<string, string | undefined>) {
+    return {
+      "mcp_servers.elpis_mother": this.toolServer(mcp),
+      ...shellConfig({ ...environment, ELPIS_MOTHER_ROLE: mcp.env.ELPIS_MOTHER_ROLE ?? "worker" }),
+    };
   }
   async background(threadId: string): Promise<{ jobs: { id: string; label: string }[]; children: { id: string }[] }> {
     const conn = await this.connection(threadId);

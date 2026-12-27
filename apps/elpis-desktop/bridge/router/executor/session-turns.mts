@@ -54,18 +54,22 @@ export async function runOpen(
   // made before Full access keeps its sandbox.
   if (record.runtime === "elpis" && record.threadId && !record.creating && record.tools !== "full" && this.options.tools)
     await resetSession.call(this, record);
-  // A session from an earlier app run is unloaded first. After a restart the shared bridge loads the chat before the router
-  // opens it, and the engine ignores a new tool server sent to a loaded chat; the old one died with the old app (10 Nov: the
-  // router said "orchestrator_route is unavailable" to every message). Archiving unloads it and keeps its history.
+  const tools = this.options.tools?.(id);
+  const transport = () => (tools ? this.toolRuntime?.transport(id, tools, role) : undefined);
+  let configured = false;
+  // Reconnect through a fresh private engine with the current tools on its first resume.
   if (record.runtime === "elpis" && record.threadId && !record.creating && this.options.tools) {
     const threadId = record.threadId;
     if (!this.startedThreads.has(threadId)) {
       const adapter = this.adapter(record.runtime);
+      const current = await transport();
+      this.lifetime.signal.throwIfAborted();
       try {
-        await adapter.reload?.(threadId);
+        await adapter.reload?.(threadId, current, this.options.environment?.(id));
+        configured = !!adapter.reload && !!current;
         this.startedThreads.add(threadId);
       } catch (error) {
-        // A failed archive or lost reply says nothing about delivery. Confirm absence on a separate read.
+        // Confirm a missing session separately before replacing it.
         const missing = (failure: unknown) => {
           const { code, message, connectionClosed } = object(failure);
           return (
@@ -84,11 +88,7 @@ export async function runOpen(
     record.runtime = runtimeOf(model);
   }
   const adapter = this.adapter(record.runtime);
-  const tools = this.options.tools?.(id);
-  const mcp =
-    tools && (record.runtime === "claude" || record.runtime === "gemini" || record.runtime === "elpis")
-      ? await this.toolRuntime?.transport(id, tools, role)
-      : undefined;
+  const mcp = !configured && record.runtime !== "codex" ? await transport() : undefined;
   // Preparing the tool socket can outlive shutdown. No creation was attempted yet.
   this.lifetime.signal.throwIfAborted();
   let remote: WorkerSession;
@@ -255,7 +255,7 @@ export async function runFlush(
           this.reconcile(agent, await adapter.read(threadId));
         } catch (error) {
           // A protocol rejection is safe to retry. Transport loss leaves 'sending' until history resolves it.
-          if (typeof object(error).code === "number" && !object(error).connectionClosed) {
+          if (message.state === "sending" && typeof object(error).code === "number" && !object(error).connectionClosed) {
             message.state = "queued";
             this.save(agent);
           }
@@ -364,9 +364,8 @@ export const MessageSchema = z.object({
 
 /** A new session on the next open: the old one is archived, and the ticket store keeps what matters. */
 async function resetSession(this: Sessions, record: SessionRecord): Promise<void> {
-  await this.adapter(record.runtime)
-    .archive?.(record.threadId!)
-    .catch(() => {});
+  // An unconfirmed archive cannot authorize another session to repeat the work.
+  await this.adapter(record.runtime).archive?.(record.threadId!);
   clearBinding(record);
 }
 

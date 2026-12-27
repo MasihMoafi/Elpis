@@ -26,7 +26,7 @@ type Turn = { id: string; status: string; items: { id: string; type: string; con
 type Thread = { id: string; cwd?: string | undefined; model?: string | undefined; source?: string; status: { type: string; activeFlags?: string[] }; turns: Turn[]; historyMode?: string; name?: string | undefined; parentThreadId?: string | undefined };
 type Settings = { approvalPolicy?: string; approvalsReviewer?: string; sandboxPolicy?: { type?: string } | undefined; activePermissionProfile?: { id: Profile } | null };
 type Row = Settings & { thread: Thread; model?: string | undefined; modelProvider?: string; approvalRequested?: boolean; serviceTier?: string; effort?: string; runningTurn?: { serviceTier?: string; effort?: string } };
-type Params = { threadId?: string; turnId?: string; serviceTier?: string; effort?: string; cwd?: string; model?: string; modelProvider?: string; name?: string; includeTurns?: boolean; input?: { text?: string }[]; permissions?: Profile; sandbox?: Sandbox; approvalPolicy?: string; approvalsReviewer?: string; sandboxPolicy?: { type?: string } };
+type Params = { config?: Record<string, unknown>; threadId?: string; turnId?: string; serviceTier?: string; effort?: string; cwd?: string; model?: string; modelProvider?: string; name?: string; includeTurns?: boolean; input?: { text?: string }[]; permissions?: Profile; sandbox?: Sandbox; approvalPolicy?: string; approvalsReviewer?: string; sandboxPolicy?: { type?: string } };
 type Wire = { id?: string | number; method?: string; params?: Params; result?: unknown };
 type BridgeEvent = { method?: string; params: { threadId?: string; delta: string; item?: { id?: string }; threadSettings: { sandboxPolicy: { type: string }; approvalsReviewer: string } } };
 type RpcResult = { model: string; thread: { id: string } };
@@ -87,6 +87,9 @@ if (process.argv.includes('app-server')) {
       case 'thread/resume': {
         const saved = row ?? stored(p.threadId);
         if (!saved || (!row && saved.thread.status.type === 'active')) return missing();
+        // A later resume cannot replace the endpoint installed when the engine first loaded this chat.
+        if (!row && saved.thread.name === 'router preload probe')
+          fs.appendFileSync(path.join(home, 'router-loads.jsonl'), JSON.stringify(p.config ?? {}) + '\n');
         loaded.set(p.threadId, saved);
         return reply({ ...saved, sandbox: saved.sandboxPolicy, initialTurnsPage: { data: saved.thread.turns } });
       }
@@ -528,6 +531,26 @@ if (process.argv.includes('app-server')) {
       const renamed = await rpc('thread/name/set', { threadId: id, name: 'not passed' });
       assert.match(renamed.error?.message ?? '', /thread not found/);
       assert.notEqual(saved().thread.name, 'not passed');
+    });
+    await t.test('a private router engine loads the current tool endpoint on its first resume', async () => {
+      const threadId = randomUUID();
+      const saved: Row = { thread: { id: threadId, name: 'router preload probe', cwd: root, status: { type: 'idle' }, turns: [] }, model: 'gpt-test' };
+      fs.writeFileSync(path.join(root, `${threadId}.json`), JSON.stringify(saved));
+      const expected: object[] = [];
+      for (const endpoint of ['old.sock', 'replacement.sock']) {
+        const connection = connectAppServer({ url: `ws+unix://${socketPath}:/`, name: 'elpis-agents' });
+        try {
+          await connection.ready;
+          const config = {
+            'mcp_servers.elpis_mother': { command: 'node', args: ['tool-stdio.mts', endpoint], env: { ELPIS_MOTHER_ROLE: 'worker' } },
+            'shell_environment_policy.set': { ELPIS_MOTHER_ROLE: 'worker' },
+          };
+          expected.push(config);
+          await connection.call('thread/resume', { threadId, excludeTurns: true, config: { ...config, model_reasoning_effort: 'high' } });
+          const loads = fs.readFileSync(path.join(root, 'router-loads.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+          assert.deepEqual(loads, expected);
+        } finally { connection.close(); }
+      }
     });
   });
 }

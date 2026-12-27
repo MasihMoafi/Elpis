@@ -4,7 +4,7 @@ import { UNMEASURED, tokens, percent, levelOf, COMPACT_FROM_PERCENT, describe } 
 export { UNMEASURED, tokens, share, describe } from "./context-ledger";
 import { LedgerView } from "./context-ledger";
 export { LedgerBar, LedgerRows, CacheRow } from "./context-ledger";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -110,6 +110,8 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   const { showContextUsage } = preferences;
   const triggerId = useId();
   const ringRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const commandOrigin = useRef<HTMLTextAreaElement | null>(null);
   const [read, setRead] = useState<{
     threadId: string;
     ledger: Ledger;
@@ -130,8 +132,12 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   }
   const [expanded, setExpanded] = useState(true);
   useEffect(() => {
-    const open = () => setOpened(true),
-      toggle = () => setOpened(current => !current);
+    const open = () => {
+      const active = document.activeElement;
+      commandOrigin.current = active instanceof HTMLTextAreaElement && active.closest(".composer") ? active : null;
+      setOpened(true);
+    };
+    const toggle = () => setOpened(current => !current);
     window.addEventListener(OPEN_CONTEXT_EVENT, open);
     window.addEventListener(TOGGLE_CONTEXT_EVENT, toggle);
     return () => {
@@ -229,6 +235,17 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [opened, contentReady, revealed]);
+  // The popup mounts hidden. Enter it once on reveal, only if the command still owns focus.
+  useLayoutEffect(() => {
+    if (!opened) {
+      commandOrigin.current = null;
+      return;
+    }
+    const popup = popupRef.current;
+    if (!revealed || !popup || document.activeElement !== commandOrigin.current) return;
+    const head = popup.querySelector<HTMLButtonElement>(".context-ledger-head:enabled");
+    (head ?? popup).focus({ preventScroll: true });
+  }, [opened, revealed]);
   // In view on a new chat too: its ring is empty until the first message.
   if (!showContextUsage && !opened) return null;
   const { used, capacity, pct, tooltip } = describe(ledger);
@@ -249,7 +266,10 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
       return;
     }
     // Outside clicks and opening a file have their own focus destination.
-    if (!next && details.reason === "escape-key" && showContextUsage) ringRef.current?.focus({ preventScroll: true });
+    if (!next && details.reason === "escape-key") {
+      const origin = commandOrigin.current ?? (showContextUsage ? ringRef.current : null);
+      origin?.focus({ preventScroll: true });
+    }
     setOpened(next);
   };
   const compact = async () => {
@@ -300,6 +320,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
         </PopoverTrigger>
       </Tooltip>
       <PopoverContent
+        ref={popupRef}
         anchor={anchor}
         side="top"
         align="end"

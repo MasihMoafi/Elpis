@@ -115,7 +115,7 @@ jobs:
           node --test --test-name-pattern='chat pages and search skip' bridge/bridge-native.test.mts
           node --test --test-name-pattern='conversation pages keep' bridge/bridge-config.test.mts
       - name: Check router engine lifetime across saved session reloads
-        run: node --test --test-concurrency=1 bridge/router/executor/{adapters,service}.test.mts bridge/router/{app,app/setup,mother-agent-elpis}.test.mts
+        run: node --test --test-concurrency=1 bridge/router/executor/{adapters,service,sessions,dsh}.test.mts bridge/router/{app,app/setup,chats,mother-agent-elpis}.test.mts
       - name: Check that background chats release idle tool processes
         run: node --test --test-name-pattern='A47|completion while following' bridge/bridge-fork.test.mts
       - name: Reject incomplete memory measurements and overlapping results

@@ -368,7 +368,7 @@ export class EngineProxy {
         this.closing = false;
         proxies.add(this);
     }
-    #error(id: unknown, why: string) { this.stdout.emit("data", `${JSON.stringify({ id, error: { code: -32603, message: why } })}\n`); }
+    #error(id: unknown, why: string) { this.stdout.emit("data", `${JSON.stringify({ id, error: { code: -32603, message: why, connectionClosed: true } })}\n`); }
     #answered(text: string) {
         for (const line of text.split("\n")) {
             if (!line.includes('"id"'))

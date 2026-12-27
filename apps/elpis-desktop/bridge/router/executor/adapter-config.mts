@@ -98,8 +98,8 @@ export interface RuntimeAdapter {
   open(options: OpenOptions): Promise<WorkerSession>;
   read(threadId: string): Promise<WorkerSession>;
   archive?(threadId: string): Promise<void>;
-  /** Unloads the session from the engine and restores it, so the next resume applies its settings. */
-  reload?(threadId: string): Promise<void>;
+  /** Reopens the saved session with current tools on a fresh private engine. */
+  reload?(threadId: string, mcp?: McpRuntime, environment?: Record<string, string | undefined>): Promise<void>;
   send(
     threadId: string,
     id: string,

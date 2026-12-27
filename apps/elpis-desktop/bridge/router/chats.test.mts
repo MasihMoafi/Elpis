@@ -159,9 +159,16 @@ it("marks a chat archived when the desktop says so either way", async () => {
 });
 
 it("leaves no empty chat behind when the first message is refused, and reads nothing after a good start", async () => {
-  const refused = client({ send: () => Promise.reject(new Error("Unknown model")) });
-  await expect(createChats(refused.fake).start({ text: "hi", name: "Hello" })).rejects.toThrow("Unknown model");
-  expect(refused.calls.at(-1)).toEqual(["archiveThread", "new", {}]);
+  for (const status of [undefined, 408, 409, 502, 503, 504]) {
+    const lost = client({ send: () => Promise.reject(Object.assign(new Error("Lost reply"), { status })) });
+    await expect(createChats(lost.fake).start({ text: "hi" })).rejects.toThrow("Chat new was created");
+    expect(lost.calls.some(([method]) => method === "archiveThread")).toBe(false);
+  }
+  for (const reason of [{ status: 400 }, { status: 502, code: -32602 }]) {
+    const refused = client({ send: () => Promise.reject(Object.assign(new Error("Unknown model"), reason)) });
+    await expect(createChats(refused.fake).start({ text: "hi", name: "Hello" })).rejects.toThrow("Unknown model");
+    expect(refused.calls.at(-1)).toEqual(["archiveThread", "new", {}]);
+  }
   const started = client();
   const chat = await createChats(started.fake).start({ text: "say hi\nplease", folder: "/work/legal" });
   expect(chat).toEqual({ id: "new", title: "say hi", state: "working", folder: "/work/legal" });
