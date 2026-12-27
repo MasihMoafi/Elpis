@@ -10,7 +10,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, history, compaction, terminal, ui, full, build]
+        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, history, compaction, terminal, linux-session, ui, full, build]
       build_profile:
         description: 'Runtime for build and full runs. Version tags always use distribution.'
         type: choice
@@ -52,6 +52,30 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  linux-session:
+    if: github.event_name == 'workflow_dispatch' && inputs.verification == 'linux-session'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: codex-rs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve Linux desktop dependencies and show only the lockfile patch
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --no-self-update
+          cargo tree -p codex-tui --edges normal --prefix none | grep -E '^(zbus|keyring|dbus-secret-service) v'
+          echo 'LOCK-BEGIN'
+          git diff --no-color -- Cargo.lock
+          echo 'LOCK-END'
+          cargo fmt --check -p codex-tui -p codex-keyring-store
+      - name: Verify the credential adapter on Linux
+        if: ${{ !cancelled() }}
+        run: cargo test --profile dev-small --locked -p codex-keyring-store --lib
+
   terminal:
     if: github.event_name == 'workflow_dispatch' && inputs.verification == 'terminal'
     runs-on: ubuntu-24.04

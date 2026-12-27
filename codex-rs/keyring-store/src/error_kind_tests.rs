@@ -78,10 +78,11 @@ fn unavailable_secret_service_is_not_connected() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn secret_service_dbus_io_error_preserves_its_kind() {
-    let error = secret_service::Error::Zbus(
-        std::io::Error::new(ErrorKind::PermissionDenied, "private D-Bus socket").into(),
-    );
+fn secret_service_access_denied_is_permission_denied() {
+    let error = secret_service::Error::Dbus(dbus::Error::new_custom(
+        "org.freedesktop.DBus.Error.AccessDenied",
+        "private D-Bus socket",
+    ));
     let error = CredentialStoreError::new(keyring::Error::PlatformFailure(Box::new(error)));
     assert_eq!(
         std::io::Error::from(error).kind(),

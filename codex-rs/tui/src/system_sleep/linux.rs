@@ -14,7 +14,7 @@ use std::sync::PoisonError;
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio_util::task::AbortOnDropHandle;
-use zbus::zvariant::OwnedFd;
+use zbus::OwnedFd;
 
 // Bound the delay even if the app cannot process the wakeup or finish its stop RPC.
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 1);

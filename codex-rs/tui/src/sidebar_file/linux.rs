@@ -17,14 +17,14 @@ use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::oneshot;
+use zbus::Fd;
 use zbus::MessageStream;
+use zbus::OwnedObjectPath;
+use zbus::OwnedVariant;
 use zbus::Proxy;
+use zbus::Variant;
 use zbus::connection::Builder;
 use zbus::fdo::DBusProxy;
-use zbus::zvariant::Fd;
-use zbus::zvariant::OwnedObjectPath;
-use zbus::zvariant::OwnedValue;
-use zbus::zvariant::Value;
 
 const UNAVAILABLE: &str = "Desktop portal unavailable";
 const MONITORING: &str = "File monitoring unavailable";
@@ -103,7 +103,6 @@ pub(crate) async fn perform(
         return Err(UNAVAILABLE);
     }
     let bus = Builder::address(address)
-        .map_err(|_| UNAVAILABLE)?
         .build()
         .await
         .map_err(|_| UNAVAILABLE)?;
@@ -126,7 +125,7 @@ pub(crate) async fn perform(
         )
         .await
         .map_err(|_| UNAVAILABLE)?;
-    let version: OwnedValue = reply.body().deserialize().map_err(|_| UNAVAILABLE)?;
+    let version: OwnedVariant = reply.body().deserialize().map_err(|_| UNAVAILABLE)?;
     if u32::try_from(version).map_err(|_| UNAVAILABLE)? < 3 {
         return Err(UNAVAILABLE);
     }
@@ -139,7 +138,7 @@ pub(crate) async fn perform(
     let method = match action {
         Action::Reveal => "OpenDirectory",
         Action::Open if expected.viewer.is_some() => {
-            options.insert("ask", Value::from(true));
+            options.insert("ask", Variant::from(true));
             "OpenFile"
         }
         Action::Open => return Err("Cannot open this file"),

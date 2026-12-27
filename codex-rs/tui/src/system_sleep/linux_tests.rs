@@ -68,9 +68,9 @@ async fn denial_keeps_sleep_notifications_without_polling_until_resume() {
     let task = listen(&sender, generation, stream, || async {
         requests.set(requests.get() + 1);
         if requests.get() == 1 {
-            let call = zbus::Message::method("/", "Inhibit")?.build(&())?;
+            let call = zbus::Message::method_call("/", "Inhibit").build(&())?;
             let reply =
-                zbus::Message::method_error(&call, "org.freedesktop.DBus.Error.AccessDenied")?
+                zbus::Message::error(&call.header(), "org.freedesktop.DBus.Error.AccessDenied")
                     .build(&())?;
             return Err(reply.into());
         }

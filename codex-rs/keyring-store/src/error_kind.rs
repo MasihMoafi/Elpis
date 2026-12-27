@@ -26,6 +26,11 @@ pub(super) fn classify(error: &CredentialStoreError) -> ErrorKind {
         #[cfg(target_os = "linux")]
         if let Some(error) = error.downcast_ref::<secret_service::Error>() {
             match error {
+                secret_service::Error::Dbus(error)
+                    if error.name() == Some("org.freedesktop.DBus.Error.AccessDenied") =>
+                {
+                    return ErrorKind::PermissionDenied;
+                }
                 secret_service::Error::Locked => return ErrorKind::WouldBlock,
                 secret_service::Error::Unavailable => return ErrorKind::NotConnected,
                 _ => {}

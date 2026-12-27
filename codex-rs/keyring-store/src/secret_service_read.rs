@@ -2,7 +2,6 @@
 
 use keyring::secret_service::SsCredential;
 use keyring::secret_service::decode_error;
-use secret_service::blocking;
 use std::collections::HashMap;
 
 pub(super) fn get_password(
@@ -20,7 +19,7 @@ pub(super) fn get_password(
         return entry.get_password();
     }
 
-    let store = blocking::SecretService::connect(secret_service::EncryptionType::Dh)
+    let store = secret_service::SecretService::connect(secret_service::EncryptionType::Dh)
         .map_err(|error| keyring::Error::PlatformFailure(Box::new(error)))?;
     let search = store
         .search_items(HashMap::from([
@@ -31,7 +30,7 @@ pub(super) fn get_password(
         .map_err(decode_error)?;
     let mut items = search.unlocked;
     items.extend(search.locked);
-    let read = |item: &blocking::Item<'_>| {
+    let read = |item: &secret_service::Item<'_>| {
         item.ensure_unlocked().map_err(decode_error)?;
         keyring::secret_service::get_item_password(item)
     };

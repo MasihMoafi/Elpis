@@ -12,8 +12,8 @@ keyring = { workspace = true, features = ["crypto-rust"] }
 tracing = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-secret-service = "4"
-keyring = { workspace = true, features = ["linux-native-async-persistent"] }
+secret-service = { package = "dbus-secret-service", version = "4.1", features = ["crypto-rust"] }
+keyring = { workspace = true, features = ["linux-native-sync-persistent", "vendored"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
@@ -24,6 +24,9 @@ keyring = { workspace = true, features = ["windows-native"] }
 
 [target.'cfg(any(target_os = "freebsd", target_os = "openbsd"))'.dependencies]
 keyring = { workspace = true, features = ["sync-secret-service"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+dbus = "0.9"
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

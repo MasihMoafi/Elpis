@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use futures::StreamExt;
-use zbus::zvariant::OwnedObjectPath;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedObjectPath;
+use zbus::OwnedVariant;
 
 use super::Activation;
 
@@ -102,7 +102,7 @@ pub(super) async fn observe() -> anyhow::Result<Activation> {
                 return Ok(());
             }
             while let Some(signal) = changes.next().await {
-                let (_, changed, invalidated): (String, HashMap<String, OwnedValue>, Vec<String>) =
+                let (_, changed, invalidated): (String, HashMap<String, OwnedVariant>, Vec<String>) =
                     signal.body().deserialize()?;
                 if changed
                     .get("LockedHint")
@@ -179,9 +179,9 @@ async fn session_proxy(
     path: OwnedObjectPath,
 ) -> zbus::Result<zbus::Proxy<'static>> {
     zbus::proxy::Builder::new(connection)
-        .destination(SERVICE)?
-        .path(path)?
-        .interface(SESSION)?
+        .destination(SERVICE)
+        .path(path)
+        .interface(SESSION)
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await
