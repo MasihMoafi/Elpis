@@ -113,7 +113,7 @@ jobs:
           node --test --test-concurrency=1 bridge/router/{app,executor/{dsh,sessions,service,adapters,runtime-background,connection,tool-runtime}}.test.mts
       - name: Handle delayed engine recovery and failed successors
         if: always()
-        run: node --test --test-concurrency=1 tools/elpis-claude/test/{shared-runtime-handover,handover-claude}.test.mts
+        run: node --test --test-concurrency=1 tools/elpis-claude/test/{handover-subscribe,shared-runtime-handover,handover-claude}.test.mts
       - name: Release only inactive subscriptions
         if: always()
         run: |

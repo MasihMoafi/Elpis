@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import WebSocket, { WebSocketServer } from "ws";
-import { drainProxy } from "../handover.mts";
+import { drainProxy, trackRequests } from "../handover.mts";
 import { startToken } from "../shared-runtime.mts";
 
 type Request = { id?: number; method: string; params?: { threadId?: string } };
@@ -36,6 +36,7 @@ test("old-drain subscription falls back to one read, while other results stay ex
       if (id === "broken") return socket.send(JSON.stringify({ id: request.id, error: { code: -32603, message: "no copy" } }));
       return socket.send(JSON.stringify({ id: request.id, result: { thread: { id: `copy-${id}` } } }));
     }
+    if (request.method === "thread/name/set" && id === "legacy") return socket.terminate();
     if (request.method === "thread/name/set" || request.method === "thread/archive" || request.method === "thread/revert")
       return socket.send(JSON.stringify({ id: request.id, result: {} }));
     if (request.method === "thread/subscribe") {
@@ -110,6 +111,36 @@ test("old-drain subscription falls back to one read, while other results stay ex
       assert.equal(other.take({ id: 221, method: "thread/archive", params: { threadId: "copy-broken" } }), false);
       assert.equal(other.take({ id: 222, method: "thread/archive", params: { threadId: "unrelated" } }), false);
     } finally { other.close(); }
+  });
+  await t.test("a lost drain reply allows reconnect after the successor answers its own request", async () => {
+    const client = Object.assign(new WebSocket(`ws+unix://${drainSocket}:/`), {
+      pending: new Set<string | number>(),
+      sendWire: (line: string) => received.push(JSON.parse(line)),
+    });
+    await once(client, "open");
+    const track = trackRequests(client);
+    const handoff = drainProxy(client);
+    const closed = once(client, "close");
+    try {
+      const local = { id: 300, method: "thread/read", params: { threadId: "new-runtime" } };
+      const write = { id: 301, method: "thread/name/set", params: { threadId: "legacy", name: "once" } };
+      track(local);
+      assert.equal(handoff.take(local), false);
+      track(write);
+      assert.equal(handoff.take(write), true);
+      const writes = () => seen.filter(r => r.method === write.method && r.params?.threadId === "legacy");
+      await until(() => writes().length > 0, "old writer received the edit");
+      assert.equal(client.readyState, WebSocket.OPEN);
+      client.sendWire(JSON.stringify({ id: local.id, result: { thread: { id: "new-runtime" } } }));
+      await until(() => client.readyState === WebSocket.CLOSED, "lost requests do not block reconnect");
+      assert.equal((await closed)[0], 1012);
+      assert.equal(response(local.id).result?.thread.id, "new-runtime");
+      assert.equal(writes().length, 1);
+      assert.ok(!received.some(r => r.id === write.id), "no invented confirmation");
+    } finally {
+      handoff.close();
+      client.terminate();
+    }
   });
   for (const socket of upstream.clients) socket.send(JSON.stringify({ method: "bridge/released", params: { threadId: "legacy" } }));
   await until(() => closed.length === 1, "the viewer reconnects when the old child finishes");

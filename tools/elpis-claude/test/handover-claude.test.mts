@@ -301,7 +301,21 @@ test("a helper working at the install stays connected to the old bridge; its sta
   await until(() => frames.some((m) => m.method === "turn/completed" && m.params?.threadId === helperId), "the helper's end reaches its own connection", 10000);
   await until(() => !oldAlive(), "the old bridge exits once the helper is done", 10000);
   // The desktop reconnects once more (the helper's chat moved) and then reads it from the newer bridge as done.
-  await until(async () => client.connected && (await client.readThreadMetadata(helperId).catch(() => null))?.status?.type === "idle", "afterwards the newer bridge reads it as done", 10000);
+  const observations = new Set<string>();
+  await until(async () => {
+    if (!client.connected) { observations.add("disconnected"); return false; }
+    try {
+      const status = (await client.readThreadMetadata(helperId)).status?.type;
+      observations.add(String(status ?? "missing status"));
+      return status === "idle";
+    } catch (error) {
+      observations.add(error instanceof Error ? error.message : "metadata read failed");
+      return false;
+    }
+  }, "afterwards the newer bridge reads it as done", 10000).catch(error => {
+    t.diagnostic(`Helper status after handover: ${[...observations].join(", ")}`);
+    throw error;
+  });
 });
 
 test("an idle chat held by the old engine is served through the old bridge, not refused by the newer engine", { timeout: 60000 }, async (t) => {

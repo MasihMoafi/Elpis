@@ -1805,7 +1805,10 @@ async fn replayed_in_progress_turn_marks_task_running() {
                 "{elapsed} not in {before}..={after}"
             );
             let frame = normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80));
-            assert_chatwidget_snapshot!("replayed_in_progress_turn", normalize_status_timer(&frame));
+            assert_chatwidget_snapshot!(
+                "replayed_in_progress_turn",
+                normalize_status_timer(&frame)
+            );
 
             chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
             assert_matches!(op_rx.try_recv(), Ok(Op::Interrupt));

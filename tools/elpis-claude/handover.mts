@@ -117,7 +117,19 @@ export function drainProxy(ws: ClientSocket, log: (message: string) => void = ()
         ws.sendWire(JSON.stringify({ ...msg, id }));
       } else if (msg.method && touched.has(msg.params?.threadId as string)) ws.sendWire(JSON.stringify(msg));
     });
-    shadow.on("close", (code, reason) => { log(`drain: old bridge connection closed (${code} ${reason})`); shadow = null; if (touched.size) reconnect("the old bridge finished"); });
+    shadow.on("close", (code, reason) => {
+      log(`drain: old bridge connection closed (${code} ${reason}), ${waiting.size} unanswered`);
+      shadow = null;
+      // No reply can arrive on this socket. Let disconnect report the unknown
+      // outcome without replaying a write or delaying unrelated local replies.
+      for (const route of waiting.values()) ws.pending.delete(route.id);
+      waiting.clear();
+      outbox.length = 0;
+      if (touched.size && ws.readyState === WebSocket.OPEN) {
+        drainRead = 0; // Recheck the old owner before routing the first reconnect.
+        reconnect("the old bridge finished");
+      }
+    });
     shadow.on("error", (e) => log(`drain: old bridge connection error: ${e.message}`));
   };
   const send = (msg: HandoverMessage) => {
