@@ -3,16 +3,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { enginePssKiB, measure, reportMemory, wholeAppMiB } from '../scripts/memory-samples.mts';
+import { processPssKiB, measure, reportMemory, wholeAppMiB } from '../scripts/memory-samples.mts';
 import { createTestTempDir, removeTestTempDir } from './temp-root.cts';
 
-test('engine memory accounts for shared/file pages and rejects incomplete readings', () => {
+test('process memory accounts for shared/file pages and rejects incomplete readings', () => {
   const fields = 'Pss_Anon: 100 kB\nPss_File: 700 kB\nPss_Shmem: 10 kB\n';
-  assert.deepEqual(enginePssKiB('Pss: 812 kB\n' + fields),
+  assert.deepEqual(processPssKiB('Pss: 812 kB\n' + fields),
     { total: 812, anonymous: 100, file: 700, shared: 10 });
-  assert.throws(() => enginePssKiB('Pss: 812 kB\nPss_Anon: 100 kB\n'), /Pss_File/);
-  assert.throws(() => enginePssKiB('Pss: 820 kB\n' + fields), /Inconsistent/);
+  assert.throws(() => processPssKiB('Pss: 812 kB\nPss_Anon: 100 kB\n'), /Pss_File/);
+  assert.throws(() => processPssKiB('Pss: 820 kB\n' + fields), /Inconsistent/);
 });
+
+function rollup(total: number, file = 0, shared = 0) {
+  return 'Pss: ' + total + ' kB\nPss_Anon: ' + (total - file - shared) +
+    ' kB\nPss_File: ' + file + ' kB\nPss_Shmem: ' + shared + ' kB\n';
+}
 
 test('a vanished provider cannot count as one live process using zero memory', t => {
   const proc = createTestTempDir(path.join(os.tmpdir(), 'memory-root-'));
@@ -28,10 +33,11 @@ test('reject a partial tree but tolerate an unrelated exit during discovery', t 
     fs.writeFileSync(path.join(proc, String(pid), 'stat'), `${pid} (test process) S ${parent} 0`);
     fs.writeFileSync(path.join(proc, String(pid), 'cmdline'), '/bin/node\0');
   }
-  fs.writeFileSync(path.join(proc, '41/smaps_rollup'), 'Pss: 2048 kB\n');
+  fs.writeFileSync(path.join(proc, '41/smaps_rollup'), rollup(2048, 1024, 512));
   assert.throws(() => measure(41, proc), { code: 'ENOENT' });
-  fs.writeFileSync(path.join(proc, '42/smaps_rollup'), 'Pss: 3072 kB\n');
-  assert.deepEqual(measure(41, proc), { count: 2, mib: 5, byProcessKiB: { node: 5120 }, helpers: {} });
+  fs.writeFileSync(path.join(proc, '42/smaps_rollup'), rollup(3072, 128));
+  assert.deepEqual(measure(41, proc), { count: 2, mib: 5, byProcessKiB: { node: 5120 }, helpers: {},
+    pagesKiB: { node: { total: 5120, anonymous: 3456, file: 1152, shared: 512 } } });
 });
 
 function treeWith(...labels: string[]) {
@@ -81,7 +87,7 @@ test('equal totals split differently across trees still overlap', t => {
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'stat'), `${pid} (test process) S 1 0`);
     fs.writeFileSync(path.join(dir, 'cmdline'), '/bin/node\0');
-    fs.writeFileSync(path.join(dir, 'smaps_rollup'), `Pss: ${kib} kB\n`);
+    fs.writeFileSync(path.join(dir, 'smaps_rollup'), rollup(kib));
     return measure(pid, proc).mib;
   };
   // Rounding each tree first would make identical 501 MiB samples read 502 and 500.

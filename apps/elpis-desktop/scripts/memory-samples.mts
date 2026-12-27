@@ -3,19 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // smaps_rollup rounds the three components down separately to whole KiB.
-export function enginePssKiB(rollup: string) {
+export function processPssKiB(rollup: string) {
   function field(name: string) {
     const value = Number(new RegExp(`^${name}: +([0-9]+) kB$`, 'm').exec(rollup)?.[1]);
-    assert.ok(Number.isSafeInteger(value), `Missing or invalid engine ${name}`);
+    assert.ok(Number.isSafeInteger(value), `Missing or invalid process ${name}`);
     return value;
   }
   const total = field('Pss'), anonymous = field('Pss_Anon'), file = field('Pss_File'), shared = field('Pss_Shmem');
   const rounding = total - anonymous - file - shared;
-  assert.ok(total > 0 && rounding >= 0 && rounding <= 2, 'Inconsistent engine PSS breakdown');
+  assert.ok(total > 0 && rounding >= 0 && rounding <= 2, 'Inconsistent process PSS breakdown');
   return { total, anonymous, file, shared };
 }
 
-export function measure(root: number, proc = '/proc', observe?: (pid: number, rollup: string) => void) {
+type Pages = ReturnType<typeof processPssKiB>;
+export function measure(root: number, proc = '/proc', observe?: (pid: number, pages: Pages) => void) {
   const children = new Map<number, number[]>();
   for (const pid of fs.readdirSync(proc).filter(name => /^\d+$/.test(name))) {
     try {
@@ -28,27 +29,30 @@ export function measure(root: number, proc = '/proc', observe?: (pid: number, ro
   const pids = tree(root);
   const byProcessKiB: Record<string, number> = {};
   const helpers: Record<string, number> = {};
+  const pagesKiB: Record<string, Pages> = {};
   let kib = 0;
   for (const pid of pids) {
     // Once selected, every process must contribute. A partial tree understates memory.
     const rollup = fs.readFileSync(`${proc}/${pid}/smaps_rollup`, 'utf8');
-    observe?.(pid, rollup);
+    const pages = processPssKiB(rollup);
+    observe?.(pid, pages);
     const args = fs.readFileSync(`${proc}/${pid}/cmdline`, 'utf8').split('\0');
     const kind = /(?:^| )--type=([a-z-]+)/.exec(args.join(' '))?.[1];
     const label = kind ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!).split(' ')[0]!;
-    const size = Number(/^Pss:\s+(\d+)/m.exec(rollup)![1]);
-    kib += size;
-    byProcessKiB[label] = (byProcessKiB[label] ?? 0) + size;
+    const bucket = pagesKiB[label] ??= { total: 0, anonymous: 0, file: 0, shared: 0 };
+    for (const key of ['total', 'anonymous', 'file', 'shared'] as const) bucket[key] += pages[key];
+    kib += pages.total;
+    byProcessKiB[label] = bucket.total;
     if (label === 'browser-mcp.mts' || label === 'schedule-mcp.mts') {
       const key = path.basename(fs.readlinkSync(`${proc}/${pid}/exe`)) + '/' + label;
       helpers[key] = (helpers[key] ?? 0) + 1;
     }
   }
   // Keep the exact KiB fraction through addition and range comparisons.
-  return { mib: kib / 1024, count: pids.length, byProcessKiB, helpers };
+  return { mib: kib / 1024, count: pids.length, byProcessKiB, helpers, pagesKiB };
 }
 
-type Tree = ReturnType<typeof measure>;
+type Tree = Omit<ReturnType<typeof measure>, 'pagesKiB'>;
 
 export function wholeAppMiB(phase: string, binary: string, desktop: Tree, backend: Tree,
   tools: Pick<Tree, 'count' | 'mib'>) {

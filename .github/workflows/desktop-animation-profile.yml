@@ -18,6 +18,10 @@ on:
         description: 'Use the verified candidate engine for every arm when comparing bridge or desktop changes'
         type: boolean
         default: false
+      low_memory_desktop:
+        description: 'Compare Chromium low-end mode against the same desktop and shared engine'
+        type: boolean
+        default: false
       renderer_reference:
         description: 'Optional previously verified desktop run for the same five-chat comparison'
         type: string
@@ -275,7 +279,12 @@ jobs:
         if: "!cancelled()"
         env:
           SHARED_ENGINE: ${{ inputs.shared_engine }}
+          LOW_MEMORY_DESKTOP: ${{ inputs.low_memory_desktop }}
         run: |
+          screens=''
+          if [[ "$LOW_MEMORY_DESKTOP" == true ]]; then
+            screens="$RUNNER_TEMP/desktop-memory"
+          fi
           baseline=../../engine/elpis-linux-x86_64
           if [[ "$SHARED_ENGINE" == true ]]; then
             baseline="${ELPIS_MEMORY_CANDIDATE_ENGINE:?Choose a verified candidate engine}"
@@ -283,9 +292,16 @@ jobs:
           sudo unshare --net -- sh -ec '
             ip link set lo up
             exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true \
-              ELPIS_MEMORY_REFERENCE_BRIDGE="$4" ELPIS_MEMORY_REFERENCE_OUT="$5" ELPIS_MEMORY_CANDIDATE_ENGINE="$6" \
+              ELPIS_MEMORY_LOW_END_SHOTS="$8" ELPIS_MEMORY_REFERENCE_BRIDGE="$4" ELPIS_MEMORY_REFERENCE_OUT="$5" ELPIS_MEMORY_CANDIDATE_ENGINE="$6" \
               xvfb-run -a bash -ec "node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64 && node scripts/profile-memory.mts \"$7\""
-          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT" "$ELPIS_MEMORY_CANDIDATE_ENGINE" "$baseline"
+          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT" "$ELPIS_MEMORY_CANDIDATE_ENGINE" "$baseline" "$screens"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && inputs.low_memory_desktop
+        with:
+          name: desktop-memory
+          path: ${{ runner.temp }}/desktop-memory
+          if-no-files-found: error
+          retention-days: 2
   stream:
     if: inputs.stream_base != ''
     runs-on: ubuntu-24.04

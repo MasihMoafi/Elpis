@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import { _electron } from 'playwright-core';
-import { enginePssKiB, measure, reportMemory, wholeAppMiB } from './memory-samples.mts';
+import { processPssKiB, measure, reportMemory, wholeAppMiB } from './memory-samples.mts';
 
 const baselineEngine = path.resolve(process.argv[2]!);
 const candidateEngine = process.env.ELPIS_MEMORY_CANDIDATE_ENGINE;
@@ -35,6 +35,14 @@ if (referenceRenderer) {
   assert.equal(process.env.CI, 'true', 'Only use the disposable comparison checkout');
   assert.ok(path.isAbsolute(referenceRenderer));
   assert.ok(fs.existsSync(path.join(referenceRenderer, 'index.html')));
+}
+const screens = process.env.ELPIS_MEMORY_LOW_END_SHOTS;
+if (screens) {
+  assert.equal(process.env.CI, 'true');
+  assert.ok(path.isAbsolute(screens));
+  assert.equal(candidateEngine, baselineEngine, 'Use the same verified engine for the desktop comparison');
+  assert.ok(!reference && !referenceRenderer, 'Change only desktop memory mode');
+  fs.mkdirSync(screens, { recursive: true });
 }
 const experiment = reference || referenceRenderer || candidateEngine ? 'candidate' : 'rust-trim';
 const modes = ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
@@ -89,7 +97,7 @@ async function observeTrim(pid: number, token: string, binary: string) {
     const status = fs.readFileSync(worker + '/status', 'utf8');
     const switches = Number(/^voluntary_ctxt_switches:\s+(\d+)/m.exec(status)?.[1]);
     assert.ok(Number.isSafeInteger(switches));
-    const pssKiB = enginePssKiB(fs.readFileSync(root + '/smaps_rollup', 'utf8'));
+    const pssKiB = processPssKiB(fs.readFileSync(root + '/smaps_rollup', 'utf8'));
     console.log('engine-trim', JSON.stringify({ binary, seconds, switches, pssKiB }));
   }
 }
@@ -131,10 +139,12 @@ for (const mode of modes) {
     assert.ok(definitions > 0);
     for (let n = 0; n < 200 && !fs.existsSync(socket); n++) await pause(50);
     assert.ok(fs.existsSync(socket));
+    const flags = screens && mode === experiment ? ['--enable-low-end-device-mode'] : [];
     app = await _electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'),
-      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', '--js-flags=--optimize-for-size'],
+      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', '--js-flags=--optimize-for-size', ...flags],
       env: { ...env, ELPIS_APP_BRIDGE_SOCKET: socket } });
     const page = await app.firstWindow();
+    if (screens) assert.equal(await app.evaluate(({ app }) => app.commandLine.hasSwitch('enable-low-end-device-mode')), flags.length > 0);
     await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor({timeout: 15000});
     await page.locator('.startup-splash').waitFor({state:'detached'});
     const readyMs = performance.now() - started;
@@ -146,9 +156,9 @@ for (const mode of modes) {
     const engine = sessionEngine(home, service.pid!, binary);
     const sample = (phase: string) => {
       assert.equal(String(startTicks(`/proc/${engine.pid}`)), engine.token);
-      let pssKiB: ReturnType<typeof enginePssKiB> | undefined;
-      const desktop = measure(app!.process().pid!), backend = measure(service.pid!, '/proc', (pid, rollup) => {
-        if (pid === engine.pid) pssKiB = enginePssKiB(rollup);
+      let pssKiB: ReturnType<typeof processPssKiB> | undefined;
+      const desktop = measure(app!.process().pid!), backend = measure(service.pid!, '/proc', (pid, pages) => {
+        if (pid === engine.pid) pssKiB = pages;
       });
       assert.ok(pssKiB, 'Selected engine missing from bridge tree');
       console.log('engine-memory', mode, phase, JSON.stringify({ binary, pssKiB }));
@@ -207,6 +217,23 @@ for (const mode of modes) {
     if (mode !== 'node' && !observedTrim.has(binary)) {
       await observeTrim(engine.pid, engine.token, binary);
       observedTrim.add(binary);
+    }
+    // Keep UI interaction and screenshots after all timed samples.
+    if (screens && mode !== 'node') {
+      const field = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const later = button('Not now');
+      if (await later.isVisible()) await later.click();
+      const draft = 'Check diagram spacing · متن';
+      await field.fill(draft);
+      for (const [open, back] of [['Settings', 'Back to app'], ['Workflows', 'Back to chat']] as const) {
+        await button(open).click({ timeout: 5000 });
+        await button(back).click({ timeout: 5000 });
+        assert.equal(await field.inputValue(), draft);
+      }
+      const round = results.get(`${mode} five-chats`)!.length;
+      await page.screenshot({ path: path.join(screens, `${mode}-${round}.png`), animations: 'disabled' });
+      console.log('draft preserved', mode, round);
     }
   } finally {
     if (mode === 'node') fs.renameSync(native + '.disabled', native);
