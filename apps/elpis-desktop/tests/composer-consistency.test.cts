@@ -151,7 +151,7 @@ test('New chat joins the project bar to the frame and keeps its hide control ali
     const tray = f.page.locator('.composer-tray');
     await tray.waitFor();
     await f.composer.fill('Draft · پیش نویس');
-    for (const width of [1150, 720]) {
+    for (const width of [1150, 720, 390, 320, 1150]) {
       await f.page.setViewportSize({ width, height: 700 });
       await waitForDraftFit(f.page);
       const shape = await tray.evaluate((bar: HTMLElement) => {
@@ -177,8 +177,11 @@ test('New chat joins the project bar to the frame and keeps its hide control ali
         const toggle = document.querySelector('.composer-toggle'), composer = document.querySelector('.composer'),
           environment = bar.querySelector('[data-composer-control="environment"]'), project = bar.querySelector('[data-composer-control="project"]');
         if (!toggle || !composer || !environment || !project) throw Error('Missing composer control');
-        return { toggle: centre(toggle), environment: centre(environment), project: centre(project), composer: centre(composer) };
+        const edge = Math.max(environment.getBoundingClientRect().right, project.getBoundingClientRect().right);
+        return { toggle: centre(toggle), environment: centre(environment), project: centre(project), composer: centre(composer),
+          clearance: toggle.getBoundingClientRect().left - edge };
       });
+      assert.ok(alignment.clearance >= 3.5, `Project controls clear the collapse button at ${width}px`);
       assert.ok(Math.abs(alignment.toggle.y - alignment.environment.y) < 0.6,
         `Hide chat box shares Local's centre line: ${JSON.stringify(alignment)}`);
       assert.ok(Math.abs(alignment.toggle.y - alignment.project.y) < 0.6,
@@ -186,6 +189,8 @@ test('New chat joins the project bar to the frame and keeps its hide control ali
       assert.ok(Math.abs(alignment.toggle.x - alignment.composer.x) < 0.6,
         `Hide chat box stays horizontally centred: ${JSON.stringify(alignment)}`);
     }
+    const choose = tray.getByRole('button', { name: 'Choose project' });
+    assert.match(await choose.innerText(), /Work in a project/, 'the project label returns when space is available');
     await f.page.getByRole('button', { name: 'Hide chat box', exact: true }).click();
     assert.equal(await f.composer.isVisible(), false);
     const folded = await f.page.locator('.composer').evaluate((form: HTMLElement) => {

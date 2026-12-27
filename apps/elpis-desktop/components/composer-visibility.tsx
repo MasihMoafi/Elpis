@@ -42,17 +42,31 @@ const rowControls = {
 } satisfies Record<string, Control[]>;
 
 // A model switch or a new Stop button can change the space needed without resizing the pane.
-function fitChatControls(row: HTMLElement) {
+function fitChatControls(row: HTMLElement, tray: boolean) {
   const fit = () => {
     delete row.dataset.fit;
     for (const control of row.querySelectorAll("[data-fit-icon]")) control.removeAttribute("data-fit-icon");
     if (!row.clientWidth) return;
+    // A centred collapse button sits above the editor in the new-chat tray.
+    // Its hit area is inside the row even though it does not consume flex space.
+    const icon = (key: string) => row.querySelector(`[data-composer-control="${key}"]`)?.setAttribute("data-fit-icon", "");
+    if (tray) {
+      const toggle = row.parentElement?.querySelector(".composer-toggle");
+      if (!toggle?.getClientRects().length) return;
+      const limit = toggle.getBoundingClientRect().left - parseFloat(getComputedStyle(row).columnGap);
+      const buttons = Array.from(row.querySelectorAll("[data-composer-control]"));
+      for (const key of ["project", "environment"]) {
+        if (buttons.every(button => button.getBoundingClientRect().right <= limit)) break;
+        icon(key);
+      }
+      return;
+    }
     // Keep the model and effort readable longest. Restore labels from the user's choices on every resize.
     const labeled = row.dataset.labeledControls?.split(" ");
     if (labeled) {
       for (const key of ["send", "stop", "dictation", "voice", "add", "context", "plan", "fast", "permissions"]) {
         if (row.scrollWidth <= row.clientWidth) return;
-        if (labeled.includes(key)) row.querySelector(`[data-composer-control="${key}"]`)?.setAttribute("data-fit-icon", "");
+        if (labeled.includes(key)) icon(key);
       }
     }
     for (const mode of ["compact", "short", "symbol", "icons"]) {
@@ -88,10 +102,11 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
     rowControls[className].filter(key => composerLabel(preferences, key) === show).join(" ") || undefined;
   const [error, setError] = useState<"visibility" | "labels" | null>(null);
   const main = className === "composer-controls";
+  const tray = className === "composer-tray";
   const toolbar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (main && toolbar.current) return fitChatControls(toolbar.current);
-  }, [main, preferences.interfaceFont, preferences.interfaceFontName, preferences.interfaceSize]);
+    if ((main || tray) && toolbar.current) return fitChatControls(toolbar.current, tray);
+  }, [main, tray, preferences.interfaceFont, preferences.interfaceFontName, preferences.interfaceSize]);
   const failure = <p role="alert" className="px-2 text-xs text-destructive">Could not save chat controls. Try again.</p>;
 
   function save(patch: Partial<Preferences>, menu: "visibility" | "labels" = "visibility") {

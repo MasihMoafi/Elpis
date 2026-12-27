@@ -57,6 +57,8 @@ jobs:
           npm run -s build
           node --test tests/follow-ups.test.mts
           node --test tests/palette-visibility.test.cts
+          node --test --test-name-pattern='a hidden rail releases its gutter' tests/prompt-rail.test.cts
+          node --test --test-name-pattern='New chat joins the project bar' tests/composer-consistency.test.cts
           node --test --test-name-pattern='two refusals|a decoded image survives' tests/chat-feedback.test.cts
           node --test --test-concurrency=2 tests/{context-files,context-ring-contrast,elpis-features}.test.cts
           node --test --test-name-pattern='compact|compaction|context threshold|live threshold' tests/{slash-commands,preferences}.test.cts
