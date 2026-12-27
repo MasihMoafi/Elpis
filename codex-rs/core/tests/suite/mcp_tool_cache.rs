@@ -631,20 +631,34 @@ async fn cached_http_mcp_starts_lazily_for_subagents(
     Ok(())
 }
 
+enum CachedClient {
+    Default,
+    Desktop,
+    Subagent,
+}
+
 pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Value>> {
-    cached_stdio_first_use(/*subagent*/ false).await
+    cached_stdio_first_use(CachedClient::Default).await
 }
 
 #[tokio::test]
 async fn cached_stdio_starts_on_first_use_for_subagents() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
-    cached_stdio_first_use(/*subagent*/ true).await?;
+    cached_stdio_first_use(CachedClient::Subagent).await?;
     Ok(())
 }
 
-async fn cached_stdio_first_use(subagent: bool) -> anyhow::Result<Vec<Value>> {
-    // Both tests use a current-thread runtime to capture spans from spawned tasks.
+#[tokio::test]
+async fn cached_stdio_starts_on_first_use_for_desktop() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
+    cached_stdio_first_use(CachedClient::Desktop).await?;
+    Ok(())
+}
+
+async fn cached_stdio_first_use(client: CachedClient) -> anyhow::Result<Vec<Value>> {
+    // All tests use a current-thread runtime to capture spans from spawned tasks.
     let binding_captures = Arc::new(AtomicUsize::new(0));
     let _tracing = tracing_subscriber::registry()
         .with(McpBindingCaptureCounter(Arc::clone(&binding_captures)))
@@ -754,7 +768,9 @@ async fn cached_stdio_first_use(subagent: bool) -> anyhow::Result<Vec<Value>> {
         .required = true;
     required_config.mcp_servers.set(servers)?;
     let mut required_options = StartThreadOptions::new(required_config);
-    required_options.session_source = Some(SessionSource::VSCode);
+    if !matches!(client, CachedClient::Default) {
+        required_options.session_source = Some(SessionSource::VSCode);
+    }
     let NewThread {
         thread: required_thread,
         ..
@@ -785,16 +801,17 @@ async fn cached_stdio_first_use(subagent: bool) -> anyhow::Result<Vec<Value>> {
     )
     .await?;
     let mut options = StartThreadOptions::new(fixture.config.clone());
-    options.session_source = Some(SessionSource::VSCode);
-    if subagent {
-        options.session_source = Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+    options.session_source = match client {
+        CachedClient::Default => None,
+        CachedClient::Desktop => Some(SessionSource::VSCode),
+        CachedClient::Subagent => Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
             parent_thread_id: fixture.session_configured.thread_id,
             depth: 1,
             agent_path: None,
             agent_nickname: None,
             agent_role: None,
-        }));
-    }
+        })),
+    };
     let NewThread {
         thread: second_thread,
         ..
