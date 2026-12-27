@@ -1,6 +1,6 @@
 import { ATTACHMENT_BODY_LIMIT } from "./attachments.mts";
 import { BridgeError, object, text, threadId } from "./validate.mts";
-import { PORTRAIT_ATTACHMENT_NAME, PORTRAIT_INSTRUCTIONS } from "./matilda-face.cts";
+import { PORTRAIT_ATTACHMENT_NAME, PORTRAIT_INSTRUCTIONS } from "./matilda-portrait.cts";
 import { body, json } from "./server-http.mts";
 
 const TALK = "/api/love-spot/talk";

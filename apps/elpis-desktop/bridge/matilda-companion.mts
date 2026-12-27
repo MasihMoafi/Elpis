@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { BridgeError, object, text } from "./validate.mts";
-import { FACE_DATA_URL } from "./matilda-face.cts";
+import { avatarPortrait } from "./matilda-portrait.cts";
 import { isAudioPath } from "../lib/audio-path.mts";
 import type { createLoveSpot } from "./love-spot-store.cts";
 
@@ -126,6 +126,7 @@ export function createMatildaCompanion({
   store: ReturnType<typeof createLoveSpot>;
   env?: NodeJS.ProcessEnv;
 }) {
+  let face: string | undefined;
   async function music(action = "read", favorite?: Favorite, volume?: number): Promise<MusicTrack> {
     if (process.platform !== "linux") throw new BridgeError("Music controls currently need a Linux MPRIS player.");
     try {
@@ -188,7 +189,7 @@ export function createMatildaCompanion({
       music: pinned || track ? (track ?? null) : null,
       reason,
       threadId: await store.chat(),
-      face: pinned ? FACE_DATA_URL : undefined,
+      face: pinned ? (face ??= avatarPortrait("listening")) : undefined,
     };
   }
   async function act(input: Record<string, unknown>) {

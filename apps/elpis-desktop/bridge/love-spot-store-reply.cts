@@ -16,7 +16,7 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { paintElements, paintingSize, splitPainting } =
   require("./love-spot-painting.cts") as typeof import("./love-spot-painting.cts");
-const { replyPortrait } = require("./matilda-face.cts");
+const { parsePortrait, boardPortrait }: typeof import("./matilda-portrait.cts") = require("./matilda-portrait.cts");
 
 async function changePageMoved(
   context: {
@@ -172,7 +172,7 @@ async function replyMoved(
 ) {
   const { locked, read, samePage, persist } = context;
   if (typeof text === "string") text = text.replaceAll("💙", "❤️");
-  const portrait = replyPortrait(text, preview);
+  const portrait = parsePortrait(text, preview);
   text = portrait.text;
   const note = typeof text === "string" && text.trim() !== "";
   if (!note && !shapes.length) return;
@@ -249,7 +249,7 @@ async function replyMoved(
     const now = Date.now(),
       file = characterPortrait
         ? { id: `love-character-${turnId}`, mimeType: characterPortrait.slice(5, characterPortrait.indexOf(";")), dataURL: characterPortrait, created: now, lastRetrieved: now }
-        : { id: `matilda-face-${portrait.expression}`, ...portrait.board, created: now, lastRetrieved: now };
+        : { id: `matilda-face-${portrait.expression}`, ...boardPortrait(portrait.expression), created: now, lastRetrieved: now };
     const drawn = {
       angle: 0,
       backgroundColor: "transparent",

@@ -228,6 +228,7 @@ export const productionFiles = [
   "bridge/love-spot-order.cts",
   "bridge/love-spot-painting.cts",
   "bridge/love-spot-speech.mts",
+  "bridge/matilda-portrait.cts",
   "bridge/matilda-face.cts",
   "bridge/matilda-clothes.cts",
   "bridge/matilda-board-faces.cts",
