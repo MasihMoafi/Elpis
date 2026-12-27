@@ -154,7 +154,7 @@ test("workspace tools run bash and file edits inside cwd and enforce sandbox and
   assert.match(readRes.output, /gamma/);
 
   const bashRes = await wsTools.run("bash", JSON.stringify({ command: "echo credits-ok && pwd" }), approveAll, signal);
-  assert.equal(bashRes.failed, false);
+  assert.equal(bashRes.failed, false, bashRes.output);
   assert.match(bashRes.toolResponse?.stdout ?? "", /credits-ok/);
   assert.equal(approvalCount, 3);
 

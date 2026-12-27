@@ -197,8 +197,7 @@ jobs:
           (cd ../../engine && sha256sum -c elpis-linux-x86_64.sha256 && chmod +x elpis-linux-x86_64)
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
-          # All trials use this renderer. Only the optional reference bridge changes.
-          node bridge/build-resources.mts
+          # The prebuild step creates the required bridge resources.
           npm run -s build
           node --test tests/memory-samples.test.mts bridge/provider-availability.test.mts
           node --test --test-concurrency=1 ../../tools/elpis-claude/test/{workflow-agents,bridge-store}.test.mts
@@ -206,7 +205,15 @@ jobs:
             bridge/{love-spot-pages,matilda-companion,love-spot-changing,love-spot-talk-matilda,love-spot-talk-note}.test.mts bridge/love-spot-painting.test.cts desktop/package.test.mts
           bash scripts/build-desktop-tool.sh
           node node_modules/electron/install.js
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
           node --test --test-concurrency=1 ../../tools/elpis-claude/test/{openai-credits,openai-credits-acp}.test.mts
+      - name: Measure complete application trees and compare workloads
+        if: "!cancelled()"
+        run: |
           xvfb-run -a node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64
           xvfb-run -a node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64
   stream:
