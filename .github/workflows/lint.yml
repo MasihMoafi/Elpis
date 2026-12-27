@@ -124,7 +124,10 @@ jobs:
         run: node --test bridge/browser-mcp.test.mts
       - name: Preserve previous launcher selections when rolling back
         working-directory: .
-        run: node --test --test-name-pattern='rollback|self-contained local package' tests/install/install-engine.test.mts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ripgrep libglib2.0-bin
+          node --test --test-name-pattern='rollback|self-contained local package' tests/install/install-engine.test.mts
       - name: Check packaged desktop launch defaults and overrides
         run: node --test desktop/package.test.mts
       - name: Renderer typecheck (clean)

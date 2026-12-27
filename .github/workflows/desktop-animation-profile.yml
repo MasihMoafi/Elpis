@@ -48,8 +48,8 @@ jobs:
           node bridge/build-resources.mts
           npm run -s build
           node --test --test-concurrency=2 tests/{composer-labels-narrow,composer-labels,composer-visibility,composer-voice-errors,control-menu-focus,composer-consistency}.test.cts
-          node --test --test-concurrency=2 --test-name-pattern='a new Board plans directly|voice controls release the microphone|a number key answers|removing a sibling keeps|Trajectory keeps|later replies leave questions|a second question preserves|sending a separate message|a live update shows|the bar and open Matilda' \
-            tests/{canvas-basics,voice,observability,chat-question-history,question-replies,context-files,matilda-companion}.test.cts
+          node --test --test-concurrency=2 --test-name-pattern='working status keeps the layout steady|scroll-to-bottom button|a new Board plans directly|voice controls release the microphone|a number key answers|removing a sibling keeps|Trajectory keeps|later replies leave questions|a second question preserves|sending a separate message|a live update shows|the bar and open Matilda' \
+            tests/{chat-working-layout,scroll-to-bottom,canvas-basics,voice,observability,chat-question-history,question-replies,context-files,matilda-companion}.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

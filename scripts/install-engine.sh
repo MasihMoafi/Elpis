@@ -51,11 +51,12 @@ fi
 # Prefer the host and sandbox built with the engine, including a staged CI runtime.
 [ -x "$(dirname "$BIN")/codex-code-mode-host" ] && HOST=$(dirname "$BIN")/codex-code-mode-host
 [ -x "$(dirname "$BIN")/codex-resources/bwrap" ] && RESOURCES=$(dirname "$BIN")/codex-resources
-RG=$(command -v rg)
 if [ -n "$SRC" ]; then
     HOST=$SRC/package/bin/codex-code-mode-host
     RESOURCES=$SRC/package/codex-resources
     RG=$SRC/package/codex-path/rg
+else
+    RG=$(command -v rg) || { printf 'install-engine: ripgrep (rg) is required to package this engine\n' >&2; exit 1; }
 fi
 for input in "$BIN" "$HOST" "$RESOURCES/bwrap" "$RG"; do
     if [ ! -x "$input" ] || [ ! -f "$input" ]; then
