@@ -192,7 +192,10 @@ test("workspace tools run bash and file edits inside cwd and enforce sandbox and
   assert.equal(emptyTools.definitions.length, 0);
 });
 
-test("desktop tools sleep after discovery and only forward approved calls to the owning chat", { skip: process.platform !== "linux" }, async t => {
+for (const mode of ["script", "native"] as const) {
+test(`desktop tools sleep after discovery and only forward approved calls to the owning chat (${mode})`, {
+  skip: process.platform !== "linux" || (mode === "native" && !process.env.ELPIS_TEST_NATIVE_TOOLS),
+}, async t => {
   const { createServer } = await import("node:net");
   const root = createTestTempDir(path.join(os.tmpdir(), "credit-desktop-"));
   const socket = path.join(root, "desktop.sock");
@@ -216,11 +219,24 @@ test("desktop tools sleep after discovery and only forward approved calls to the
   const signal = AbortSignal.timeout(15000);
   const children = () => readFileSync(`/proc/self/task/${process.pid}/children`, "utf8").trim();
   const before = children();
-  await tools.connect([["elpis_browser", "browser"], ["elpis_automations", "schedule"]].map(([name, file]) => ({
-    name: name!, command: process.execPath,
-    args: [new URL(`../../../apps/elpis-desktop/bridge/${file}-mcp.mts`, import.meta.url).pathname],
-    env: [{ name: "ELPIS_BROWSER_SOCKET", value: socket }, { name: "ELPIS_BROWSER_CAPABILITY", value: "private" }, { name: "ELPIS_THREAD_ID", value: "owner" }],
-  })), root, signal);
+  const bridge = new URL("../../../apps/elpis-desktop/bridge/", import.meta.url);
+  const native = new URL("resources/elpis-desktop-tool", bridge).pathname;
+  const servers = [["elpis_browser", "browser"], ["elpis_automations", "schedule"]].map(([name, file]) => ({
+    name: name!, command: mode === "native" ? native : process.execPath,
+    args: [new URL(`${file}-mcp.mts`, bridge).pathname],
+    env: [{ name: "ELPIS_BROWSER_SOCKET", value: socket }, { name: "ELPIS_BROWSER_CAPABILITY", value: "private" }, { name: "ELPIS_THREAD_ID", value: "owner" },
+      { name: "ELPIS_SCHEDULE_RULE_HELP", value: "Schedule in Asia/Tehran" }],
+  }));
+  await tools.connect(servers, root, signal);
+  const reference = new CreditTools();
+  try {
+    // A non-built-in name uses normal protocol discovery against the same executable.
+    await reference.connect(servers.map(s => ({ ...s, name: "reference" })), root, signal);
+    const fields = (client: CreditTools) => client.definitions.map(({ name, parameters, description }) =>
+      ({ name, parameters, description: description?.split(" / ").slice(1) }));
+    assert.deepEqual(fields(tools), fields(reference));
+  } finally { await reference.close(); }
+  assert.equal(calls.length, 0);
   assert.equal(children(), before);
   for (const name of ["browser_tabs", "automation_list"]) {
     const tool = tools.definitions.find(d => d.name.endsWith(`_${name}`))!;
@@ -233,3 +249,4 @@ test("desktop tools sleep after discovery and only forward approved calls to the
     assert.equal(children(), before);
   }
 });
+}

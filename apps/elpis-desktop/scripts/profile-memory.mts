@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
 import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -14,7 +15,7 @@ const candidateEngine = process.env.ELPIS_MEMORY_CANDIDATE_ENGINE;
 const bridge = path.resolve('../../tools/elpis-claude/acp-bridge.mts');
 // Simulate a provider waiting for a reply without making a paid request.
 const provider = `
-  import { CreditTools } from '../../tools/elpis-claude/openai-credits-tools.mts';
+  const { CreditTools } = await import(process.argv[1]);
   const tools = new CreditTools();
   const servers = [['elpis_browser', 'browser'], ['elpis_automations', 'schedule']].map(([name, file]) => ({
     name,
@@ -120,7 +121,8 @@ for (const mode of modes) {
   const service = spawn(process.execPath, ['--optimize-for-size', entry], { cwd: home, stdio: 'inherit', env: {
     ...env, ACP_BRIDGE_STORE: store, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
   } });
-  const credit = spawn(process.execPath, ['--input-type=module', '-e', provider], {
+  const creditModule = pathToFileURL(path.join(path.dirname(entry), 'openai-credits-tools.mts'));
+  const credit = spawn(process.execPath, ['--input-type=module', '-e', provider, creditModule.href], {
     env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;

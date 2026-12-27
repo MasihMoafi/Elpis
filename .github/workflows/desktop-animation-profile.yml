@@ -14,6 +14,10 @@ on:
         description: 'Optional verified Linux package run for the candidate arm of the memory check'
         type: string
         default: ''
+      shared_engine:
+        description: 'Use the verified candidate engine for every arm when comparing bridge or desktop changes'
+        type: boolean
+        default: false
       renderer_reference:
         description: 'Optional previously verified desktop run for the same five-chat comparison'
         type: string
@@ -266,16 +270,22 @@ jobs:
           node node_modules/electron/install.js
           # Shell sandbox behavior is exercised on the namespace-capable Linux worker.
           node --test ../../tools/elpis-claude/test/openai-credits-acp.test.mts
-          node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
+          ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
       - name: Measure complete application trees and compare workloads
         if: "!cancelled()"
+        env:
+          SHARED_ENGINE: ${{ inputs.shared_engine }}
         run: |
+          baseline=../../engine/elpis-linux-x86_64
+          if [[ "$SHARED_ENGINE" == true ]]; then
+            baseline="${ELPIS_MEMORY_CANDIDATE_ENGINE:?Choose a verified candidate engine}"
+          fi
           sudo unshare --net -- sh -ec '
             ip link set lo up
             exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true \
               ELPIS_MEMORY_REFERENCE_BRIDGE="$4" ELPIS_MEMORY_REFERENCE_OUT="$5" ELPIS_MEMORY_CANDIDATE_ENGINE="$6" \
-              xvfb-run -a bash -ec "node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64 && node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64"
-          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT" "$ELPIS_MEMORY_CANDIDATE_ENGINE"
+              xvfb-run -a bash -ec "node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64 && node scripts/profile-memory.mts \"$7\""
+          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT" "$ELPIS_MEMORY_CANDIDATE_ENGINE" "$baseline"
   stream:
     if: inputs.stream_base != ''
     runs-on: ubuntu-24.04
