@@ -214,7 +214,11 @@ export function stageDesktop({
     throw new Error("Desktop or ws package identity is invalid");
   }
   const router = routerDependencies(source);
+  const tool = "bridge/resources/elpis-desktop-tool";
   const files = [
+    ...(fs.existsSync(path.join(source, tool))
+      ? [{ ...inputFile(path.join(source, tool), `app/${tool}`), mode: 0o755 }]
+      : []),
     ...productionFiles.map(name => inputFile(path.join(source, name), `app/${name}`)),
     ...inputTree(out, "app/out"),
     ...inputTree(electron, "runtime/electron"),

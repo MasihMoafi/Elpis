@@ -1,10 +1,18 @@
 import net from "node:net";
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import browserAgent from "../desktop/browser-agent.cts";
 export const tools = browserAgent.tools;
+
+// Packaged Linux builds ship a small transport. Keep the script argument for
+// server identification, provider routing and the source-only fallback.
+export function desktopTransport(node: string) {
+  const native = fileURLToPath(new URL("./resources/elpis-desktop-tool", import.meta.url));
+  return process.platform === "linux" && process.arch === "x64" && existsSync(native) ? native : node;
+}
 
 // Thread-local override only: never writes the user's MCP configuration.
 export function browserMcpConfig(
@@ -15,7 +23,7 @@ export function browserMcpConfig(
 ) {
   return {
     "mcp_servers.elpis_browser": {
-      command: node,
+      command: desktopTransport(node),
       args: [fileURLToPath(import.meta.url)],
       env: {
         ELPIS_BROWSER_SOCKET: socketPath,

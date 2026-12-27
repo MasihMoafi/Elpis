@@ -1,0 +1,12 @@
+[package]
+name = "elpis-desktop-tool"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "=1.0.157"
+
+[profile.release]
+strip = true
+opt-level = "s"

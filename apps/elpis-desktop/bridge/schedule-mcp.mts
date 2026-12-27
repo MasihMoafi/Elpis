@@ -2,7 +2,7 @@
 // Like bridge/browser-mcp.mts, this stdio MCP server attaches to each chat. Its key grants access
 // only to /api/automations (bridge/server.mts automationAccess).
 import path from "node:path";
-import { callDesktop, serveDesktop } from "./browser-mcp.mts";
+import { callDesktop, desktopTransport, serveDesktop } from "./browser-mcp.mts";
 import { fileURLToPath } from "node:url";
 
 type Task = {
@@ -105,7 +105,7 @@ export const tools = [
 export function scheduleMcpConfig(connectionFile: string, capability: string, node = process.env.ELPIS_NODE_BIN || "node") {
   return {
     "mcp_servers.elpis_automations": {
-      command: node,
+      command: desktopTransport(node),
       args: [fileURLToPath(import.meta.url)],
       env: { ELPIS_BROWSER_CONNECTION: connectionFile, ELPIS_BROWSER_CAPABILITY: capability },
     },

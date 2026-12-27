@@ -49,9 +49,11 @@ const provider = `
   process.on('message', async () => { await tools.close(); process.disconnect(); });
   process.send(tools.definitions.length);
 `;
-const modes = ['default', 'compact', 'compact', 'default', 'default', 'compact'];
+const native = path.resolve('bridge/resources/elpis-desktop-tool');
+const modes = ['node', 'rust', 'rust', 'node', 'node', 'rust'];
 const results = new Map<string, number[]>();
 for (const mode of modes) {
+  if (mode === 'node') fs.renameSync(native, native + '.disabled');
   const home = fs.mkdtempSync('/tmp/elpis-mem-');
   const socket = path.join(home, 'bridge.sock');
   const env = { PATH: process.env.PATH!, DISPLAY: process.env.DISPLAY!, XAUTHORITY: process.env.XAUTHORITY!, HOME: home, LANG: 'C.UTF-8',
@@ -76,7 +78,7 @@ for (const mode of modes) {
     for (let n = 0; n < 200 && !fs.existsSync(socket); n++) await pause(50);
     assert.ok(fs.existsSync(socket));
     app = await _electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'),
-      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', ...(mode === 'compact' ? ['--js-flags=--optimize-for-size'] : [])],
+      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', '--js-flags=--optimize-for-size'],
       env: { ...env, ELPIS_APP_BRIDGE_SOCKET: socket } });
     const page = await app.firstWindow();
     await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor({timeout: 15000});
@@ -111,6 +113,9 @@ for (const mode of modes) {
       }, {home,n});
       if (!n) sample('one-chat');
     }
+    const backend = measure(service.pid!);
+    const helpers = (backend.byProcess['browser-mcp.mts'] ?? 0) + (backend.byProcess['schedule-mcp.mts'] ?? 0);
+    assert.ok(helpers > 0 && (mode === 'rust' ? helpers < 50 : helpers > 50), JSON.stringify(backend));
     sample('five-chats');
     await pause(18000);
     sample('settled');
@@ -120,6 +125,7 @@ for (const mode of modes) {
     await pause(3000);
     sample('idle');
   } finally {
+    if (mode === 'node') fs.renameSync(native + '.disabled', native);
     if (credit.connected) credit.send('close');
     await app?.close();
     if (credit.exitCode === null) credit.kill();

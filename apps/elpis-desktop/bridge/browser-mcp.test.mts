@@ -113,7 +113,7 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
   endpoint.setResolver(() => ({ call: async (name: string, args: unknown) => ({ name, args }) }));
   const capability = endpoint.scope("fixture");
   const config = browserMcpConfig(endpoint.path, process.execPath, capability)["mcp_servers.elpis_browser"];
-  assert.equal(config.command, process.execPath);
+  if (process.env.ELPIS_TEST_NATIVE_TOOLS) assert.equal(path.basename(config.command), "elpis-desktop-tool");
   assert.equal(config.env.ELPIS_BROWSER_SOCKET, endpoint.path);
   const child = spawn(config.command, config.args, {
     env: { ...process.env, ...config.env },
@@ -137,6 +137,7 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
     const init = await rpc("initialize", { protocolVersion: "2024-11-05" });
     assert.equal(init.result.protocolVersion, "2024-11-05");
     const tools = (await rpc("tools/list")).result.tools;
+    assert.deepEqual(tools, (await import("./browser-mcp.mts")).tools);
     assert.ok(tools.some(tool => tool.name === "document_read"));
     assert.match(tools.find(tool => tool.name === "session_start")?.description ?? "", /desktop.*sibling/i);
     assert.match(tools.find(tool => tool.name === "session_message")?.description ?? "", /session_status.*sibling.*peer.*child/);
@@ -205,6 +206,7 @@ test("the same schedule tool follows a desktop restart and rejects a different c
   const connectionFile = path.join(home, "connection.json");
   let endpoint = await startBrowserAgentSocket({ connectionFile });
   const config = scheduleMcpConfig(connectionFile, endpoint.scope("chat"), process.execPath)["mcp_servers.elpis_automations"];
+  if (process.env.ELPIS_TEST_NATIVE_TOOLS) assert.equal(path.basename(config.command), "elpis-desktop-tool");
   const child = spawn(config.command, config.args, { env: config.env, stdio: ["pipe", "pipe", "pipe"] });
   const lines = createInterface({ input: child.stdout });
   const replies = lines[Symbol.asyncIterator]();
