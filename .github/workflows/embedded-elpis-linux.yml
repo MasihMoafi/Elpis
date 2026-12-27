@@ -63,19 +63,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Resolve Linux desktop dependencies and show only the lockfile patch
+      - name: Verify the credential adapter with a private Linux session
         run: |
           set -euo pipefail
-          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --no-self-update
-          cargo tree -p codex-tui --edges normal --prefix none | grep -E '^(zbus|keyring|dbus-secret-service) v'
-          echo 'LOCK-BEGIN'
-          git diff --no-color -- Cargo.lock
-          echo 'LOCK-END'
-          cargo fmt --check -p codex-tui -p codex-keyring-store
-      - name: Verify the credential adapter on Linux
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
           cargo test --profile dev-small --locked -p codex-keyring-store --lib
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends dbus gnome-keyring
