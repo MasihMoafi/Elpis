@@ -266,3 +266,63 @@ test('native spawn records agree across formats and an unavailable directory can
   assert.equal((await status(parent)).relationship, 'unknown');
   assert.equal(requests.length, count);
 });
+
+test('repeat directory and status requests avoid reading unchanged chat bodies', { skip: process.platform !== 'linux' }, async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'session-reads-'));
+  const directory = path.join(home, 'sessions/2026/12/01');
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: [fileURLToPath(new URL('../elpis-agents-mcp.mts', import.meta.url))],
+    env: { PATH: process.env.PATH ?? '', HOME: home, ELPIS_HOME: home, ELPIS_AGENT_TOOLS: '0', ELPIS_AGENTS_LOG: path.join(home, 'log') },
+  });
+  const client = new Client({ name: 'directory-reads', version: '1' });
+  t.after(async () => { await client.close(); await fs.rm(home, { recursive: true, force: true }); });
+  const count = 96;
+  await fs.mkdir(directory, { recursive: true });
+  const ids = Array.from({ length: count }, (_, n) => '11111111-1111-4111-8111-' + String(n).padStart(12, '0'));
+  const transcript = (id: string) => path.join(directory, 'rollout-' + id + '.jsonl');
+  const record = (id: string, subject: string) => [
+    JSON.stringify({ type: 'session_meta', payload: { id, originator: 'elpis', cwd: '/project', source: 'cli' } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: subject + ' '.repeat(400) + 'x'.repeat(90_000) } }),
+    JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', output: 'tool output '.repeat(12000) } }),
+  ].join('\n') + '\n';
+  for (const id of ids) await fs.writeFile(transcript(id), record(id, 'before'));
+  await client.connect(transport);
+  const pid = transport.pid;
+  assert.ok(pid);
+  const metric = async (file: string, key: RegExp) => {
+    const value = key.exec(await fs.readFile(`/proc/${pid}/${file}`, 'utf8'))?.[1];
+    assert.ok(value);
+    return Number(value);
+  };
+  const read = () => metric('io', /^rchar:\s+(\d+)/m);
+  const memory = () => metric('smaps_rollup', /^Pss:\s+(\d+)/m);
+  const lookup = async (id?: string) => {
+    const reply = await client.callTool({ name: id ? 'session_status' : 'sessions_list', arguments: { runtime: 'elpis', id } });
+    assert.ok(!reply.isError && Array.isArray(reply.content));
+    return JSON.parse(reply.content[0].text);
+  };
+  const before = await memory(), start = await read();
+  const first = await lookup();
+  assert.equal(first.length, count);
+  const cold = await read(), afterFirst = await memory();
+  const hot: number[] = [];
+  for (const id of [ids[1], undefined, ids[2], undefined, ids[3]]) {
+    const then = performance.now();
+    const result = await lookup(id);
+    hot.push(Math.round(performance.now() - then));
+    if (id) assert.equal(result.subject.trim(), 'before');
+    else assert.deepEqual(result, first);
+  }
+  const warm = await read(), afterRepeated = await memory();
+  const changed = ids[0]!;
+  await fs.writeFile(transcript(changed), record(changed, 'edited'));
+  const edited = await lookup(changed);
+  const end = await read();
+  assert.equal(edited.subject.trim(), 'edited');
+  t.diagnostic(JSON.stringify({ chats: count, coldBytes: cold - start, fiveLookupsBytes: warm - cold,
+    editBytes: end - warm, hotMs: hot, pssKiB: [before, afterFirst, afterRepeated] }));
+  // Linux counts all process reads, including protocol traffic. Leave room for metadata
+  // and a changed file but refuse even one full rescan of this 21 MiB synthetic history.
+  assert.ok(warm - cold < 1024 * 1024, 'repeated lookups read multiple transcript bodies');
+  assert.ok(end - warm < 1024 * 1024, 'one edit caused a full transcript rescan');
+});
