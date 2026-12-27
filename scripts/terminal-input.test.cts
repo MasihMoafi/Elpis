@@ -84,6 +84,14 @@ async function screenWhen(predicate: (screen: string) => unknown, label: string,
 const type = (text: string, target = 'test') => tmux('send-keys', '-t', target, '-l', text);
 const key = (name: string, target = 'test') => tmux('send-keys', '-t', target, name);
 function pass(label: string) { checks.push(label); console.log(`PASS ${label}`); }
+async function closeAgentCenter(label: string) {
+  const requests = provider.requests.length;
+  // An immediate next character can turn a standalone Escape into an Alt shortcut.
+  key('Escape');
+  await screenWhen(s => !s.includes('Agent command center')
+    && composer(s).includes('› Ask Elpis to do anything'), label);
+  assert.equal(provider.requests.length, requests, 'Returning to the composer must not submit a message');
+}
 async function checkLedgerShortcuts(draft: string, label: string, queueBinding?: string) {
   const requests = provider.requests.length;
   // Give the focused Ledger enough rows to expose its controls and selected source.
@@ -590,7 +598,7 @@ Literal: ` + '`\\mid`';
   if (!reference) {
     key('Left');
     await screenWhen(s => s.includes('Agent command center') && s.includes('Editor test session'), 'automatic-title-agents');
-    key('Escape');
+    await closeAgentCenter('idle-return-to-composer');
     pass('generated conversation name appears in the agents view before any manual rename');
   }
   if (process.argv.includes('--automatic-name')) return;
@@ -871,10 +879,13 @@ Literal: ` + '`\\mid`';
   key('?');
   screen = await screenWhen(s => s.includes('Rename') && s.includes('Delete'), 'agents-help');
   pass('native agents help exposes rename and delete shortcuts');
-  key('Escape'); key('BSpace');
+  key('Escape');
+  await screenWhen(s => s.includes('Agent command center') && !s.includes('Rename'), 'agents-help-closed');
+  key('BSpace');
   await screenWhen(s => s.includes('Permanently delete'), 'delete-confirmation');
   key('Escape');
-  await screenWhen(s => s.includes(firstTitlePrefix), 'delete-cancelled');
+  await screenWhen(s => s.includes('Agent command center') && s.includes(firstTitlePrefix)
+    && !s.includes('Permanently delete'), 'delete-cancelled');
   assert(threadSettings().some(thread => thread.id === savedPermission.id && thread.name === 'Visible session sentinel'));
   pass('cancelling task deletion preserves the fixture session');
   if (!reference) {
@@ -882,7 +893,7 @@ Literal: ` + '`\\mid`';
     const disposable = threadSettings().find(thread => thread.name === 'Second folder sentinel');
     assert(disposable, 'isolated second session exists before deletion');
     tmux('kill-session', '-t', 'second');
-    key('Escape');
+    await closeAgentCenter('agents-return-before-resume');
     type('/resume'); await pause(250); key('Enter');
     await screenWhen(s => s.includes('Resume') && s.includes('Visible session sentinel'), 'resume-picker');
     key('Right'); // Filter toolbar starts focused; toggle Cwd to All.
