@@ -76,7 +76,7 @@ async function screenWhen(predicate: (screen: string) => unknown, label: string,
     await pause(100);
   }
   fs.writeFileSync(path.join(root, `${label}.txt`), screen);
-  if (/^(idle|while-running|during-tool)-/.test(label)) {
+  if (/^(idle|while-running|during-tool|agents|resume)-/.test(label)) {
     console.error(screen.split('\n').filter(line => line.trim()).join('\n'), 'provider requests', provider.requests.length);
   }
   throw Error(`Timed out: ${label}; evidence ${root}`);
