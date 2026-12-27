@@ -130,7 +130,7 @@ export function createHostLifecycle({ HOME, wss, clients, contexts, helperConns,
                 if (stopping) return;
                 if ((await probe(rt.sock)).ok) ready = true;
                 else if (!existsSync(rt.state)) {
-                    const replacement = createBridgeServer();
+                    const replacement = createBridgeServer(retireIfIdle);
                     replacement.on("connection", (socket, req) => wss.emit("connection", socket, req));
                     await once(replacement, "listening");
                     writeFileSync(rt.state, previous, { mode: 0o600, flag: "wx" });
@@ -181,6 +181,16 @@ export function createHostLifecycle({ HOME, wss, clients, contexts, helperConns,
                 checkDrain(); }, 1000);
         }
     }
+    // A disconnected client can still own a turn. Workflow workers and pending
+    // notifications must also outlive their windows.
+    function working() {
+        return clients.size > 0 || [...contexts].some(c => c.busy()) || workflows().busy() || noticesDue() > 0;
+    }
+    function retireIfIdle() {
+        if (stopping || switching || draining || currentDrain() || working()) return false;
+        void stopBridge();
+        return true;
+    }
     function checkIdle() {
         if (stopping)
             return;
@@ -188,8 +198,6 @@ export function createHostLifecycle({ HOME, wss, clients, contexts, helperConns,
         for (const c of [...contexts])
             c.releaseIfUnused();
         clearTimeout(idleTimer);
-        // A running workflow, or a notice still due, keeps the runtime (WR3).
-        const working = () => clients.size || [...contexts].some((c) => c.busy()) || workflows().busy() || noticesDue();
         if (!process.env.ELPIS_SHARED_BRIDGE || working())
             return;
         idleTimer = setTimeout(async () => {
@@ -200,5 +208,5 @@ export function createHostLifecycle({ HOME, wss, clients, contexts, helperConns,
     }
     for (const signal of ["SIGTERM", "SIGINT"])
         process.once(signal, () => stopBridge());
-    return { checkIdle, startDrain, clearIdle: () => clearTimeout(idleTimer), get stopping() { return stopping; }, get draining() { return !!draining; } };
+    return { checkIdle, retireIfIdle, startDrain, clearIdle: () => clearTimeout(idleTimer), get stopping() { return stopping; }, get draining() { return !!draining; } };
 }

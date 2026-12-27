@@ -27,6 +27,22 @@ export function probe(sock: string, timeoutMs = 1000) {
         socket.once("error", (e) => done({ ok: false, code: (e as NodeJS.ErrnoException).code ?? String(e) }));
     });
 }
+// Only the private shared listener can approve an idle shutdown. Older bridges
+// answer 426 and keep their existing handover and idle timers.
+const retirePath = "/retire-if-idle";
+export function requestIdleRetirement(sock: string, pid: number, token: string) {
+    return new Promise<boolean>((resolve) => {
+        const request = http.request({
+            socketPath: sock, path: retirePath, method: "POST", agent: false,
+            headers: { "x-elpis-owner": `${pid}:${token}` }, signal: AbortSignal.timeout(2000),
+        }, response => {
+            response.resume();
+            resolve(response.statusCode === 204);
+        });
+        request.on("error", () => resolve(false));
+        request.end();
+    });
+}
 // Removes a socket file nothing listens on. Never touches a living socket or a non-socket.
 export async function removeStaleSocket(sock: string) {
     if (!exists(sock))
@@ -87,14 +103,24 @@ export let listener: Listener | null = null;
 // { server, sock, id, stopped, closed }
 export let stopped = false;
 // a listener was stopped: no engine starts until the next createBridgeServer
-export function createBridgeServer() {
+export function createBridgeServer(retireIfIdle: () => boolean) {
     stopped = false;
     if (!shared())
         return new WebSocketServer({ host: "127.0.0.1", port: Number(process.env.PORT ?? 47820) });
     const sock = process.env.ELPIS_BRIDGE_SOCKET;
     if (!sock || !path.isAbsolute(sock))
         throw new Error("ELPIS_SHARED_BRIDGE needs an absolute ELPIS_BRIDGE_SOCKET");
-    const server = http.createServer((req, res) => { res.statusCode = 426; res.end("WebSocket upgrade required\n"); });
+    const server = http.createServer((req, res) => {
+        if (req.method === "POST" && req.url === retirePath) {
+            const owner = req.headers["x-elpis-owner"];
+            const matches = owner === `${process.pid}:${startToken(process.pid)}`;
+            res.statusCode = matches && !entry.stopped && retireIfIdle() ? 204 : 409;
+            res.end();
+            return;
+        }
+        res.statusCode = 426;
+        res.end("WebSocket upgrade required\n");
+    });
     const entry: Listener = listener = { server, sock, id: null, stopped: false, closed: null };
     // An upgrade that was accepted just before the listener stopped is refused too.
     const wss = new WebSocketServer({ server, verifyClient: () => !entry.stopped });

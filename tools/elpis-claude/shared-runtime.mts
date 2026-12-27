@@ -1,6 +1,6 @@
 import { PROXY_ENV_NAMES, environmentDigest, differingNames, codeIdentity, versionOf, readJson, writeDirectSuccessor, isDirectSuccessor, managedSuccessorPair, selectSuccessorEngine } from './runtime-identity.mts';
 export { environmentDigest, codeIdentity } from './runtime-identity.mts'
-import { probe, removeStaleSocket, runtimeDir, cleanEngineDir, isEngineOf } from './runtime-transport.mts';
+import { probe, requestIdleRetirement, removeStaleSocket, runtimeDir, cleanEngineDir, isEngineOf } from './runtime-transport.mts';
 export { probe, runtimeDir, createBridgeServer, stopBridgeListener, allowEngines, drainFile, createDrainServer, bridgeUrl, createEngine, shutdownRuntime } from './runtime-transport.mts'
 import { note, pause, exists, startToken, alive, terminatePid, usable } from './runtime-process.mts';
 export { startToken } from './runtime-process.mts'
@@ -21,7 +21,7 @@ import type { Runtime, EngineInfo, CodeIdentity, BridgeState } from './runtime-t
 
 //
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -73,31 +73,13 @@ const PROXY_CONFIG_NAMES: readonly string[] = [...PROXY_ENV_NAMES, "NODE_USE_ENV
 const isProxyOnlyDiff = (names: string[]) => names.every(name => PROXY_CONFIG_NAMES.includes(name));
 const bridgeWaitMs = () => Math.max(200, Number(process.env.ELPIS_BRIDGE_WAIT_MS) || 10_000);
 
-// Older bundles have no control RPC. Linux's socket table can still tell whether their
-// listener has accepted connections, without attaching a new terminal to that bridge.
-// The launch lock prevents another launcher from joining between this check and SIGTERM.
-async function retireUnattachedBridge(rt: Runtime, state: BridgeState) {
-  if (process.platform !== "linux") return false;
-  await pause(100); // let the reachability probe's accepted socket close
-  const sockets = spawnSync("ss", ["-xHn", "state", "connected", "src", rt.sock], { encoding: "utf8", timeout: 2000 });
-  if (sockets.status !== 0 || sockets.stdout.trim()) return false;
-  const recorded = readJson<BridgeState>(rt.state);
-  if (recorded?.pid !== state.pid || recorded?.token !== state.token) return false;
-  if (alive(state.pid, state.token)) {
-    note(`stopping unattached bridge ${state.pid} gracefully before switching installations`);
-    try { process.kill(state.pid, "SIGTERM"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e; }
-  }
+// A closed window can leave an active reply or workflow behind. Ask the host
+// to check and close its listener in the same event-loop turn, under the launch lock.
+async function retireIdleBridge(rt: Runtime, state: BridgeState) {
+  if (!state.token || !(await requestIdleRetirement(rt.sock, state.pid, state.token))) return false;
   const deadline = Date.now() + bridgeWaitMs();
   while (Date.now() < deadline && alive(state.pid, state.token)) await pause(100);
-  if (alive(state.pid, state.token)) {
-    note(`unattached bridge ${state.pid} did not exit in time; terminating it`);
-    await terminatePid(state.pid, state.token, 2000);
-  }
-  if (alive(state.pid, state.token)) throw new Error(`the unattached Elpis bridge (pid ${state.pid}) could not be stopped; see ${rt.log}`);
-  fs.rmSync(rt.state, { force: true });
-  fs.rmSync(rt.successor, { force: true });
-  await removeStaleSocket(rt.sock);
-  await reapOrphans(rt);
+  if (alive(state.pid, state.token)) throw new Error(`The idle Elpis bridge is still saving its work. Try again shortly. See ${rt.log}`);
   return true;
 }
 
@@ -122,7 +104,7 @@ async function ensureBridge(
       // Same installation, only proxy settings differ: never refuse (1 Nov, Masih: "I hate such errs"). An idle bridge
       // restarts with this launch's settings; one in use is joined and keeps its own until its terminals close.
       if (state.identity === identity.hash && isProxyOnlyDiff(config)) {
-        if (await retireUnattachedBridge(rt, state)) return ensureBridge(rt, bridgeScript, identity);
+        if (!draining && await retireIdleBridge(rt, state)) return ensureBridge(rt, bridgeScript, identity);
         note(`joining the running Elpis bridge (pid ${state.pid}); it keeps its proxy settings until its other terminals close`);
         return;
       }
@@ -141,7 +123,7 @@ async function ensureBridge(
       if (state.identity !== identity.hash && canInherit && draining) {
         return { engine: state.engine, running: state.script, deferred: true };
       }
-      if (state.identity !== identity.hash && (!config.length || isProxyOnlyDiff(config)) && await retireUnattachedBridge(rt, state)) return ensureBridge(rt, bridgeScript, identity);
+      if (!draining && state.identity !== identity.hash && (!config.length || isProxyOnlyDiff(config)) && await retireIdleBridge(rt, state)) return ensureBridge(rt, bridgeScript, identity);
       // Like the desktop app, a terminal joins the Elpis that is already running instead of refusing (19 Oct: every
       // install made while the app was open stopped `elpis` from starting). It uses that installation's engine, so the
       // pair matches. The running bridge hands over to this installation within seconds; chats working then finish in it (acp-bridge.mts startDrain).
@@ -269,12 +251,12 @@ async function handoverBridge(bridgeScript: string) {
       return;
     }
     if (state.identity === identity.hash) return;
-    if (await retireUnattachedBridge(rt, state)) return;
     const predecessor = readJson<Pick<BridgeState, "pid" | "token">>(path.join(rt.dir, "drain.json"));
     if (predecessor && predecessor.pid !== state.pid && alive(predecessor.pid, predecessor.token)) {
       note(`another handover (${predecessor.pid}) is still finishing; skipping`);
       return;
     }
+    if (await retireIdleBridge(rt, state)) return;
     fs.writeFileSync(rt.successor, identity.script, { mode: 0o600 });
     note(`handing over running bridge ${state.pid} (${versionOf(state.script)}) -> ${versionOf(identity.script)}`);
     waitForSwitch = true;

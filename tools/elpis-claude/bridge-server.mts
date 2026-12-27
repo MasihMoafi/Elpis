@@ -139,7 +139,7 @@ async function recordAccounts() {
 }
 recordAccounts().catch((e) => log(`accounts: ${e.message}`));
 
-const wss = createBridgeServer();
+const wss = createBridgeServer((): boolean => runtime.retireIfIdle());
 wss.on("listening", () => { const address = wss.address() as import("node:net").AddressInfo | string; log(`LISTENING ${typeof address === "string" ? address : address.port}`); checkIdle(); });
 
 // A helper runs on its delegate tool's own connection, so the TUIs hear of it only through the
