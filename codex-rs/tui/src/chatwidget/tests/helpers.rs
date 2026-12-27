@@ -75,12 +75,15 @@ pub(super) fn truncated_path_variants(path: &str) -> Vec<String> {
 
 /// Keep the running indicator stable in snapshots of selection and layout.
 pub(crate) fn normalize_working_snapshot(text: String) -> String {
+    let label = crate::branding::WORKING_LABEL;
+    let bullet = format!("• {label}");
+    let short: String = label.chars().take(3).collect();
     let text = normalize_snapshot_paths(text)
-        .replace("◦ Working", "• Working")
-        .replace("◦ Wor…", "• Wor…");
-    regex_lite::Regex::new(r"• Working \(\d+s")
+        .replace(&format!("◦ {label}"), &bullet)
+        .replace(&format!("◦ {short}…"), &format!("• {short}…"));
+    regex_lite::Regex::new(&format!(r"{bullet} \(\d+s"))
         .expect("valid working timer pattern")
-        .replace_all(&text, "• Working (0s")
+        .replace_all(&text, format!("{bullet} (0s").as_str())
         .into_owned()
 }
 

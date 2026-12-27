@@ -326,7 +326,10 @@ impl App {
         let scrollbar = u16::from(self.transcript_view.reserves_scrollbar()).min(width);
         let available = width - scrollbar;
         self.resize_owned_conversation(available);
-        let body = self.chat_widget.history_wrap_width(available).min(available);
+        let body = self
+            .chat_widget
+            .history_wrap_width(available)
+            .min(available);
         self.thread_views.current_mut().sync_transcript_body(
             body,
             &self.local_settings,

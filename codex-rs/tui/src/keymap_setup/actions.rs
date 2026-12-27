@@ -364,6 +364,14 @@ pub(super) fn format_action_binding_summary(
             .filter_map(|binding| super::binding_to_config_key_spec(*binding).ok())
             .collect()
     });
+    format_binding_specs(runtime_keymap, context, specs)
+}
+
+pub(super) fn format_binding_specs(
+    runtime_keymap: &RuntimeKeymap,
+    context: &str,
+    specs: Vec<String>,
+) -> String {
     let mut seen = BTreeSet::new();
     let specs = specs
         .into_iter()
@@ -372,6 +380,11 @@ pub(super) fn format_action_binding_summary(
             let Some(completion) = spec.strip_prefix("leader ") else {
                 return spec;
             };
+            // The Ledger can own the implicit prefix in chat while it remains
+            // available in other panes. Keep the saved binding editable.
+            if matches!(context, "chat" | "global") && runtime_keymap.chat_leader_hint().is_none() {
+                return format!("{spec} (inactive in chat)");
+            }
             let resolved = runtime_keymap
                 .chords
                 .leader

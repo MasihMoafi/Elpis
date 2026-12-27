@@ -955,6 +955,7 @@ async fn widget_replacement_preserves_mention_usage_with_history_disabled() -> R
         /*initial_user_message*/ None,
     );
     app.replace_chat_widget(ChatWidget::new_with_app_event(init));
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     app.chat_widget.set_skills_from_response(skills);
     app.chat_widget.insert_str("$stat");
     insta::assert_snapshot!(normalize_snapshot_paths(render_bottom_popup(
@@ -3136,6 +3137,7 @@ async fn provider_continuation_starts_current_provider_and_drafts_saved_referenc
                 path.display()
             );
             assert_eq!(app.chat_widget.composer_text_with_pending(), expected_draft);
+            crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
             let composer_lines = render_bottom_popup(&app.chat_widget, /*width*/ 80)
                 .lines()
                 .take(2)

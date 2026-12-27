@@ -3057,6 +3057,7 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
                 app.agents().is_parent_owned(child_thread_id),
                 multi_agent_version == MultiAgentVersion::V2
             );
+            crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
             let composer = normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, /*width*/ 80));
             let exit = app
                 .exit_info(ExitReason::UserRequested).await
@@ -9880,7 +9881,10 @@ async fn owned_stream_reflows_at_allocated_width_without_reporting_activity() ->
                     .any(|row| row.contains("Left") && row.contains("Right")),
                 "{kind} at {width}: {frame}"
             );
-            assert!(frame.contains("seven") && frame.contains("orange"), "{frame}");
+            assert!(
+                frame.contains("seven") && frame.contains("orange"),
+                "{frame}"
+            );
             if kind == "answer" && width == 44 {
                 insta::assert_snapshot!(
                     "allocated_stream_table",

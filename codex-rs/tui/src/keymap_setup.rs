@@ -144,12 +144,8 @@ pub(crate) fn build_keymap_action_menu_params(
 ) -> SelectionViewParams {
     let current_bindings =
         active_binding_specs(runtime_keymap, &context, &action).unwrap_or_else(|_| Vec::new());
-    let current_binding = if current_bindings.is_empty() {
-        "unbound".to_string()
-    } else {
-        current_bindings.join(", ")
-    };
     let active_binding_count = current_bindings.len();
+    let current_binding = actions::format_binding_specs(runtime_keymap, &context, current_bindings);
     let custom_binding = has_custom_binding(keymap_config, &context, &action).unwrap_or(false);
     let descriptor = KEYMAP_ACTIONS
         .iter()
@@ -1319,6 +1315,29 @@ mod tests {
             .join("\n");
 
         assert_snapshot!("keymap_picker_all_tab_search", snapshot);
+    }
+
+    #[test]
+    fn preset_shortcut_agrees_in_the_list_and_editor() {
+        for (settings, label) in [
+            ("", "leader p (inactive in chat)"),
+            ("[global]\nleader = 'ctrl-x'", "leader p (ctrl-x p)"),
+            ("[global]\nleader = 'f12'", "leader p (f12 p)"),
+        ] {
+            let config = toml::from_str(settings).unwrap();
+            let runtime = RuntimeKeymap::from_config(&config).unwrap();
+            let picker = build_keymap_picker_params(&runtime, &config);
+            let edit = build_keymap_action_menu_params(
+                "chat".into(),
+                "open_presets".into(),
+                &runtime,
+                &config,
+            );
+            for params in [picker, edit] {
+                let frame = render_picker(params, /*width*/ 120);
+                assert!(frame.contains(label), "{settings}: {frame}");
+            }
+        }
     }
 
     #[test]

@@ -826,6 +826,7 @@ async fn misalignment_buffered_replay_preserves_input_after_continuation() {
         .collect::<String>();
     insta::assert_snapshot!("misalignment_replayed_failed_tool", rendered);
     assert!(!app.chat_widget.has_misalignment_policy_violation());
+    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
     insta::assert_snapshot!(
         "misalignment_replayed_input",
         normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, /*width*/ 80))

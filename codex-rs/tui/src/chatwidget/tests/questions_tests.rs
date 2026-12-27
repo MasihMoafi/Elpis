@@ -286,46 +286,28 @@ async fn accepted_review_clears_questions_but_rejected_review_preserves_them() {
 }
 
 #[tokio::test]
-async fn queued_model_slash_prompt_clears_questions_but_local_slash_command_does_not() {
-    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.thread_id = Some(ThreadId::new());
-    chat.on_task_started();
-    chat.add_async_questions("old", &questions());
-    for text in ["/model", "/goal clear"] {
-        chat.handle_composer_input_result(
-            InputResult::Queued {
-                text: text.into(),
-                text_elements: Vec::new(),
-                action: QueuedInputAction::ParseSlash,
-                pending_pastes: Vec::new(),
-            },
-            /*had_modal_or_popup*/ false,
-        );
-        assert_eq!(question_count(&chat), 2);
-    }
-    chat.handle_composer_input_result(
-        InputResult::Queued {
-            text: "/plan New work".into(),
-            text_elements: Vec::new(),
-            action: QueuedInputAction::ParseSlash,
-            pending_pastes: Vec::new(),
-        },
-        /*had_modal_or_popup*/ false,
-    );
-    assert_eq!(question_count(&chat), 0);
-    assert!(op_rx.try_recv().is_err());
+async fn queued_commands_preserve_questions_until_a_new_plan_starts() {
+    for command in [
+        "/model",
+        "/goal clear",
+        "/plan New work",
+        "/diff explain the change",
+    ] {
+        let (mut chat, _rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
+        chat.thread_id = Some(ThreadId::new());
+        handle_turn_started(&mut chat, "running");
+        chat.add_async_questions("old", &questions());
+        queue_composer_text(&mut chat, command);
+        assert_eq!(question_count(&chat), 2, "{command}");
+        assert_eq!(chat.queued_user_message_texts(), [command]);
+        assert!(ops.try_recv().is_err());
 
-    chat.add_async_questions("new", &questions());
-    chat.handle_composer_input_result(
-        InputResult::Queued {
-            text: "/diff explain the change".into(),
-            text_elements: Vec::new(),
-            action: QueuedInputAction::ParseSlash,
-            pending_pastes: Vec::new(),
-        },
-        /*had_modal_or_popup*/ false,
-    );
-    assert_eq!(question_count(&chat), 0);
+        if command == "/plan New work" {
+            complete_turn_with_message(&mut chat, "running", Some("done"));
+            assert_answer(ops.try_recv().unwrap(), "New work");
+            assert_eq!(question_count(&chat), 0);
+        }
+    }
 }
 
 #[tokio::test]

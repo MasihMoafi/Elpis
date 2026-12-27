@@ -807,6 +807,7 @@ async fn rejected_initial_thread_start_reconnects_and_submits_prompt_once() -> R
             );
         } else {
             assert_eq!(app.root_thread_id(), Some(thread_id));
+            crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
             assert_snapshot!(
                 "rejected_startup_reconnected",
                 normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, /*width*/ 80))

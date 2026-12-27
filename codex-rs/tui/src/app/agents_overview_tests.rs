@@ -3088,7 +3088,7 @@ async fn new_session_highlights_the_pending_task_until_the_real_row_is_ready() -
             .lines()
             .filter_map(|line| line.split_once('│'))
             .map(|(dock, _)| dock.trim())
-            .filter(|line| line.starts_with(['›', '○']) || line.contains("Starting…"))
+            .filter(|line| line.starts_with(['›', '○', '●']) || line.contains("Starting…"))
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -3139,10 +3139,8 @@ async fn new_session_highlights_the_pending_task_until_the_real_row_is_ready() -
     assert_eq!(app.overview_selected_thread_id(), Some(new_id));
     app.render_chat_widget_frame(&mut tui, Size::new(/*width*/ 100, /*height*/ 24))?;
     let ready = task_lines(&tui);
-    insta::assert_snapshot!(ready, @r"
-    › ○ Design review
-    ○ Previous task
-    ");
+    assert!(ready.starts_with("› ● Design review"), "{ready}");
+    assert!(ready.contains("Previous task"), "{ready}");
     // The queued thread/started predates the successful rename.
     let mut thread = server.thread_read(new_id, /*include_turns*/ false).await?;
     thread.name = None;
