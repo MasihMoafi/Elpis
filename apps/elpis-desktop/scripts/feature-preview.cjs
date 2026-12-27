@@ -2,6 +2,41 @@ const { fixture, THREADS } = require('../tests/parity-fixture.cts');
 const { report } = require('../tests/codebase-report-fixture.cts');
 const {openCanvas} = require('../tests/canvas-fixture.cts');
 const fs = require('node:fs/promises');
+const assert = require('node:assert/strict');
+const screen = {width:1376,height:776,deviceScaleFactor:1.8,colorScheme:'light'};
+const preferences = {
+  selectedPalette:'palette-teal', accent:'violet', interfaceSize:'s', interfaceFont:'serif',
+  chatFont:'serif', transcriptSize:'m', cornerStyle:'rounded', transcriptWidth:'compact',
+  codeSize:'m', zenMode:true,
+};
+const appearance = {'elpis-theme':'light','elpis-preferences-v1':JSON.stringify(preferences)};
+async function verifyTheme(p,name) {
+  const values=await p.evaluate(async()=>{
+    await document.fonts.ready;
+    const shell=document.querySelector('.app-shell');
+    const style=getComputedStyle(shell),root=document.documentElement;
+    const colors=Object.fromEntries(['primary','background','card','foreground','accent-text','muted-foreground']
+      .map(key=>[key,style.getPropertyValue('--'+key).trim().toLowerCase()]));
+    const child=document.querySelector('iframe')?.contentDocument?.body;
+    const prefs=JSON.parse(localStorage.getItem('elpis-preferences-v1'));
+    return {colors,font:style.fontFamily,size:style.fontSize,palette:root.dataset.customPalette,
+      corners:root.dataset.corners,accent:root.dataset.accent,light:!root.classList.contains('dark'),
+      viewport:[innerWidth,innerHeight],scale:devicePixelRatio,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,
+      sidebar:document.querySelector('.sidebar').getBoundingClientRect().width,workspaceX:document.querySelector('.workspace').getBoundingClientRect().x,
+      embedded:child?{background:getComputedStyle(child).backgroundColor,font:getComputedStyle(child).fontFamily}:null,
+      saved:Object.fromEntries(['selectedPalette','accent','interfaceSize','interfaceFont','chatFont','transcriptSize','cornerStyle','transcriptWidth','codeSize','zenMode'].map(k=>[k,prefs[k]]))};
+  });
+  console.log(name,JSON.stringify(values));
+  await fs.writeFile('preview/'+name+'-appearance.json',JSON.stringify(values,null,2));
+  assert.deepEqual(values.colors,{primary:'#146b67',background:'#f4faf9',card:'#ffffff',foreground:'#173634','accent-text':'#146b67','muted-foreground':'#4e6d6b'});
+  assert.deepEqual(values.saved,preferences);
+  assert.deepEqual(values.viewport,[1376,776]);
+  assert.ok(values.light && values.reduced && Math.abs(values.scale-1.8)<0.001);
+  assert.equal(values.size,'11.375px');
+  assert.match(values.font,/ui-serif.*Iowan Old Style.*Source Serif 4.*Georgia.*DejaVu Serif.*serif/);
+  assert.equal(values.corners,'rounded');
+  assert.equal(values.workspaceX,261);
+}
 const project = { root: '/work/Atlas', name: 'Atlas', usedAt: 1, hasLedger: true, committedAt: 1 };
 const task = (id, title, status, priority, needs, note, area = 'Release guide') =>
   ({id, title, status, priority, needs, note, area});
@@ -65,8 +100,8 @@ async function mapFixture() {
     {turnId:'examples',item:{id:'result',type:'agentMessage',text:'The first example passed. The second stopped before it could read its input.\n\n```text\n$ atlas run examples/chart.json\nError: sample.csv was not found\n```\n\nRestore `sample.csv` in the examples folder and rerun the command.'}},
     {turnId:'examples',item:{id:'question',type:'userMessage',content:[{type:'text',text:'Run both examples from the release guide.'}]}}
   ];
-  return fixture({width:1210,height:800,colorScheme:'dark',cwd:project.root,threads:[root,...family],
-    storage:{'elpis-workflows-view-v1':'map'},routes:{
+  return fixture({...screen,cwd:project.root,threads:[root,...family],
+    storage:{...appearance,'elpis-workflows-view-v1':'map'},routes:{
       '/api/workflows/workspace':()=>({cwd:project.root}),
       '/api/threads':(_,url)=>({data:url.searchParams.get('archived')==='true'?[]:
         url.searchParams.has('ancestorThreadId')?(url.searchParams.get('ancestorThreadId')===root.id?family:[]):[root],nextCursor:null}),
@@ -77,7 +112,7 @@ async function capture(name) {
   const map=name==='team-map',board=name==='board',ledger=name==='release-ledger';
   const trajectory = name === 'trajectory';
   const chat = await sampleTrajectory();
-  const f = map?await mapFixture():board?await openCanvas({tools:false,width:1210,height:800,desktop:true}):await fixture({width:1210,height:800,colorScheme:'dark', cwd:project.root,
+  const f = map?await mapFixture():board?await openCanvas({tools:false,width:screen.width,height:screen.height,desktop:true}):await fixture({...screen, storage:appearance, cwd:project.root,
     threads:THREADS.map((t,i)=>i?t:{...t,name:'Release guide',preview:'Release guide'}), routes:{
     '/api/trajectory':()=>chat,
     '/api/codebase/projects':()=>({projects:[project], current:project.root}),
@@ -86,12 +121,17 @@ async function capture(name) {
   }});
   const p=f.page;
   try {
-    p.setDefaultTimeout(7500);
+    p.setDefaultTimeout(11000);
+    await p.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
     const jump=p.getByRole('button',{name:'Jump to team member',exact:true});
     const search=p.getByRole('searchbox',{name:'Search team'});
     const draw=p.getByRole('button',{name:'Draw from Ledger'});
     if(board) {
-      await p.emulateMedia({colorScheme:'dark'});
+      const cdp=await p.context().newCDPSession(p);
+      await cdp.send('Emulation.setDeviceMetricsOverride',{width:screen.width,height:screen.height,deviceScaleFactor:screen.deviceScaleFactor,mobile:false});
+      await p.evaluate(values=>{for(const [k,v] of Object.entries(values))localStorage.setItem(k,v)},appearance);
+      await p.reload();
+      await p.locator('.nav-list').getByRole('button',{name:'Workflows',exact:true}).click();
       const plan=tasks.slice(0,4).map(t=>({...t,status:t.id==='draft'?'Open':t.status}));
       await p.route('**/api/codebase/ledger?**',r=>r.fulfill({json:{tasks:plan}}));
       await draw.waitFor();
@@ -119,19 +159,20 @@ async function capture(name) {
     }
     await p.waitForTimeout(600);
     const panel=await p.locator(map||board?'.workspace':'.observability').first().boundingBox();
+    await verifyTheme(p,name);
     console.log(name,panel);
     await fs.mkdir(name);
     let count=0,x=panel.x+panel.width*0.58,y=panel.y+panel.height*0.45;
     await p.evaluate(()=>{
       const cursor=document.createElement('div');
       cursor.id='demo-pointer';
-      cursor.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;width:28px;height:28px;display:grid;place-items:center;transform:translate(-50%,-50%);border-radius:50%;background:#ffbf4730;box-shadow:0 0 0 1px #ffbf4799';
+      cursor.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;width:28px;height:28px;display:grid;place-items:center;transform:translate(-50%,-50%);border-radius:50%;background:#146b6726;box-shadow:0 0 0 1px #146b6799';
       cursor.innerHTML='<svg width="20" height="20" viewBox="0 0 20 20"><path d="M4 2L17 11L11 12L8 18Z" fill="white" stroke="#181818" stroke-width="1.4" stroke-linejoin="round"/></svg>';
       document.body.append(cursor);
     });
     async function shot(n=1,pressed=false) {
       await p.evaluate(({x,y,pressed})=>{
-        Object.assign(document.querySelector('#demo-pointer').style,{left:x+'px',top:y+'px',background:pressed?'#ffbf47cf':'#ffbf4730'});
+        Object.assign(document.querySelector('#demo-pointer').style,{left:x+'px',top:y+'px',background:pressed?'#146b67cf':'#146b6726'});
       },{x,y,pressed});
       const data=await p.screenshot({clip:panel});
       for(let i=0;i<n;i++) await fs.writeFile(name+'/'+String(count++).padStart(4,'0')+'.png',data);
@@ -195,4 +236,4 @@ async function capture(name) {
     throw e;
   } finally { await f.close(); }
 }
-(async()=>{for(const name of ['team-map','board','release-ledger','trajectory','observability'])try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();
+(async()=>{for(const name of process.argv.slice(2))try{await capture(name)}catch(e){console.error(e);process.exitCode=1}})();
