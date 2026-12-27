@@ -96,6 +96,16 @@ export function runtimeDir(home = homeDir()) {
     }
     throw new Error(`no runtime directory with a socket path under ${SOCKET_PATH_MAX} bytes (set XDG_RUNTIME_DIR or TMPDIR to a shorter path)`);
 }
+// The desktop can discover a socket between bind and the asynchronous listening
+// callback. Bind with private permissions before any client can observe the path.
+function listenPrivate(server: http.Server, sock: string, ready: () => void) {
+    const previous = process.umask(0o177);
+    try {
+        server.listen(sock, ready);
+    } finally {
+        process.umask(previous);
+    }
+}
 // ---- the bridge's listener ------------------------------------------------------------------------
 // The published listener: its socket is identified by device and inode, so that a socket (or state
 // file) a later bridge publishes at the same path is never mistaken for this one's.
@@ -131,7 +141,7 @@ export function createBridgeServer(retireIfIdle: () => boolean) {
         removeStaleSocket(sock).then(() => {
             if (entry.stopped)
                 return;
-            server.listen(sock, () => {
+            listenPrivate(server, sock, () => {
                 if (entry.stopped) {
                     try {
                         if (fs.lstatSync(sock).isSocket())
@@ -212,7 +222,7 @@ export function createDrainServer() {
     const server = http.createServer((req, res) => { res.statusCode = 426; res.end("WebSocket upgrade required\n"); });
     const wss = new WebSocketServer({ server });
     fs.rmSync(sock, { force: true });
-    const listening = new Promise((resolve, reject) => { server.once("error", reject); server.listen(sock, () => { fs.chmodSync(sock, 0o600); resolve(sock); }); });
+    const listening = new Promise((resolve, reject) => { server.once("error", reject); listenPrivate(server, sock, () => { fs.chmodSync(sock, 0o600); resolve(sock); }); });
     return { wss, sock, listening, close: () => { try {
             server.close();
         }
