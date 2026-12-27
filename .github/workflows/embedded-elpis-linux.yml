@@ -21,7 +21,7 @@ on:
         type: string
         required: false
       compiler_cache:
-        description: 'Cache individual release compilations during manual build verification'
+        description: 'Reuse compiled Rust libraries in manual build, full and UI verification'
         type: boolean
         default: true
       ui_filter:
@@ -43,6 +43,8 @@ permissions:
   contents: read
 
 env:
+  # Only manual branch builds opt into the compiler cache.
+  CACHE_RUST_LIBRARIES: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.compiler_cache }}
   ELPIS_BUILD_PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'distribution' || inputs.build_profile || 'fast' }}
 
 concurrency:
@@ -397,7 +399,8 @@ jobs:
       run:
         shell: bash
     env:
-      COMPILER_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.verification == 'build' && inputs.compiler_cache }}
+      RUST_CACHE_SCOPE: release
+      REGISTRY_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.verification == 'build' && inputs.compiler_cache }}
       CODEX_SKIP_BWRAP_BUILD: '1'
       # Bound concurrent optimizers on small runners. Only the fast runtime raises this.
       CARGO_BUILD_JOBS: '2'
@@ -417,10 +420,10 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ${{ env.COMPILER_CACHE != 'true' && (inputs.verification == 'build' && 'codex-rs/target/release' || 'codex-rs/target') || '' }}
-          # Compiler caching reuses crates individually. Do not fetch a second, overlapping target archive.
+            ${{ env.REGISTRY_ONLY != 'true' && (inputs.verification == 'build' && 'codex-rs/target/release' || 'codex-rs/target') || '' }}
+          # Build-only jobs with the compiler cache reuse the registry without a second target archive.
           # The cache service versions the registry-only and target archives by their distinct paths.
-          key: elpis-040-${{ env.ELPIS_BUILD_PROFILE }}-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ env.COMPILER_CACHE == 'true' && 'sources' || github.sha }}
+          key: elpis-040-${{ env.ELPIS_BUILD_PROFILE }}-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ env.REGISTRY_ONLY == 'true' && 'sources' || github.sha }}
           # A Cargo.lock change (a new crate) must not mean a cold build: fall back to the newest cache of any lock
           # (5 Nov: a cold build took ~100 min against ~20 min warm).
           restore-keys: |
@@ -491,13 +494,24 @@ jobs:
           node scripts/bridge-launcher.test.cts
           node scripts/agy-steering.test.cts
           node scripts/build-elpis-local.test.cts
-      - name: Reuse Rust compilations in the repository cache
-        if: env.COMPILER_CACHE == 'true'
-        id: compiler_cache
+      - &rust_cache_inputs
+        name: Identify directory inputs read by Rust macros
+        # Include file names as well as contents, including added and removed migrations.
+        if: &use_rust_cache >-
+          env.CACHE_RUST_LIBRARIES == 'true' &&
+          (env.REGISTRY_ONLY == 'true' || steps.cargo_cache.outputs.cache-matched-key != '')
+        id: rust_cache_inputs
+        run: |
+          inputs=$(git ls-tree HEAD -- codex-rs/state/*migrations codex-rs/skills/src/assets apps/elpis-trajectory/dist | git hash-object --stdin)
+          echo "tree=$inputs" >> "$GITHUB_OUTPUT"
+      - &rust_library_cache
+        name: Reuse unchanged Rust libraries after Cargo checks the checkout
+        # Leave cold dependency builds to Cargo to avoid thousands of cache uploads.
+        if: *use_rust_cache
         uses: lockyer-labs/setup-build-caching@3a847ce6490f96158e387405f5a0ef551369aadf # v0.1.1
         with:
           backend: gha
-          gha-version: elpis-release-${{ env.ELPIS_BUILD_PROFILE }}-v1
+          gha-version: elpis-${{ env.RUST_CACHE_SCOPE == 'release' && env.ELPIS_BUILD_PROFILE || 'tests' }}-v2-${{ steps.rust_cache_inputs.outputs.tree }}
           version: '0.21.0'
           token: ''
       - name: Build the runtime, Code Mode host, and sandbox
@@ -685,7 +699,7 @@ jobs:
       - name: Trim the Rust cache before saving
         # Saved caches must stay well under GitHub's repository limit, or each save evicts the
         # last one and every run recompiles everything (8 Nov: 21 GB per run, 29-minute builds).
-        if: always() && inputs.verification != 'ui' && env.COMPILER_CACHE != 'true'
+        if: always() && inputs.verification != 'ui' && env.REGISTRY_ONLY != 'true'
         working-directory: codex-rs/target
         run: |
           rm -rf dev-small/incremental release/incremental debug
@@ -700,7 +714,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ${{ env.COMPILER_CACHE != 'true' && (inputs.verification == 'build' && 'codex-rs/target/release' || 'codex-rs/target') || '' }}
+            ${{ env.REGISTRY_ONLY != 'true' && (inputs.verification == 'build' && 'codex-rs/target/release' || 'codex-rs/target') || '' }}
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
 
   # The Rust test builds (dev-small) need no release binary, so they run beside the build on their own runner
@@ -713,6 +727,7 @@ jobs:
       run:
         shell: bash
     env:
+      RUST_CACHE_SCOPE: tests
       CODEX_SKIP_BWRAP_BUILD: '1'
       CARGO_BUILD_JOBS: ${{ inputs.verification == 'build' && '4' || '3' }}
       CARGO_INCREMENTAL: '0'
@@ -728,8 +743,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             codex-rs/target${{ inputs.verification == 'build' && '/dev-small' || '' }}
-          # Cache versions include the paths. Build-only tests reuse only the dev-small profile.
-          key: elpis-040-tests-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
+          # Avoid uploading the entire dependency archive on each source change.
+          # The old prefixes still seed the first build after migration.
+          key: elpis-040-tests-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ env.CACHE_RUST_LIBRARIES == 'true' && format('deps-v1-{0}-{1}', inputs.verification || 'full', hashFiles('codex-rs/rust-toolchain.toml', 'codex-rs/.cargo/config.toml', 'codex-rs/Cargo.toml')) || github.sha }}
           restore-keys: |
             elpis-040-tests-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
             elpis-040-tests-${{ runner.os }}-
@@ -777,6 +793,8 @@ jobs:
           mkdir -p target/release/codex-resources
           install -m 0755 target/release/bwrap target/release/codex-resources/bwrap
           echo "$PWD/target/release/codex-resources" >> "$GITHUB_PATH"
+      - *rust_cache_inputs
+      - *rust_library_cache
       - name: Verify the follow-up history boundary before compiling the full application tests
         if: inputs.verification == 'build'
         working-directory: codex-rs
@@ -805,6 +823,7 @@ jobs:
         run: cargo test --profile dev-small --locked -p codex-external-agent-migration --lib detect::sessions::cla::tests
       - name: Native UI and retained Elpis interaction tests
         env:
+          ELPIS_TEST_PROCESSES: ${{ inputs.verification == 'ui' && inputs.compiler_cache && '2' || '1' }}
           INSTA_UPDATE: new
           INSTA_FORCE_PASS: '1'
           UI_TEST_FILTER: ${{ inputs.verification == 'ui' && inputs.ui_filter || '' }}
@@ -902,7 +921,7 @@ jobs:
       - name: Trim the Rust cache before saving
         # Saved caches must stay well under GitHub's repository limit, or each save evicts the
         # last one and every run recompiles everything (8 Nov: 21 GB per run, 29-minute builds).
-        if: always()
+        if: always() && steps.cargo_cache.outputs.cache-hit != 'true'
         working-directory: codex-rs/target
         run: |
           rm -rf dev-small/incremental release/incremental debug
@@ -910,7 +929,8 @@ jobs:
           if [ -d dev-small/deps ]; then find dev-small/deps -maxdepth 1 -type f -executable ! -name '*.so' -delete; fi
           du -sh . || true
       - name: Retain test build outputs
-        if: always() && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
+        # A partial build must not become the immutable dependency seed.
+        if: always() && (success() || env.CACHE_RUST_LIBRARIES != 'true') && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |

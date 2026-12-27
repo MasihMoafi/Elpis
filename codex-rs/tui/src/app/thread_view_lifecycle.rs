@@ -302,7 +302,11 @@ impl App {
         task_root: Option<ThreadKey>,
         retain_previous: bool,
     ) {
-        let widget = ChatWidget::new_with_app_event(init);
+        let mut widget = ChatWidget::new_with_app_event(init);
+        // Rebuilding a retained editor must preserve that conversation's Ledger choice.
+        if let Some(destination) = self.view_for_thread(thread_id) {
+            widget.inherit_context_ledger_visibility(&destination.chat_widget);
+        }
         if retain_previous {
             let key = self.thread_view_key(thread_id);
             self.insert_attached_widget(key, widget, task_root);

@@ -331,6 +331,10 @@ impl ChatWidget {
         self.context_ledger.scroll.get()
     }
 
+    pub(crate) fn inherit_context_ledger_visibility(&mut self, previous: &Self) {
+        self.context_ledger.visible = previous.context_ledger.visible;
+    }
+
     pub(crate) fn context_ledger_has_focus(&self) -> bool {
         self.context_ledger.visible && self.context_ledger.focused
     }

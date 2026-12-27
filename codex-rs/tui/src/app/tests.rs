@@ -4433,7 +4433,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     )
     .await;
     drain_app_events(&mut app, &mut tui, &mut app_server, &mut app_event_rx).await?;
-    crate::chatwidget::tests::helpers::hide_context_ledger(&mut app.chat_widget);
+    crate::app::test_support::hide_context_ledger(&mut app);
     read_side_history(&mut app, &mut tui, "parent")?;
     app.chat_widget.insert_str("parent draft");
     app.select_agent_thread(&mut tui, &mut app_server, side_thread_id)
@@ -4538,7 +4538,8 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         for marker in [child_row, "child draft!"] {
             assert_eq!(frame.contains(marker), width == 100, "{frame}");
         }
-        // The transcript scrollbar also uses │. Only the pane divider reaches the footer.
+        // The scrollbar stops above the footer. A restored Ledger must stay closed.
+        assert!(!frame.contains("CONTEXT LEDGER"), "{frame}");
         assert_eq!(frame.lines().last().unwrap().contains('│'), width == 100);
         assert!(tui.terminal.last_known_cursor_pos.x < 62);
         assert!(frame.contains("New activity"), "{frame}");
@@ -4690,7 +4691,8 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
                 assert_eq!(app.current_displayed_thread_id(), Some(focus));
                 for elapsed in [Duration::ZERO, Duration::from_millis(90)] {
                     tokio::time::advance(elapsed).await;
-                    side_frame(&mut app, &mut tui, size)?;
+                    let frame = side_frame(&mut app, &mut tui, size)?;
+                    assert!(!frame.contains("CONTEXT LEDGER"), "{frame}");
                     let buffer = tui.terminal.previous_buffer();
                     dividers.push(
                         (0..width)
@@ -4713,6 +4715,8 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         let hidden = side_frame(&mut app, &mut tui, size)?;
         assert!(
             hidden.contains(parent_row)
+                && hidden.contains("parent draft")
+                && !hidden.contains("CONTEXT LEDGER")
                 && !hidden.contains(child_row)
                 && !hidden.lines().last().unwrap().contains('│'),
             "{hidden}"
@@ -4756,6 +4760,8 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         assert!(app.transcript_view.is_select_mode());
         app.transcript_view.end_select_mode();
         let reopened = side_frame(&mut app, &mut tui, size)?;
+        assert!(!reopened.contains("CONTEXT LEDGER"), "{reopened}");
+        assert_eq!(reopened.lines().last().unwrap().contains('│'), width == 100);
         assert!(
             reopened.contains("child-29") && reopened.contains("child draft!"),
             "{reopened}"
@@ -4975,8 +4981,17 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     app.chat_widget.apply_external_edit(child_draft);
     let path = app.local_settings.user_config_path.clone();
     let divider_at = |tui: &tui::Tui, y| {
-        (0..wide.width)
-            .find(|&x| tui.terminal.previous_buffer()[(x, y)].symbol() == "│")
+        // The scroll track can touch the divider. Follow the footer separator,
+        // allowing the drag guide to step around a retained image.
+        let buffer = tui.terminal.previous_buffer();
+        let columns = buffer.area.left()..buffer.area.right();
+        let footer = columns
+            .clone()
+            .find(|&x| buffer[(x, buffer.area.bottom() - 1)].symbol() == "│")
+            .expect("pane separator in footer");
+        columns
+            .filter(|&x| buffer[(x, y)].symbol() == "│")
+            .min_by_key(|x| x.abs_diff(footer))
             .expect("painted divider")
     };
     let mut previews = Vec::new();
@@ -5279,9 +5294,9 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
             .filter_map(|row| {
                 let (main, _) = row.split_once('│')?;
                 let line = main.trim();
-                if let Some((_, timer)) = line.split_once("Working (") {
+                if let Some((_, timer)) = line.split_once("Elpising (") {
                     let (_, suffix) = timer.split_once('s')?;
-                    Some(format!("Working ([elapsed]{suffix}"))
+                    Some(format!("Elpising ([elapsed]{suffix}"))
                 } else if line.starts_with("Worked for ") {
                     line.split_once(" • ")
                         .map(|(elapsed, _)| elapsed.to_owned())
@@ -5294,7 +5309,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     };
     insta::assert_snapshot!(format!("{}\n---\n{}", visible_turn(&streaming), visible_turn(&completed)), @"
     Already visible while unfocused
-    Working ([elapsed])
+    Elpising ([elapsed])
     ---
     • Already visible while unfocused.
     Worked for <1s
@@ -5535,7 +5550,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     let labels = frame
         .lines()
         .skip(1)
-        .filter_map(|line| line.split_once('│').map(|(_, pane)| pane))
+        .filter_map(|line| line.rsplit_once('│').map(|(_, pane)| pane))
         .filter(|pane| pane.contains("Investigate rendering") || pane.contains("Fix cache"))
         .map(|pane| pane.trim().trim_start_matches(['›', '○', ' ']))
         .filter(|pane| pane.starts_with("☁️"))
@@ -5831,7 +5846,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     let frame = side_frame(&mut app, &mut tui, even)?;
     let dialog = frame
         .lines()
-        .filter_map(|row| row.split_once('│').map(|(_, s)| s.trim_end()))
+        .filter_map(|row| row.rsplit_once('│').map(|(_, s)| s.trim_end()))
         .take(7)
         .collect::<Vec<_>>()
         .join("\n");
