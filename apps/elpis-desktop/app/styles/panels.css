@@ -332,7 +332,7 @@
   width:var(--control-h); padding-inline:0; gap:0;
 }
 /* Temporary fits never change saved labels. Plan has a separate remove button. */
-.composer-controls [data-composer-control][data-fit-icon] {
+:is(.composer-controls, .composer-tray) [data-composer-control][data-fit-icon] {
   &:not(.plan-pill) { width:var(--control-h); padding-inline:0; gap:0; justify-content:center; }
   & :is([data-control-label], [data-control-chevron]) { display:none; }
 }
@@ -348,7 +348,7 @@
 .float-chat-pill { position:absolute; z-index:6; right:var(--float-gap); bottom:12px; max-width:min(360px, calc(100% - 2 * var(--float-gap))); gap:8px; border-radius:999px; corner-shape:round; box-shadow:var(--shadow); }
 .float-chat-pill .agent-state { min-width:0; }
 .float-chat-pill-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.side-panel[data-float="card"] :is(.browser-viewport, .annotation-dock, .terminal-body) { margin-inline-end:var(--float-reserve); }
+.side-panel[data-float="card"] :is(.browser-viewport, .annotation-dock, .terminal-body, .side-empty) { margin-inline-end:var(--float-reserve); }
 .side-panel[data-float="pill"] .side-body { padding-bottom:var(--pill-reserve); }
 
 /* Split sessions reuse the same chat surface and responsive composer in each document. */
