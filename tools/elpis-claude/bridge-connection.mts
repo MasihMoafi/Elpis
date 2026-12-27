@@ -52,7 +52,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   ws.sendWire = ws.send.bind(ws);
   const noteRequest = trackRequests(ws);
   const handover = drainProxy(ws, log);
-  installClientWire({ ws, openingReplies, deletedThreads, providerOwners, forwarded, subscriptions, sendClient, viewers, flushApprovals, decorateThread });
+  installClientWire({ ws, openingReplies, helperConns, deletedThreads, providerOwners, forwarded, subscriptions, sendClient, viewers, flushApprovals, decorateThread });
   const toOthers = (msg: BridgeMessage) => { const line = JSON.stringify(msg); for (const c of clients) if (c !== ws && c.readyState === 1) c.send(line); };
   const shareHelper = (msg: BridgeMessage) => { if (msg?.method === "thread/status/changed" && typeof msg.params?.threadId === "string" && helperThreads.has(msg.params.threadId)) toOthers(msg); };
   // A chat's latest plan, kept in the store: the engine sends plans only while a turn runs, so
@@ -132,7 +132,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       checkingReleases = false;
       for (const tid of unviewed) {
         const owner = providerOwners.get(tid);
-        if (!owner || owner.ws !== ws || owner.nativeHelper || viewers(tid, true).length) {
+        if (!owner || owner.ws !== ws || (owner.nativeHelper && helperConns.has(ws)) || viewers(tid, true).length) {
           unviewed.delete(tid);
           continue;
         }
@@ -251,6 +251,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     const owner: ProviderOwner = {
       ws,
       nativeHelper: true,
+      viewerLeft: () => { unviewed.add(tid); checkReleases(); },
       model: () => h.model ?? null,
       effort: () => null,
       status: () => h.activeOwner ? { type: "active", activeFlags: [] } : { type: "idle" },
@@ -812,7 +813,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   engine.stdout.on("exit", engineExited);
   (engine as { once?: (event: "exit", listener: () => void) => void }).once?.("exit", engineExited);
   const router = { AGENTS, catalogFor, HOME, acps, activeTurns, agentOf, answerChild, appMcpConfig, assertSubscriptionAllowed, archiveProvider, archivingThreads, boundAccess, cancelClaudeSteers, cancelWaitingClaudeSteers, checkIdle, childIds, childThreads, claimProvider, claudeAccountsRequest, claudeEffort, claudeModel, claudeServiceTier, claudeSubscriptionRequest, claudeTurn, context, deleteThread, deletedThreads, deletingThreads, dropThreadSession, enforceHelper, engine, engineCall, explicitChatChoices, forkProviderChat, goalRequest, helperConns, helperScope, isBridged, listProviderHistory, loadStore, loadStoreSnapshot, log, markHelpers, now, openingEnvironment, openingMcp, openingReplies, ownHelpers, pendingArchive, pendingChildList, pendingConfigRead, pendingHelperMark, pendingHelperTurns, pendingItemsList, pendingLimitsRead, pendingMirrors, pendingModelList, pendingNativeRoutes, pendingResume, pendingSteers, pendingThreadList, pendingTurnsList, permissionWrites, providerContextFiles, providerHistory, providerOwners, queueRequest, reconnects, recoverClaudeTurn, relayed, releaseUnusedAcps, rememberStart, resumeOptions, resumeResults, resumeThread, revertThread, reviewClaude, runWorkGraph, sendClient, sessions, settleRelay, signedOutModel, startThread, steerClaude, storeChain, structured, structuredClaude, subscriptions, threadCollab, threadEnvironment, threadMcp, threadSeen, toTui, updateStore, workflowRequest, workflowToolConns, ws };
-  const engineMessages = { AGENTS, TOOL_APPROVALS, addSubscriptionLimits, adoptHelper, agentOf, announceLimits, archivingThreads, authorityOf, automaticThreads, blockedAutomaticThreads, catalogFor, chatAccess, chatBack, checkIdle, claimProvider, claudeEffort, claudeModel, claudeServiceTier, connectionId, deletingThreads, dropThreadSession, engine, engineCall, engineReqs, engineTurns, explicitChatChoices, failHelper, forkParent, fullFor, helperConns, helperScope, helperThreads, loadStore, log, markHelpers, missingThreadUntil, nameModel, noteAccess, notePlan, notify, now, openHelper, openingEnvironment, openingMcp, ownModel, pendingAdopt, pendingArchive, pendingChildList, pendingConfigRead, pendingDelegation, pendingHelperMark, pendingHelperTurns, pendingHelpers, pendingItemsList, pendingLimitsRead, pendingModelList, pendingNativeRoutes, pendingResume, pendingStart, pendingThreadList, pendingTurnsList, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, queues, relayToTui, relayed, replayPlan, restrictHelper, resumeHistory, resumeOptions, resumeResults, sessions, settleRelay, shareHelper, signedOutModel, smartPrune, startingProviders, stopIfReduced, storeChain, storedChildren, subscriptions, threadCwd, threadEnvironment, threadMcp, threadPolicy, threadSeen, toOthers, toTui, unlistedClaudeThreads, updateStore, ws };
+  const engineMessages = { AGENTS, TOOL_APPROVALS, addSubscriptionLimits, adoptHelper, agentOf, announceLimits, archivingThreads, authorityOf, automaticThreads, blockedAutomaticThreads, catalogFor, chatAccess, chatBack, checkIdle, claimProvider, claudeEffort, claudeModel, claudeServiceTier, connectionId, deletingThreads, dropThreadSession, engine, engineCall, engineReqs, engineTurns, explicitChatChoices, failHelper, forkParent, fullFor, helperConns, helperScope, helperThreads, loadStore, log, markHelpers, missingThreadUntil, nameModel, noteAccess, notePlan, notify, now, openHelper, openingEnvironment, openingMcp, ownHelpers, ownModel, pendingAdopt, pendingArchive, pendingChildList, pendingConfigRead, pendingDelegation, pendingHelperMark, pendingHelperTurns, pendingHelpers, pendingItemsList, pendingLimitsRead, pendingModelList, pendingNativeRoutes, pendingResume, pendingStart, pendingThreadList, pendingTurnsList, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, queues, relayToTui, relayed, replayPlan, restrictHelper, resumeHistory, resumeOptions, resumeResults, sessions, settleRelay, shareHelper, signedOutModel, smartPrune, startingProviders, stopIfReduced, storeChain, storedChildren, subscriptions, threadCwd, threadEnvironment, threadMcp, threadPolicy, threadSeen, toOthers, toTui, unlistedClaudeThreads, updateStore, ws };
   return { router, engineMessages, activate(handler: (data: WebSocket.RawData | string, recovered?: boolean) => void, engineHandler: (line: string) => void) {
     handleMessage = handler;
     lineReader(engine.stdout, engineHandler);

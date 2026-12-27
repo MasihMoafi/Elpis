@@ -13,7 +13,7 @@ type AdapterResponse = { id: number; result: ToolResult; error?: { message: stri
 type McpPending = { resolve(value: ToolResult): void; reject(error: Error): void };
 type Socket = NodeEventEmitter & { send(data: string): void; terminate(): void };
 type BridgeMessage = { id: number; method?: string; params: { turn: { id: string; status: string }; threadId: string; delta: string; status: { type: string }; requestId: number }; result: BridgeResult; error?: { message: string } };
-type BridgeResult = { thread: { id: string }; turn: { id: string } };
+type BridgeResult = { thread: { id: string; turns?: unknown[] }; turn: { id: string } };
 type BridgePending = { resolve(value: BridgeResult): void; reject(error: Error): void; timer: NodeJS.Timeout };
 type ToolCall = { name: string; args: unknown };
 
@@ -314,17 +314,21 @@ async function main() {
     assert.match(text(last), /status: interrupted/);
     pass('delegate_stop after several reloads reaches the last helper');
 
-    // The original MCP still holds a completed helper's writer; the app reopens it too.
+    // A completed helper can release its private connection before the app reopens it.
     provider.actions.push(message('A59-COMPLETED-WITH-WRITER'));
     const [completed] = await prompt(parent.id, [tool('delegate', { ...helperArgs('A59 quick helper'), wait: true })]);
     const completedId = helperIdOf(completed);
     const reopened = await req('thread/resume', { threadId: completedId });
     assert.equal(reopened.thread.id, completedId);
+    const beforeFollowup = provider.requests.length;
     provider.actions.push(message('A59-FOLLOWUP'));
     const [followup] = await prompt(parent.id, [tool('delegate', { thread_id: completedId, task: 'A59 follow-up', wait: true })]);
     assert.equal(followup.isError, false, text(followup));
     assert.match(text(followup), /A59-FOLLOWUP/);
-    pass('a completed helper reopens while its original writer is held; a replacement MCP follows it up');
+    assert.equal(provider.requests.length, beforeFollowup + 1, 'one follow-up must make exactly one provider request');
+    const followed = await req('thread/read', { threadId: completedId, includeTurns: true });
+    assert.match(JSON.stringify(followed.thread.turns), /A59-FOLLOWUP/);
+    pass('the app and a replacement helper client share a single follow-up on a reopened chat');
 
     const [approvalStart] = await prompt(parent.id, [tool('delegate', { task: 'A59-APPROVAL: ask to approve the plan.', model: 'claude/haiku', wait: false, cwd })]);
     const approvalId = helperIdOf(approvalStart);

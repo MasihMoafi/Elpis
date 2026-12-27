@@ -19,7 +19,7 @@ const errorMessage = (value: unknown) => wireObject(value) && typeof value.messa
 const rpcError = (value: unknown) => wireObject(value) && typeof value.code === "number" && Number.isInteger(value.code);
 
 /** Reconcile native-engine replies and notifications with bridge state. */
-export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscriptionLimits, adoptHelper, agentOf, announceLimits, archivingThreads, authorityOf, automaticThreads, blockedAutomaticThreads, catalogFor, chatAccess, chatBack, checkIdle, claimProvider, claudeEffort, claudeModel, claudeServiceTier, connectionId, deletingThreads, dropThreadSession, engine, engineCall, engineReqs, engineTurns, explicitChatChoices, failHelper, forkParent, fullFor, helperConns, helperScope, helperThreads, loadStore, log, markHelpers, missingThreadUntil, nameModel, noteAccess, notePlan, notify, now, openHelper, openingEnvironment, openingMcp, ownModel, pendingAdopt, pendingArchive, pendingChildList, pendingConfigRead, pendingDelegation, pendingHelperMark, pendingHelperTurns, pendingHelpers, pendingItemsList, pendingLimitsRead, pendingModelList, pendingNativeRoutes, pendingResume, pendingStart, pendingThreadList, pendingTurnsList, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, queues, relayToTui, relayed, replayPlan, restrictHelper, resumeHistory, resumeOptions, resumeResults, sessions, settleRelay, shareHelper, signedOutModel, smartPrune, startingProviders, stopIfReduced, storeChain, storedChildren, subscriptions, threadCwd, threadEnvironment, threadMcp, threadPolicy, threadSeen, toOthers, toTui, unlistedClaudeThreads, updateStore, ws }: EngineMessageDependencies) {
+export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscriptionLimits, adoptHelper, agentOf, announceLimits, archivingThreads, authorityOf, automaticThreads, blockedAutomaticThreads, catalogFor, chatAccess, chatBack, checkIdle, claimProvider, claudeEffort, claudeModel, claudeServiceTier, connectionId, deletingThreads, dropThreadSession, engine, engineCall, engineReqs, engineTurns, explicitChatChoices, failHelper, forkParent, fullFor, helperConns, helperScope, helperThreads, loadStore, log, markHelpers, missingThreadUntil, nameModel, noteAccess, notePlan, notify, now, openHelper, openingEnvironment, openingMcp, ownHelpers, ownModel, pendingAdopt, pendingArchive, pendingChildList, pendingConfigRead, pendingDelegation, pendingHelperMark, pendingHelperTurns, pendingHelpers, pendingItemsList, pendingLimitsRead, pendingModelList, pendingNativeRoutes, pendingResume, pendingStart, pendingThreadList, pendingTurnsList, permissionChoices, permissionRefreshes, permissionWrites, providerOwners, queues, relayToTui, relayed, replayPlan, restrictHelper, resumeHistory, resumeOptions, resumeResults, sessions, settleRelay, shareHelper, signedOutModel, smartPrune, startingProviders, stopIfReduced, storeChain, storedChildren, subscriptions, threadCwd, threadEnvironment, threadMcp, threadPolicy, threadSeen, toOthers, toTui, unlistedClaudeThreads, updateStore, ws }: EngineMessageDependencies) {
   return async (line: string) => {
     let value: unknown;
     try { value = JSON.parse(line); } catch { ws.send(line); return; }
@@ -149,7 +149,15 @@ export function createEngineMessageHandler({ AGENTS, TOOL_APPROVALS, addSubscrip
     }
     // An unsubscribed native thread no longer sends its turn/completed here. The engine
     // broadcasts thread/closed after its work stops and its unsubscribed runtime unloads.
-    if (parsed?.method === "thread/closed" && parsed.params?.threadId) engineTurns.delete(parsed.params.threadId);
+    if (parsed?.method === "thread/closed" && helperId) {
+      engineTurns.delete(helperId);
+      if (helper && !helperConns.has(ws) && !resumeResults.has(helperId)) {
+        providerOwners.delete(helperId);
+        helper.owners.delete(restrictHelper);
+        if (helper.activeOwner === restrictHelper) helper.activeOwner = null;
+        ownHelpers.delete(helperId);
+      }
+    }
     if (parsed?.method === "thread/status/changed" && parsed.params?.threadId && (parsed.params.status?.type === "idle" || parsed.params.status?.type === "notLoaded")) engineTurns.delete(parsed.params.threadId);
     if (parsed?.method === 'serverRequest/resolved' && parsed.params?.requestId !== undefined) {
       for (const [id, relay] of relayed) if (relay.origin === ws && relay.upstreamId === parsed.params.requestId) settleRelay(id);

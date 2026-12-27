@@ -246,16 +246,22 @@ export function createHelperPermissions({ threadAccess, threadPolicy, UNSANDBOXE
   // engine checked to be within it. False if the engine could not be brought within it.
   async function adoptHelper(tid: string, r: SavedHelper & { ceiling: Ceiling; stored: Ceiling | undefined }, bridged: boolean) {
     const h = openHelper(tid, r, r.ceiling);
-    if (explicitChatChoices.has(tid)) return true;
+    // When the app reopens a saved native helper it holds the writer. A later
+    // delegate must route to that connection instead of reopening it privately.
+    const confirmed = () => {
+      if (!bridged && !helperConns.has(ws) && !isBridged(h.model)) claimEngineHelper(tid, h);
+      return true;
+    };
+    if (explicitChatChoices.has(tid)) return confirmed();
     if (h.ceiling !== r.stored) updateStore((st) => { if (st._delegations?.[tid]) st._delegations[tid].ceiling = h.ceiling; });
     const profile = threadAccess.get(tid)?.profile;
     const want = h.ceiling === "read-only" ? ":read-only" : h.ceiling === "workspace-write" ? (UNSANDBOXED.includes(profile as string) ? ":workspace" : null)
       : profile === ":bypass-permissions" ? ":danger-full-access" : null;
-    if (!want || profile === want) return true;
+    if (!want || profile === want) return confirmed();
     if (bridged) { applyProfile(tid, want); return true; }
     const ok = await applyProfile(tid, want);
     (ownHelpers.get(tid) as OwnHelper).failed = !ok;
-    return ok;
+    return ok && confirmed();
   }
   return { authorityOf, stopIfReduced, confirmations, ownHelpers, releaseHelpers, failHelper, enforceHelper, restrictHelper, openHelper, boundAccess, adoptHelper };
 }

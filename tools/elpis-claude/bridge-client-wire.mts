@@ -3,11 +3,11 @@ import { wireId,wireObject } from "./bridge-wire.mts";
 import type { BridgeClient,RequestId } from "./bridge-types.mts";
 import type { BridgeEnvironment } from "./bridge-server.mts";
 
-type Dependencies = Pick<BridgeEnvironment, "deletedThreads" | "providerOwners" | "forwarded" | "subscriptions" | "sendClient" | "viewers" | "flushApprovals" | "decorateThread"> & { ws: BridgeClient; openingReplies: Set<RequestId> };
+type Dependencies = Pick<BridgeEnvironment, "helperConns" | "deletedThreads" | "providerOwners" | "forwarded" | "subscriptions" | "sendClient" | "viewers" | "flushApprovals" | "decorateThread"> & { ws: BridgeClient; openingReplies: Set<RequestId> };
 const wireThread = (value: unknown): value is Record<string, unknown> & { id: string } => wireObject(value) && typeof value.id === "string";
 
 /** Route decorated engine output to the subscribed clients. */
-export function installClientWire({ ws, openingReplies, deletedThreads, providerOwners, forwarded, subscriptions, sendClient, viewers, flushApprovals, decorateThread }: Dependencies) {
+export function installClientWire({ ws, openingReplies, helperConns, deletedThreads, providerOwners, forwarded, subscriptions, sendClient, viewers, flushApprovals, decorateThread }: Dependencies) {
   ws.send = (line) => {
     let value: unknown;
     try { value = JSON.parse(String(line)); } catch { if (ws.readyState === 1) ws.sendWire(line); return; }
@@ -44,7 +44,7 @@ export function installClientWire({ ws, openingReplies, deletedThreads, provider
       const recipients = new Set(viewers(target, true));
       // The delegate connection follows its helper even before subscribing. A thread/start
       // reply also subscribes it, so combine the routes before sending each event once.
-      if (owner.nativeHelper) recipients.add(ws);
+      if (owner.nativeHelper && helperConns.has(ws)) recipients.add(ws);
       for (const client of recipients) sendClient(client, msg);
     } else sendClient(recipient, msg);
     // Hydration reaches the terminal before a pending question for that chat.

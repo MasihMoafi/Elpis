@@ -383,11 +383,12 @@ async function main() {
   await launcherGroup(runtime);
 }
 
-// A fake bridge: listens through createBridgeServer, hands each connection an engine, stops on SIGTERM.
+// The fake bridge is intentionally busy until SIGTERM. A retirement probe must get
+// a refusal, never kill the listener serving the attached test session.
 function fakeBridgeDir(name: string, extra = '') {
   const dir = path.join(root, name);
   fs.mkdirSync(dir);
-  fs.writeFileSync(path.join(dir, 'bridge.mjs'), `// ${name}\nimport fs from 'node:fs';\nimport { createBridgeServer, createEngine, shutdownRuntime, stopBridgeListener } from ${JSON.stringify(pathToFileURL(runtimePath).href)};\nfs.appendFileSync(process.env.FAKE_BRIDGE_STARTS, process.pid + '\\n');\n${extra}\nconst wss = createBridgeServer();\nwss.on('error', e => { console.error('bridge error: ' + e.message); process.exit(1); });\nwss.on('connection', ws => {\n  const engine = createEngine();\n  engine.stdout.on('data', d => { for (const l of String(d).split('\\n')) if (l) ws.send(l); });\n  ws.on('message', m => engine.stdin.write(String(m) + '\\n'));\n  ws.on('close', () => engine.kill());\n});\nprocess.on('SIGTERM', async () => { const closed = stopBridgeListener(); if (process.env.FAKE_BRIDGE_SLOW_STOP) await new Promise(r => setTimeout(r, Number(process.env.FAKE_BRIDGE_SLOW_STOP))); await shutdownRuntime(); await closed; process.exit(0); });\n`);
+  fs.writeFileSync(path.join(dir, 'bridge.mjs'), `// ${name}\nimport fs from 'node:fs';\nimport { createBridgeServer, createEngine, shutdownRuntime, stopBridgeListener } from ${JSON.stringify(pathToFileURL(runtimePath).href)};\nfs.appendFileSync(process.env.FAKE_BRIDGE_STARTS, process.pid + '\\n');\n${extra}\nconst wss = createBridgeServer(() => false);\nwss.on('error', e => { console.error('bridge error: ' + e.message); process.exit(1); });\nwss.on('connection', ws => {\n  const engine = createEngine();\n  engine.stdout.on('data', d => { for (const l of String(d).split('\\n')) if (l) ws.send(l); });\n  ws.on('message', m => engine.stdin.write(String(m) + '\\n'));\n  ws.on('close', () => engine.kill());\n});\nprocess.on('SIGTERM', async () => { const closed = stopBridgeListener(); if (process.env.FAKE_BRIDGE_SLOW_STOP) await new Promise(r => setTimeout(r, Number(process.env.FAKE_BRIDGE_SLOW_STOP))); await shutdownRuntime(); await closed; process.exit(0); });\n`);
   return path.join(dir, 'bridge.mjs');
 }
 

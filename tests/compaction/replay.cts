@@ -44,12 +44,24 @@ function record(phase: string, body: Fields) {
   const bytes = Buffer.byteLength(wire);
   const images = count(wire, '"type":"input_image"');
   const permissions = count(wire, '<permissions instructions>');
-  const roles = (marker: string) => items.filter(item => JSON.stringify(item).includes(marker)).map(item => item.role);
+  const roles = (marker: string) => items.filter(item => JSON.stringify(item).includes(marker)).map(item => {
+    if (item.type === 'message') return item.role;
+    // Untrusted context now travels outside message roles. Never let a missing role pass.
+    assert.equal(item.type, 'function_call_output', marker);
+    assert.equal(item.namespace, 'agent', marker);
+    assert.equal(item.call_id, undefined, marker);
+    assert.equal(item.role, undefined, marker);
+    assert.equal(item.output, marker, marker);
+    return 'agent.' + item.name;
+  });
+  const goalOutput = phase === 'read-goal'
+    ? items.find(item => item.type === 'function_call_output' && item.call_id === 'check_1')?.output
+    : undefined;
   const choice = wire.lastIndexOf('CEDAR_NEW') > wire.lastIndexOf('AMBER_OLD') ? 'cedar' : 'unknown';
   const interrupted = wire.indexOf('ABORTED_TASK');
   const notice = wire.indexOf('<turn_aborted>');
   const interruptionOrdered = interrupted >= 0 && interrupted < notice && notice < wire.indexOf('CEDAR_NEW');
-  return { phase, counts, summaries, tools, trigger, local, bytes, images, permissions, choice, interruptionOrdered,
+  return { phase, counts, summaries, tools, trigger, local, bytes, images, permissions, choice, interruptionOrdered, goalOutput,
     classifiedRole: roles('ROLE_CHANGE'), quoteRole: roles('USER_QUOTE'),
     policyRole: roles('POLICY_B'), noteRole: roles('NOTE_2') };
 }
@@ -115,7 +127,7 @@ async function replay(mode: Mode) {
       if (trigger) item = { type: 'compaction', encrypted_content: 'SEALED_' + (++checkpoint) };
       else if (phase === 'read-goal' && !called) {
         called = true;
-        item = { type: 'function_call', call_id: 'check_1', name: 'get_goal', arguments: '{}' };
+        item = { type: 'function_call', call_id: 'check_1', namespace: 'goals', name: 'get_goal', arguments: '{}' };
       }
       else if (local && incomplete && phase === 'incomplete') {
         item = { ...message('NOT_A_SUMMARY'), phase: mode === 'partial' ? 'partial_answer' : 'commentary' };
@@ -381,7 +393,7 @@ const modes: Mode[] = process.argv.includes('--desktop') ? ['desktop']
 function verify(mode: Mode, frames: Frame[]) {
   if (mode === 'trust') {
     for (const [phase, expected] of [
-      ['assign', ['developer']], ['demote', ['user']], ['demoted', ['user']], ['forget', []], ['without', []],
+      ['assign', ['developer']], ['demote', ['agent.fixturepolicy']], ['demoted', ['agent.fixturepolicy']], ['forget', []], ['without', []],
     ] as const) {
       const sampled = frames.find(frame => frame.phase === phase);
       assert(sampled, phase);
@@ -411,7 +423,7 @@ function verify(mode: Mode, frames: Frame[]) {
   const checkCurrent = (frame: Frame) => {
     const { phase, counts } = frame;
     assert.deepEqual(frame.policyRole, ['developer'], phase + ' policy');
-    assert.deepEqual(frame.noteRole, ['user'], phase + ' note');
+    assert.deepEqual(frame.noteRole, ['agent.fixturenote'], phase + ' note');
     for (const key of ['POLICY_A', 'NOTE_1', 'WITHDRAWN', 'ONCE_ONLY', 'NOT_A_SUMMARY']) {
       assert.equal(counts[key], 0, phase + ' stale ' + key);
     }
@@ -450,7 +462,11 @@ function verify(mode: Mode, frames: Frame[]) {
     const read = frames.filter(frame => frame.phase === 'read-goal');
     assert.equal(read.length, 2);
     assert.equal(read[0].counts.GOAL_NEW, 0, 'paused goal must not steer a turn');
-    assert.equal(read[1].tools.length, 2, 'missing goal lookup');
+    assert.deepEqual(read[1].tools, [['function_call', 'check_1'], ['function_call_output', 'check_1']]);
+    assert.equal(typeof read[1].goalOutput, 'string', 'missing goal lookup');
+    const lookup = fields(fields(JSON.parse(String(read[1].goalOutput))).goal);
+    assert.equal(lookup.objective, 'GOAL_NEW');
+    assert.equal(lookup.status, 'paused');
     const active = frames.at(-1);
     assert(active && active.phase === 'goal-active');
     assert.deepEqual(active.summaries, ['SEALED_2']);

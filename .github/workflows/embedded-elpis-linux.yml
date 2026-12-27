@@ -10,7 +10,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, history, compaction, terminal, ui, full, build]
+        options: [check, compile, follow-check, goals, continuity, routing, tools, providers, history, compaction, terminal, recovery, ui, full, build]
       build_profile:
         description: 'Runtime for build and full runs. Version tags always use distribution.'
         type: choice
@@ -52,6 +52,52 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # Offline diagnostics only. This job never packages or releases a runtime.
+  recovery:
+    if: github.event_name == 'workflow_dispatch' && inputs.verification == 'recovery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52093324880
+          name: unverified-diagnostic-runtime
+          path: runtime
+      - name: Confirm the original failing 0.179 build
+        working-directory: runtime
+        run: |
+          test "$(cat runtime-source.txt)" = 2a1da8d00201679c76154c5f00f650a118fb73c4
+          sha256sum --check runtime-SHA256SUMS
+          chmod +x elpis codex-code-mode-host bwrap
+          install -Dm755 bwrap codex-resources/bwrap
+          echo "$PWD/codex-resources" >> "$GITHUB_PATH"
+      - name: Prepare disposable bridge tests
+        run: |
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
+          node apps/elpis-desktop/bridge/build-resources.mts --bridge-only
+      - name: Replay saved helpers, local launches and context boundaries
+        run: |
+          set -euo pipefail
+          binary="$PWD/runtime/elpis"
+          failed=0
+          node scripts/delegate-status-restart.test.cts || failed=1
+          node scripts/delegate-reload.test.cts "$binary" || failed=1
+          node scripts/permissions-bridge-delegation.test.cts "$binary" --keep-going || failed=1
+          node scripts/shared-runtime.test.cts "$binary" || failed=1
+          sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; bash scripts/release-runtime-evals.sh "$PWD/runtime/elpis"' || failed=1
+          exit "$failed"
+
   terminal:
     if: github.event_name == 'workflow_dispatch' && inputs.verification == 'terminal'
     runs-on: ubuntu-24.04
