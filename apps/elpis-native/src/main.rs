@@ -1,5 +1,8 @@
+mod board;
+mod browser;
 mod chat_state;
 mod chat_ui;
+mod connection;
 mod demo;
 mod engine;
 mod history;
@@ -8,11 +11,13 @@ mod protocol;
 #[cfg(test)]
 mod protocol_tests;
 mod session;
+mod writer;
 
 use chat_state::ChatState;
+use chat_ui::{Action, Surface};
+use connection::Backend;
 use demo::Demo;
 use eframe::egui;
-use engine::Engine;
 use profile::Profile;
 use session::{Command, Event};
 use std::path::PathBuf;
@@ -20,41 +25,73 @@ use std::path::PathBuf;
 const USAGE: &str =
     "elpis-native --profile DIR [--project DIR] [--light] (--demo | --engine ABSOLUTE_PATH)";
 
-enum Backend {
-    Demo(Demo),
-    Server(Engine),
-    Offline,
-}
-
 struct Desktop {
+    surface: Surface,
+    board: board::Board,
+    browser: browser::Browser,
+    notice: Option<String>,
     state: ChatState,
     backend: Backend,
-    profile: Profile,
+    writer: writer::Writer,
+    manual_save: bool,
+    quitting: bool,
+    discard: bool,
     save_failed: bool,
     confirm_close: bool,
 }
 
 impl Desktop {
-    fn update_session(&mut self, ctx: &egui::Context) {
-        match &mut self.backend {
-            Backend::Server(engine) => {
-                for event in engine.events.try_iter() {
-                    self.state.event(event);
-                }
+    fn workspace(&mut self, ui: &mut egui::Ui) {
+        if let Some(message) = self.browser.poll() {
+            self.notice = Some(message);
+        }
+        if self.browser.is_running() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(400));
+        }
+        let action = chat_ui::render(ui, &mut self.state, self.surface);
+        if self.surface == Surface::Draw {
+            egui::CentralPanel::default().show(ui, |ui| self.board.show(ui));
+        }
+        match action {
+            Some(Action::ShowChat) => match self.board.flush() {
+                Ok(()) => self.surface = Surface::Chat,
+                Err(error) => self.notice = Some(error),
+            },
+            Some(Action::ShowDraw) => self.surface = Surface::Draw,
+            Some(Action::Browser) => {
+                self.notice = self.browser.open("").err();
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(400));
             }
-            Backend::Demo(demo) => demo.update(&mut self.state, ctx),
-            Backend::Offline => {}
+            None => {}
+        }
+        if action.is_some() {
+            ui.ctx().request_repaint();
+        }
+        if let Some(message) = &self.notice {
+            let mut dismissed = false;
+            egui::Window::new("Elpis")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ui.ctx(), |ui| {
+                    ui.label(message);
+                    dismissed = ui.button("Dismiss").clicked();
+                });
+            if dismissed {
+                self.notice = None;
+            }
         }
     }
 
     fn flush(&mut self, ctx: &egui::Context, manual_save: bool) {
-        let commands = self.state.take_commands();
-        if std::mem::take(&mut self.state.dirty) {
-            let saved = self.profile.save(&self.state.chats, self.state.selected);
+        self.manual_save |= manual_save;
+        if let Some(saved) = self.writer.poll(&mut self.state) {
             if let Err(error) = saved {
                 self.state.status = format!("Unsaved · {error} · Ctrl+S to retry");
                 self.save_failed = true;
-            } else if self.save_failed || manual_save {
+            } else if self.save_failed || self.manual_save {
                 self.save_failed = false;
                 self.confirm_close = false;
                 self.state.status = if self.state.connected {
@@ -64,9 +101,10 @@ impl Desktop {
                 }
                 .into();
             }
+            self.manual_save = false;
             ctx.request_repaint();
         }
-        for command in commands {
+        for command in self.state.deliverable(self.writer.busy) {
             // Save outgoing text before delivery. A storage failure must never block Stop.
             if self.save_failed
                 && let Command::Send { id, .. } = command
@@ -74,18 +112,7 @@ impl Desktop {
                 self.state.unsent(&id);
                 continue;
             }
-            match &mut self.backend {
-                Backend::Server(engine) => {
-                    if engine.send(command).is_err() {
-                        self.state.event(Event::Disconnect {
-                            text: "Engine disconnected. Check the chat before retrying.".into(),
-                        });
-                        break;
-                    }
-                }
-                Backend::Demo(demo) => demo.command(command, &mut self.state),
-                Backend::Offline => {}
-            }
+            self.backend.dispatch(command, &mut self.state);
             ctx.request_repaint();
         }
     }
@@ -93,7 +120,11 @@ impl Desktop {
 
 impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        self.update_session(ui.ctx());
+        if self.discard {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        self.backend.update(&mut self.state, ui.ctx());
         let (quit, save, closing) = ui.input_mut(|input| {
             (
                 input.consume_key(egui::Modifiers::CTRL, egui::Key::Q),
@@ -101,15 +132,37 @@ impl eframe::App for Desktop {
                 input.viewport().close_requested(),
             )
         });
-        chat_ui::render(ui, &mut self.state);
+        self.workspace(ui);
+        self.backend.after_render(&mut self.state, ui.ctx());
+        let board_error = (save || closing || quit)
+            .then(|| self.board.flush().err())
+            .flatten();
+        if let Some(error) = &board_error {
+            self.notice = Some(error.clone());
+            ui.ctx().request_repaint();
+        }
         self.state.dirty |= save || ((quit || closing) && self.save_failed);
         self.flush(ui.ctx(), save);
-        if quit || closing {
-            if self.save_failed {
+        self.quitting |= quit || closing;
+        if self.quitting {
+            if self.browser.is_running() || board_error.is_some() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quitting = false;
+                if self.browser.is_running() {
+                    self.notice =
+                        Some("Close the temporary browser windows before quitting Elpis.".into());
+                }
+                ui.ctx().request_repaint();
+            } else if self.writer.busy {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if self.save_failed {
+                self.quitting = false;
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.confirm_close = true;
-            } else if quit {
+            } else if !closing {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -126,7 +179,16 @@ impl eframe::App for Desktop {
                         if ui.button("Keep editing").clicked() {
                             self.confirm_close = false;
                         }
-                        if ui.button("Quit without saving").clicked() {
+                        if ui
+                            .add_enabled(
+                                !self.writer.busy
+                                    && !self.browser.is_running()
+                                    && self.surface == Surface::Chat,
+                                egui::Button::new("Quit without saving"),
+                            )
+                            .clicked()
+                        {
+                            self.discard = true;
                             self.confirm_close = false;
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                         }
@@ -213,24 +275,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             install_fonts(&cc.egui_ctx);
             let backend = if let Some(binary) = engine {
-                match Engine::open(&binary, &directory, &project, cc.egui_ctx.clone()) {
-                    Ok(engine) => Backend::Server(engine),
-                    Err(error) => {
-                        state.event(Event::Disconnect {
-                            text: format!("Cannot open the engine. {error}"),
-                        });
-                        Backend::Offline
-                    }
-                }
+                Backend::Launch(binary, directory.clone(), project)
             } else {
                 state.event(Event::Ready);
                 state.status = "Local replies only".into();
                 Backend::Demo(Demo::default())
             };
             Ok(Box::new(Desktop {
+                board: board::Board::new(profile.directory_path()),
+                browser: browser::Browser::new(directory),
+                surface: Surface::Chat,
+                notice: None,
                 state,
                 backend,
-                profile,
+                writer: writer::Writer::start(profile, demo, cc.egui_ctx.clone())?,
+                manual_save: false,
+                quitting: false,
+                discard: false,
                 save_failed: false,
                 confirm_close: false,
             }))
