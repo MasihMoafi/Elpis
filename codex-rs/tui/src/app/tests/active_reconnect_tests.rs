@@ -703,7 +703,7 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
         .map(str::trim_end)
         .collect::<Vec<_>>();
     assert_snapshot!(choices.join("\n"), @r"
-      /compact  compact now, or /compact N to set remaining-context pressure (0 < N < 70)
+      /compact  compact now, once at 200k tokens, or save 30% remaining
     › /config   search and edit settings in one panel
     ");
     app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Tab.into()))

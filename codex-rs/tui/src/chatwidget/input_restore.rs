@@ -1129,6 +1129,7 @@ impl ChatWidget {
             pending_user_message_client_id: queue.pending_user_message_client_id,
             submit_pending_steers_after_interrupt: queue.submit_pending_steers_after_interrupt,
             compact_after_interrupt: queue.compact_after_interrupt,
+            compact_at_tokens: queue.compact_at_tokens,
             current_collaboration_mode: self.current_collaboration_mode.clone(),
             active_collaboration_mask: self.active_collaboration_mask.clone(),
             effort_before_persistent: self.effort_before_persistent.clone(),
@@ -1170,6 +1171,8 @@ impl ChatWidget {
             .has_cloud_task_submission()
             .then(|| self.input_queue.startup_submission.take())
             .flatten();
+        self.input_queue.compact_at_tokens =
+            input_state.as_ref().and_then(|state| state.compact_at_tokens);
         let preserve_in_flight_turn = restore_mode.preserve_in_flight_turn;
         let restored_task_running = preserve_in_flight_turn
             && (self.bottom_pane.is_task_running()

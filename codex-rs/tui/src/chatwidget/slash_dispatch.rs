@@ -734,6 +734,7 @@ impl ChatWidget {
             self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
             return;
         }
+        self.input_queue.compact_at_tokens = None;
         self.clear_token_usage();
         if !self.bottom_pane.is_task_running() {
             self.bottom_pane.set_task_running(/*running*/ true);
@@ -1303,7 +1304,7 @@ impl ChatWidget {
             SlashCommand::SmartPrune | SlashCommand::PrunerModel if !trimmed.is_empty() => {
                 self.dispatch_prune_command_with_args(cmd, trimmed)
             }
-            // Elpis: `/compact N` sets pressure compaction; `/compact <text>` guides a compaction.
+            // Elpis: thresholds, cancellation and summary guidance share the same dispatcher.
             SlashCommand::Compact if !trimmed.is_empty() => {
                 self.dispatch_compact_with_args(trimmed)
             }
@@ -1426,9 +1427,6 @@ impl ChatWidget {
         let trimmed_rest = trimmed_start.trim_end();
         let args_elements =
             slash_args_elements(trimmed_rest, rest_offset + leading_trimmed, &text_elements);
-        // Elpis: a queued `/compact N` only saves a setting, so the queue continues.
-        let changes_pressure = cmd == SlashCommand::Compact
-            && elpis_commands::is_pressure_compaction_arg(trimmed_rest);
         self.dispatch_prepared_command_with_args(
             cmd,
             PreparedSlashCommandArgs {
@@ -1441,7 +1439,7 @@ impl ChatWidget {
                 source: SlashCommandDispatchSource::Queued,
             },
         );
-        if changes_pressure {
+        if cmd == SlashCommand::Compact && !self.is_user_turn_pending_or_running() {
             QueueDrain::Continue
         } else {
             self.queued_command_drain_result(cmd)

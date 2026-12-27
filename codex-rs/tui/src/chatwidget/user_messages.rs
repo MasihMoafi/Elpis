@@ -227,6 +227,8 @@ pub(crate) struct ThreadInputState {
     pub(super) pending_user_message_client_id: Option<String>,
     pub(super) submit_pending_steers_after_interrupt: bool,
     pub(super) compact_after_interrupt: bool,
+    /// Session-only threshold. Travel with this thread's input across view switches.
+    pub(super) compact_at_tokens: Option<i64>,
     pub(super) current_collaboration_mode: CollaborationMode,
     pub(super) active_collaboration_mask: Option<CollaborationModeMask>,
     pub(super) effort_before_persistent: HashMap<super::ModeKind, ReasoningEffortConfig>,

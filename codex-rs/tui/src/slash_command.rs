@@ -120,7 +120,7 @@ impl SlashCommand {
             SlashCommand::Feedback => "send logs to maintainers or save a ZIP",
             SlashCommand::New => "start a new chat during a conversation",
             SlashCommand::Init => "create an AGENTS.md file with instructions for Elpis",
-            // Elpis: v0.3.0's description, which names `/compact N`.
+            // Elpis supports both a one-shot threshold and a saved percentage.
             SlashCommand::Compact => elpis::COMPACT_DESCRIPTION,
             SlashCommand::Recap => "summarize the current conversation now",
             SlashCommand::Review => "review my current changes and find issues",

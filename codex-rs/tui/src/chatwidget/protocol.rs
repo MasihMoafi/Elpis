@@ -105,6 +105,9 @@ impl ChatWidget {
                 self.set_token_info(Some(token_usage_info_from_app_server(
                     notification.token_usage,
                 )));
+                if !from_replay {
+                    self.maybe_start_scheduled_compaction();
+                }
             }
             // Elpis: Smart Prune state for the Context Ledger (elpis_ledger_glue.rs).
             ServerNotification::ThreadSmartPruneUpdated(notification) => {

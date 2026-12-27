@@ -44,7 +44,7 @@ impl PressureCompaction {
                 .map_err(|_| {
                     io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "Use /compact N with 0 < N < 70.",
+                        "Use /compact N% with 0 < N < 70.",
                     )
                 })?;
         let settings = Self {
@@ -61,7 +61,7 @@ impl PressureCompaction {
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Use /compact N with 0 < N < 70.",
+                "Use /compact N% with 0 < N < 70.",
             ));
         }
         Ok(())

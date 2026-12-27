@@ -1,16 +1,12 @@
-//! Evals for v0.3.0's `/compact` arguments on the new base: `/compact N` saves the
-//! pressure-compaction threshold, `/compact <text>` compacts now with the text as guidance for
-//! the summary, and bare `/compact` stays upstream's command. None of them reaches the model as
-//! a chat message.
-//!
-//! Each behaviour has a positive case and a negative case.
+//! One-shot thresholds, saved percentages, and immediate compaction share a slash command.
+//! Only a real compaction starts a turn. None of these commands sends a chat message.
 
 use super::*;
 use crate::legacy_core::pressure_compaction::PressureCompaction;
 use pretty_assertions::assert_eq;
 
 const SAVED_30: &str = "• Pressure compaction saved: 30% remaining. Checked before each turn. /compact alone compacts now.\n";
-const NOT_CHANGED: &str = "■ Compaction setting was not changed: Use /compact N with 0 < N < 70.\n";
+const NOT_CHANGED: &str = "■ Compaction setting was not changed: Use /compact N% with 0 < N < 70.\n";
 const GUIDANCE: &str = "keep the Cedar blockers";
 
 type Events = tokio::sync::mpsc::UnboundedReceiver<AppEvent>;
@@ -82,11 +78,11 @@ fn queue_composer_text(chat: &mut ChatWidget, text: &str) {
 }
 
 #[tokio::test]
-async fn typed_compact_number_saves_the_threshold_and_does_not_reach_the_model() {
+async fn typed_compact_percent_saves_the_threshold_and_does_not_reach_the_model() {
     let (mut chat, mut rx, mut ops, home) = chat_with_home().await;
     assert_eq!(saved_percent(&home), None);
 
-    type_and_submit(&mut chat, "/compact 30");
+    type_and_submit(&mut chat, "/compact 30%");
 
     assert_eq!(saved_percent(&home), Some(30.0));
     let sent = drain(&mut rx);
@@ -97,7 +93,7 @@ async fn typed_compact_number_saves_the_threshold_and_does_not_reach_the_model()
     );
     assert!(
         !sent.ops.iter().any(is_compaction),
-        "/compact 30 compacted now: {:?}",
+        "/compact 30% compacted now: {:?}",
         sent.ops
     );
     assert_no_submit_op(&mut ops);
@@ -119,7 +115,7 @@ async fn typed_text_without_the_slash_reaches_the_model() {
 async fn compact_numbers_in_range_are_saved_and_checked_against_remaining_context() {
     let (mut chat, mut rx, mut ops, home) = chat_with_home().await;
 
-    for value in ["0.5", "1", "25", "30%", "25%%", "69.99"] {
+    for value in ["0.5%", "1%", "25%", "30%", "69.99%"] {
         chat.dispatch_command_with_args(SlashCommand::Compact, value.into(), Vec::new());
 
         let threshold = value.trim_end_matches('%').parse::<f64>().unwrap();
@@ -156,7 +152,7 @@ async fn compact_numbers_out_of_range_show_usage_and_change_nothing() {
         .save(home.path())
         .unwrap();
 
-    for invalid in ["0", "-1", "70", "100", "NaN", "inf"] {
+    for invalid in ["0%", "-1%", "70%", "100%", "NaN%", "inf%"] {
         chat.dispatch_command_with_args(SlashCommand::Compact, invalid.into(), Vec::new());
 
         assert_eq!(saved_percent(&home), Some(25.0), "/compact {invalid}");
@@ -224,7 +220,7 @@ async fn queued_compact_number_lets_the_next_message_run() {
     let (mut chat, mut rx, mut ops, home) = chat_with_home().await;
     handle_turn_started(&mut chat, "turn-1");
 
-    queue_composer_text(&mut chat, "/compact 25");
+    queue_composer_text(&mut chat, "/compact 25%");
     queue_composer_text(&mut chat, "continue after the setting");
     complete_turn(&mut chat, "turn-1");
 
@@ -464,6 +460,9 @@ async fn empty_enter_forces_only_a_compact_at_the_front_of_the_queue() {
         vec!["a plain message"],
         vec!["a plain message", "/compact"],
         vec!["/compact 30"],
+        vec!["/compact 30%"],
+        vec!["/compact 200k"],
+        vec!["/compact cancel"],
     ] {
         let (mut chat, mut rx, mut ops, _home) = chat_with_home().await;
         handle_turn_started(&mut chat, "turn-1");
@@ -525,4 +524,98 @@ async fn an_unforced_interrupt_restores_a_queued_compact_and_a_reply_that_ends_r
     complete_turn(&mut chat, "turn-2");
     assert!(drain(&mut rx).ops.iter().any(is_compaction));
     assert!(!chat.input_queue.compact_after_interrupt);
+}
+
+fn measure(chat: &mut ChatWidget, used: i64) {
+    use crate::token_usage::TokenUsage;
+    use crate::token_usage::TokenUsageInfo;
+
+    chat.set_token_info(Some(TokenUsageInfo {
+        total_token_usage: TokenUsage {
+            total_tokens: 900_000,
+            ..Default::default()
+        },
+        last_token_usage: TokenUsage {
+            total_tokens: used,
+            ..Default::default()
+        },
+        model_context_window: Some(400_000),
+    }));
+}
+
+#[tokio::test]
+async fn a_threshold_uses_the_active_window_once_and_waits_for_the_turn() {
+    for argument in ["200", "200k", "200K", "30", "387k"] {
+        let (mut chat, mut rx, mut ops, home) = chat_with_home().await;
+        let tokens = argument.trim_end_matches(['k', 'K']).parse::<i64>().unwrap() * 1000;
+        measure(&mut chat, tokens - 1);
+        type_and_submit(&mut chat, &format!("/compact {argument}"));
+        assert_eq!(saved_percent(&home), None);
+        assert!(!drain(&mut rx).ops.iter().any(is_compaction));
+        handle_turn_started(&mut chat, "one");
+        measure(&mut chat, tokens);
+        assert!(!chat.maybe_start_scheduled_compaction());
+        complete_turn(&mut chat, "one");
+        assert_matches!(drain(&mut rx).ops.as_slice(), [Op::Compact]);
+        handle_turn_started(&mut chat, "two");
+        measure(&mut chat, tokens + 1);
+        complete_turn(&mut chat, "two");
+        assert!(!drain(&mut rx).ops.iter().any(is_compaction));
+        assert_no_submit_op(&mut ops);
+    }
+}
+
+#[tokio::test]
+async fn reached_threshold_starts_now_and_malformed_thresholds_never_start() {
+    let (mut chat, mut rx, mut ops, home) = chat_with_home().await;
+    measure(&mut chat, 250_000);
+    for argument in ["0", "-1", "0k", "1.5", "200 k", "25%%", "9999999999999999999999k"] {
+        type_and_submit(&mut chat, &format!("/compact {argument}"));
+        let sent = drain(&mut rx);
+        assert!(sent.cells.iter().any(|s| s.contains("positive whole number")));
+        assert!(!sent.ops.iter().any(is_compaction));
+    }
+    type_and_submit(&mut chat, "/compact 250");
+    assert_matches!(drain(&mut rx).ops.as_slice(), [Op::Compact]);
+    assert_eq!(saved_percent(&home), None);
+    assert_no_submit_op(&mut ops);
+}
+
+#[tokio::test]
+async fn queued_cancel_precedes_a_reached_threshold_and_preserves_saved_pressure() {
+    let (mut chat, mut rx, mut ops, home) = chat_with_home().await;
+    type_and_submit(&mut chat, "/compact 30%");
+    type_and_submit(&mut chat, "/compact 200k");
+    handle_turn_started(&mut chat, "live");
+    type_and_submit(&mut chat, "/compact cancel");
+    measure(&mut chat, 220_000);
+    complete_turn(&mut chat, "live");
+    let sent = drain(&mut rx);
+    assert!(sent.cells.iter().any(|s| s.contains("threshold cancelled")));
+    assert!(!sent.ops.iter().any(is_compaction));
+    assert!(!chat.maybe_start_scheduled_compaction());
+    assert_eq!(saved_percent(&home), Some(30.0));
+    assert_no_submit_op(&mut ops);
+}
+
+#[tokio::test]
+async fn threshold_follows_the_chat_across_a_switch_without_replaying_a_turn() {
+    let (mut first, _rx, _ops, _home) = chat_with_home().await;
+    type_and_submit(&mut first, "/compact 137");
+    let input = first.capture_thread_input_state();
+    let (mut second, mut rx, _ops, _home) = chat_with_home().await;
+    measure(&mut second, 150_000);
+    assert!(!second.maybe_start_scheduled_compaction());
+    second.thread_id = first.thread_id;
+    second.set_token_info(None);
+    second.restore_thread_input_state(
+        input,
+        ThreadInputStateRestoreMode {
+            preserve_in_flight_turn: false,
+        },
+    );
+    assert!(!second.maybe_start_scheduled_compaction());
+    measure(&mut second, 137_000);
+    assert!(second.maybe_start_scheduled_compaction());
+    assert_matches!(drain(&mut rx).ops.as_slice(), [Op::Compact]);
 }

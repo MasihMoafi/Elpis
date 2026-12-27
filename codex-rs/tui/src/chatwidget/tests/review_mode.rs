@@ -440,6 +440,7 @@ async fn restore_thread_input_state_restores_pending_steers_without_downgrading_
             pending_user_message_client_id: None,
             submit_pending_steers_after_interrupt: false,
             compact_after_interrupt: false,
+            compact_at_tokens: None,
             current_collaboration_mode: chat.current_collaboration_mode.clone(),
             active_collaboration_mask: chat.active_collaboration_mask.clone(),
             effort_before_persistent: chat.effort_before_persistent.clone(),

@@ -478,10 +478,35 @@ impl ChatWidget {
         }
     }
 
+    /// Use the same admission checks as a queued turn. Replayed history, cumulative billing
+    /// and missing usage must never cause a new request.
+    pub(super) fn maybe_start_scheduled_compaction(&mut self) -> bool {
+        let Some(threshold) = self.input_queue.compact_at_tokens else {
+            return false;
+        };
+        if self.token_usage_pending
+            || self.token_info.as_ref().is_none_or(|info| {
+                info.last_token_usage.tokens_in_context_window() < threshold
+            })
+            || self.thread_usage.replaying_turn_completion
+            || self.read_only_history
+            || self.queued_input_blocked()
+            || self.is_user_turn_pending_or_running()
+            || self.input_queue.has_queued_compact_command()
+        {
+            return false;
+        }
+        self.start_compaction(None);
+        true
+    }
+
     /// If idle and there are queued inputs, submit exactly one to start the next turn.
     pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
         if self.queued_input_blocked() || self.is_user_turn_pending_or_running() {
             return false;
+        }
+        if self.maybe_start_scheduled_compaction() {
+            return true;
         }
         let mut submitted_follow_up = false;
         while !self.is_user_turn_pending_or_running() {

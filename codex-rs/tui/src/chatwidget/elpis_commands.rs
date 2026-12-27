@@ -12,9 +12,9 @@
 //! `/memory-model` saves `background_model` / `background_provider`
 //! (`crate::elpis_background_model`), which provide Smart Prune's fallback model.
 //!
-//! `/compact` stays upstream's command; Elpis adds its v0.3.0 arguments here. `/compact N` saves
-//! the pressure-compaction threshold (core/src/pressure_compaction.rs) and `/compact <text>`
-//! compacts now with the text as guidance for the summary. Bare `/compact` is unchanged.
+//! Numeric `/compact` arguments are one-shot thresholds in thousands of used tokens.
+//! An explicit percent keeps the persistent remaining-context setting. Free text guides
+//! an immediate summary.
 //!
 //! Bare `/usage` is v0.3.0's session card for every login, opened as an overlay Escape closes.
 //! Upstream's account menu (analytics and usage-limit resets) moves to `/usage account`; the
@@ -89,9 +89,9 @@ pub(crate) fn description(cmd: SlashCommand) -> &'static str {
     }
 }
 
-/// v0.3.0's `/compact` description.
+/// Keep the two units visible before the user chooses an argument.
 pub(crate) const COMPACT_DESCRIPTION: &str =
-    "compact now, or /compact N to set remaining-context pressure (0 < N < 70)";
+    "compact now, once at 200k tokens, or save 30% remaining";
 
 /// v0.3.0's `/usage` description, plus the `account` view that keeps upstream's menu.
 pub(crate) const USAGE_DESCRIPTION: &str =
@@ -100,14 +100,45 @@ pub(crate) const USAGE_DESCRIPTION: &str =
 /// `/usage account`: upstream's account menu, which bare `/usage` no longer opens.
 pub(super) const USAGE_ACCOUNT_ARG: &str = "account";
 
-/// Whether `/compact` arguments are a pressure setting (one number, `%` allowed) rather than
-/// guidance for a compaction. Copied from v0.3.0 `slash_dispatch.rs`.
-pub(super) fn is_pressure_compaction_arg(value: &str) -> bool {
-    let mut parts = value.split_whitespace();
-    let Some(token) = parts.next() else {
-        return false;
-    };
-    parts.next().is_none() && token.trim_end_matches('%').parse::<f64>().is_ok()
+pub(super) enum CompactArgument {
+    Now,
+    At(i64),
+    Cancel,
+    Pressure,
+    Invalid,
+}
+
+impl CompactArgument {
+    pub(super) fn parse(value: &str) -> Self {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("cancel") {
+            return Self::Cancel;
+        }
+        if let Some(percent) = value.strip_suffix('%')
+            && percent.parse::<f64>().is_ok()
+        {
+            return Self::Pressure;
+        }
+        let number = value.strip_suffix(['k', 'K']).unwrap_or(value);
+        if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+            return number
+                .parse::<i64>()
+                .ok()
+                .and_then(|n| n.checked_mul(1000))
+                .filter(|&n| n > 0)
+                .map_or(Self::Invalid, Self::At);
+        }
+        // A mistyped number must never start a summary as if it were guidance.
+        if number.trim().parse::<f64>().is_ok()
+            || (value.bytes().any(|b| b.is_ascii_digit())
+                && value.chars().all(|c| {
+                    c.is_ascii_digit() || matches!(c, ' ' | '.' | ',' | '+' | '-' | '%' | 'k' | 'K')
+                }))
+        {
+            return Self::Invalid;
+        }
+        Self::Now
+    }
 }
 
 /// Upstream commands v0.3.0 kept out of the `/` popup. Typing them still works, so none
@@ -221,12 +252,38 @@ pub(super) fn queued_drain(cmd: SlashCommand) -> QueueDrain {
 }
 
 impl ChatWidget {
-    /// `/compact <args>`, as in v0.3.0. One number saves the pressure-compaction threshold and
-    /// compacts nothing now; any other text compacts now with the text as summary guidance.
     pub(super) fn dispatch_compact_with_args(&mut self, args: &str) {
-        if !is_pressure_compaction_arg(args) {
-            self.start_compaction(Some(args.to_string()));
-            return;
+        match CompactArgument::parse(args) {
+            CompactArgument::Now => return self.start_compaction(Some(args.to_string())),
+            CompactArgument::At(tokens) => {
+                self.input_queue.compact_at_tokens = Some(tokens);
+                if !self.maybe_start_scheduled_compaction() {
+                    self.add_info_message(
+                        format!(
+                            "This chat will compact once at {}k tokens. Use /compact cancel to cancel.",
+                            tokens / 1000
+                        ),
+                        None,
+                    );
+                }
+                return;
+            }
+            CompactArgument::Cancel => {
+                let message = if self.input_queue.compact_at_tokens.take().is_some() {
+                    "Context threshold cancelled."
+                } else {
+                    "No context threshold set."
+                };
+                self.add_info_message(message.to_string(), None);
+                return;
+            }
+            CompactArgument::Invalid => {
+                self.add_error_message(
+                    "Use a positive whole number in thousands, such as /compact 200k.".into(),
+                );
+                return;
+            }
+            CompactArgument::Pressure => {}
         }
         let result = PressureCompaction::parse(args).and_then(|settings| {
             settings.save(self.config.codex_home.as_path())?;

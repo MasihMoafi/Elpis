@@ -602,6 +602,30 @@ Literal: ` + '`\\mid`';
     pass('generated conversation name appears in the agents view before any manual rename');
   }
   if (process.argv.includes('--automatic-name')) return;
+  if (useLauncher) {
+    const requests = provider.requests.length;
+    for (const width of [80, 40]) {
+      tmux('resize-window', '-t', 'test', '-x', String(width), '-y', '32');
+      type('/compact ');
+      const menu = await screenWhen(s => ['200k', '250k', 'cancel', '30%'].every(value => s.includes(value)),
+        'idle-compact-options-' + width);
+      console.log('Compact menu', width, menu.split('\n').filter(row => /200k|250k|cancel|30%|\/compact /.test(row)));
+      key('Tab');
+      await screenWhen(s => s.includes('/compact 200k') && !s.includes('250k'), 'idle-compact-tab-' + width);
+      key('Enter');
+      await screenWhen(s => s.includes('once at 200k') && composer(s).includes('› Ask Elpis'), 'idle-compact-armed-' + width);
+      type('/compact ca');
+      await screenWhen(s => composer(s).includes('/compact ca') && s.includes('cancel'), 'idle-compact-prefix-' + width);
+      key('Tab');
+      await screenWhen(s => composer(s).includes('/compact cancel'), 'idle-compact-cancel-' + width);
+      key('Enter');
+      await screenWhen(s => s.includes('Context threshold cancelled.') && composer(s).includes('› Ask Elpis'),
+        'idle-compact-cleared-' + width);
+      assert.equal(provider.requests.length, requests, 'arming or cancelling must not send a request');
+    }
+    tmux('resize-window', '-t', 'test', '-x', '80', '-y', '32');
+    pass('compact suggestions, completion and cancellation work at 80 and 40 columns without sending');
+  }
   assert.equal(initialPermissions.length, 1);
   const initialPermission = initialPermissions[0]; assert(initialPermission);
   if (!queueClaude) assert.equal(initialPermission.model, nativeCodeMode ? 'gpt-6-astra' : 'gpt-5.5', 'separate Codex user config must not override the model');

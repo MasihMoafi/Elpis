@@ -59,6 +59,8 @@ pub(super) struct InputQueueState {
     /// Elpis: when set, the next interrupt runs the queued `/compact` at once instead of restoring
     /// the queue into the composer (an empty Enter forces a queued compaction, A224/A255).
     pub(super) compact_after_interrupt: bool,
+    /// Session-only threshold. Travel with this thread's input across view switches.
+    pub(super) compact_at_tokens: Option<i64>,
     pub(super) suppress_queue_autosend: bool,
     /// Independent of settings suppression, which a drained event can set.
     pub(super) resume_handoff: std::sync::Weak<()>,
@@ -134,18 +136,30 @@ impl InputQueueState {
             .any(QueuedUserMessage::is_unconfirmed)
     }
 
-    /// The next queued input is a `/compact` that compacts (alone or with guidance), not a
-    /// pressure setting such as `/compact 30`, which compacts nothing now.
+    fn compact_argument(queued: &QueuedUserMessage) -> Option<super::elpis_commands::CompactArgument> {
+        if queued.action != QueuedInputAction::ParseSlash {
+            return None;
+        }
+        let (name, args, _) =
+            crate::bottom_pane::prompt_args::parse_slash_name(&queued.user_message.text)?;
+        (name == crate::slash_command::SlashCommand::Compact.command())
+            .then(|| super::elpis_commands::CompactArgument::parse(args))
+    }
+
+    /// A queued cancellation, replacement or manual summary takes priority over an armed trigger.
+    pub(super) fn has_queued_compact_command(&self) -> bool {
+        self.queued_user_messages
+            .iter()
+            .any(|queued| Self::compact_argument(queued).is_some())
+    }
+
+    /// Empty Enter may force a real summary, never a setting or cancellation.
     pub(super) fn next_queued_input_is_compact(&self) -> bool {
         self.rejected_steers_queue.is_empty()
-            && self.queued_user_messages.front().is_some_and(|queued| {
-                queued.action == crate::bottom_pane::QueuedInputAction::ParseSlash
-                    && crate::bottom_pane::prompt_args::parse_slash_name(&queued.user_message.text)
-                        .is_some_and(|(name, args, _)| {
-                            name == crate::slash_command::SlashCommand::Compact.command()
-                                && !super::elpis_commands::is_pressure_compaction_arg(args)
-                        })
-            })
+            && matches!(
+                self.queued_user_messages.front().and_then(Self::compact_argument),
+                Some(super::elpis_commands::CompactArgument::Now)
+            )
     }
 
     pub(super) fn has_queued_follow_up_messages(&self) -> bool {
@@ -170,6 +184,7 @@ impl InputQueueState {
         self.pending_steer_recall_ids = None;
         self.submit_pending_steers_after_interrupt = false;
         self.compact_after_interrupt = false;
+        self.compact_at_tokens = None;
         self.rate_limit_recovery_pending = false;
     }
 

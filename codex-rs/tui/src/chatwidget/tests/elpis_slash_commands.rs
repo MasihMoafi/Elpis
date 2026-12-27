@@ -116,7 +116,7 @@ fn elpis_commands_are_listed_in_their_v030_order_with_v030_descriptions() {
         ("add", Some("add a file to the Context Ledger: /add <path>")),
         (
             "compact",
-            Some("compact now, or /compact N to set remaining-context pressure (0 < N < 70)"),
+            Some("compact now, once at 200k tokens, or save 30% remaining"),
         ),
         ("prune", Some("turn Smart Prune on for subsequent turns")),
         (

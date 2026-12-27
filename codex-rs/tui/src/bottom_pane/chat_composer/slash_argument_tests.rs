@@ -500,3 +500,26 @@ fn slash_tab_completion_moves_cursor_to_end() {
         composer.draft.textarea.text().len()
     );
 }
+
+#[test]
+fn elpis_compact_offers_threshold_cancel_and_percent_but_enter_keeps_the_number() {
+    for (prefix, expected) in [("2", "200k"), ("25", "250k"), ("c", "cancel"), ("3", "30%")] {
+        let (mut composer, _rx) = super::super::tests::new_test_composer();
+        let text = format!("/compact {prefix}");
+        composer.draft.textarea.set_text_clearing_elements(&text);
+        composer.draft.textarea.set_cursor(text.len());
+        composer.sync_popups();
+        composer.handle_key_event(KeyCode::Tab.into());
+        assert_eq!(composer.draft.textarea.text(), format!("/compact {expected}"));
+    }
+
+    let (mut composer, _rx) = super::super::tests::new_test_composer();
+    let text = "/compact 2";
+    composer.draft.textarea.set_text_clearing_elements(text);
+    composer.draft.textarea.set_cursor(text.len());
+    composer.sync_popups();
+    assert_eq!(
+        composer.handle_key_event(KeyCode::Enter.into()).0,
+        InputResult::CommandWithArgs(SlashCommand::Compact, "2".to_owned(), Vec::new())
+    );
+}

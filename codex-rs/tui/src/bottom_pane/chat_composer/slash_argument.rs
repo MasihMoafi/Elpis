@@ -38,6 +38,7 @@ mod named;
 
 pub(super) fn choices(command: SlashCommand) -> &'static [&'static str] {
     match command {
+        SlashCommand::Compact => &["200k", "250k", "cancel", "30%"],
         SlashCommand::Raw => &["on", "off"],
         SlashCommand::Ide => &["on", "off", "status"],
         SlashCommand::Usage => &["daily", "weekly", "cumulative"],
