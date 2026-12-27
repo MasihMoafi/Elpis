@@ -9,7 +9,8 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { _electron } from 'playwright-core';
 import { enginePssKiB, measure, reportMemory, wholeAppMiB } from './memory-samples.mts';
 
-const binary = path.resolve(process.argv[2]!);
+const baselineEngine = path.resolve(process.argv[2]!);
+const candidateEngine = process.env.ELPIS_MEMORY_CANDIDATE_ENGINE;
 const bridge = path.resolve('../../tools/elpis-claude/acp-bridge.mts');
 // Simulate a provider waiting for a reply without making a paid request.
 const provider = `
@@ -34,7 +35,7 @@ if (referenceRenderer) {
   assert.ok(path.isAbsolute(referenceRenderer));
   assert.ok(fs.existsSync(path.join(referenceRenderer, 'index.html')));
 }
-const experiment = reference || referenceRenderer ? 'candidate' : 'rust-trim';
+const experiment = reference || referenceRenderer || candidateEngine ? 'candidate' : 'rust-trim';
 const modes = ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
 // Only the disposable app roots receive this override. Leave the driver and launcher defaults alone.
 const tuning = 'glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=65536';
@@ -94,6 +95,7 @@ async function observeTrim(pid: number, token: string, binary: string) {
 
 const results = new Map<string, number[]>();
 for (const mode of modes) {
+  const binary = candidateEngine && mode === experiment ? candidateEngine : baselineEngine;
   if (mode === 'node') fs.renameSync(native, native + '.disabled');
   const home = fs.mkdtempSync('/tmp/elpis-mem-');
   const socket = path.join(home, 'bridge.sock');
@@ -200,7 +202,7 @@ for (const mode of modes) {
     await closed;
     await pause(3000);
     sample('idle');
-    if (mode === 'rust' && !observedTrim.has(binary)) {
+    if (mode !== 'node' && !observedTrim.has(binary)) {
       await observeTrim(engine.pid, engine.token, binary);
       observedTrim.add(binary);
     }

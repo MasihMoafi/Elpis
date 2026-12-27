@@ -10,6 +10,10 @@ on:
         description: 'Optional ancestor commit for comparing the previous bridge on the same worker'
         type: string
         default: ''
+      candidate_engine:
+        description: 'Optional verified Linux package run for the candidate arm of the memory check'
+        type: string
+        default: ''
       renderer_reference:
         description: 'Optional previously verified desktop run for the same five-chat comparison'
         type: string
@@ -199,6 +203,36 @@ jobs:
           run-id: 51924351753
           github-token: ${{ github.token }}
           path: engine
+      - name: Check the package run before comparing engines
+        if: inputs.candidate_engine != ''
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.candidate_engine }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -er --arg repo "$GITHUB_REPOSITORY" '
+            select(.conclusion == "success" and .event == "workflow_dispatch" and
+              .head_repository.full_name == $repo and .path == ".github/workflows/embedded-elpis-linux.yml") | .head_sha')
+          git merge-base --is-ancestor "$ref" HEAD
+      - name: Fetch the verified candidate engine
+        if: inputs.candidate_engine != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: elpis-linux-x86_64
+          run-id: ${{ inputs.candidate_engine }}
+          github-token: ${{ github.token }}
+          path: candidate-engine
+      - name: Verify the three candidate executables
+        if: inputs.candidate_engine != ''
+        working-directory: candidate-engine
+        run: |
+          sha256sum --strict -c elpis-linux-x86_64.sha256 elpis-code-mode-host-linux-x86_64.sha256 elpis-bwrap-linux-x86_64.sha256
+          chmod +x elpis-linux-x86_64
+          install -m755 elpis-code-mode-host-linux-x86_64 codex-code-mode-host
+          install -Dm755 elpis-bwrap-linux-x86_64 codex-resources/bwrap
+          echo "ELPIS_MEMORY_CANDIDATE_ENGINE=$PWD/elpis-linux-x86_64" >> "$GITHUB_ENV"
       - name: Fetch the previously tested renderer
         if: inputs.renderer_reference != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -239,9 +273,9 @@ jobs:
           sudo unshare --net -- sh -ec '
             ip link set lo up
             exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true \
-              ELPIS_MEMORY_REFERENCE_BRIDGE="$4" ELPIS_MEMORY_REFERENCE_OUT="$5" \
+              ELPIS_MEMORY_REFERENCE_BRIDGE="$4" ELPIS_MEMORY_REFERENCE_OUT="$5" ELPIS_MEMORY_CANDIDATE_ENGINE="$6" \
               xvfb-run -a bash -ec "node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64 && node scripts/profile-memory.mts ../../engine/elpis-linux-x86_64"
-          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT"
+          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT" "$ELPIS_MEMORY_CANDIDATE_ENGINE"
   stream:
     if: inputs.stream_base != ''
     runs-on: ubuntu-24.04
