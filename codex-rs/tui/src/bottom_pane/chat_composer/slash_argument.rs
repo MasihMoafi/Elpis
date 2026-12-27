@@ -107,9 +107,7 @@ impl ArgumentPopup {
 
     fn new(target: Target, servers: Option<ServerNames>) -> Option<Self> {
         let matches = Self::matches(&target, servers.as_ref());
-        if matches.is_empty()
-            && matches!(target.source, Source::Positional(_) | Source::Named(_))
-        {
+        if matches.is_empty() && matches!(target.source, Source::Positional(_) | Source::Named(_)) {
             return None;
         }
         let mut state = ScrollState::new();
