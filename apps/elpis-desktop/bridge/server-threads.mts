@@ -4,7 +4,7 @@ import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
 import { createHash } from "node:crypto";
 import { readProjectLedger } from "./project-ledger.mts";
-import type { ListedThread } from "./client-thread-list.mts";
+import { isArchivedThread, type ListedThread } from "./client-thread-list.mts";
 import { isAgentRun } from "../lib/agent-runs.mts";
 import { readPins, PINS_KEY } from "../lib/pins.ts";
 import { readProjects } from "../lib/projects.ts";
@@ -236,7 +236,7 @@ export async function handleThreadRoutes(
             ));
             const hidden = await state.automations?.discoveryThreadIds(rows.filter(row => row !== undefined));
             for (const row of rows)
-              if (row && !row.archived && row.archivedAt == null && !row.ephemeral && !isAgentRun(row) && !hidden?.has(row.id) &&
+              if (row && !isArchivedThread(row) && !row.ephemeral && !isAgentRun(row) && !hidden?.has(row.id) &&
                   (row.desktopAccess.mode !== "unavailable" || row.status?.type === "active"))
                 visible.push(row);
           }

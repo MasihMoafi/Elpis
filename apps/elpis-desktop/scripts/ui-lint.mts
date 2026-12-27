@@ -13,7 +13,10 @@ const local: { rule: string; file: string; line: number; msg: string }[] = [];
 function checkStyles(file: string, css: string) {
   const styles = css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, part => part.replace(/[^\n]/g, ' '));
   const fixedSize = /(?<![\w-])font-size\s*:\s*(?!0+(?:\.0+)?[a-z])(?:\d*\.)?\d+(?:px|rem|pt)\b/gi;
-  const literalColour = /(?<![\w-])(?:color|background(?:-color)?|border-color|outline-color|fill|stroke)\s*:\s*(?:#[\da-f]{3,8}\b|(?:rgba?|hsla?|oklch|oklab|lch|lab)\(\s*[.\d]|(?:black|white)\b)/gi;
+  const literalColour = new RegExp(
+    String.raw`(?<![\w-])(?:color|background(?:-color)?|border-color|outline-color|fill|stroke)\s*:\s*` +
+    String.raw`(?:#[\da-f]{3,8}\b|(?:rgba?|hsla?|oklch|oklab|lch|lab)\(\s*[.\d]|(?:black|white)\b)`, 'gi',
+  );
   function report(pattern: RegExp, rule: string, msg: string) {
     for (const match of styles.matchAll(pattern)) {
       const line = styles.slice(0, match.index).split('\n').length;

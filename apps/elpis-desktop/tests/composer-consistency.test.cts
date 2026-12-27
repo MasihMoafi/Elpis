@@ -330,7 +330,7 @@ test('showing Fast from the right-click menu keeps a running chat’s confirmed 
   await fast.hover();
   assert.equal(await fast.isDisabled(), true);
   assert.equal(await fast.getAttribute('aria-pressed'), 'true');
-  assert.match(await fast.getAttribute('title'), /Fast is on.*unavailable/);
+  await page.getByRole('tooltip').filter({ hasText: 'Fast is on. Speed changes are unavailable for this model.' }).waitFor();
   assert.equal(await fast.evaluate((button: HTMLElement) => getComputedStyle(button).opacity), '1');
   assert.equal(await composer.inputValue(), 'Keep this draft — ادامه بده');
   assert.deepEqual(f.posts.filter(({ path }: { path: string }) => /\/(service-tier|turns|steer|settings)$/.test(path)), []);
@@ -371,7 +371,7 @@ test('Fast stays on screen, switched off with its reason, when the chat model of
   assert.equal(await fast.isDisabled(), true, 'a model without a Fast tier cannot switch Fast on');
   assert.equal(await fast.getAttribute('aria-pressed'), 'false');
   await fast.hover();
-  assert.match(await fast.getAttribute('title'), /not offered for this model/);
+  await f.page.getByRole('tooltip').filter({ hasText: 'Fast is not offered for this model.' }).waitFor();
   await f.page.locator('.composer').evaluate((element: HTMLElement) => { element.style.width = '520px'; });
   await fast.waitFor({ state: 'hidden' });
   await f.page.getByRole('button', { name: 'Add files and more' }).click();
