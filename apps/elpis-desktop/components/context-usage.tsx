@@ -357,7 +357,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
           }
         />
         {threadId && (reminder || (capacity && capacity >= REMINDER_TOKENS)) && (
-          <label className="flex items-center gap-[var(--space-3)] px-[var(--space-4)] py-[var(--space-1)]">
+          <label className="context-ledger-reminder">
             <Switch
               size="sm"
               checked={reminder !== null}

@@ -1,4 +1,4 @@
-import type { ComposerPanel, PendingCompaction } from "@/lib/use-composer-panels";
+import type { ComposerPanel } from "@/lib/use-composer-panels";
 import type { Dispatch, SetStateAction } from "react";
 import type { SettingsDestination } from "@/components/settings-view";
 import type { ReviewTarget } from "@/components/slash-panels";
@@ -8,7 +8,6 @@ import { configDestination } from "@/lib/config-sections";
 import { errorText } from "@/lib/error-text.mts";
 import { INIT_PROMPT } from "@/lib/init-prompt";
 import { lastReply } from "@/lib/slash";
-import { compactBeforeFollowUps } from "@/lib/follow-ups";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type CommandInputs = {
@@ -41,8 +40,7 @@ type CommandInputs = {
   forkFrom: (thread: Thread, lastTurnId: string, lastItemId?: string) => Promise<void>;
   continues: boolean;
   send: (own?: string) => Promise<void>;
-  compactChat: (thread: Thread, guidance?: string) => void;
-  setQueuedCompact: Setter<PendingCompaction[]>;
+  requestCompaction: (threadId: string, args?: string) => void;
   setSlashNotice: Setter<string>;
   turnSmartPruneOn: () => Promise<void>;
   planMode: boolean;
@@ -85,8 +83,7 @@ export function createSlashCommands({
   forkFrom,
   continues,
   send,
-  compactChat,
-  setQueuedCompact,
+  requestCompaction,
   setSlashNotice,
   turnSmartPruneOn,
   planMode,
@@ -226,29 +223,11 @@ export function createSlashCommands({
     {
       name: "compact",
       description: idle
-        ? "compact now, or add words to guide the summary"
-        : "compact when this turn finishes, or add words to guide the summary",
+        ? "compact now, add summary guidance or set a threshold with /compact 200k"
+        : "compact after this reply, add guidance or set a threshold with /compact 200k",
       available: writable,
       args: true,
-      run: text => {
-        if (!selected) return;
-        // The terminal reads a lone number as its pressure setting; this app has no such setting to save.
-        if (text && /^\d+(\.\d+)?%?$/.test(text)) {
-          setSlashNotice(
-            "A number sets the terminal's pressure compaction, which this app does not save. Compact now, or add words to guide the summary.",
-          );
-          return;
-        }
-        if (idle) compactChat(selected, text);
-        else {
-          if (activeTurn) compactBeforeFollowUps(selected.id, activeTurn);
-          setQueuedCompact(previous => [
-            ...previous.filter(item => item.threadId !== selected.id),
-            { threadId: selected.id, ...(text === undefined ? {} : { guidance: text }) },
-          ]);
-          setSlashNotice("Compacts when Elpis finishes this turn.");
-        }
-      },
+      run: text => { if (selected) requestCompaction(selected.id, text); },
     },
     {
       name: "prune",

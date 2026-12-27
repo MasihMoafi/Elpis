@@ -50,16 +50,19 @@ for (const items of Object.values(queues))
       item.imageRead = { names, state: "interrupted" };
     }
 const listeners = new Set<() => void>();
-type Delivery = { id: string; halted: boolean };
+type Delivery = { id: string; halted: boolean; observedTurn?: string };
 const pending = new Map<string, Delivery>();
 // A normal completion releases one message. It can arrive before a steer says it was compacting.
 const completed = new Map<string, string>();
 const stopping = new Map<string, string>();
-const beforeCompaction = new Map<string, string>();
+const beforeCompaction = new Set<string>();
+// The start receipt can arrive before the first turn event. The chat is not idle in that gap.
+const acceptedFollowUps = new Map<string, string>();
 const compacting = new Map<string, symbol>();
 
 // /compact only acknowledges the request. Its turn can start after that response.
 export function beginCompaction(threadId: string) {
+  beforeCompaction.delete(threadId);
   const request = Symbol();
   compacting.set(threadId, request);
   completed.delete(threadId);
@@ -76,8 +79,13 @@ export function useAwaitingCompaction(threadId: string) {
 }
 
 /** When /compact and a message both wait for this turn, compact first. */
-export function compactBeforeFollowUps(threadId: string, turnId: string) {
-  beforeCompaction.set(threadId, turnId);
+export function compactBeforeFollowUps(threadId: string) {
+  beforeCompaction.add(threadId);
+}
+
+export function useNextCompaction<T extends { threadId: string }>(idle: T[]) {
+  return useSyncExternalStore(subscribe, () => idle.find(({ threadId }) =>
+    !pending.has(threadId) && !acceptedFollowUps.has(threadId) && !awaitingCompaction(threadId)), () => undefined);
 }
 
 export function stopQueuedDelivery(threadId: string, turnId: string) {
@@ -94,6 +102,7 @@ export function releaseQueuedStop(threadId: string, turnId: string) {
 export function pauseQueuedDeliveries() {
   completed.clear();
   compacting.clear();
+  acceptedFollowUps.clear();
   notify();
   for (const sending of pending.values()) sending.halted = true;
 }
@@ -241,6 +250,8 @@ async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: strin
       // A steer can return an empty acknowledgement. A new turn must have an identity.
       if (!activeTurnId && !reply.turn?.id)
         throw new Error("Elpis did not acknowledge the new turn. Check the conversation before retrying.");
+      if (!activeTurnId && reply.turn?.id && sending.observedTurn !== reply.turn.id)
+        acceptedFollowUps.set(threadId, reply.turn.id);
       activeTurnId = reply.turn?.id ?? reply.turnId ?? activeTurnId;
       try {
         await set(threadId, queuedFollowUps(threadId).filter(entry => entry.id !== item.id), true);
@@ -269,6 +280,11 @@ export async function sendQueuedFollowUp(method: string, params: {
 }) {
   const { threadId, turn } = params;
   if (!threadId || !turn) return;
+  if ((method === "turn/started" || method === "turn/completed") && turn.id) {
+    const sending = pending.get(threadId);
+    if (sending) sending.observedTurn = turn.id;
+    if (acceptedFollowUps.get(threadId) === turn.id) acceptedFollowUps.delete(threadId);
+  }
   if (method === "turn/started") {
     completed.delete(threadId);
     if (stopping.get(threadId) !== turn.id) stopping.delete(threadId);
@@ -278,8 +294,7 @@ export async function sendQueuedFollowUp(method: string, params: {
   if (compacting.delete(threadId)) notify();
   const id = turn.id ?? "";
   const stopped = stopping.get(threadId) === id;
-  const compactNext = beforeCompaction.get(threadId) === id;
-  beforeCompaction.delete(threadId);
+  const compactNext = beforeCompaction.has(threadId);
   releaseQueuedStop(threadId, id);
   if (stopped || turn.status !== "completed" || turn.error) {
     completed.delete(threadId);

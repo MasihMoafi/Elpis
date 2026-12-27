@@ -599,6 +599,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .context-ledger-row[data-category="free"] { color:var(--muted-foreground); }
 .context-ledger-row[data-category="free"] .context-ledger-row-share { color:inherit; }
 .context-ledger-row[data-category="free"]::before { background:var(--muted); box-shadow:inset 0 0 0 1px var(--border); }
+.context-ledger-reminder { display:flex; align-items:center; gap:var(--space-3); padding:var(--space-1) var(--space-4); }
 .context-ledger-compact { display:flex; justify-content:flex-end; padding:4px var(--space-4) 0; }
 /* Markdown adds newlines around a loose list's paragraphs. Preserving them on the list item
  * creates a blank line before its first paragraph and strands the marker above the text. */

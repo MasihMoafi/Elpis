@@ -9,7 +9,7 @@ const { chromium } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright
 const { untilTrue }: { untilTrue(read: () => Promise<unknown>, message: string): Promise<void> } = require('./controls.cts');
 const root = path.resolve(__dirname, '../out');
 const INIT_PROMPT_FILE = path.resolve(__dirname, '../../../codex-rs/tui/assets/prompt_for_init_command.md');
-type Locator = { locator(selector: string): Locator; getByRole(role: string, options?: object): Locator; filter(options: object): Locator; first(): Locator; waitFor(options?: object): Promise<void>; click(): Promise<void>; count(): Promise<number>; fill(value: string): Promise<void>; press(key: string): Promise<void>; inputValue(): Promise<string>; isVisible(): Promise<boolean>; textContent(): Promise<string | null>; getAttribute(name: string): Promise<string | null>; evaluateAll<T>(fn: (elements: HTMLInputElement[]) => T): Promise<T> };
+type Locator = { locator(selector: string): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string, options?: object): Locator; filter(options: object): Locator; first(): Locator; waitFor(options?: object): Promise<void>; click(): Promise<void>; count(): Promise<number>; fill(value: string): Promise<void>; press(key: string): Promise<void>; inputValue(): Promise<string>; isVisible(): Promise<boolean>; textContent(): Promise<string | null>; getAttribute(name: string): Promise<string | null>; evaluateAll<T>(fn: (elements: HTMLInputElement[]) => T): Promise<T> };
 type Page = {
   waitForEvent(event: 'download'): Promise<{ suggestedFilename(): string; path(): Promise<string> }>;
   locator(selector: string, options?: object): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string, options?: object): Locator; setDefaultTimeout(ms: number): void; on(event: string, cb: (error: Error) => void): void; goto(url: string): Promise<void>; evaluate<T>(fn: () => T): Promise<T>; evaluate<T, A>(fn: (arg: A) => T, arg: A): Promise<T>; screenshot(options: object): Promise<void>; route(pattern: string, handler: (route: { fulfill(options: object): Promise<void> }) => Promise<void>): Promise<void>; unroute(pattern: string): Promise<void>; keyboard: { type(text: string): Promise<void>; press(key: string): Promise<void> } };
@@ -30,6 +30,7 @@ const models = [
   { id: 'sonnet', model: 'gpt-6-sonnet', displayName: 'Sonnet', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] },
 ];
 const commits = [{ sha: 'a'.repeat(40), subject: 'Fix the cache' }, { sha: 'b'.repeat(40), subject: 'Add the cache' }];
+let holdNextTurn: Promise<void> | undefined;
 let server: import('node:http').Server, browser: Browser, url: string, showMatilda = false, freshMatildaCreated = false, matildaBusy = false; const posts: { path: string; body: unknown }[] = [], clients = new Set<import('node:http').ServerResponse>();
 const emit = (method: string, params: unknown) => { for (const client of clients) client.write(`event: message\ndata: ${JSON.stringify({ method, params })}\n\n`); };
 /** What the engine reports after a command starts a turn: it starts, produces these items, and ends. */
@@ -60,7 +61,13 @@ before(async () => {
     if (route.pathname === '/api/threads/chat/git') return json(route.searchParams.get('view') === 'diff' ? { diff: 'diff --git a/cache.txt b/cache.txt\n+fixed line\n', truncated: false } : { branches: ['feature', 'main'], current: 'feature', commits });
     if (route.pathname === '/api/threads/chat/compact') { turnAfter('chat', 'compact-turn', [{ id: 'compaction', type: 'contextCompaction' }]); return json({}); }
     if (route.pathname === '/api/threads/chat/review') { turnAfter('chat', 'review-turn', [{ id: 'review-done', type: 'exitedReviewMode', review: 'No problems found in the cache.' }]); return json({ turn: { id: 'review-turn' }, reviewThreadId: 'chat' }); }
-    if (route.pathname === '/api/threads/chat/turns' || route.pathname === '/api/threads/created/turns') { const id = `turn-${posts.filter(post => post.path.endsWith('/turns')).length + 1}`, threadId = route.pathname.split('/')[3]; assert.ok(threadId); turnAfter(threadId, id); return json({ turn: { id } }); }
+    if (route.pathname === '/api/threads/chat/turns' || route.pathname === '/api/threads/created/turns') { const id = `turn-${posts.filter(post => post.path.endsWith('/turns')).length + 1}`, threadId = route.pathname.split('/')[3]; assert.ok(threadId);
+      if (holdNextTurn) {
+        const hold = holdNextTurn;
+        holdNextTurn = undefined;
+        await hold;
+      } else turnAfter(threadId, id);
+      return json({ turn: { id } }); }
     const read = route.pathname.match(/^\/api\/threads\/(chat|fork|created|matilda|matilda-fresh)(\/resume)?$/);
     if (read) {
       const key = read[1]; assert.ok(key); const thread = ({ chat, fork, created, matilda, 'matilda-fresh': freshMatilda } as Record<string, object>)[key];
@@ -240,6 +247,7 @@ test('/compact typed while a turn runs is not sent as a message; it compacts whe
     emit('turn/started', { threadId: 'chat', turn: { id: 'running' } });
     await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
     await run('/compact keep the API names');
+    await run('/compact'); // A duplicate must preserve the original guidance.
     await page.getByText('Compacts when Elpis finishes this turn.', { exact: true }).waitFor();
     assert.equal(sentTo('/api/threads/chat/compact').length, 0, 'nothing compacts mid-turn');
     assert.equal(sentTo('/api/threads/chat/steer').length + turns().length, 0, 'the command is not sent to the agent');
@@ -442,7 +450,7 @@ for (const status of ['completed', 'interrupted']) test(`Enter during a slow /co
   } finally { await context.close(); }
 });
 
-test('a refused numeric /compact cannot hold a queued message', async () => {
+test('a refused percentage /compact cannot hold a queued message', async () => {
   const { page, context, composer, openChat, run } = await open();
   try {
     await openChat();
@@ -452,9 +460,116 @@ test('a refused numeric /compact cannot hold a queued message', async () => {
     await composer.press('Control+Enter');
     await page.getByRole('list', { name: 'Queued follow-ups' }).waitFor();
     await run('/compact 75%');
-    await page.getByText('A number sets the terminal', { exact: false }).waitFor();
+    await page.getByText('Use a positive whole number', { exact: false }).waitFor();
     emit('turn/completed', { threadId: 'chat', turn: { id: 'working', status: 'completed' } });
     assert.deepEqual(await posted('/api/threads/chat/turns', 1), { text: 'after the run' });
     assert.equal(sentTo('/api/threads/chat/compact').length, 0);
+  } finally { await context.close(); }
+});
+
+const usage = (totalTokens: number | null, threadId = 'chat') =>
+  emit('thread/tokenUsage/updated', { threadId, tokenUsage: { last: { totalTokens }, total: { totalTokens: 900000 }, modelContextWindow: 200000 } });
+
+test('/compact 200 lets a queued send start below threshold and waits for it before compacting once', async () => {
+  const { page, context, composer, openChat, run, errors } = await open();
+  let release!: () => void;
+  holdNextTurn = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await openChat();
+    emit('turn/started', { threadId: 'chat', turn: { id: 'working' } });
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+    await run('/compact 200');
+    await page.getByText('Compacts this chat once at 200,000 tokens', { exact: false }).waitFor();
+    usage(null);
+    usage(220000, 'child');
+    usage(199999);
+    for (const text of ['first', 'second', 'third']) {
+      await composer.fill(text);
+      await composer.press('Control+Enter');
+    }
+    emit('turn/completed', { threadId: 'chat', turn: { id: 'working', status: 'completed' } });
+    assert.deepEqual(await posted('/api/threads/chat/turns', 1), { text: 'first' });
+    usage(200000);
+    usage(200001);
+    await page.getByRole('button', { name: 'Context window: 100% used', exact: true }).waitFor();
+    release();
+    await page.getByRole('list', { name: 'Queued follow-ups' }).getByText('first', { exact: true }).waitFor({ state: 'detached' });
+    assert.equal(sentTo('/api/threads/chat/compact').length, 0, 'wait for the acknowledged turn to run');
+    emit('turn/started', { threadId: 'chat', turn: { id: 'turn-2' } });
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+    assert.equal(sentTo('/api/threads/chat/compact').length, 0);
+    emit('turn/completed', { threadId: 'chat', turn: { id: 'turn-2', status: 'completed' } });
+    await posted('/api/threads/chat/turns', 3);
+    assert.deepEqual(posts.filter(post => /\/(compact|turns|steer)$/.test(post.path)).map(post => post.body),
+      [{ text: 'first' }, {}, { text: 'second' }, { text: 'third' }]);
+    assert.deepEqual(errors, []);
+  } finally { release(); holdNextTurn = undefined; await context.close(); }
+});
+
+test('/compact 200k reads current usage even if the ring is hidden and ignores duplicate requests while starting', async () => {
+  const { page, context, openChat, run } = await open();
+  try {
+    await page.evaluate(() => {
+      const key = 'elpis-preferences-v1';
+      localStorage.setItem(key, JSON.stringify({ showContextUsage: false }));
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    });
+    await openChat();
+    await page.locator('.composer .context-ring').waitFor({ state: 'detached' });
+    await page.route('**/api/threads/chat/context', route => route.fulfill({ json: { threadId: 'chat', ledger: { used: 201000, window: 300000, categories: [] } } }));
+    let requested = 0;
+    await page.route('**/api/threads/chat/compact', async route => { requested++; await route.fulfill({ json: {} }); });
+    await run('/compact 200k');
+    await untilTrue(async () => requested === 1, 'already over threshold');
+    usage(220000);
+    await run('/compact');
+    await page.getByText('Compaction already requested.', { exact: true }).waitFor();
+    assert.equal(requested, 1);
+    assert.equal(turns().length, 0);
+  } finally { await context.close(); }
+});
+
+test('/compact cancel disarms this chat and a stale high reading cannot override newer live usage', async () => {
+  const { page, context, openChat, run } = await open();
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await openChat();
+    let reading = false;
+    await page.route('**/api/threads/chat/context', async route => {
+      reading = true;
+      await delayed;
+      await route.fulfill({ json: { threadId: 'chat', ledger: { used: 250000, window: 300000, categories: [] } } });
+    });
+    await run('/compact 200');
+    await untilTrue(async () => reading, 'reading current context');
+    usage(190000);
+    await page.getByRole('button', { name: 'Context window: 95% used', exact: true }).waitFor();
+    release();
+    await run('/compact cancel');
+    await page.getByText('Context threshold cancelled.', { exact: true }).waitFor();
+    usage(250000);
+    await run('/compact cancel');
+    await page.getByText('No context threshold set.', { exact: true }).waitFor();
+    assert.equal(sentTo('/api/threads/chat/compact').length + turns().length, 0);
+  } finally { release(); await context.close(); }
+});
+
+test('a live threshold belongs to the original chat after switching and is consumed by one compaction', async () => {
+  const { page, context, openChat, composer, run } = await open();
+  try {
+    await openChat();
+    await run('/compact 200k');
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    await composer.fill('Draft in another chat');
+    usage(200000);
+    assert.deepEqual(await posted('/api/threads/chat/compact', 1), {});
+    await openChat();
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor({ state: 'detached' });
+    usage(220000);
+    await run('/compact cancel');
+    await page.getByText('No context threshold set.', { exact: true }).waitFor();
+    assert.equal(sentTo('/api/threads/chat/compact').length, 1);
+    assert.equal(turns().length, 0);
   } finally { await context.close(); }
 });

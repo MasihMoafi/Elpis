@@ -51,7 +51,9 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm run -s build
+          node --test tests/follow-ups.test.mts
           node --test --test-concurrency=2 tests/{context-files,context-ring-contrast,elpis-features}.test.cts
+          node --test --test-name-pattern='compact|compaction|context threshold|live threshold' tests/{slash-commands,preferences}.test.cts
           node --test --test-name-pattern='a continued chat hides|a continued chat can hide|a failed local hide' tests/rewind-parity.test.cts
           node --test --test-name-pattern='a context reminder follows' desktop/state.test.cts
           if [[ "${{ inputs.context_only }}" == 'true' ]]; then exit 0; fi
