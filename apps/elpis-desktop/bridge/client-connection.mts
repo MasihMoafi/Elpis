@@ -2,6 +2,7 @@ import { canReleaseStatus } from "./client-thread-read.mts";
 import { internal_rpc } from "./client-rpc.mts";
 export { internal_browserOptions, internal_rpc } from "./client-rpc.mts";
 import { readDesktopMessage } from "./client-wire.mts";
+import { observeDesktopTurn } from "./client-turn-origin.mts";
 import { BridgeError, threadId } from "./validate.mts";
 import { randomUUID } from "node:crypto";
 import { smartPruneSnapshot, tokenUsageSnapshot } from "./elpis-features.mts";
@@ -25,6 +26,7 @@ import type { DesktopClient } from "./client.mts";
 import type { ApprovalParams, ClientSocket, ClientState } from "./client-state.mts";
 
 export function internal_bind(this: DesktopClient, clientState: ClientState, socket: ClientSocket) {
+  clientState.desktopTurns.clear();
   socket.on("message", data => {
     if (socket === clientState.socket) internal_receive.call(this, clientState, data);
   });
@@ -96,6 +98,7 @@ function internal_disconnect(this: DesktopClient, clientState: ClientState) {
   clientState.approvals.clear();
   clientState.checkingApprovals.clear();
   clientState.owned.clear();
+  clientState.desktopTurns.clear();
   clientState.historyOnly.clear();
   clientState.attaching.clear();
   clientState.context.clear();
@@ -264,7 +267,8 @@ function internal_receive(this: DesktopClient, clientState: ClientState, raw: un
     clientState.delegationContexts.delete(id);
   if (id && ["turn/started", "turn/completed", "thread/status/changed"].includes(message.method))
     clientState.turnRevisions.set(id, (clientState.turnRevisions.get(id) ?? 0) + 1);
-  // A dynamic tool call belongs to the connection that registered the tool (the router's sessions); this window has none.
+  observeDesktopTurn(clientState, message);
+  // Other dynamic requests belong to the connection that registered the tool.
   if (message.id !== undefined && message.method === "item/tool/call") return;
   if (message.id !== undefined) {
     const request = { ...message, id: message.id, method: message.method };

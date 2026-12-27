@@ -19,6 +19,7 @@ import type {
   tokenUsageSnapshot,
 } from "./elpis-features.mts";
 import { BoundedCache } from "./bounded-cache.mts";
+import type { DesktopTurnOrigin } from "./client-turn-origin.mts";
 
 type PendingRpc = {
   resolve(value: unknown): void;
@@ -112,6 +113,7 @@ export class ClientState {
   pending = new Map<string | number, PendingRpc>();
   localAccount: Promise<RpcResponse<"account/read">> | null = null;
   owned = new Set<unknown>();
+  readonly desktopTurns = new Map<unknown, DesktopTurnOrigin>();
   known = new Set<unknown>();
   models = new Set<unknown>();
   historyOnly = new Set<unknown>();

@@ -117,6 +117,7 @@ export const productionFiles = [
   "bridge/client-rollout-cache.mts",
   "bridge/client-rpc.mts",
   "bridge/client-turns.mts",
+  "bridge/client-turn-origin.mts",
   "bridge/client-changes.mts",
   "bridge/client-mutation.mts",
   "bridge/client-approvals.mts",

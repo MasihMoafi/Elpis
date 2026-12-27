@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { startDesktopServer } from "./server.mts";
-import { required, ROOT, CHILD, CREATED, MODEL, fixture } from "./bridge.fixtures.mts";
+import { required, ROOT, CHILD, CREATED, FORK, MODEL, fixture } from "./bridge.fixtures.mts";
 import type { ApprovalEvent } from "./bridge.fixtures.mts";
 
 async function session(t: import("node:test").TestContext, client: ReturnType<typeof fixture>["client"]) {
@@ -463,4 +463,100 @@ test("provider history cursors fit the HTTP query and stay bound to their chat (
     index.data.map((row: { turnId: string }) => row.turnId),
     ["oldest", "newest"],
   );
+});
+
+function mailboxCalls(socket: ReturnType<typeof fixture>["socket"]) {
+  const call = (id: string, threadId: string, turnId: string, tool = "session_inbox", namespace: string | null = null) =>
+    socket.emit("message", JSON.stringify({ id, method: "item/tool/call", params: {
+      threadId, turnId, callId: "call-" + id, namespace, tool, arguments: tool === "session_message" ? { message: "private" } : {},
+    } }));
+  const replies = () => socket.sent.filter(row => !row.method && row.id !== undefined);
+  const refusal = (id: string) => ({ id, result: {
+    success: false, contentItems: [{ type: "inputText", text: "Sibling mailbox unavailable." }],
+  } });
+  return { call, replies, refusal };
+}
+
+test("a resumed desktop turn refuses inherited mail tools and leaves watched helpers and router calls alone", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  const { call, replies, refusal } = mailboxCalls(socket);
+  await client.initialize();
+  const watched = await client.resume(CHILD, {});
+  assert.equal(watched.activeTurnId, "running-turn");
+  await client.resume(ROOT, {});
+  await client.send(ROOT, { text: "Continue the saved chat" });
+  socket.emit("message", JSON.stringify({ method: "turn/started", params: {
+    threadId: CHILD, turn: { id: "running-turn", model: MODEL },
+  } }));
+  call("watched", CHILD, "running-turn", "session_message");
+  call("wrong-thread", CHILD, "new-turn");
+  call("wrong-turn", ROOT, "another-turn");
+  call("router", ROOT, "new-turn", "router_tool");
+  call("namespace", ROOT, "new-turn", "session_inbox", "router");
+  call("read", ROOT, "new-turn");
+  call("post", ROOT, "new-turn", "session_message");
+  assert.deepEqual(replies(), [refusal("read"), refusal("post")]);
+  socket.emit("message", JSON.stringify({ method: "turn/completed", params: {
+    threadId: ROOT, turn: { id: "new-turn", status: "completed" },
+  } }));
+  call("finished", ROOT, "new-turn");
+  assert.deepEqual(replies(), [refusal("read"), refusal("post")]);
+  assert.equal(client.pendingApprovals.length, 0);
+});
+
+test("only the correct desktop start receipt settles early mailbox calls, even with another start pending", async t => {
+  const { client, socket, threads } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  required(threads.get(CHILD)).status = { type: "idle" };
+  const { call, replies, refusal } = mailboxCalls(socket);
+  const fork = Promise.withResolvers<string>(), other = Promise.withResolvers<string>();
+  const send = socket.send;
+  socket.send = raw => {
+    const request = JSON.parse(raw);
+    if (request.method !== "turn/start") return send(raw);
+    (request.params.threadId === FORK ? fork : other).resolve(request.id);
+  };
+  const sending = client.send(ROOT, { text: "Other pending work" });
+  const otherRequest = await Promise.race([other.promise, sending.then(() => assert.fail("Missing ordinary start"))]);
+  const continuing = client.send(CHILD, { text: "Continue", continueAs: "Saved helper" });
+  const forkRequest = await Promise.race([fork.promise, continuing.then(() => assert.fail("Missing fork start"))]);
+  required(threads.get(FORK)).status = { type: "active" };
+  call("pending", ROOT, "fork-turn");
+  call("foreign", FORK, "other-turn");
+  call("closed", FORK, "fork-turn");
+  socket.emit("message", JSON.stringify({ method: "serverRequest/resolved", params: { threadId: FORK, requestId: "closed" } }));
+  call("early", FORK, "fork-turn", "session_message");
+  socket.emit("message", JSON.stringify({ method: "turn/completed", params: { threadId: FORK, turn: { id: "older-turn" } } }));
+  assert.deepEqual(replies(), []);
+  socket.emit("message", JSON.stringify({ id: forkRequest, result: { turn: { id: "fork-turn", status: "inProgress" } } }));
+  await continuing;
+  assert.deepEqual(replies(), [refusal("early")]);
+  const failed = assert.rejects(sending, /refused/);
+  socket.emit("message", JSON.stringify({ id: otherRequest, error: { code: -32600, message: "start refused" } }));
+  await failed;
+  call("refused", ROOT, "fork-turn");
+  call("still-live", FORK, "fork-turn");
+  assert.deepEqual(replies(), [refusal("early"), refusal("still-live")]);
+});
+
+test("releasing a subscription and disconnecting both forget desktop mailbox ownership", async t => {
+  const { client, socket, threads } = fixture();
+  t.after(() => client.close());
+  const { call, replies, refusal } = mailboxCalls(socket);
+  await client.initialize();
+  await client.createThread({});
+  await client.send(CREATED, { text: "First task" });
+  call("initial", CREATED, "new-turn");
+  required(threads.get(CREATED)).status = { type: "idle" };
+  await client.resume(ROOT, {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(socket.sent.some(row => row.method === "thread/unsubscribe" && row.params?.threadId === CREATED));
+  call("released", CREATED, "new-turn");
+  await client.send(ROOT, { text: "Second task" });
+  call("current", ROOT, "new-turn");
+  socket.emit("close");
+  call("disconnected", ROOT, "new-turn");
+  assert.deepEqual(replies(), [refusal("initial"), refusal("current")]);
 });
