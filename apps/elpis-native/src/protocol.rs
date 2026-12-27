@@ -224,12 +224,19 @@ impl Protocol {
     }
 
     pub fn receive(&mut self, message: Value) -> Output {
-        if message.get("method").is_some() {
+        if let Some(method) = message.get("method") {
             if let Some(id) = message.get("id") {
-                return (
-                    vec![json!({"id":id, "error":{"code":-32601,"message":"Unsupported request"}})],
-                    vec![],
-                );
+                // Server requests use a separate id space. Never echo proposed changes or grants.
+                let response = match method.as_str().unwrap_or_default() {
+                    "item/fileChange/requestApproval" | "item/commandExecution/requestApproval" => {
+                        json!({"id":id, "result":{"decision":"decline"}})
+                    }
+                    "item/permissions/requestApproval" => {
+                        json!({"id":id, "result":{"permissions":{}, "scope":"turn"}})
+                    }
+                    _ => json!({"id":id, "error":{"code":-32601,"message":"Unsupported request"}}),
+                };
+                return (vec![response], vec![]);
             }
             return (vec![], self.notify(message).unwrap_or_default());
         }

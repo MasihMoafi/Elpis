@@ -115,6 +115,15 @@ jobs:
             echo "Native trial $trial"
             timeout 150s xvfb-run -a -s '-screen 0 1440x1000x24' bash tests/engine-window.sh
           done
+      - name: Verify the draft, caret and selection survive a second reply and restart
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          ELPIS_DAILY_TYPING: '1'
+          ELPIS_TEST_ENGINE: ${{ runner.temp }}/elpis
+        run: timeout 150s xvfb-run -a -s '-screen 0 1440x1000x24' bash tests/engine-window.sh
+      - name: Cancel an edit before its receipt and reject a stale approval on reconnect
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: timeout 90s xvfb-run -a -s '-screen 0 1440x1000x24' bash tests/native-edit-window.sh
       - name: Keep the synthetic window captures for review
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

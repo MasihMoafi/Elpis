@@ -134,6 +134,47 @@ fn rejected(request: &Value) -> Value {
 }
 
 #[test]
+fn read_only_requests_are_declined_without_echoing_arguments_or_resolving_our_turn() {
+    let mut protocol = connected();
+    let turn = first_turn(&mut protocol);
+    // Both peers can have an outstanding request with the same numeric id.
+    let id = &turn["id"];
+    for (method, result) in [
+        (
+            "item/fileChange/requestApproval",
+            json!({"decision":"decline"}),
+        ),
+        (
+            "item/commandExecution/requestApproval",
+            json!({"decision":"decline"}),
+        ),
+        (
+            "item/permissions/requestApproval",
+            json!({"permissions":{}, "scope":"turn"}),
+        ),
+    ] {
+        let (responses, events) = protocol.receive(json!({
+            "method":method, "id":id, "params":{"reason":"private", "grantRoot":"/project"}
+        }));
+        assert_eq!(responses, [json!({"id":id, "result":result})]);
+        assert!(events.is_empty());
+    }
+    let (responses, events) = protocol.receive(json!({
+        "method":"unknown/requestApproval", "id":"foreign", "params":{"text":"private"}
+    }));
+    assert_eq!(
+        responses,
+        [json!({"id":"foreign", "error":{"code":-32601,"message":"Unsupported request"}})]
+    );
+    assert!(events.is_empty());
+    assert_quiet(protocol.receive(started(&turn, "one")));
+    only_request(
+        protocol.command(Command::Stop { id: "chat".into() }).0,
+        "turn/interrupt",
+    );
+}
+
+#[test]
 fn rejected_stop_keeps_the_turn_busy_recovers_output_and_allows_retry() {
     let mut protocol = connected();
     let turn = first_turn(&mut protocol);

@@ -3,6 +3,15 @@
 set -euo pipefail
 : "${ELPIS_TEST_ENGINE:?set an absolute engine path}" "${DISPLAY:?run under xvfb-run}"
 [[ $ELPIS_TEST_ENGINE = /* && -x $ELPIS_TEST_ENGINE ]]
+daily_typing=${ELPIS_DAILY_TYPING:-0}
+frame_prefix=engine
+if [[ $daily_typing == 1 ]]; then
+    if [[ -n ${ELPIS_MEMORY_MODULE:-} ]]; then
+        echo 'Run typing separately from the five-chat memory trials' >&2
+        exit 1
+    fi
+    frame_prefix=engine-typing
+fi
 cd "$(dirname "$0")/.."
 mkdir -p frames
 umask 077
@@ -14,11 +23,20 @@ cleanup() {
     local result=$?
     set +e
     if (( result )); then
-        timeout 5 import -window root frames/engine-failure.png
-        cat "$scratch"/{screen,requests,app.log,provider.log} >&2
+        if [[ $daily_typing == 1 ]]; then
+            echo "Typing check failed during ${stage:-startup}" >&2
+            if [[ -n ${pid:-} && -n ${window:-} ]]; then
+                timeout 5 import -window "$window" "frames/$frame_prefix-failure.png"
+            fi
+            if [[ -e $scratch/draft-leaked ]]; then echo 'Provider received unsent draft text' >&2; fi
+            cat "$scratch/provider.log" >&2
+        else
+            timeout 5 import -window root frames/engine-failure.png
+            cat "$scratch"/{screen,requests,app.log,provider.log} >&2
+        fi
     fi
     if [[ -n ${pid:-} ]]; then
-        kill -KILL -- "-$pid" 2>/dev/null
+        kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
     fi
     if [[ -n ${provider:-} ]]; then
@@ -30,6 +48,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 mkdir -p "$profile/engine" "$scratch"/{runtime,home,project}
+if [[ $daily_typing == 1 ]]; then
+    persian='پیش‌نویس امروز'
+    english='mapledraft'
+    printf '%s\n' "$persian" "$english" >"$scratch/draft-markers"
+fi
 clean=(env -i PATH=/usr/bin:/bin HOME="$scratch/home" LANG=C.UTF-8)
 (
     script=$PWD/tests/provider.py
@@ -44,7 +67,7 @@ await() {
         kill -0 "$provider"
         if [[ -n ${pid:-} ]]; then kill -0 "$pid"; fi
         if (( SECONDS >= deadline )); then
-            echo "Timed out waiting for $*" >&2
+            echo "Timed out waiting for ${stage:-$*}" >&2
             exit 1
         fi
         sleep 0.1
@@ -64,7 +87,7 @@ capture() {
     local frame=$1
     shift
     await visible "$@"
-    cp "$scratch/frame.png" "frames/engine-$frame.png"
+    cp "$scratch/frame.png" "frames/$frame_prefix-$frame.png"
     echo "Visible in $frame — $*"
 }
 
@@ -93,6 +116,70 @@ saved() {
     [[ -s $state ]] && jq -e ".chats[.selected] | ($1)" "$state" >/dev/null
 }
 
+draft_saved() {
+    jq -e --arg draft "$1" --argjson busy "$2" --arg thread "$thread" '
+        .selected == 0 and (.chats | length) == 1 and
+        (.chats[0] | .thread == $thread and .draft == $draft and .busy == $busy
+            and .pending == null and .messages == [])' "$state" >/dev/null
+}
+
+clipboard_matches() {
+    timeout 2 xclip -selection clipboard -o | cmp -s - <(printf %s "$1")
+}
+
+check_selection() {
+    # A previous copy must not satisfy the check if the editor loses focus.
+    printf %s cleared | xclip -selection clipboard
+    await clipboard_matches cleared
+    xdotool key ctrl+c
+    await clipboard_matches "$1"
+}
+
+type_during_reply() {
+    stage='typing a mixed-language draft during the first delta'
+    thread=$(jq -er '.chats[.selected].thread | select(length > 0)' "$state")
+    printf %s "$persian" | xclip -selection clipboard
+    await clipboard_matches "$persian"
+    xdotool key ctrl+v
+    await draft_saved "$persian" true
+    xdotool type --delay 35 " $english old plan"
+    await draft_saved "$persian $english old plan" true
+
+    stage='selecting the middle word before the next delta'
+    xdotool key --delay 40 Left Left Left Left Left shift+Left shift+Left shift+Left
+    check_selection old
+    touch "$scratch/next-delta"
+    stage='preserving the selection as new output appears'
+    capture selected 'Summer flowers are blooming'
+    check_selection old
+    echo 'The selected word survived another visible reply delta'
+
+    stage='replacing the selection while the reply is still open'
+    xdotool type --delay 35 new
+    await draft_saved "$persian $english new plan" true
+    touch "$scratch/finish"
+    stage='preserving the draft and caret through completion'
+    await draft_saved "$persian $english new plan" false
+    xdotool type --delay 35 er
+    local draft="$persian $english newer plan"
+    await draft_saved "$draft" false
+    echo 'Replacement saved before completion and typing resumed at the same caret'
+    quit_app
+    draft_saved "$draft" false
+
+    stage='restoring the edited draft and conversation after restart'
+    start_app
+    capture restored 'Summer flowers are blooming'
+    xdotool key ctrl+a
+    check_selection "$draft"
+    quit_app
+    draft_saved "$draft" false
+    stage='checking for duplicate sends or draft disclosure'
+    jq -se '. == ["plant a garden"]' "$scratch/requests" >/dev/null
+    [[ ! -e $scratch/unexpected-auth && ! -e $scratch/draft-leaked ]]
+    echo 'Reopened the exact mixed-language draft. The provider received one user prompt.'
+}
+
 sample() {
     [[ -n ${ELPIS_MEMORY_MODULE:-} ]] || return 0
     node --input-type=module - "$pid" "$1" <<'NODE'
@@ -115,6 +202,10 @@ await saved '.draft == "plant a garden"'
 xdotool key Return
 capture streaming 'Summer flowers'
 sample streaming
+if [[ $daily_typing == 1 ]]; then
+    type_during_reply
+    exit 0
+fi
 touch "$scratch/finish"
 capture complete 'Summer flowers are blooming'
 await saved '.busy == false and (.thread | length > 0) and .pending == null'
