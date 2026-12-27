@@ -2401,6 +2401,7 @@ mod tests {
                 .list_threads(
                     10,
                     ThreadFilterOptions {
+                        included_thread_ids: None,
                         archived_only: false,
                         allowed_sources: &[],
                         model_providers: None,

@@ -539,7 +539,24 @@ jobs:
               .path == ".github/workflows/embedded-elpis-linux.yml") | .head_sha' <<< "$info")
           git merge-base --is-ancestor "$origin" HEAD
           # Never reuse a build across Rust production, bridge, toolchain or packaging source edits.
-          git diff --exit-code "$origin" HEAD -- . ':!.github/workflows/embedded-elpis-linux.yml' \
+          # This state module ends with its unit tests. Verify the complete
+          # production portion and refuse any new top-level items after it.
+          state=codex-rs/state/src/runtime/threads.rs
+          git show "$origin:$state" > "$RUNNER_TEMP/compiled-threads.rs"
+          python3 - "$RUNNER_TEMP/compiled-threads.rs" "$state" <<'PY'
+          import sys
+          from pathlib import Path
+
+          def production(path):
+              prefix, tests = Path(path).read_bytes().split(b'\n#[cfg(test)]\nmod tests {\n')
+              if not tests.endswith(b'\n}\n') or b'\n}' in tests[:-3]:
+                  raise SystemExit("Cannot isolate the final test module. Rebuild the runtime.")
+              return prefix
+
+          if production(sys.argv[1]) != production(sys.argv[2]):
+              raise SystemExit("State implementation changed. Rebuild the runtime.")
+          PY
+          git diff --exit-code "$origin" HEAD -- . ":!$state" ':!.github/workflows/embedded-elpis-linux.yml' \
             ':!codex-rs/core/src/config/config_loader_tests.rs' ':!apps/elpis-desktop/components/' ':!apps/elpis-desktop/tests/'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE_RUN/jobs" \
             --jq '.jobs[] | select(.name == "build") | .conclusion' | grep -Fxq success
