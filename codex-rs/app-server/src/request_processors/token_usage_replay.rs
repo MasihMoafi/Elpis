@@ -227,10 +227,12 @@ mod tests {
         items.push(RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
             codex_protocol::protocol::ThreadRolledBackEvent { num_turns: 1 },
         )));
-        items.push(RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
-            info: None,
-            rate_limits: None,
-        })));
+        items.push(RolloutItem::EventMsg(EventMsg::TokenCount(
+            TokenCountEvent {
+                info: None,
+                rate_limits: None,
+            },
+        )));
         let turns = build_turns_from_rollout_items(&items);
         assert_eq!(restored_token_usage_turn_id(&items, &turns), "kept");
         assert_eq!(restored_token_usage_turn_id(&items, &[]), "");
