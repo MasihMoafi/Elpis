@@ -59,7 +59,7 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts 
       else removeRecovery(selected.id, key);
     };
     return (
-      <div key={slot} className="error-banner notice">
+      <div key={slot} className="error-banner notice draft-recovery">
         <Disclosure className="min-w-0 w-full" onToggle={event => {
           if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
         }}>
@@ -80,7 +80,7 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts 
             >
               Use in composer
             </Button>
-            {busy && <span>Your current draft is kept. Save it, or clear it to restore the unsent message.</span>}
+            {busy && <span className="text-muted-foreground">Your current draft is kept. Clear it to restore this message.</span>}
           </div>
         </Disclosure>
       </div>

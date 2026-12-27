@@ -195,6 +195,11 @@ test('two refusals survive reload independently and restoring one leaves the oth
     await secondRow.getByText('Files: two.txt').waitFor();
     const restore = firstRow.getByRole('button', { name: 'Use in composer' });
     assert.equal(await restore.isDisabled(), true);
+    await page.waitForFunction(() => {
+      const details = document.querySelectorAll('.draft-recovery details[open]');
+      const fold = document.querySelector('.composer-toggle');
+      return details.length === 2 && fold && fold.getBoundingClientRect().top - details[1]!.getBoundingClientRect().bottom >= 8;
+    });
     if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/two-recoveries.png` });
     await f.composer.fill('');
     await f.composer.pressSequentially('!draft');
