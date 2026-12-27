@@ -351,6 +351,10 @@ pub(super) fn assert_no_submit_op(op_rx: &mut tokio::sync::mpsc::UnboundedReceiv
     }
 }
 
+pub(crate) fn enable_feedback(chat: &mut ChatWidget) {
+    chat.config.feedback_enabled = true;
+}
+
 pub(crate) fn set_chatgpt_auth(chat: &mut ChatWidget) {
     chat.has_chatgpt_account = true;
     chat.has_codex_backend_auth = true;

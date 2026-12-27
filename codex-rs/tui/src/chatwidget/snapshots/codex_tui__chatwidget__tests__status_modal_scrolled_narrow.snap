@@ -3,7 +3,7 @@ source: tui/src/chatwidget/tests/status_command_tests.rs
 expression: "format!(\"Overview\\n{overview}\\n\\nSession\\n{tall}\\n\\nShort, top\\n{top}\\n\\nPage down\\n{middle}\\n\\nEnd\\n{bottom}\").replace(crate::version::CODEX_CLI_VERSION,\n\"VERSION\")"
 ---
 Overview
-  >_ Session status     vVERSION
+  /usage Session status
 
    Overview   Configuration  ›
 
@@ -21,7 +21,7 @@ Overview
   ←→ ↑/↓/j/k c all u usage esc
 
 Session
-  >_ Session status     vVERSION
+  /usage Session status
 
   ‹  Configuration   Session
 
@@ -39,7 +39,7 @@ Session
   ←→ ↑/↓/j/k c all u usage esc
 
 Short, top
-  >_ Session status     vVERSION
+  /usage Session status
 
   ‹  Configuration   Session
 › Thread name:  Investigate
@@ -49,7 +49,7 @@ Short, top
   ←→ ↑/↓/j/k enter c all u esc
 
 Page down
-  >_ Session status     vVERSION
+  /usage Session status
 
   ‹  Configuration   Session
 ›             reconnects and  ↑
@@ -59,7 +59,7 @@ Page down
   ←→ ↑/↓/j/k enter c all u esc
 
 End
-  >_ Session status     vVERSION
+  /usage Session status
 
   ‹  Configuration   Session
               pending work    ↑

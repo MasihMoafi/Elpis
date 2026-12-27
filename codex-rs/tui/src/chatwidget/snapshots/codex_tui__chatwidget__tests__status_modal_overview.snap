@@ -3,7 +3,7 @@ source: tui/src/chatwidget/tests/status_command_tests.rs
 expression: "format!(\"Open\\n{open}\\n\\nFirst j or ↓\\n{first}\\n\\nFirst k or ↑\\n{last}\")"
 ---
 Open
-  >_ Session status                                                     vVERSION
+  /usage Session status                                               vVERSION
 
    Overview   Configuration   Session
 
@@ -16,7 +16,7 @@ Open
   ←/→ tabs · ↑/↓/j/k select · c copy all · u usage settings · esc close
 
 First j or ↓
-  >_ Session status                                                     vVERSION
+  /usage Session status                                               vVERSION
 
    Overview   Configuration   Session
 
@@ -29,7 +29,7 @@ First j or ↓
   ←/→ tabs · ↑/↓/j/k select · enter copy · c copy all · u usage · esc close
 
 First k or ↑
-  >_ Session status                                                     vVERSION
+  /usage Session status                                               vVERSION
 
    Overview   Configuration   Session
 

@@ -14,8 +14,8 @@ expression: "states.join(\"\\n---\\n\")"
 
 › Ask Elpis
 
-  MODEL · ~/project · Context 20% used               Plan mode
-  ? for shortcuts
+  MODEL · ~/project · Context 20% used
+  ? for shortcuts                     Plan mode (/plan to exit)
 ---
 
 
@@ -28,8 +28,8 @@ expression: "states.join(\"\\n---\\n\")"
 
 › Ask Elpis
 
-  MODEL · ~/project · Context 20% used               Plan mode
-  Copied selection
+  MODEL · ~/project · Context 20% used
+  Copied selection                   Plan mode (/plan to exit)
 ---
 
 
@@ -42,8 +42,8 @@ expression: "states.join(\"\\n---\\n\")"
 
 › Ask Elpis
 
-  MODEL · ~/project · Context 20% used               Plan mode
-  Ctrl+X waiting for chord
+  MODEL · ~/project · Context 20% used
+  Ctrl+X waiting for chord           Plan mode (/plan to exit)
 ---
 
 
@@ -56,5 +56,5 @@ expression: "states.join(\"\\n---\\n\")"
 
 › Continue the task
 
-  MODEL · ~/project · Context 20% used               Plan mode
-  ⌥n to queue message
+  MODEL · ~/project · Context 20% used
+  ⌥n to queue message                                 Plan mode

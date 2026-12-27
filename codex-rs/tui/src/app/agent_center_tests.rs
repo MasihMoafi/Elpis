@@ -2796,7 +2796,11 @@ async fn tui_pointer_selects_visible_agents_and_updates_the_conversation() -> Re
                 .iter()
                 .map(ratatui::buffer::Cell::symbol)
                 .collect::<String>();
-            assert_eq!(text.contains("Pointer task "), !empty, "painted filter tab {label}");
+            assert_eq!(
+                text.contains("Pointer task "),
+                !empty,
+                "painted filter tab {label}"
+            );
             if filtered && empty {
                 // The history request is still in flight, so an empty result is not final.
                 assert!(text.contains("Searching history…"), "{text}");

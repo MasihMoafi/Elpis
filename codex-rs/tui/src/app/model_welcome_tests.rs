@@ -697,7 +697,9 @@ async fn check_restored_thread(plan: PlanType) -> Result<String> {
     app.config.daybreak_enabled = true;
     assert!(!offer(&app).unwrap().save_default);
     app.config.daybreak_enabled = false;
-    app.config.features.enable(codex_features::Feature::FastMode)?;
+    app.config
+        .features
+        .enable(codex_features::Feature::FastMode)?;
     app.chat_widget
         .set_feature_enabled(codex_features::Feature::FastMode, /*enabled*/ true);
     let mut faster = launch_models();

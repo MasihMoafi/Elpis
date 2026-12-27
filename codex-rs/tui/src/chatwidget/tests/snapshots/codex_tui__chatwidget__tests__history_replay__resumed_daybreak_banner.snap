@@ -4,7 +4,7 @@ assertion_line: 111
 expression: history
 ---
 
-  >_ OpenAI Codex (v<VERSION>)
+  >_ Elpis (v0.5.5)
      /home/user/project
 
 • Daybreak is on for new turns.

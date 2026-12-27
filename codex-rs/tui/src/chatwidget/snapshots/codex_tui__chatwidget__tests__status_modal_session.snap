@@ -2,7 +2,7 @@
 source: tui/src/chatwidget/tests/status_command_tests.rs
 expression: session
 ---
-  >_ Session status                                                     vVERSION
+  /usage Session status                                               vVERSION
 
    Overview   Configuration   Session
 

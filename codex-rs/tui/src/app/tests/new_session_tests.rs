@@ -3258,6 +3258,7 @@ async fn cloud_switch_wait_keeps_draft_editable_without_submitting_to_local() ->
     use crate::app::cloud_switch_wait::wait_for_cloud_switch;
 
     let (mut app, mut app_events, mut operations) = make_test_app_with_channels().await;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let session = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
     app.configure_test_session(session);
     app.chat_widget
@@ -3528,6 +3529,7 @@ async fn cloud_switch_wait_displays_pending_submission_hint() -> Result<()> {
     use crate::app::cloud_switch_wait::wait_for_cloud_switch;
 
     let (mut app, _app_events, _operations) = make_test_app_with_channels().await;
+    crate::app::test_support::use_ctrl_x_leader(&mut app)?;
     let session = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
     app.configure_test_session(session);
     app.chat_widget

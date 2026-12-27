@@ -394,10 +394,35 @@ async fn status_snapshot_shows_chatgpt_plan_without_email() {
         .bootstrap(&config)
         .await
         .expect("bootstrap app server session");
+    // The first frame must not wait for workspace discovery. The status refresh
+    // requests routing independently, using the same signed-in profile.
+    assert_eq!(
+        bootstrap.status_account_display,
+        Some(StatusAccountDisplay::ChatGpt {
+            email: None,
+            plan: Some("Enterprise (Automation)".to_string()),
+            workspace: None,
+        })
+    );
+    use codex_app_server_protocol::ClientRequest;
+    use codex_app_server_protocol::GetAccountParams;
+    use codex_app_server_protocol::GetAccountResponse;
+    use codex_app_server_protocol::RequestId;
+    let refreshed = app_server
+        .request_handle()
+        .request_typed::<GetAccountResponse>(ClientRequest::GetAccount {
+            request_id: RequestId::String("account-status-refresh".into()),
+            params: GetAccountParams {
+                refresh_token: false,
+                skip_workspace_routing: false,
+            },
+        })
+        .await
+        .expect("refresh workspace details");
     app_server.shutdown().await.expect("shut down app server");
-    let account_display = bootstrap
-        .status_account_display
-        .expect("bootstrap should return ChatGPT account display");
+    let account_display = crate::app_server_session::SessionAccount::from(refreshed)
+        .display
+        .expect("refresh should return ChatGPT account display");
     assert_eq!(
         account_display,
         StatusAccountDisplay::ChatGpt {

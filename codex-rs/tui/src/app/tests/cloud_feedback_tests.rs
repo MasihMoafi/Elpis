@@ -61,12 +61,13 @@ async fn cloud_feedback_shares_only_the_consented_threads_history() -> Result<()
     app.configure_test_thread_quiet(id);
     while events.try_recv().is_ok() {}
 
-    app.chat_widget
-        .restore_user_message_to_composer("/feedback".into());
-    for _ in 0..2 {
-        app.chat_widget.handle_key_event(KeyCode::Enter.into());
-        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
-    }
+    // Feedback is disabled in a packaged installation. Exercise the consent
+    // dialog in an opted-in session backed by the in-memory Cloud client.
+    assert!(!app.chat_widget.config_ref().feedback_enabled);
+    crate::chatwidget::tests::helpers::enable_feedback(&mut app.chat_widget);
+    app.chat_widget.open_feedback(crate::ThreadParamsMode::Cloud);
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
     insta::assert_snapshot!(
         "consent",
         render_bottom_popup(&app.chat_widget, /*width*/ 80)

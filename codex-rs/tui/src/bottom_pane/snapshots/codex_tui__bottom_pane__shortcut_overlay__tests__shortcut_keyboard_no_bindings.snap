@@ -19,4 +19,4 @@ expression: terminal.backend()
 "  │                                                                      │      "
 "  └──────────────────────────────────────────────────────────────────────┘      "
 "  No shortcuts in this layer                                                    "
-"  /keymap customize                                                             "
+"  /keymap customize · In chat, Tab shows or hides the Context Ledger            "

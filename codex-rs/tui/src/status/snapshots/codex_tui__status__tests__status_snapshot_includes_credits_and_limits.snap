@@ -3,8 +3,6 @@ source: tui/src/status/tests.rs
 assertion_line: 1992
 expression: sanitized
 ---
-/status
-
   >_ Elpis (v0.5.5)
 
   Visit https://chatgpt.com/settings/usage for up-to-date

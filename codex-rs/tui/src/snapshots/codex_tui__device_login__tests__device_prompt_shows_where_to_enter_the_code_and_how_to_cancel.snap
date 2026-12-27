@@ -12,7 +12,7 @@ expression: terminal.backend().to_string()
 
   ABCD-EFGH
 
-  Continue only if you started this login in Codex. If a website or another
+  Continue only if you started this login in Elpis. If a website or another
 person gave you this code, cancel.
 
   Press esc to cancel

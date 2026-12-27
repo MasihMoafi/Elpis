@@ -7,4 +7,5 @@ expression: normalized_backend_snapshot(terminal.backend())
 "                                                                                "
 "› Ask Elpis to do anything                                                      "
 "                                                                                "
-"  gpt-5.2 medium                                     Plan mode (/plan to exit)  "
+"  gpt-5.2 medium                                                                "
+"  ? for shortcuts                                     Plan mode (/plan to exit) "

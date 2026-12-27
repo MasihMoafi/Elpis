@@ -10,11 +10,11 @@ expression: status_line_popup_snapshot(&mut chat)
 › [x] Use theme colors      Apply colors from the active /theme
   ───────────────────────
   [x] model-with-reasoning  Current model name with reasoning level
-  [x] current-dir           Current working directory
   [x] thread-name           Current thread name (omitted when unnamed)
+  [x] current-dir           Current working directory
   [ ] model                 Current model name
   [ ] reasoning             Current reasoning level
   [ ] project-name          Project name (omitted when unavailable)
 ↓
-  GPT-5.6-Sol default · /tmp/project · thread name
+  GPT-5.6-Sol default · thread name · /tmp/project
   space toggle · ←/→ reorder · enter save · esc cancel

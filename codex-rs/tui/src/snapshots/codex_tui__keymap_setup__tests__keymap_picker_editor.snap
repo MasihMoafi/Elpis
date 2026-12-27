@@ -18,7 +18,7 @@ expression: "render_picker(params, 120)"
   Editor         Move Down                down, ctrl-n
   Editor         Move Word Left           alt-b, alt-left, ctrl-left
   Editor         Move Word Right          alt-f, alt-right, ctrl-right
-  Editor         Move Line Start          home, ctrl-a, super-left
+  Editor         Move Line Start          home, super-left
   Editor         Move Line End            end, ctrl-e, super-right
   Editor         Delete Backward          backspace, shift-backspace, ctrl-h
   Editor         Delete Forward           delete, shift-delete, ctrl-d

@@ -2,11 +2,11 @@
 source: tui/src/app/tests/active_reconnect_tests.rs
 expression: "render_bottom_popup(&app.chat_widget, 80)"
 ---
-  Exit Codex?
+  Exit Elpis?
   Any unsent work will be lost.
 
 
-› 1. Stay in Codex
+› 1. Stay in Elpis
   2. Discard and exit
 
   enter select · esc back

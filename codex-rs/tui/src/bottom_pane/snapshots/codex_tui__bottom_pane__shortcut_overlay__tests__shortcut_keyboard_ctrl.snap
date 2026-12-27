@@ -18,4 +18,4 @@ expression: terminal.backend()
 "  │ Ctrl Super Alt    Space    Alt  Super Menu Ctrl      ←     ↓    →    │      "
 "  │                     └── Start selection                              │      "
 "  └──────────────────────────────────────────────────────────────────────┘      "
-"  /keymap customize                                                             "
+"  /keymap customize · In chat, Tab shows or hides the Context Ledger            "
