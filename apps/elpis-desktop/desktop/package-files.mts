@@ -146,6 +146,7 @@ export const productionFiles = [
   "bridge/server-workflows.mts",
   "bridge/sessions-map.mts",
   "bridge/roadmap-messages.mts",
+  "bridge/sibling-messages.mts",
   "bridge/session-mail.mts",
   "bridge/codebase.mts",
   "bridge/codebase-projects.mts",

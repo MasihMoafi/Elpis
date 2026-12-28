@@ -151,7 +151,7 @@ export function layoutSessions(graph: SessionsGraph) {
     // A group can position a standalone member, but its recorded parent always takes precedence.
     if (relation && parented.has(target)) continue;
     // Messages and dependencies still draw wires, but cannot reparent team members.
-    if (type && (nested.has(source) || nested.has(target))) continue;
+    if (type && (parented.has(source) || parented.has(target) || nested.has(source) || nested.has(target))) continue;
     const siblings = children.get(source) ?? [];
     siblings.push(target);
     children.set(source, siblings);

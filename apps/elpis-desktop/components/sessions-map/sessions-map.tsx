@@ -25,6 +25,7 @@ function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) 
   const { sourceX, sourceY, targetX, targetY } = ends;
   const backward = targetX < sourceX;
   const Direction = backward ? ArrowLeft : ArrowRight;
+  const vertical = data?.conversation && backward && sourceY !== targetY;
   // The receiving card owns the outgoing label. Its reply travels in the gap
   // immediately below it. Midpoints collide when one coordinator talks to siblings.
   let [path, x, y] = getSmoothStepPath(ends);
@@ -48,7 +49,7 @@ function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) 
       <Button variant="outline" size="sm" className="nodrag nopan pointer-events-auto absolute"
         style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
         aria-label={String(data?.description)} onClick={e => { if (typeof inspect === "function") inspect(e.currentTarget); }}>
-        <ChatIcon size={16} />{label}<Direction size={16} />
+        <ChatIcon size={16} />{label}<Direction size={16} className={vertical ? (sourceY < targetY ? "-rotate-90" : "rotate-90") : undefined} />
       </Button>
     </EdgeLabelRenderer>
   </>;
@@ -98,7 +99,7 @@ export function SessionsMap({
   const { messages, earlier, loaded, error: historyError } = useExchanges();
   const [selected, select] = useState<string>();
   const [siblings, setSiblings] = useState<Selection>();
-  const pairs = siblingPairs(messages, new Set(nodes.flatMap(node => node.data.threadId ? [node.data.threadId] : [])));
+  const pairs = siblingPairs(messages, new Map(nodes.flatMap(node => node.data.threadId ? [[node.data.threadId, node.data.title] as const] : [])));
   const pair = siblings && pairs.find(p => p.key === siblings.key);
   const trigger = useRef<HTMLElement | SVGElement | null>(null);
   function inspect(id: string, element: HTMLElement | SVGElement, conversation?: Selection) {
@@ -110,7 +111,8 @@ export function SessionsMap({
     select(undefined);
     setSiblings(undefined);
     const original = trigger.current;
-    requestAnimationFrame(() => original?.focus({ preventScroll: true }));
+    if (siblings) requestAnimationFrame(() => original?.focus({ preventScroll: true }));
+    else original?.focus({ preventScroll: true });
   }
   const sources = useRef({ messages, runs, threads, teamRoot, waitingIds, filter });
   useEffect(() => {
@@ -268,7 +270,7 @@ export function SessionsMap({
         }
       }}>
       {pair && siblings && <SiblingMessages key={pair.key} pairs={pairs} pair={pair} selection={siblings}
-        select={setSiblings} close={close} open={onOpenChat} earlier={earlier} />}
+        select={setSiblings} close={close} open={onOpenChat} earlier={earlier} messages={messages} />}
       <div inert={!!pair} className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Switch aria-label="Show all chats" checked={showAll} onCheckedChange={onShowAll} />
         <span>Show all chats</span>
