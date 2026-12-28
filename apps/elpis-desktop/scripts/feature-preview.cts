@@ -12,7 +12,7 @@ async function check(){
    await page.screenshot({path:'preview/demo-'+width+'.png'});
    const tour=page.locator('#tour-video video');
    await tour.waitFor({timeout:5000});
-   for(const [id,title] of [['plan-video','Edit a plan'],['map-video','Find a chat'],['tour-video','Follow ten teams']]){
+   for(const [id,title] of [['plan-video','Edit a plan'],['map-video','Find a chat'],['tour-video',process.env.MAP_POSTER?'Map tour':'Follow ten teams']]){
      await demo.getByRole('link',{name:new RegExp(title)}).click({timeout:5000});
      const video=page.locator('#'+id+' video');
      await video.waitFor({timeout:5000});
@@ -24,6 +24,15 @@ async function check(){
    }
    await tour.evaluate(el=>{el.currentTime=5.6;el.pause()});
    await page.waitForFunction(()=>!document.querySelector('#tour-video video').seeking);
+   if(width===1280&&!process.env.MAP_POSTER){
+     const data=await tour.evaluate(video=>{
+       const canvas=document.createElement('canvas');
+       canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+       canvas.getContext('2d').drawImage(video,0,0);
+       return canvas.toDataURL('image/png').split(',')[1];
+     });
+     require('node:fs').writeFileSync('preview/map-screen.png',Buffer.from(data,'base64'));
+   }
    await page.screenshot({path:'preview/playing-'+width+'.png'});
    assert.ok(await demo.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await page.close();

@@ -35,6 +35,9 @@ jobs:
           pid=$!
           trap 'kill "$pid"' EXIT
           node scripts/feature-preview.cts
+          cp preview/map-screen.png ../../candidate/website/assets/technical/
+          sed -i 's|poster="./assets/technical/map-team.png"|poster="./assets/technical/map-screen.png"|; s/Follow ten teams <span>/Map tour <span>/' ../../candidate/website/index.html
+          MAP_POSTER=1 node scripts/feature-preview.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
