@@ -22,8 +22,10 @@
 /* The night default is set by the synchronous head script before either image
    can paint. Initialization never replaces a logo URL or restarts its SVG. */
 /* The Map tour uses the desktop's light palette. Keep status hues when reversing lightness. */
-[data-theme="elpis"] #tour-video video { filter: invert(1) hue-rotate(180deg); }
-[data-theme="elpis-light"] #tour-video video { background: var(--color-base-100); }
+#tour-video video { aspect-ratio: 1600 / 984; background: #f4faf9; }
+[data-theme="elpis"] #tour-video { --map-reverse: invert(1) hue-rotate(180deg); }
+[data-theme="elpis"] #tour-video video { filter: var(--map-reverse); border-color: #cdd5d2; }
+[data-theme="elpis"] #tour-video video::-webkit-media-controls { filter: var(--map-reverse); }
 
 [data-theme="elpis"] [data-theme-image="light"],
 [data-theme="elpis-light"] [data-theme-image="dark"] { display: none; }
