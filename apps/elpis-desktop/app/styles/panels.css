@@ -435,7 +435,7 @@ button.context-file-name { text-decoration:underline; text-underline-offset:2px;
 .matilda-switch { display:flex; align-items:center; gap:8px; font-size:var(--text-xs); white-space:nowrap; }
 /* Shared page scale. Keep a 24px target inside the segmented control's 2px inset. */
 :root { --page-title-size:1rem; --page-control-h:max(28px, 1.75rem); }
-:is(.project-ledger, .observability, .automations, .automation-form, .settings-page) {
+:is(.project-ledger, .observability[data-view="ledger"], .automations, .automation-form, .settings-page) {
   --control-h:var(--page-control-h);
   --project-control-h:var(--page-control-h);
 }
