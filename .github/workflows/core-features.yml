@@ -16,18 +16,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: f1433cd3dd1987aa85ad32bbe1c4a5bd333e24c6
+          ref: f2b2804556cea0a6547c8d26fb2e79792beeaef1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: renderer-unverified
-          run-id: 52256121076
+          run-id: 52257133184
           github-token: ${{ github.token }}
           path: apps/elpis-desktop/out
       - run: |
-          test "$(cat out/.commit)" = f1433cd3dd1987aa85ad32bbe1c4a5bd333e24c6
+          test "$(cat out/.commit)" = f2b2804556cea0a6547c8d26fb2e79792beeaef1
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts --bridge-only
       - name: Check sibling delivery and run the actual Map
