@@ -16,28 +16,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: f1433cd3dd1987aa85ad32bbe1c4a5bd333e24c6
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          persist-credentials: false
-          ref: 3f248baf05af02191e4b7abed6101d3ff71a9253
-          sparse-checkout: |
-            website
-            docs/assets/core-features
-          path: candidate
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Play the new clip and each older recording on desktop and phone
+          name: renderer-unverified
+          run-id: 52256121076
+          github-token: ${{ github.token }}
+          path: apps/elpis-desktop/out
+      - run: |
+          test "$(cat out/.commit)" = f1433cd3dd1987aa85ad32bbe1c4a5bd333e24c6
+          npm ci --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts --bridge-only
+      - name: Check sibling delivery and run the actual Map
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/samples
         run: |
-          mkdir -p preview
-          python3 -m http.server 8110 --bind 127.0.0.1 --directory ../../candidate/website >/dev/null 2>&1 &
-          pid=$!
-          trap 'kill "$pid"' EXIT
-          node scripts/feature-preview.cts
+          node --test --test-name-pattern='Map pairs actual sibling|message history survives restart|siblings have a direct Map path|map dialogue follows' bridge/sessions-map-route.test.mts tests/sessions-map.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: map-page
-          path: apps/elpis-desktop/preview
-          retention-days: 2
+          name: sibling-frames
+          path: ${{ runner.temp }}/samples
+          retention-days: 3
