@@ -182,7 +182,13 @@ async function capture(name) {
         await p.mouse.move(x,y);
         await shot();
       }
-      if(control){await shot(2,true);await control.click()}else{await p.mouse.down();await shot(2,true);await p.mouse.up()}
+      await shot(2,true);
+      if(control)await control.click();else{
+        const target=await p.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.react-flow__edge')?.getAttribute('aria-label'),{x,y});
+        console.log('Path under pointer',target);
+        assert.ok(target?.startsWith('Messages from 12345678-0000-7000-8000-0123456789ab'));
+        await p.mouse.click(x,y);
+      }
       for(let i=0;i<2;i++) await shot();
       await shot(hold);
     }
@@ -192,12 +198,22 @@ async function capture(name) {
       await choose(p.getByRole('radio',{name:'Map',exact:true}),6);
       const line=p.locator('.react-flow__edge[aria-label="Messages from 12345678-0000-7000-8000-0123456789ab to 12345678-0000-7000-8000-0123456789ac"] .react-flow__edge-interaction');
       await line.waitFor({state:'attached'});
-      await choose(p.getByRole('button',{name:/fit view/i}),7);
+      await choose(p.getByRole('button',{name:/fit view/i}),6);
+      await p.waitForTimeout(380);
       const panel=p.getByRole('region',{name:'Message exchange'});
+      // Wait for the fitted graph to stop moving before aiming at the path.
+      await line.evaluate(async el=>{
+        let stable=0,prev;
+        for(let i=0;i<80&&stable<6;i++) {
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          const cur=el.getScreenCTM().toString();
+          stable=cur===prev?stable+1:0;prev=cur;
+        }
+      });
       const point=await line.evaluate(el=>{
         for(const fraction of [.24,.76,.14,.86,.06,.94,.33,.67]){
           const {x,y}=el.getPointAtLength(fraction*el.getTotalLength()).matrixTransform(el.getScreenCTM());
-          if(document.elementFromPoint(x,y)===el) return {x,y};
+          if([-5,0,5].every(dx=>document.elementFromPoint(x+dx,y)===el))return {x,y};
         }
         throw Error('Cannot reach a visible point on the message path');
       });

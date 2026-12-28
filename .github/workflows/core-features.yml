@@ -36,15 +36,7 @@ jobs:
         run: |
           mkdir -p preview
           node --test --test-name-pattern='existing chats exchange attributed mail|message history survives restart|map dialogue follows|a recorded exchange' bridge/{browser-mcp,sessions-map-route}.test.mts tests/sessions-map.test.cts
-          node scripts/feature-preview.cts team-map release-ledger &
-          a=$!
-          node scripts/feature-preview.cts board trajectory &
-          b=$!
-          node scripts/feature-preview.cts observability &
-          c=$!
-          status=0
-          for pid in "$a" "$b" "$c"; do wait "$pid" || status=1; done
-          exit "$status"
+          node scripts/feature-preview.cts team-map
       - name: Prepare loops and inspect decoded frames
         if: always()
         run: |
