@@ -100,8 +100,8 @@ async function mapFixture() {
   assert.deepEqual(history.messages.map(m=>[m.from,m.to,m.text,m.opened]),[[b,a,reply,true],[a,b,ask,true]]);
   await fs.rm(home,{recursive:true,force:true});
   const nodes=people.map(([id,title])=>({id:'thread:'+id,threadId:id,title,kind:'agent',state:'idle'}));
-  return fixture({...screen,cwd:project.root,threads:people.map(([id,name])=>({...THREADS[0],id,name,preview:name})),
-    storage:{...appearance,'elpis-workflows-view-v1':'map'},routes:{
+  return fixture({...screen,cwd:project.root,readyThreadId:a,threads:people.map(([id,name])=>({...THREADS[0],id,name,preview:name})),
+    storage:appearance,routes:{
       '/api/workflows/workspace':()=>({cwd:project.root}),
       '/api/sessions-map':()=>({nodes,edges:[]}),
       '/api/workflows/messages':()=>history,
@@ -122,7 +122,7 @@ async function capture(name) {
   try {
     p.setDefaultTimeout(11000);
     await p.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
-    const wire=p.getByRole('button',{name:/Inspect messages from Review the guide to Run examples/});
+    const workflows=p.locator('.nav-list').getByRole('button',{name:'Workflows',exact:true});
     const draw=p.getByRole('button',{name:'Draw from Ledger'});
     if(board) {
       const cdp=await p.context().newCDPSession(p);
@@ -134,12 +134,7 @@ async function capture(name) {
       await p.route('**/api/codebase/ledger?**',r=>r.fulfill({json:{tasks:plan}}));
       await draw.waitFor();
     }
-    if(map){
-      await p.locator('.nav-list').getByRole('button',{name:'Workflows',exact:true}).click();
-      await wire.waitFor();
-      await p.locator('.react-flow__edge').first().waitFor({state:'attached'});
-      await p.getByRole('button',{name:/fit view/i}).click();
-    }
+    if(map) await workflows.waitFor();
     if (trajectory) await f.open('chat-a');
     if(!map&&!board) await p.locator('.nav-list').getByRole('button',{name:ledger?'Ledger':'Observability',exact:true}).click();
     const timeline=p.frameLocator('iframe[title="Trajectory"]');
@@ -154,7 +149,7 @@ async function capture(name) {
       await weeks.first().waitFor();
     }
     await p.waitForTimeout(600);
-    const panel=await p.locator(map||board?'.workspace':'.observability').first().boundingBox();
+    const panel=map?{x:0,y:0,width:screen.width,height:screen.height}:await p.locator(board?'.workspace':'.observability').first().boundingBox();
     await verifyTheme(p,name);
     console.log(name,panel);
     await fs.mkdir(name);
@@ -176,23 +171,38 @@ async function capture(name) {
     async function choose(loc,hold=8) {
       await loc.scrollIntoViewIfNeeded();
       const b=await loc.boundingBox();
+      await clickAt(b.x+b.width/2,b.y+b.height/2,hold,loc);
+    }
+    async function clickAt(cx,cy,hold,control){
       const sx=x,sy=y;
       for(let i=1;i<=5;i++){
         const t=(1-Math.cos(Math.PI*i/5))/2;
-        x=sx+(b.x+b.width/2-sx)*t;
-        y=sy+(b.y+b.height/2-sy)*t;
+        x=sx+(cx-sx)*t;
+        y=sy+(cy-sy)*t;
         await p.mouse.move(x,y);
         await shot();
       }
-      await shot(2,true);
-      await loc.click();
+      if(control){await shot(2,true);await control.click()}else{await p.mouse.down();await shot(2,true);await p.mouse.up()}
       for(let i=0;i<2;i++) await shot();
       await shot(hold);
     }
     await shot(10);
     if(map){
+      await choose(workflows,5);
+      await choose(p.getByRole('radio',{name:'Map',exact:true}),6);
+      const line=p.locator('.react-flow__edge[aria-label="Messages from 12345678-0000-7000-8000-0123456789ab to 12345678-0000-7000-8000-0123456789ac"] .react-flow__edge-interaction');
+      await line.waitFor({state:'attached'});
+      await choose(p.getByRole('button',{name:/fit view/i}),7);
       const panel=p.getByRole('region',{name:'Message exchange'});
-      await choose(wire,2);
+      const point=await line.evaluate(el=>{
+        for(const fraction of [.24,.76,.14,.86,.06,.94,.33,.67]){
+          const {x,y}=el.getPointAtLength(fraction*el.getTotalLength()).matrixTransform(el.getScreenCTM());
+          if(document.elementFromPoint(x,y)===el) return {x,y};
+        }
+        throw Error('Cannot reach a visible point on the message path');
+      });
+      console.log('Clicking the actual path',point);
+      await clickAt(point.x,point.y,2);
       await panel.getByText(ask,{exact:true}).waitFor();
       await panel.getByText('Opened by recipient',{exact:true}).waitFor();
       await shot(21);
