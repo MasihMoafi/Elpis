@@ -2,7 +2,6 @@
 
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { CollapseDetails, revealToolEnd } from "@/components/step";
-import { WorkingMark } from "@/components/working-mark";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { Entry } from "@/lib/api";
 import { compactionEntry, elapsed, stepLabel, summaryParts } from "@/lib/steps";
@@ -110,7 +109,6 @@ export function ActivityGroup({
             key={running.item.id}
             label={stepLabel(running.item, true)}
             since={running.startedAtMs}
-            mark={false}
           />
         ) : (
           <span className="activity-group-label">
@@ -150,7 +148,7 @@ export function ActivityGroup({
 export const TIMER_FROM_MS = 2000;
 
 /** Something in progress, as a sentence with animated dots and a timer counting from `since` (else from now). */
-export function LiveStep({ label, since, mark = true, threadId }: { label: string; since?: number | undefined; mark?: boolean; threadId?: string | undefined }) {
+export function LiveStep({ label, since, mark }: { label: string; since?: number | undefined; mark?: ReactNode }) {
   const [start] = useState(() => since ?? Date.now());
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -164,7 +162,7 @@ export function LiveStep({ label, since, mark = true, threadId }: { label: strin
           onAnimationStart={event => {
             if (event.target === event.currentTarget) alignMatildaSignal(event.currentTarget);
           }}>
-          <WorkingMark threadId={threadId} />
+          {mark}
         </span>
       )}
       <span className="live-label">{label}</span>

@@ -489,6 +489,7 @@ test('the bar and open Matilda thread share follow-ups before recording without 
     routes: {
     '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: thread.id, reason: '' }),
     '/api/love-spot/talk': () => snapshot,
+    '/api/love-spot/voice/settings': () => ({ muted: true, enabled: false }),
     '/api/threads/chat-a/steer': () => ({ turnId: 't4' }),
   } });
   t.after(() => f.close());
@@ -506,14 +507,19 @@ test('the bar and open Matilda thread share follow-ups before recording without 
     return signals.length === 3 && Array.from(signals).every(node =>
       node.getAnimations().some(animation => animation.startTime === 0));
   });
+  // Synchrony alone let three identical generic spinners pass. Compare the painted
+  // glyph with the Love Spot navigation heart, independently of the thread ID.
+  const heart = await page.locator('[data-section="love"] svg:not(.section-chevron) path').getAttribute('d');
+  assert.ok(heart);
   const marks = await full.evaluate(chat => [chat, document.querySelector('.matilda-signal')!,
     document.querySelector('.thread-row.love-chat .thread-dot[data-state="working"]')!].map(node => ({
-    shape: node.querySelector('svg')!.dataset.shape,
+    path: node.querySelector('svg path')?.getAttribute('d'),
     opacity: Number(getComputedStyle(node).opacity),
     animation: node.getAnimations({ subtree: true }).map(animation => [animation.startTime, animation.effect?.getTiming().duration]),
   })));
-  assert.deepEqual(marks[0]?.animation, [[0, 1200], [0, 4000]]);
-  assert.deepEqual(marks[1], marks[0], 'opening the bar keeps its fade and rotation aligned with the full chat');
+  assert.equal(marks[1]?.path, heart, 'the pinned reply uses the Love Spot heart');
+  assert.deepEqual(marks[0]?.animation, [[0, 1200]]);
+  assert.deepEqual(marks[1], marks[0], 'opening the bar keeps the upright heart in sync with the full chat');
   assert.deepEqual(marks[2], marks[0], 'the sidebar shows the same working signal as the full chat');
   assert.equal(await page.locator('.composer-working .live-label').evaluate(label => getComputedStyle(label).opacity), '1');
   if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals-light.png' });
@@ -545,15 +551,29 @@ test('the bar and open Matilda thread share follow-ups before recording without 
     const animations = node.getAnimations({ subtree: true });
     return { width, height, shape: icon.dataset.shape, pulse: animations.map(a => [a.startTime, a.playState]) };
   }));
-  assert.ok(cues[0]?.shape && cues[0].width > 0);
+  assert.equal(cues[0]?.shape, 'heart');
+  assert.ok(cues[0] && cues[0].width > 0);
   assert.deepEqual(cues[0].pulse, [[0, 'running']]);
   assert.deepEqual(cues[1], cues[0], 'same working mark and pulse, without rotation');
   assert.deepEqual(cues[2], cues[0], 'the full chat keeps the same pulse without rotation');
-  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals.png' });
+  if (process.env.ELPIS_REVIEW_SHOTS) {
+    console.log('Love Spot reply indicators', JSON.stringify(cues));
+    await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals.png' });
+  }
   for (const view of [bar, main]) {
     const rendered = await view.innerText();
     assert.ok(rendered.indexOf(words[0]!) < rendered.indexOf(words[1]!));
     for (const text of words) assert.equal(rendered.split(text).length, 2);
+  }
+  await page.setViewportSize({ width: 877, height: 480 });
+  const pinned = page.locator('.matilda-signal');
+  assert.equal(await pinned.locator('svg path').getAttribute('d'), heart);
+  if (process.env.ELPIS_REVIEW_SHOTS) {
+    await pinned.evaluate(node => {
+      const [pulse] = node.getAnimations();
+      if (pulse) { pulse.pause(); pulse.currentTime = 0; }
+    });
+    await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-heart-narrow.png' });
   }
   assert.deepEqual(f.errors, []);
 });
