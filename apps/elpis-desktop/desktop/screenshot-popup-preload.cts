@@ -7,14 +7,19 @@ contextBridge.exposeInMainWorld("elpisScreenshot", {
   onShow: (callback: (shot: { image: string; name: string; dark: boolean; count: number; colors: Record<string, string> | undefined }) => void) => {
     ipcRenderer.on(
       "elpis:screenshot-popup:show",
-      (_event, shot: { image?: string; name?: string; dark?: boolean; count?: number; colors?: Record<string, string> } | undefined) =>
+      (_event, shot: { type?: import("./preferences.cts").WindowType; image?: string; name?: string; dark?: boolean; count?: number; colors?: Record<string, string> } | undefined) => {
+        if (shot?.type) {
+          document.documentElement.style.setProperty("--ui-font", shot.type.uiFont);
+          document.documentElement.style.setProperty("--text-sm", shot.type.uiSize);
+        }
         callback({
           image: String(shot?.image ?? ""),
           name: String(shot?.name ?? ""),
           dark: shot?.dark === true,
           count: Number.isInteger(shot?.count) && (shot?.count ?? 0) > 0 ? (shot?.count ?? 1) : 1,
           colors: shot?.colors,
-        }),
+        });
+      },
     );
   },
 });

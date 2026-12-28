@@ -32,6 +32,7 @@ type Layer = {
 };
 type Drag = { x: number; y: number; moved: boolean; rect: Rect | null };
 type Message = {
+  typography?: { uiFont: string; captionSize: string };
   type?: string;
   mode?: boolean;
   markersVisible?: boolean;
@@ -79,10 +80,12 @@ function box(shadow: ShadowRoot, values: Record<string, string>) {
   shadow.append(element);
   return element;
 }
+let typography: Message["typography"];
 const pill = {
   background: BLUE,
   color: "#fff",
-  font: "600 11px/16px system-ui, sans-serif",
+  "font-weight": "600",
+  "line-height": "16px",
   padding: "1px 6px",
   "border-radius": "4px",
   "white-space": "nowrap",
@@ -259,7 +262,8 @@ function marker(index: number, layer: Layer) {
       color: "#fff",
       border: "2px solid #fff",
       "box-shadow": "0 1px 4px rgba(0,0,0,0.35)",
-      font: "700 11px/18px system-ui, sans-serif",
+      "font-weight": "700",
+      "line-height": "18px",
       "text-align": "center",
       cursor: "pointer",
       "letter-spacing": "0",
@@ -280,6 +284,8 @@ function render() {
   frame = 0;
   const layer = ensureLayer();
   if (!layer) return;
+  // Only style nodes in the closed overlay. The page and the layer host keep their own fonts.
+  const text = { "font-family": typography?.uiFont ?? "system-ui", "font-size": typography?.captionSize ?? "small" };
   const active = mode && !space;
   style(layer.catcher, { display: active ? "block" : "none", "pointer-events": active ? "auto" : "none" });
   const hovered = active && !drag?.moved && hover?.isConnected ? hover.getBoundingClientRect() : null;
@@ -287,6 +293,7 @@ function render() {
   if (hovered && hover) {
     layer.label.textContent = `${hover.localName} · ${Math.round(hovered.width)}×${Math.round(hovered.height)}`;
     style(layer.label, {
+      ...text,
       display: "block",
       left: `${Math.max(0, hovered.x)}px`,
       top: `${hovered.y >= 20 ? hovered.y - 20 : hovered.y + hovered.height + 2}px`,
@@ -309,6 +316,7 @@ function render() {
     element.textContent = String(item.number);
     element.dataset.id = item === draft ? "" : item.id;
     style(element, {
+      ...text,
       display: "block",
       left: `${Math.min(innerWidth - 24, Math.max(0, rect.x + rect.width - 11))}px`,
       top: `${Math.max(0, rect.y - 11)}px`,
@@ -452,6 +460,7 @@ addEventListener(
 ipcRenderer.on("elpis:annotate", (_event, message: Message) => {
   if (!message || typeof message !== "object") return;
   if (message.type === "state") {
+    typography = message.typography;
     mode = message.mode === true;
     markersVisible = message.markersVisible !== false;
     comments = Array.isArray(message.comments) ? message.comments : [];

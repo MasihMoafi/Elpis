@@ -50,11 +50,11 @@ export function bounds(places: IsoPlace[]): Box {
 
 export const meet = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
-export function textWidth(text: string, family: string) {
-  const key = `${family}|${text}`;
+export function textWidth(text: string, font: string) {
+  const key = `${font}|${text}`;
   if (!widths.has(key)) {
     pen ??= typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
-    if (pen) pen.font = `600 13px ${family}`;
+    if (pen) pen.font = font;
     widths.set(key, pen ? pen.measureText(text).width : text.length * 7.5);
   }
   return widths.get(key)!;
@@ -105,7 +105,7 @@ export const PILLAR: Shape = { base: 72, baseHeight: 12, core: 40, coreHeight: 8
 /** A ground circle of radius r is this ellipse on screen. */
 export const ellipse = (r: number) => ({ rx: r * Math.sqrt(1.5), ry: r * Math.SQRT1_2 });
 
-/** A title's width in the label's font (13px semibold), measured once per text. */
+/** Measure each label once per resolved size, weight and font family. */
 export const widths = new Map<string, number>();
 
 /** A note's text, the same field on both views. */

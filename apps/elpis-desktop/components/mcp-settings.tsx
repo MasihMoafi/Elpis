@@ -321,7 +321,7 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
             aria-label={server.name}
           >
             <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <h3 className="font-mono">{server.name}</h3>
+              <h3>{server.name}</h3>
               <span className="settings-scope">new chats</span>
               <span
                 className="min-w-0 flex-1 truncate text-xs text-muted-foreground"

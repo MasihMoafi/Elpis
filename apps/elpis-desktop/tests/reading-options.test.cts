@@ -335,7 +335,7 @@ test('Desktop typography follows the same preferences in Quick Entry, screenshot
   try {
     await f.open('chat-a');
     const popup = async (name: string, width: number, height: number) => {
-      const window = await page.context().newPage();
+      const window = await page.context().browser()!.newPage({ deviceScaleFactor: 1.8 });
       await window.setViewportSize({ width, height });
       const script = readFileSync(preloadPath(name + '-preload'), 'utf8');
       await window.addInitScript({ content: `
@@ -360,7 +360,7 @@ test('Desktop typography follows the same preferences in Quick Entry, screenshot
         await win.evaluate(({ name, type }) => {
           (window as Window & { notify?: (channel: string, state: object) => void }).notify?.('elpis:' + name + ':show',
             { type, image: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="teal"/></svg>' });
-        }, { name, type: windowType?.(store) });
+        }, { name, type: windowType(store) });
       await shot.locator('.shot.in').waitFor();
     };
     await show();

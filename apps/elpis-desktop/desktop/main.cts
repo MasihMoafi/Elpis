@@ -6,7 +6,7 @@ require("./output-errors.cts");
 const electron: typeof import("electron") = require("electron");
 const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, globalShortcut, screen } = electron;
 const path = require("node:path");
-const { closesToTray, quickEntryShortcut, saveQuickEntryShortcut }: typeof import("./preferences.cts") = require("./preferences.cts");
+const { windowType, closesToTray, quickEntryShortcut, saveQuickEntryShortcut }: typeof import("./preferences.cts") = require("./preferences.cts");
 const { createStateStore }: typeof import("./state.cts") = require("./state.cts");
 const { openThreadArgument }: typeof import("./open-thread.cts") = require("./open-thread.cts");
 const { createTray, createCloseToTray }: typeof import("./tray.cts") = require("./tray.cts");
@@ -143,7 +143,8 @@ if (!app.requestSingleInstanceLock(profile.lockData)) {
         return;
       }
       const showWindow = () => void openWindow().catch(showStartupError);
-      screenshotPopup = createScreenshotPopup({ BrowserWindow, screen, ipcMain, dark: () => darkTheme });
+      const typography = () => windowType(store);
+      screenshotPopup = createScreenshotPopup({ BrowserWindow, screen, ipcMain, dark: () => darkTheme, typography });
       const activeQuickEntry = startQuickEntry({
         app,
         globalShortcut,
@@ -152,6 +153,7 @@ if (!app.requestSingleInstanceLock(profile.lockData)) {
         screen,
         ipcMain,
         dark: () => darkTheme,
+        typography,
         drafts: {
           read: () =>
             (store?.read() as Record<string, string | undefined> | undefined)?.["elpis-draft-v1:quick-entry"] ?? "",

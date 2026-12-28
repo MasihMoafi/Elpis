@@ -39,10 +39,24 @@ function checkStyles(file: string, css: string) {
     report(literalColour, 'R4', 'use a theme token in this declaration and define the colour on a custom property');
 }
 
-// The embedded report adapter is shipped as a public asset, outside app and components.
-const adapter = 'public/trajectory-appearance.css';
-if ((await stat(join(dir, adapter)).catch(() => null))?.isFile())
-  checkStyles(adapter, await readFile(join(dir, adapter), 'utf8'));
+// Native popups have their own documents. Check inline styles without treating their
+// scripts as CSS. Keep source lines intact so a new override points at the offending rule.
+async function checkTypeSource(file: string, sourcePath: string) {
+  const source = await readFile(sourcePath, 'utf8');
+  if (file.endsWith('.html')) {
+    for (const match of source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+      const offset = source.slice(0, match.index).split('\n').length - 1;
+      checkStyles(file, '\n'.repeat(offset) + match[1]);
+    }
+    return;
+  }
+  // JSX labels can override both the inherited UI family and the size of the whole graph.
+  const literal = /\btext-\[(?:\d*\.)?\d+(?:rem|px|pt)\]|\b(?:style|\w+Style)\s*=\s*\{\{[^}]*?\b(?:fontSize\s*:\s*(?:\d+|["']\d+(?:rem|px|pt))|fontFamily\s*:\s*["'](?!var\())|\bfont\s*:\s*["'](?:\d00\s+)?\d+px/g;
+  for (const match of source.matchAll(literal)) {
+    const line = source.slice(0, match.index).split('\n').length;
+    local.push({ rule: 'font-role', file, line, msg: 'inherit the current text style or use a shared font token' });
+  }
+}
 
 // Older shared walkers treat an unreadable directory as empty. Fail before reporting a clean tree.
 async function checkTree(folder: string) {
@@ -50,8 +64,11 @@ async function checkTree(folder: string) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
     const path = join(folder, entry.name);
     if (entry.isDirectory()) await checkTree(path);
-    else if (entry.isFile() && /\.s?css$/.test(entry.name))
-      checkStyles(relative(dir, path).replaceAll('\\', '/'), await readFile(path, 'utf8'));
+    else if (entry.isFile()) {
+      const file = relative(dir, path).replaceAll('\\', '/');
+      if (/\.s?css$/.test(entry.name)) checkStyles(file, await readFile(path, 'utf8'));
+      else if (/\.(?:html|tsx)$|-preload\.cts$/.test(entry.name)) await checkTypeSource(file, path);
+    }
   }
 }
 for (const src of config.src ?? ['src']) {
@@ -61,6 +78,14 @@ for (const src of config.src ?? ['src']) {
     process.exit(2);
   }
   await checkTree(join(dir, src));
+}
+// Only app-owned public styles, never bundles or documents supplied by users.
+for (const extra of ['desktop', 'public']) {
+  const path = join(dir, extra);
+  if (!(await stat(path).catch(() => null))?.isDirectory()) continue;
+  if (extra === 'desktop') await checkTree(path);
+  else for (const file of await readdir(path))
+    if (/\.css$/.test(file)) checkStyles(`public/${file}`, await readFile(join(path, file), 'utf8'));
 }
 // The remaining visual exceptions describe rendered measurements. They may
 // never excuse a hand-written control or another source violation.

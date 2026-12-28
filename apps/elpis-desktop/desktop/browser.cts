@@ -29,6 +29,7 @@ function createBrowserImpl({
   Menu,
   clipboard,
   sessionId,
+  annotationType,
   onChange,
   presented = true,
   mayPresentAgentPage = () => true,
@@ -95,6 +96,7 @@ function createBrowserImpl({
       host.webContents.send("elpis:browser:state", snapshot());
   };
   const ctx: BrowserContext = {
+    annotationType,
     tabs,
     origin,
     Menu,

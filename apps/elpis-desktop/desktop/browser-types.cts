@@ -31,6 +31,7 @@ export type Tab = {
   find: { open: boolean; text: string; matches: number; active: number; focus: number };
 };
 export type Options = {
+  annotationType?: () => PickAnnotationType;
   host: BrowserWindow;
   origin: string;
   WebContentsView: typeof View;
@@ -69,7 +70,9 @@ export type Saved = {
 };
 
 /** What the browser's parts share with the window that owns them. */
+type PickAnnotationType = { uiFont: string; captionSize: string };
 export type BrowserContext = {
+  annotationType: Options["annotationType"];
   tabs: Map<string, Tab>;
   origin: string;
   Menu: typeof ElectronMenu | undefined;

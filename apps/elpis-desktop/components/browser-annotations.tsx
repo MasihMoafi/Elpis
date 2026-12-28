@@ -65,7 +65,7 @@ export async function screenshotSheet(images: { number: number; dataUrl: string 
       context.fillStyle = BLUE;
       context.fillRect(x, y, width, header);
       context.fillStyle = "#fff"; // ui-check-ignore: colour drawn into exported screenshot data
-      context.font = "600 16px system-ui, sans-serif";
+      context.font = `600 ${getComputedStyle(document.documentElement).fontSize} ${getComputedStyle(document.body).fontFamily}`;
       context.textBaseline = "middle";
       context.fillText(`Comment ${item.number}`, x + 10, y + header / 2);
       context.drawImage(item.image, x, y + header, width, height);

@@ -4,6 +4,7 @@ import type { StateStore, WindowOpeners } from "./main-backend.cts";
 const path: typeof import("node:path") = require("node:path");
 const { preloadPath }: typeof import("./preload-path.cts") = require("./preload-path.cts");
 const { createBrowserSessions } = require("./browser-sessions.cts");
+const { windowType }: typeof import("./preferences.cts") = require("./preferences.cts");
 const { registerState }: typeof import("./state.cts") = require("./state.cts");
 const { registerFiles }: typeof import("./files.cts") = require("./files.cts");
 const { createDocuments }: typeof import("./documents.cts") = require("./documents.cts");
@@ -186,6 +187,10 @@ function createSessionWindowsImpl({
     const ipcMain = windowIpc(window);
     windows.add(window);
     const browser = browsers.attach({
+      annotationType: () => {
+        const { uiFont, captionSize } = windowType(store);
+        return { uiFont, captionSize };
+      },
       host: window,
       origin,
       WebContentsView,
