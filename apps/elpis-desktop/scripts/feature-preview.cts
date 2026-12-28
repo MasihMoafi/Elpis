@@ -93,14 +93,15 @@ async function recordMap(){
     await p.waitForTimeout(130);
   };
   // Zoom by one step, then center the first branch using the board's normal pan gesture.
-  await map.getByRole('button',{name:'Zoom in',exact:true}).click();
+  await map.getByRole('button',{name:/zoom in/i}).click();
   await p.waitForTimeout(460);
   const b=await pane.boundingBox(),panel=await map.boundingBox();
   let r=await bounds();
   if (r.right-r.left>b.width-48){
-    await map.getByRole('button',{name:'Zoom out',exact:true}).click();
+    await map.getByRole('button',{name:/zoom out/i}).click();
     await p.waitForTimeout(440);r=await bounds();
   }
+  console.log('Zoomed',b,r);
   await drag(b.x+b.width/2-(r.left+r.right)/2,b.y+30-r.top);
   r=await bounds();
   console.log('Initial map',b,r);
