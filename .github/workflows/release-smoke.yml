@@ -85,7 +85,7 @@ jobs:
               if command -v apt-get >/dev/null; then echo "TUI=elpis" >> "$GITHUB_ENV"; echo "APP=elpis-app" >> "$GITHUB_ENV"; echo "NODE=/opt/elpis-desktop/bin/node" >> "$GITHUB_ENV"
               else echo "TUI=$HOME/.local/bin/elpis" >> "$GITHUB_ENV"; echo "APP=$HOME/.local/bin/elpis-app" >> "$GITHUB_ENV"; mkdir -p /dl && cd /dl && "$HOME/.local/lib/elpis/Elpis.AppImage" --appimage-extract >/dev/null && echo "NODE=env APPDIR=/dl/squashfs-root /dl/squashfs-root/bin/node" >> "$GITHUB_ENV"; fi ;;
             script)
-              curl -fsSL "https://raw.githubusercontent.com/MasihMoafi/Elpis/$TAG/scripts/install-elpis.sh" | bash
+              curl -fsSL "https://raw.githubusercontent.com/MasihMoafi/Elpis/$TAG/scripts/install-elpis.sh" | ELPIS_RELEASE_VERSION="$TAG" bash
               echo "TUI=$HOME/.local/bin/elpis" >> "$GITHUB_ENV" ;;
             appimage)
               f=Elpis-${V}-x86_64.AppImage; sha256sum -c "$f.sha256"; chmod +x "$f"

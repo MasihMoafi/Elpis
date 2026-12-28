@@ -30,8 +30,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config
+      - name: Keep the V8 dependency checkout within Windows path limits
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $drive = [System.IO.Path]::GetPathRoot($env:GITHUB_WORKSPACE)
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "CARGO_HOME=$(Join-Path $drive 'c')"
+          git config --global core.longpaths true
       - name: Install Rust
-        run: rustup toolchain install 1.95.0 --profile minimal --no-self-update
+        working-directory: codex-rs
+        run: rustup show active-toolchain
       - name: Test DNS resolution and proxy policies
         working-directory: codex-rs
         run: cargo test --locked -p codex-network-proxy
