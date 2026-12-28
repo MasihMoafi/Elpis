@@ -117,6 +117,11 @@ for (const iso of [true, false]) test(`wire noun labels persist and reach receiv
     await openBoardTools(f.canvas);
     await mode(f, iso);
     assert.equal(await f.canvas.locator(iso ? '.iso-flow-label' : '.react-flow__edge-text').filter({ hasText: 'the instructions' }).count(), 1);
+    const wires = f.canvas.locator(iso ? '.iso-flow-label' : '.react-flow__edge-text');
+    await f.page.evaluate(() => document.documentElement.style.setProperty('--interface-size', '18px'));
+    const sizes = await wires.evaluateAll(items => items.map(el => getComputedStyle(el).fontSize));
+    assert.ok(sizes.length >= 2 && sizes.every(size => size === '13.5px'), 'all workflow labels use the small text scale at Large: ' + sizes.join(', '));
+    await f.page.evaluate(() => document.documentElement.style.removeProperty('--interface-size'));
     await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
     await f.page.waitForFunction(() => /Running|Finished/.test(document.querySelector('.canvas-header')?.textContent ?? ''));
     const run = f.runs[0]; assert.ok(run);
