@@ -19,33 +19,25 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: renderer
-          run-id: 52146491756
-          github-token: ${{ github.token }}
-          path: apps/elpis-desktop
-      - run: |
-          test "$(cat out/.commit)" = 0ff250b156b2f7aea5707a24cf4be86e7e4c56f8
-          npm ci --ignore-scripts --no-audit --no-fund
-          pip install --quiet imageio-ffmpeg==0.6.0
-      - name: Record interactions
-        env:
-          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
-          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          persist-credentials: false
+          ref: a9511d762a9464c6e53b1076c7ae4f3251759c80
+          sparse-checkout: |
+            website
+            docs/assets/core-features
+          path: candidate
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Play the new clip and each older recording on desktop and phone
         run: |
           mkdir -p preview
+          python3 -m http.server 8110 --bind 127.0.0.1 --directory ../../candidate/website >/dev/null 2>&1 &
+          pid=$!
+          trap 'kill "$pid"' EXIT
           node scripts/feature-preview.cts
-      - name: Encode the verified viewport, poster and review frames
-        run: |
-          ffmpeg=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')
-          "$ffmpeg" -hide_banner -loglevel error -framerate 30 -i 'tour/%04d.png' -vf 'scale=1600:-2:flags=lanczos,format=yuv420p' -c:v libx264 -preset fast -crf 15 -movflags +faststart -an preview/map-tour.mp4
-          "$ffmpeg" -hide_banner -loglevel error -i full.png -vf 'scale=1080:-2:flags=lanczos' -frames:v 1 preview/map-team.png
-          "$ffmpeg" -hide_banner -loglevel error -i preview/map-tour.mp4 -vf 'fps=1,scale=416:-1,tile=3x4:padding=3:margin=3:color=white' -frames:v 1 preview/sequence.jpg
-          "$ffmpeg" -hide_banner -loglevel error -i preview/map-team.png -vf scale=410:-1 -frames:v 1 preview/thumb.jpg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: map-tour
+          name: map-page
           path: apps/elpis-desktop/preview
-          retention-days: 3
+          retention-days: 2
