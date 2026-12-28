@@ -95,6 +95,11 @@ const ICONS = {
   queue: List,
   running: LoaderCircle,
 } satisfies Record<string, React.ComponentType<{ size?: number }>>;
+// Reuse existing artwork everywhere the desktop offers the same action.
+export const menuIcons = {
+  copy: ICONS.copy, paste: ICONS.review, remove: ICONS.trash, hide: ICONS.dismiss,
+  list: ICONS.list, reset: ICONS.refresh, select: ICONS.decision, external: ICONS.external,
+};
 export type IconName = keyof typeof ICONS;
 export function Icon({ name, size = 16 }: { name: IconName; size?: number | undefined }) {
   const Glyph = ICONS[name];

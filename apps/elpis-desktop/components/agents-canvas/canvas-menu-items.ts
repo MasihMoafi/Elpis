@@ -4,10 +4,10 @@ import { MOTHER, type CanvasEdge, type CanvasGraph, type CanvasNode } from "@/li
 import type * as React from "react";
 import { Adding, MenuAt, BoardMenu } from "./types";
 import type { MenuItem } from "./menu";
-import { CopyIcon } from "@/components/branch-chip";
+import { menuIcons } from "@/components/mother/controls";
 import { featureIcons } from "@/components/elpis-features";
 import {
-  AgentsIcon, AskIcon, BranchIcon, CloseIcon, FileEditIcon, PlanIcon, PlayIcon, PlusIcon, SearchIcon,
+  AgentsIcon, AskIcon, BranchIcon, CloseIcon, FileEditIcon, PlayIcon, PlusIcon, SearchIcon,
   SettingsIcon, SoundIcon, SoundOffIcon, WorkflowsIcon,
 } from "@/components/elpis-icons";
 
@@ -162,7 +162,7 @@ export function canvasMenuItems({
           ...(clip
             ? [
                 {
-                  Icon: PlanIcon, label: `Paste ${describe(inClip, clip.nodes.length - inClip)}`,
+                  Icon: menuIcons.paste, label: `Paste ${describe(inClip, clip.nodes.length - inClip)}`,
                   keys: "Ctrl+V",
                   take: () => paste(flow.screenToFlowPosition(current.client)),
                 },
@@ -218,15 +218,15 @@ export function canvasMenuItems({
             hint: "They wait for it",
             take: () => openAdder(current.client, { id: only.id, as: "target" }),
           },
-          { Icon: CopyIcon, label: "Duplicate", keys: "Ctrl+D", take: () => duplicate(ids) },
-          { Icon: CopyIcon, label: "Copy", keys: "Ctrl+C", take: () => copy(ids) },
+          { Icon: menuIcons.copy, label: "Duplicate", keys: "Ctrl+D", take: () => duplicate(ids) },
+          { Icon: menuIcons.copy, label: "Copy", keys: "Ctrl+C", take: () => copy(ids) },
           {
             Icon: BranchIcon, label: "Delete, keep the flow",
             hint: "Reconnect its inputs and outputs across every link kind",
             keys: "Ctrl+Del",
             take: () => removeKeepingFlow(ids),
           },
-          { Icon: CloseIcon, label: "Delete", keys: "Delete", take: removeThem },
+          { Icon: menuIcons.remove, label: "Delete", keys: "Delete", take: removeThem },
         ],
       };
     }
@@ -236,11 +236,11 @@ export function canvasMenuItems({
       title: what,
       onDelete: removeThem,
       items: [
-        { Icon: CopyIcon, label: `Duplicate ${what}`, keys: "Ctrl+D", take: () => duplicate(ids) },
-        { Icon: CopyIcon, label: `Copy ${what}`, keys: "Ctrl+C", take: () => copy(ids) },
+        { Icon: menuIcons.copy, label: `Duplicate ${what}`, keys: "Ctrl+D", take: () => duplicate(ids) },
+        { Icon: menuIcons.copy, label: `Copy ${what}`, keys: "Ctrl+C", take: () => copy(ids) },
         ...editingItems,
         ...(count ? [{ Icon: BranchIcon, label: "Delete, keep the flow", keys: "Ctrl+Del", take: () => removeKeepingFlow(ids) }] : []),
-        { Icon: CloseIcon, label: `Delete ${what}`, keys: "Delete", take: removeThem },
+        { Icon: menuIcons.remove, label: `Delete ${what}`, keys: "Delete", take: removeThem },
       ],
     };
   };

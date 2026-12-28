@@ -10,8 +10,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { api } from "@/lib/api";
 
-export const CopyIcon = Copy;
-
 /** The branch a chat works on, beside its folder, as Claude's desktop app shows it: the name, cut short, the whole name
  * on hover, and a menu to copy it. Read when the chat opens and again after each turn, since the agent may switch
  * branches. Nothing shows outside a Git repository or on a detached HEAD. Give it `key={threadId}`. */

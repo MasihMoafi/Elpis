@@ -2,8 +2,8 @@
 
 import { cloneElement, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { Check, MoreHorizontal } from "lucide-react";
-import { CopyIcon } from "@/components/branch-chip";
-import { BranchIcon, BrowserIcon, ChatIcon, CloseIcon, FileEditIcon, FolderIcon, PinIcon, ThemeIcon, ToolIcon } from "@/components/elpis-icons";
+import { menuIcons } from "@/components/mother/controls";
+import { BranchIcon, ChatIcon, CloseIcon, FileEditIcon, FolderIcon, PinIcon, ThemeIcon, ToolIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -41,16 +41,16 @@ export type MenuAction = {
 // and the overflow button use this fallback when the action has no specialized artwork.
 const actionSymbols = new Map<string, React.ElementType>([
   ["files", FolderIcon], ["folder", FolderIcon], ["reveal", FolderIcon], ["collapse", FolderIcon],
-  ["close", CloseIcon], ["others", CloseIcon], ["all", CloseIcon], ["remove", CloseIcon], ["hide", CloseIcon],
-  ["delete", CloseIcon], ["default", BrowserIcon], ["take-out", BranchIcon], ["colour:reset", ThemeIcon],
-  ["edit", FileEditIcon], ["review-edit", FileEditIcon], ["review-mark", PinIcon], ["review-remove", CloseIcon],
+  ["close", CloseIcon], ["others", CloseIcon], ["all", CloseIcon], ["remove", CloseIcon], ["hide", menuIcons.hide],
+  ["delete", menuIcons.remove], ["default", menuIcons.external], ["take-out", BranchIcon], ["colour:reset", ThemeIcon],
+  ["edit", FileEditIcon], ["review-edit", FileEditIcon], ["review-mark", PinIcon], ["review-remove", menuIcons.remove],
   ["wrap", FileEditIcon], ["hidden", FolderIcon], ["none", FolderIcon], ["empty", ChatIcon],
 ]);
 
 function actionSymbol(action: MenuAction) {
   if (action.icon != null) return action.icon;
   const { id } = action;
-  const Icon = id.startsWith("copy-") ? CopyIcon
+  const Icon = id.startsWith("copy-") ? menuIcons.copy
     : id.startsWith("editor-") ? FileEditIcon
     : id.startsWith("project:") ? FolderIcon
     : actionSymbols.get(id) ?? (action.current !== undefined ? ChatIcon : ToolIcon);

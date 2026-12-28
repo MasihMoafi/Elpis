@@ -264,7 +264,9 @@ test('right-click icons identify every control separately from checked state in 
       const bounds = row.getBoundingClientRect();
       const check = row.querySelector('.hud-menu-check')?.getBoundingClientRect();
       return {
-        centered: !!icon && icon.width === 16 && icon.height === 16 && Math.abs(icon.y + icon.height / 2 - bounds.y - bounds.height / 2) <= 1,
+        // Device scaling may represent a 16px rect as 15.99997px.
+        centered: !!icon && Math.abs(icon.width - 16) < 0.01 && Math.abs(icon.height - 16) < 0.01 &&
+          Math.abs(icon.y + icon.height / 2 - bounds.y - bounds.height / 2) <= 1,
         checked: row.getAttribute('aria-checked') === 'true',
         mark: !!check && check.left > bounds.x + bounds.width / 2,
       };

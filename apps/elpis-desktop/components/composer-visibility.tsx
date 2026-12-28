@@ -14,7 +14,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ComposerMenuIcon, type ControlIdentity } from "@/components/composer-menu-icon";
 import { useComposerDisplay } from "@/components/use-composer-display";
-import { FileEditIcon, ModelsIcon, PlusIcon, SettingsIcon } from "@/components/elpis-icons";
+import { menuIcons } from "@/components/mother/controls";
+import { KeyboardIcon, ModelsIcon, PlusIcon } from "@/components/elpis-icons";
 import { ZenSession } from "@/components/use-zen-session";
 import { recordChatStep } from "@/lib/chat-undo";
 import {
@@ -185,11 +186,11 @@ export function ComposerRow({ className, children, ...identity }: ControlIdentit
             });
           }}
         >
-          {iconsOnly ? <FileEditIcon /> : <ModelsIcon />}
+          {iconsOnly ? <menuIcons.list aria-hidden="true" /> : <ModelsIcon />}
           {iconsOnly ? "Icons and text" : "All icons"}
         </DropdownMenuItem>
         <DropdownMenuSub onOpenChange={() => setError(null)}>
-          <DropdownMenuSubTrigger><FileEditIcon />Show labels</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger><KeyboardIcon />Show labels</DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="max-h-[min(var(--available-height),22rem)] w-60 max-w-(--available-width)">
             <DropdownMenuGroup>
               <DropdownMenuLabel>Button labels</DropdownMenuLabel>
@@ -212,7 +213,7 @@ export function ComposerRow({ className, children, ...identity }: ControlIdentit
             if (!save({ hiddenComposerControls, showContextUsage, composerControlLabels })) event.preventDefault();
           }}
         >
-          <SettingsIcon />Reset controls
+          <menuIcons.reset aria-hidden="true" />Reset controls
         </DropdownMenuItem>
         {error === "visibility" && failure}
       </ContextMenuContent>

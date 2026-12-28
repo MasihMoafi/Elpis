@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { TextMenuRequest } from "@/lib/desktop";
-import { CopyIcon } from "@/components/branch-chip";
+import { menuIcons } from "@/components/mother/controls";
 import { featureIcons } from "@/components/elpis-features";
-import { AskIcon, BrowserIcon, CheckIcon, FileEditIcon, FolderIcon, PlanIcon } from "@/components/elpis-icons";
+import { AskIcon, BrowserIcon, FileEditIcon, FolderIcon } from "@/components/elpis-icons";
 import { rememberMenuTarget } from "@/lib/menu-target";
 import {
   DropdownMenu,
@@ -17,9 +17,9 @@ type OpenMenu = TextMenuRequest & { restore: () => boolean };
 
 // Keep editing actions and spelling suggestions in the order Electron supplied.
 const editSymbols = new Map<string, React.ElementType>([
-    ["Cut", featureIcons.smartPrune], ["Copy", CopyIcon], ["Paste", PlanIcon], ["Select all", CheckIcon],
-    ["Copy image", CopyIcon], ["Save image as…", FolderIcon], ["Open link", BrowserIcon], ["Copy link", CopyIcon],
-    ["Change this…", FileEditIcon], ["Learn spelling", featureIcons.rag], ["No guesses found", AskIcon],
+  ["Cut", featureIcons.smartPrune], ["Copy", menuIcons.copy], ["Paste", menuIcons.paste], ["Select all", menuIcons.select],
+  ["Copy image", menuIcons.copy], ["Save image as…", FolderIcon], ["Open link", BrowserIcon], ["Copy link", menuIcons.copy],
+  ["Change this…", FileEditIcon], ["Learn spelling", featureIcons.rag], ["No guesses found", AskIcon],
 ]);
 function EditSymbol({ label }: { label: string }) {
   const Icon = editSymbols.get(label) ?? FileEditIcon;
