@@ -28,22 +28,26 @@ async function check(){
      assert.equal(await video.evaluate(el=>!el.paused && el.videoWidth>0),true);
      console.log(width,title,await video.evaluate(el=>[el.videoWidth,el.videoHeight,el.duration]));
    }
-   await tour.evaluate(el=>{el.currentTime=5.6;el.pause()});
+   await page.waitForFunction(()=>document.querySelector('#tour-video video').currentTime>=5.6,null,{timeout:10000});
+   const paused=await tour.evaluate(el=>{el.pause();return el.currentTime});
+   console.log('Paused',width,paused);
    await page.waitForFunction(()=>!document.querySelector('#tour-video video').seeking);
    const theme=page.locator('[data-brand-theme]').first();
    await page.mouse.move(15,100);
    const mode=()=>tour.evaluate(el=>getComputedStyle(el).filter);
    await page.waitForTimeout(500);
    assert.match(await mode(),/invert/);
+   await demo.scrollIntoViewIfNeeded();
    await page.screenshot({path:'preview/playing-'+width+'.png'});
    await theme.click({timeout:4000});
+   await demo.scrollIntoViewIfNeeded();
    await page.waitForTimeout(400);
    assert.equal(await mode(),'none');
    await page.screenshot({path:'preview/light-'+width+'.png'});
    await theme.press('Enter');
    await page.waitForTimeout(400);
    assert.match(await mode(),/invert/);
-   assert.ok(await tour.evaluate(el=>Math.abs(el.currentTime-5.6)<.15));
+   assert.equal(await tour.evaluate(el=>el.currentTime),paused);
    console.log('Switching network requests',width,requests);
    assert.ok(await demo.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await page.close();

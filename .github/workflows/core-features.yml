@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: fbb684cd2d335347f53fd916ced610cfdb3f14aa
+          ref: 94f11338601a3280863297572aec8351ce983838
           sparse-checkout: |
             website
             docs/assets/core-features
