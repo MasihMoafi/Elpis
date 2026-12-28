@@ -11,19 +11,9 @@
 
 <p align="center"><a href="#quick-start">Install</a> · <a href="https://elpis.masihmoafi.com/#context">Try the Context Ledger</a> · <a href="docs/GUIDE.md">Technical guide</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="LICENSE">License</a></p>
 
-<p align="center"><a href="#map-at-scale">Map</a> · <a href="#project-ledger">Ledger</a> · <a href="#codebase">Codebase</a> · <a href="#trajectory">Trajectory</a></p>
+<p align="center"><a href="#project-ledger">Ledger</a> · <a href="#workflows">Board</a> · <a href="#map">Map</a> · <a href="#trajectory">Trajectory</a> · <a href="#codebase">Codebase</a></p>
 
-## From a task list to a reviewed change
-
-On the desktop, ask the coordinator, **Mother**, to draw your open **Ledger** tasks. On the **Board**, edit the plan before anyone starts. In this example two checks can run side by side, and the final review waits for both.
-
-[![Four tasks on the Board with parallel checks before the final review](website/assets/technical/plan-shown.png)](website/assets/technical/plan-tour.webm)
-
-[Watch the plan take shape · 19 seconds](website/assets/technical/plan-tour.webm) · [Find a worker among 18 chats · 26 seconds](website/assets/technical/map-guide.webm)
-
-Open the **Map** to jump from a worker to its conversation. If a check fails, send that step back to its writer and checker. The other completed steps keep their results.
-
-> **Download or preview?** [v0.5.4](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4) is the published Linux build. The recordings use sample data from the development version on `main`. See [what changed since the release](https://github.com/MasihMoafi/Elpis/compare/v0.5.4...main).
+> **Download or preview?** [v0.5.4](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4) is the published Linux build. The walkthroughs below use sample data from the upcoming release. See [what changed since the release](https://github.com/MasihMoafi/Elpis/compare/v0.5.4...main).
 
 ## Quick start
 
@@ -52,63 +42,60 @@ Choose a package from the [v0.5.4 release](https://github.com/MasihMoafi/Elpis/r
 
 ## Core features
 
-A release guide is ready for review. Someone checked the links. Did anyone actually run the examples?
+A guide is ready to ship. The links work. Did both examples pass?
 
-### Ledger
+### Project Ledger
 
-Open **Check links** and select **Trace this path**. The line leads to **Review the guide**. You can also see the other prerequisite, **Run examples**, and inspect the evidence each task needs before you sign off.
+Select **Check links** and choose **Trace this path**. The review still depends on **Run examples**.
 
-![Trace a prerequisite from the project checklist to the release review](docs/assets/core-features/release-ledger.gif)
+![Follow the two checks that must finish before review](docs/assets/core-features/release-ledger.gif)
 
 ### Workflows
 
-Open **Workflows → Board** and choose **Draw from Ledger**. The link check and example check can run side by side. The review waits for both. Select **Check links** and edit the assignment before you run the graph.
+In **Workflows → Board**, choose **Draw from Ledger**. The two checks can run in parallel. Select a card to edit the assignment before it starts.
 
-![Draw the plan, inspect the two parallel checks and edit an assignment](docs/assets/core-features/board.gif)
+![Draw the plan and edit the link checker’s assignment](docs/assets/core-features/board.gif)
 
 ### Map
 
-The examples failed. In **Workflows → Map**, search for **examples** and open **Run examples**. The first example passed. The second stopped because it couldn’t find `sample.csv`. You can give that worker the missing file without rerunning the link check.
+Open **Workflows → Map**. Click the line between two agents to read the message. Select **Newer message** to see the reply.
 
-![Find the Run examples worker and open the failed command](docs/assets/core-features/team-map.gif)
+![A click on the connecting line opens the reviewer’s question and the worker’s reply about the missing file](docs/assets/core-features/team-map.gif)
 
-### Observability in a review
+### Observability
 
-Open **Observability → Trajectory** and select “How do I fix it?” In the sample run, **Timing** shows 2.8 seconds. **Usage** separates the 10,160 input tokens for the request from the 27,800 across the session.
+#### Trajectory
 
-![Inspect a follow-up request and compare timing and token use](docs/assets/core-features/trajectory.gif)
+Select **How do I fix it?** on the timeline. **Timing** shows 2.8 seconds. **Usage** separates the 10,160 input tokens for that request from the 27,800 across the chat.
 
-In **Codebase**, select a week to see which files changed most. Open **Churn** and sort by **Size** to distinguish a large file from a small one that keeps getting rewritten.
+![Check the time and token use for one request](docs/assets/core-features/trajectory.gif)
 
-![Compare two weeks of repository activity and sort the files by size](docs/assets/core-features/observability.gif)
+#### Codebase
 
-The [recordings](https://github.com/MasihMoafi/Elpis/actions/runs/52056649409) use sample data. They show how to follow a decision from the task list to the work behind it.
+Select a week to see which files changed most. In **Churn**, sort by **Size** to spot small files with frequent edits.
 
-### What changed when we used this approach
+![Compare two weeks and sort the files by size](docs/assets/core-features/observability.gif)
 
-An early Elpis memory test reported zero for several helpers because it rounded each process before adding them. A reviewer caught the error. The revised check counts each executable and adds the memory before rounding. That makes a missing helper visible instead of counting it as a saving.
+<details>
+<summary>Earlier walkthroughs, screenshots and longer videos</summary>
 
-In a [controlled Linux comparison](https://github.com/MasihMoafi/Elpis/actions/runs/52054685812), the same twelve browser and scheduling helpers used about **416 MiB with Node.js** and **4.8 MiB with Rust**. With five chats loaded, the whole application used **370 MiB less memory**.
+### From a task list to a reviewed change
 
-| Desktop state | Node.js helpers | Rust helpers |
-| --- | ---: | ---: |
-| Five shell chats loaded | 1,146 MiB | 776 MiB |
-| One shell chat loaded | 898 MiB | 755 MiB |
-| Idle after the chats settled | 707 MiB | 638 MiB |
+On the desktop, ask the coordinator, **Mother**, to draw your open **Ledger** tasks. On the **Board**, edit the plan before anyone starts. In this example two checks can run side by side, and the final review waits for both.
 
-Each figure is the median of three runs. The totals cover the desktop, engine, bridge and helpers, with shared memory divided among the processes using it. The comparison measures the transport change. The review caught a counting error before we relied on those numbers.
+[![Four tasks on the Board with parallel checks before the final review](website/assets/technical/plan-shown.png)](website/assets/technical/plan-tour.webm)
 
-## Map at scale
+[Watch the plan take shape · 19 seconds](website/assets/technical/plan-tour.webm) · [Find a worker among 18 chats · 26 seconds](website/assets/technical/map-guide.webm)
 
-A single conversation can branch into hundreds of agents. This overview comes from one saved Elpis Map. Read down each strip, then continue at the top of the next. The lines show how the work branched across the history of the project. The cards were not all running at once.
+Open the **Map** to jump from a worker to its conversation. If a check fails, send that step back to its writer and checker. The other completed steps keep their results.
 
-![Eight consecutive sections of a tall Elpis Map, showing the main conversation branching into agents and smaller teams](website/assets/technical/map-overview.png)
+### Find a worker on the Map
 
 **Find one worker.** In **Workflows → Map**, choose a team or search for a task. Open a card to read that conversation. Turn on **Show all chats** to include independent conversations. The [26-second walkthrough](website/assets/technical/map-guide.webm) uses sample names so you can follow a single branch.
 
 [![A sample release team, from the coordinator to the worker responsible for each check](website/assets/technical/team-map-poster.png)](website/assets/technical/map-guide.webm)
 
-## Project Ledger
+### Trace the release checklist
 
 **What’s blocking the release guide?** Open **Ledger**, select **Check links** and choose **Trace this path**. The highlighted line leads to the review. The examples still need checking, so that second prerequisite stays visible too.
 
@@ -116,9 +103,9 @@ A single conversation can branch into hundreds of agents. This overview comes fr
 
 [See the checklist and task evidence](website/assets/technical/ledger-checklist.png) · [See the same checks on the Board](#from-a-task-list-to-a-reviewed-change)
 
-## Observability
+### Inspect a recorded run
 
-### Codebase
+#### Repository changes
 
 **Which files deserve a closer look?** Add a local Git repository and select a week. The top chart counts lines added and removed. The table below counts the lines in each folder today. Here, the Map test file accounts for the most edits, while the library folder holds the most code.
 
@@ -126,13 +113,17 @@ A single conversation can branch into hundreds of agents. This overview comes fr
 
 Open **Worktrees** to inspect other checkouts or **Duplicates** to find repeated files. [How Codebase calculates the indicators](docs/specs/codebase-dashboard.md#reading-the-indicators)
 
-### Trajectory
+#### Request details
 
 **What went into the answer?** Pick the chat, select the third request on its timeline and open **Usage**. Compare the input and output for that question with the total for the conversation. **Timing** shows where the request spent its time.
 
 ![The selected request in a three-turn conversation with request and session token counts side by side with the timeline](website/assets/technical/trajectory-usage.png)
 
 The Ledger, Codebase and Trajectory screenshots use a sample project in the desktop app. The code is a subset of Elpis, and a stand-in provider supplied the replies. The token counts illustrate the display and do not estimate the cost of a live run.
+
+</details>
+
+[Original 0.5.4 guide and demos](https://github.com/MasihMoafi/Elpis/blob/v0.5.4/readme.md) · [Earlier recordings](https://github.com/MasihMoafi/Elpis/tree/91d57176c8c1d1a8515c6e9d38f9af46bc34ebdc/docs/assets/core-features) · [Original recording run](https://github.com/MasihMoafi/Elpis/actions/runs/52056649409) · [Message exchange check](https://github.com/MasihMoafi/Elpis/actions/runs/52220306350)
 
 ## What’s new on main
 
@@ -192,6 +183,23 @@ Elpis is in alpha on Linux x86_64. Smart Prune and reasoning expiry are experime
 
 - In the workflow trial, a Voting team (three answering agents and one tally agent, each with its own check) finished on GPT-6 Luna and on Claude Haiku 5.5 in 74 to 100 seconds. The test is [`tests/canvas-live.runtime.mts`](apps/elpis-desktop/tests/canvas-live.runtime.mts).
 - [Release checks](https://github.com/MasihMoafi/Elpis/actions/workflows/embedded-elpis-linux.yml) cover the Rust engine, runtime behavior and clean offline installs. They do not measure code quality.
+
+<details>
+<summary>How a reviewer caught a counting error in the memory comparison</summary>
+
+An early Elpis memory test reported zero for several helpers because it rounded each process before adding them. A reviewer caught the error. The revised check counts each executable and adds the memory before rounding. That makes a missing helper visible instead of counting it as a saving.
+
+In a [controlled Linux comparison](https://github.com/MasihMoafi/Elpis/actions/runs/52054685812), the same twelve browser and scheduling helpers used about **416 MiB with Node.js** and **4.8 MiB with Rust**. With five chats loaded, the whole application used **370 MiB less memory**.
+
+| Desktop state | Node.js helpers | Rust helpers |
+| --- | ---: | ---: |
+| Five shell chats loaded | 1,146 MiB | 776 MiB |
+| One shell chat loaded | 898 MiB | 755 MiB |
+| Idle after the chats settled | 707 MiB | 638 MiB |
+
+Each figure is the median of three runs. The totals cover the desktop, engine, bridge and helpers, with shared memory divided among the processes using it.
+
+</details>
 
 <details>
 <summary>Smart Prune · what was measured and how the original result is preserved</summary>

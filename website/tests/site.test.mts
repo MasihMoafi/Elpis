@@ -66,13 +66,20 @@ test("current public media and evidence links resolve locally", async () => {
 test("the README demos exist and download instructions match the packaged release", async () => {
   const readme = await read("../readme.md");
   for (const asset of [
-    "plan-tour.webm", "map-guide.webm", "map-overview.png", "ledger-path.png",
+    "plan-tour.webm", "map-guide.webm", "ledger-path.png",
     "ledger-checklist.png", "codebase-changes.png", "trajectory-usage.png",
   ]) {
     const file = "website/assets/technical/" + asset;
     assert.ok(readme.includes("](" + file + ")"), file);
     assert.ok(existsSync(new URL("../" + file, root)), file);
   }
+  const tour = readme.split("## Core features")[1]?.split("<details>")[0] ?? "";
+  for (const demo of ["release-ledger", "board", "team-map", "trajectory", "observability"]) {
+    const file = "docs/assets/core-features/" + demo + ".gif";
+    assert.equal(tour.split("](" + file + ")").length, 2, file);
+    assert.ok(existsSync(new URL("../" + file, root)), file);
+  }
+  assert.ok(!readme.includes("](website/assets/technical/map-overview.png)"));
   // The installer can target a published version while the app version moves ahead.
   const version = (await read("../scripts/install-elpis.sh")).match(/ELPIS_RELEASE_VERSION:-v([0-9.]+)\}/)?.[1];
   assert.ok(version);
