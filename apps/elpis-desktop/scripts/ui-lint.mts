@@ -30,9 +30,19 @@ function checkStyles(file: string, css: string) {
   report(/\.composer-actions\b[^{};]*\{[^{}]*?\bdisplay\s*:\s*contents\b/gi,
     'composer-actions', 'keep the action group intact so the last visible action stays on the right');
   report(fixedSize, 'font-size', 'use a shared text size such as var(--text-sm) so interface scaling applies');
+  // Shorthand used to let a loading line silently replace the selected font.
+  report(/(?<![\w-])font-family\s*:(?!\s*(?:var\(|inherit\b|revert\b))[^;{}]+/gi,
+    'font-family', 'inherit the interface font or use a shared font token');
+  report(/(?<![\w-])font\s*:\s*(?:(?:italic|normal|bold|[1-9]00)\s+)*(?:\d*\.)?\d+(?:px|rem|pt)\b(?![^;{}]*(?:var\(|\bemoji\b))/gi,
+    'font-size', 'use the shared text scale and font tokens in font shorthand');
   if (config.themeFiles?.includes(file) || file.startsWith('components/ui/'))
     report(literalColour, 'R4', 'use a theme token in this declaration and define the colour on a custom property');
 }
+
+// The embedded report adapter is shipped as a public asset, outside app and components.
+const adapter = 'public/trajectory-appearance.css';
+if ((await stat(join(dir, adapter)).catch(() => null))?.isFile())
+  checkStyles(adapter, await readFile(join(dir, adapter), 'utf8'));
 
 // Older shared walkers treat an unreadable directory as empty. Fail before reporting a clean tree.
 async function checkTree(folder: string) {

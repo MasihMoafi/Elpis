@@ -435,7 +435,7 @@ button.context-file-name { text-decoration:underline; text-underline-offset:2px;
 .matilda-switch { display:flex; align-items:center; gap:8px; font-size:var(--text-xs); white-space:nowrap; }
 /* Shared page scale. Keep a 24px target inside the segmented control's 2px inset. */
 :root { --page-title-size:1rem; --page-control-h:max(28px, 1.75rem); }
-:is(.project-ledger, .observability[data-view="ledger"], .automations, .automation-form, .settings-page) {
+:is(.project-ledger, .observability, .automations, .automation-form, .settings-page) {
   --control-h:var(--page-control-h);
   --project-control-h:var(--page-control-h);
 }
@@ -443,20 +443,24 @@ button.context-file-name { text-decoration:underline; text-underline-offset:2px;
   height:var(--page-control-h);
 }
 /* Observability: the Trajectory page fills the view (5 Nov). */
-:root { --project-control-h:32px; }
+/* Shared with both embedded reports through followReportAppearance. */
+:root {
+  --project-control-h:32px;
+  --report-title:600 var(--page-title-size)/1.3 var(--ui-font, system-ui);
+  --report-text:var(--text-sm)/1.5 var(--ui-font, system-ui);
+}
 .observability { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .observability > .prune-history { padding-inline:max(16px, (100% - var(--page-content-width)) / 2); overflow-wrap:anywhere; }
 .observability > iframe { flex:1; width:100%; min-height:0; border:0; }
 /* Its empty-state line starts on the title's edge, as the bar's controls do (11 Nov: it sat 14 px left of them). */
 .observability > .settings-notice { margin-inline:16px; }
-.observability[data-observation="codebase"] > .observability-bar { align-items:center; }
+.observability > .observability-bar { align-items:center; font:var(--report-text); }
 .observability[data-observation="codebase"] .observability-repositories > button {
-  height:var(--project-control-h); font-size:var(--text-sm);
+  height:var(--project-control-h); font-size:inherit;
 }
-.observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; align-items:center; font-size:var(--text-sm); }
-.observability[data-view="ledger"] .observability-chat { font-size:inherit; }
+.observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; }
 /* Keep the active chat or project beside the switch wherever the remaining width permits. */
-.observability-chat { flex:0 1 auto; min-width:0; display:inline-flex; align-items:center; gap:6px; max-width:min(520px, 100%); height:var(--project-control-h); padding:0 12px; font-size:var(--text-base); }
+.observability-chat { flex:0 1 auto; min-width:0; display:inline-flex; align-items:center; gap:6px; max-width:min(520px, 100%); height:var(--project-control-h); padding:0 12px; font:inherit; }
 .observability-chat > svg { flex-shrink:0; }
 .observability-chat:hover { background:var(--accent); }
 .observability-chat-menu { width:min(480px, 90vw); }

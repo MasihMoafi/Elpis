@@ -104,7 +104,8 @@ test('on a first visit the file counts and navigation work before history finish
 test('Codebase and Smart Prune keep the same compact loading line in both themes', async () => {
   for (const colorScheme of ['light', 'dark']) {
     const wait = Promise.withResolvers<void>();
-    const f = await fixture({ colorScheme, width: 1280, routes: {
+    const f = await fixture({ colorScheme, width: 1280,
+      storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif' }) }, routes: {
       ...routes(PROJECTS, '/work/demo'),
       '/api/codebase/report': async () => { await wait.promise; return report('demo'); },
       '/api/smart-prune': async () => { await wait.promise; return { data: [], nextCursor: null }; },
@@ -114,13 +115,14 @@ test('Codebase and Smart Prune keep the same compact loading line in both themes
       await page.getByRole('button', { name: 'Observability', exact: true }).click();
       const style = (el: HTMLElement) => {
         const s = getComputedStyle(el);
-        return [s.fontSize, s.lineHeight, s.paddingTop, s.paddingLeft, s.color];
+        return [s.fontSize, s.lineHeight, s.paddingTop, s.paddingLeft, s.color, s.fontFamily];
       };
       await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
       const frame = page.frameLocator('iframe[title="Codebase"]');
       const code = frame.getByRole('status').filter({ hasText: /Counting tracked files|Loading codebase/ });
       await code.waitFor();
       const dimensions = await code.evaluate(style);
+      assert.equal(dimensions[5], await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily));
       assert.deepEqual(dimensions.slice(0, 4), ['12px', '18px', '8px', '12px']);
       await page.getByRole('radio', { name: 'Smart Prune', exact: true }).click();
       const prune = page.getByRole('status').filter({ hasText: 'Loading prune history' });

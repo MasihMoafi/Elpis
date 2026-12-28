@@ -54,12 +54,19 @@ test("the shared rules run in a clean checkout and catch a new violation", t => 
   const theme = join(root, "components", "theme.css");
   writeFileSync(theme, ":root { --ink: #123456; --text-sm: .8125rem; }\n.note { color: #123456; }");
   writeFileSync(file, ".local-audio-bar { font-size: 13px; }\n.local-audio-time { font-size:\n  .75rem; }");
+  appendFileSync(file, '\n.loading { font:12px/18px Arial, sans-serif; }');
+  mkdirSync(join(root, 'public'));
+  const adapter = join(root, 'public/trajectory-appearance.css');
+  writeFileSync(adapter, 'body { font-family: "Unrelated Font"; }');
   const fixed = check();
   assert.equal(fixed.status, 1, fixed.stdout + fixed.stderr);
   assert.match(fixed.stdout, /R4 .*theme\.css:2/);
   assert.match(fixed.stdout, /font-size .*note\.css:1/);
   assert.match(fixed.stdout, /font-size .*note\.css:2/);
   writeFileSync(theme, ":root { --ink: #123456; --text-sm: .8125rem; }\n.note { color: var(--ink); }");
+  assert.match(fixed.stdout, /font-size .*note\.css:3/);
+  assert.match(fixed.stdout, /font-family .*trajectory-appearance\.css:1/);
+  writeFileSync(adapter, 'body { font:var(--report-text); } input { font-family:inherit; }');
   // Past regression: a custom label split the row and removed the group's alignment box.
   writeFileSync(file, `.composer-controls:is([data-labeled-controls], :not(:has(.composer-plus))) {
     flex-wrap:wrap;
