@@ -52,6 +52,24 @@ async function check(){
    assert.ok(await demo.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await page.close();
   }
+  const guide=await browser.newPage({viewport:{width:1460,height:950},reducedMotion:'reduce'});
+  await guide.goto('https://github.com/MasihMoafi/Elpis/blob/3f248baf05af02191e4b7abed6101d3ff71a9253/readme.md#map',{waitUntil:'domcontentloaded'});
+  const article=guide.locator('article').filter({hasText:'Click the line between two agents'}).first();
+  await article.waitFor({timeout:15000});
+  const table=article.locator('table').filter({hasText:'Watch the Map'});
+  await table.scrollIntoViewIfNeeded();
+  await table.evaluate(async el=>{
+    await Promise.all([...el.querySelectorAll('img')].filter(e=>e.getBoundingClientRect().width>0).map(e=>e.decode()));
+  });
+  assert.equal(await table.evaluate(el=>[...el.querySelectorAll('img')].filter(e=>e.getBoundingClientRect().width>0&&e.naturalWidth).length),2);
+  assert.equal(await article.getByRole('heading',{name:'Map at scale'}).count(),0);
+  await table.screenshot({path:'preview/readme.png'});
+  const previous=article.getByText('Earlier walkthroughs, screenshots and longer videos',{exact:true});
+  await previous.click();
+  await article.getByRole('heading',{name:'Trace the release checklist'}).waitFor();
+  await previous.click();
+  await article.getByRole('heading',{name:'Trace the release checklist'}).waitFor({state:'hidden'});
+  console.log('README images and older demos verified');
  }finally{await browser.close()}
 }
 check().catch(err=>{console.error(err);process.exitCode=1});
