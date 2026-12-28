@@ -320,8 +320,8 @@ export function makesLoop(edges: CanvasEdge[], source: string, target: string) {
   return false;
 }
 /** Fixed identity color, shared by flat cards, isometric pedestals and ports. */
-export function agentColor(id: string, data: AgentData): string {
-  const character = characters.find(character => character.id === data.character);
+export function agentColor(id: string, data?: AgentData): string {
+  const character = data?.character && characters.find(character => character.id === data.character);
   if (character) return character.color;
   let hash = 0;
   for (const c of id) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0;

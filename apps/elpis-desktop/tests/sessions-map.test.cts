@@ -535,6 +535,11 @@ test('siblings have a direct Map path, a readable exchange and separate work rep
     await map.getByRole('button', { name: /fit view/i }).click();
     const line = map.locator('.react-flow__edge[aria-label="Messages from chat-b to chat-c"] .react-flow__edge-interaction');
     await line.waitFor({ state: 'attached' });
+    await page.waitForFunction(() => {
+      const first = document.querySelector('.react-flow__node[data-id="thread:chat-b"]')?.getBoundingClientRect();
+      const second = document.querySelector('.react-flow__node[data-id="thread:chat-c"]')?.getBoundingClientRect();
+      return first && second && Math.abs(first.x - second.x) < 1 && first.bottom < second.top;
+    }, null, {timeout: 3000});
     await captureReview(page, 'sibling-paths');
     const tip = await line.evaluate((el: SVGPathElement) => {
       for (const fraction of [.2, .8, .12, .88, .04, .96]) {

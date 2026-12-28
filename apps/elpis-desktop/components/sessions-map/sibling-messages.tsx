@@ -6,24 +6,27 @@ import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { api } from "@/lib/api";
+import { agentColor } from "@/lib/canvas";
+import { ExchangeDetails } from "@/components/roadmap-connections";
 import type { Exchange } from "@/bridge/roadmap-messages.mts";
 import type { SiblingDetail } from "@/bridge/sibling-messages.mts";
 
-type Person = { id: string; name: string };
+type Person = { id: string; name: string; task: string };
 type Pair = { key: string; left: Person; right: Person; parent: string; count: number };
 export type Selection = { key: string; direction: string };
 
 export const pairKey = (from: string, to: string) => JSON.stringify([from, to].sort());
 
 // The same pair can have many deliveries in both directions. Keep its orientation stable on refresh.
-export function siblingPairs(messages: Exchange[], visible: Set<string>) {
+export function siblingPairs(messages: Exchange[], visible: Map<string, string>) {
   const groups = new Map<string, Pair>();
   for (const { from, to, sibling } of messages) {
     if (!sibling || !visible.has(from) || !visible.has(to)) continue;
     const key = pairKey(from, to);
     const group = groups.get(key);
     if (group) { group.count++; continue; }
-    const a = { id: from, name: sibling.sender }, b = { id: to, name: sibling.recipient };
+    const a = { id: from, name: sibling.sender, task: visible.get(from)! };
+    const b = { id: to, name: sibling.recipient, task: visible.get(to)! };
     const [left, right] = a.name.localeCompare(b.name) < 0 || (a.name === b.name && a.id < b.id) ? [a, b] : [b, a];
     groups.set(key, { key, left, right, parent: sibling.parentName, count: 1 });
   }
@@ -33,8 +36,8 @@ export function siblingPairs(messages: Exchange[], visible: Set<string>) {
 const stamp = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const date = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" });
 
-export function SiblingMessages({ pairs, pair, selection, select, close, open, earlier }: {
-  pairs: Pair[]; pair: Pair; selection: Selection; select: (next: Selection) => void; close: () => void;
+export function SiblingMessages({ pairs, pair, selection, select, close, open, earlier, messages }: {
+  messages: Exchange[]; pairs: Pair[]; pair: Pair; selection: Selection; select: (next: Selection) => void; close: () => void;
   open: (id: string) => void; earlier: React.ReactNode;
 }) {
   const section = useRef<HTMLElement>(null);
@@ -53,6 +56,7 @@ export function SiblingMessages({ pairs, pair, selection, select, close, open, e
     return () => controller.abort();
   }, [left.id, right.id, count, retry]);
 
+  const otherMessages = messages.filter(m => !m.sibling && pairKey(m.from, m.to) === pair.key);
   const all = detail?.messages ?? [];
   const visible = all.filter(m => !selection.direction || m.from === selection.direction);
   const name = (id: string) => id === left.id ? left.name : right.name;
@@ -68,9 +72,11 @@ export function SiblingMessages({ pairs, pair, selection, select, close, open, e
     </Button>;
   };
   const chat = (person: Person) => (
-    <Button size="content" variant="ghost" className="min-w-0 flex-col gap-1 px-2 py-2 [overflow-wrap:anywhere]"
+    <Button size="content" variant="outline" className="min-w-0 flex-col gap-1 px-2 py-3 [overflow-wrap:anywhere]"
+      style={{ borderInlineStart: "3px solid " + agentColor("thread:" + person.id) }}
       aria-label={"Open chat with " + person.name} onClick={() => open(person.id)}>
       <strong className="text-base">{person.name}</strong>
+      {person.task !== person.name && <span className="line-clamp-2 text-sm" dir="auto">{person.task}</span>}
       <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><ChatIcon aria-hidden="true" />Open chat</span>
     </Button>
   );
@@ -94,7 +100,7 @@ export function SiblingMessages({ pairs, pair, selection, select, close, open, e
       <div className="mx-auto max-w-5xl space-y-4 p-4 @2xl:p-6">
         <div className="hud-cut border border-border bg-card px-3 py-3">
           <div className="text-center text-sm text-muted-foreground [overflow-wrap:anywhere]">Shared parent · {pair.parent}</div>
-          <div className="mx-auto grid max-w-2xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 py-2">
+          <div className="mx-auto grid max-w-2xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 py-3 @xl:gap-5">
             {chat(left)}
             <div className="flex flex-col items-stretch gap-1">{direction(left, right)}{direction(right, left)}</div>
             {chat(right)}
@@ -102,7 +108,10 @@ export function SiblingMessages({ pairs, pair, selection, select, close, open, e
           {first && last && <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
             <span>{date(first.sent)}{date(first.sent) !== date(last.sent) && " – " + date(last.sent)}</span>
             <span>{all.filter(m => m.delivered !== undefined).length} of {all.length} delivered</span>
-            {selection.direction && <Button variant="link" size="sm" onClick={() => select({ key: pair.key, direction: "" })}>Show both directions</Button>}
+            {selection.direction && <Button variant="link" size="sm" onClick={() => {
+              section.current?.focus({ preventScroll: true });
+              select({ key: pair.key, direction: "" });
+            }}>Show both directions</Button>}
           </div>}
         </div>
         {error ? <div role="alert">Could not read the exchange. <Button variant="outline" size="sm" onClick={() => refresh(n => n + 1)}>Retry</Button></div>
@@ -123,6 +132,8 @@ export function SiblingMessages({ pairs, pair, selection, select, close, open, e
                 {m.text && <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>}
               </li>)}
             </ol>
+            {otherMessages.length > 0 && <Disclosure><DisclosureSummary>Other recorded messages · {otherMessages.length}</DisclosureSummary>
+              <ExchangeDetails messages={otherMessages} name={name} open={open} /></Disclosure>}
           </section>
           <section aria-label="Work reports" className="min-w-0 space-y-2">
             <h3 className="text-base font-semibold">Work reports</h3>

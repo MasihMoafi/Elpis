@@ -26,9 +26,7 @@ export function SessionNode({ id, data }: NodeProps<Node<MapNode>>) {
   const agentId = (data.kind === "agent" || data.kind === "worker") && data.threadId;
   const card = (
     <div className="agent-node" data-kind="agent" data-wide data-status={status}
-      style={{ "--agent-color": agentColor(id, {
-        title: data.title, instruction: "", model: null, writeScopes: [], acceptanceCriteria: [],
-      }) } as CSSProperties}>
+      style={{ "--agent-color": agentColor(id) } as CSSProperties}>
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <span className="agent-node-kind">{data.kind.toUpperCase()}</span>
       <strong className="agent-node-title" title={agentId ? undefined : data.title}>{data.title}</strong>
