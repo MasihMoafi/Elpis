@@ -68,6 +68,8 @@ test('the text menu fits near the bottom edge and gives Paste and Escape the ori
         }));
       });
       await menu.waitFor();
+      assert.equal(await menu.locator('[role="menuitem"] > svg:first-child').count(), 3);
+      if (action === 'paste') await require('./controls.cts').captureReview(f.page, 'editing-icons');
       await f.page.waitForFunction(() => !!document.activeElement?.closest('[aria-label="Editing actions"]'));
       await f.page.keyboard.press('ArrowDown');
       assert.equal(await menu.evaluate((el: HTMLElement) => getComputedStyle(el).outlineStyle), 'none');

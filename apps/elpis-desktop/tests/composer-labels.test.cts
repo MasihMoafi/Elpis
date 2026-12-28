@@ -239,3 +239,51 @@ test('cancelling /yolo with permissions hidden returns to the draft without chan
   assert.deepEqual(f.posts.filter((post: { path: string }) => /\/(permissions|turns)$/.test(post.path)), []);
   assert.deepEqual(f.errors, []);
 });
+
+test('right-click icons identify every control separately from checked state in both menus', async t => {
+  const f = await fixture({ width: 1376, height: 776, deviceScaleFactor: 1.8, storage: {
+    'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', interfaceSize: 's', selectedPalette: 'palette-teal', cornerStyle: 'rounded' }),
+  } });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+  const bar = page.getByRole('group', { name: 'Chat controls', exact: true });
+  await f.composer.fill('Keep this draft');
+  await bar.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'All icons', exact: true }).click();
+  await menu.waitFor({ state: 'hidden' });
+  await page.reload();
+  await f.open('chat-a');
+  await bar.getByRole('button', { name: 'Add files and more', exact: true }).click({ button: 'right' });
+  const checkIcons = async (popup: Locator) => {
+    const rows = popup.getByRole('menuitemcheckbox');
+    await rows.first().waitFor();
+    const metrics = await rows.evaluateAll(items => items.map(row => {
+      const icon = row.querySelector(':scope > [data-control-symbol] :is(img,svg)')?.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      const check = row.querySelector('.hud-menu-check')?.getBoundingClientRect();
+      return {
+        centered: !!icon && icon.width === 16 && icon.height === 16 && Math.abs(icon.y + icon.height / 2 - bounds.y - bounds.height / 2) <= 1,
+        checked: row.getAttribute('aria-checked') === 'true',
+        mark: !!check && check.left > bounds.x + bounds.width / 2,
+      };
+    }));
+    assert.equal(metrics.length, 17);
+    assert.ok(metrics.every(item => item.centered && item.checked === item.mark), JSON.stringify(metrics));
+  };
+  await checkIcons(menu);
+  await captureReview(page, 'chat-icons-restored');
+  const plus = menu.getByRole('menuitemcheckbox', { name: 'Add files and more' });
+  await plus.click();
+  await checkIcons(menu);
+  assert.equal(await plus.getAttribute('aria-checked'), 'false');
+  await plus.click();
+  await menu.getByRole('menuitem', { name: 'Show labels', exact: true }).click();
+  await checkIcons(page.getByRole('menu', { name: 'Show labels', exact: true }));
+  await captureReview(page, 'chat-icons-labels');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.equal(await f.composer.inputValue(), 'Keep this draft');
+  assert.deepEqual(f.errors, []);
+});

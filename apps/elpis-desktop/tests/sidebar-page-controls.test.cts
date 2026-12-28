@@ -41,7 +41,11 @@ async function sidebarPages(t: TestContext) {
   const quickMenu = async () => {
     await sidebar.getByRole('button', { name: 'Sidebar sections', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Pages', exact: true }).click();
-    return page.getByRole('menu', { name: 'Pages', exact: true });
+    const menu = page.getByRole('menu', { name: 'Pages', exact: true });
+    await menu.getByRole('menuitemcheckbox').first().waitFor();
+    assert.equal(await menu.locator('[role="menuitemcheckbox"] > svg:first-child').count(), pages.length);
+    await captureReview(page, 'sidebar-page-icons');
+    return menu;
   };
   return { page, nav, settings, display, choose, check, quickMenu };
 }
