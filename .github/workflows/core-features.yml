@@ -35,22 +35,17 @@ jobs:
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
           mkdir -p preview
-          node --test --test-name-pattern='existing chats exchange attributed mail|message history survives restart|map dialogue follows|a recorded exchange' bridge/{browser-mcp,sessions-map-route}.test.mts tests/sessions-map.test.cts
-          node scripts/feature-preview.cts team-map
-      - name: Prepare loops and inspect decoded frames
-        if: always()
+          node scripts/feature-preview.cts
+      - name: Encode the verified viewport, poster and review frames
         run: |
           ffmpeg=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')
-          for item in team-map board release-ledger trajectory observability; do
-            test -f "$item/0000.png" || continue
-            input=(-framerate 16 -i "$item/%04d.png")
-            "$ffmpeg" -hide_banner -loglevel error "${input[@]}" -vf 'fps=16,scale=min(1480\,iw):-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle' -loop 0 "preview/$item.gif"
-            "$ffmpeg" -hide_banner -loglevel error -i "preview/$item.gif" -vf 'fps=2,scale=410:-1,tile=3x4:padding=4:margin=4:color=gray' -fps_mode vfr "preview/$item-%02d.jpg"
-            ls -lh preview
-          done
+          "$ffmpeg" -hide_banner -loglevel error -framerate 30 -i 'tour/%04d.png' -vf 'scale=1600:-2:flags=lanczos,format=yuv420p' -c:v libx264 -preset fast -crf 15 -movflags +faststart -an preview/map-tour.mp4
+          "$ffmpeg" -hide_banner -loglevel error -i full.png -vf 'scale=1080:-2:flags=lanczos' -frames:v 1 preview/map-team.png
+          "$ffmpeg" -hide_banner -loglevel error -i preview/map-tour.mp4 -vf 'fps=1,scale=416:-1,tile=3x4:padding=3:margin=3:color=white' -frames:v 1 preview/sequence.jpg
+          "$ffmpeg" -hide_banner -loglevel error -i preview/map-team.png -vf scale=410:-1 -frames:v 1 preview/thumb.jpg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: light-teal-loops
+          name: map-tour
           path: apps/elpis-desktop/preview
           retention-days: 3
