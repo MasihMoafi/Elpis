@@ -1,6 +1,7 @@
 "use client";
 
-import { LoveSpotWorkingMark, WorkingMark } from "@/components/working-mark";
+import { WorkingMark } from "@/components/working-mark";
+import { LoveSpotWorkingMark } from "@/components/elpis-icons";
 import { useVoiceLines } from "@/components/live-voice";
 import { isReply, isCompaction } from "./transcript-activity";
 export { isReply, isCompaction } from "./transcript-activity";

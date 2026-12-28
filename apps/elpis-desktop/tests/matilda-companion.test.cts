@@ -484,7 +484,9 @@ test('the bar and open Matilda thread share follow-ups before recording without 
     turnId: 't4', item: { id: text, type: 'userMessage', content: [{ type: 'text', text }] },
   });
   const snapshot = { busy: true, activeTurnId: 't4', thread, entries: [follow('Run them.')] };
-  const f = await fixture({ width: 1340, height: 800, running: true,
+  const f = await fixture({ width: 1376, height: 776, deviceScaleFactor: 1.8, running: true,
+    storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', chatFont: 'serif',
+      selectedPalette: 'palette-teal', cornerStyle: 'rounded', interfaceSize: 's' }) },
     threads: [{ id: thread.id, name: 'Love Spot', cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai' }],
     routes: {
     '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: thread.id, reason: '' }),
@@ -522,7 +524,18 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   assert.deepEqual(marks[1], marks[0], 'opening the bar keeps the upright heart in sync with the full chat');
   assert.deepEqual(marks[2], marks[0], 'the sidebar shows the same working signal as the full chat');
   assert.equal(await page.locator('.composer-working .live-label').evaluate(label => getComputedStyle(label).opacity), '1');
-  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals-light.png' });
+  if (process.env.ELPIS_REVIEW_SHOTS) {
+    // Capture the upright mark at full opacity, independent of the current pulse phase.
+    const signals = page.locator('.matilda-signal, .composer-working .turn-working-signal, .thread-row.love-chat .thread-dot[data-state="working"]');
+    await signals.evaluateAll(nodes => nodes.forEach(node => {
+      for (const pulse of node.getAnimations()) { pulse.pause(); pulse.currentTime = 0; }
+    }));
+    await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals-light.png' });
+    await page.locator('.matilda-mini-popup').screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/pinned-heart.png' });
+    await signals.evaluateAll(nodes => nodes.forEach(node => {
+      for (const pulse of node.getAnimations()) { pulse.play(); pulse.startTime = 0; }
+    }));
+  }
   const bar = page.locator('.matilda-mini-messages');
   const main = page.locator('.chat-scroll');
   const words = ['Sent in the bar', 'Sent in the thread'];

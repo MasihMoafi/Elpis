@@ -4,7 +4,8 @@ import { AgentIdentity, chatIdentity, type agentColourSlots } from "@/components
 import { ReorderItem, type useReorder } from "@/components/reorder";
 import { ThreadActions, type ThreadOpenActions } from "@/components/thread-actions";
 import { Button } from "@/components/ui/button";
-import { LoveSpotWorkingMark, WorkingMark } from "@/components/working-mark";
+import { WorkingMark } from "@/components/working-mark";
+import { LoveSpotWorkingMark } from "@/components/elpis-icons";
 import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
 import { modelLogo } from "@/lib/model-logos";

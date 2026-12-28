@@ -1,5 +1,4 @@
 import { useId } from "react";
-import { LoveSpotIcon } from "@/components/elpis-icons";
 
 const edges = [
   [32, 4, 56.25, 18],
@@ -29,11 +28,6 @@ function shapeFor(threadId: string | undefined): Shape {
   let hash = 0;
   for (let index = 0; index < threadId.length; index++) hash = (Math.imul(hash, 31) + threadId.charCodeAt(index)) >>> 0;
   return shapes[hash % shapes.length]!;
-}
-
-/** Love Spot uses its own upright mark even before a new chat has an ID. */
-export function LoveSpotWorkingMark() {
-  return <LoveSpotIcon className="love-spot-working-mark" data-shape="heart" />;
 }
 
 export function WorkingMark({
