@@ -12,11 +12,17 @@ async function check(){
    await page.screenshot({path:'preview/demo-'+width+'.png'});
    const tour=page.locator('#tour-video video');
    await tour.waitFor({timeout:5000});
-   for(const [id,title] of [['plan-video','Edit a plan'],['map-video','Find a chat'],['tour-video',process.env.MAP_POSTER?'Map tour':'Follow ten teams']]){
+   const buttons=await page.locator('.release-choices a').evaluateAll(all=>all.map(el=>el.getBoundingClientRect().height));
+   console.log('Recording button heights',width,buttons);
+   assert.equal(new Set(buttons).size,1);
+   const requests=[];
+   page.on('request',req=>{if(['fetch','xhr'].includes(req.resourceType()))requests.push(req.resourceType())});
+   for(const [id,title] of [['plan-video','Edit a plan'],['map-video','Find a chat'],['tour-video','Map tour']]){
      await demo.getByRole('link',{name:new RegExp(title)}).click({timeout:5000});
      const video=page.locator('#'+id+' video');
      await video.waitFor({timeout:5000});
      assert.equal(await demo.locator('video:visible').count(),1);
+     assert.equal(requests.length,0);
      await video.evaluate(el=>el.play());
      await page.waitForFunction(()=>[...document.querySelectorAll('#demo video')].filter(el=>!el.paused&&el.currentTime>.18).length===1,null,{timeout:5500});
      assert.equal(await video.evaluate(el=>!el.paused && el.videoWidth>0),true);
@@ -24,16 +30,21 @@ async function check(){
    }
    await tour.evaluate(el=>{el.currentTime=5.6;el.pause()});
    await page.waitForFunction(()=>!document.querySelector('#tour-video video').seeking);
-   if(width===1280&&!process.env.MAP_POSTER){
-     const data=await tour.evaluate(video=>{
-       const canvas=document.createElement('canvas');
-       canvas.width=video.videoWidth;canvas.height=video.videoHeight;
-       canvas.getContext('2d').drawImage(video,0,0);
-       return canvas.toDataURL('image/png').split(',')[1];
-     });
-     require('node:fs').writeFileSync('preview/map-screen.png',Buffer.from(data,'base64'));
-   }
+   const theme=page.locator('[data-brand-theme]').first();
+   await page.mouse.move(15,100);
+   const mode=()=>tour.evaluate(el=>getComputedStyle(el).filter);
+   await page.waitForTimeout(500);
+   assert.match(await mode(),/invert/);
    await page.screenshot({path:'preview/playing-'+width+'.png'});
+   await theme.click({timeout:4000});
+   await page.waitForTimeout(400);
+   assert.equal(await mode(),'none');
+   await page.screenshot({path:'preview/light-'+width+'.png'});
+   await theme.press('Enter');
+   await page.waitForTimeout(400);
+   assert.match(await mode(),/invert/);
+   assert.ok(await tour.evaluate(el=>Math.abs(el.currentTime-5.6)<.15));
+   console.log('Switching network requests',width,requests);
    assert.ok(await demo.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await page.close();
   }

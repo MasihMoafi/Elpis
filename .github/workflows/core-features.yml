@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: a9511d762a9464c6e53b1076c7ae4f3251759c80
+          ref: fbb684cd2d335347f53fd916ced610cfdb3f14aa
           sparse-checkout: |
             website
             docs/assets/core-features
@@ -35,9 +35,6 @@ jobs:
           pid=$!
           trap 'kill "$pid"' EXIT
           node scripts/feature-preview.cts
-          cp preview/map-screen.png ../../candidate/website/assets/technical/
-          sed -i 's|poster="./assets/technical/map-team.png"|poster="./assets/technical/map-screen.png"|; s/Follow ten teams <span>/Map tour <span>/' ../../candidate/website/index.html
-          MAP_POSTER=1 node scripts/feature-preview.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
