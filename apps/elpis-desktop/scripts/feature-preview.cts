@@ -173,7 +173,7 @@ async function capture(name) {
       const b=await loc.boundingBox();
       await clickAt(b.x+b.width/2,b.y+b.height/2,hold,loc);
     }
-    async function clickAt(cx,cy,hold,control){
+    async function clickAt(cx,cy,hold,control,line){
       const sx=x,sy=y;
       for(let i=1;i<=5;i++){
         const t=(1-Math.cos(Math.PI*i/5))/2;
@@ -182,11 +182,26 @@ async function capture(name) {
         await p.mouse.move(x,y);
         await shot();
       }
-      await shot(2,true);
-      if(control)await control.click();else{
-        const target=await p.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.react-flow__edge')?.getAttribute('aria-label'),{x,y});
-        console.log('Path under pointer',target);
-        assert.ok(target?.startsWith('Messages from 12345678-0000-7000-8000-0123456789ab'));
+      if(control){await shot(2,true);await control.click()}else{
+        // A hovered card or a fit animation can move the wire. Follow the visible stroke.
+        for(let attempt=0;attempt<5;attempt++){
+          const hit=await line.evaluate((el,{x,y})=>{
+            const at=(x,y)=>document.elementFromPoint(x,y);
+            const now=at(x,y);
+            if(now===el)return {ok:true};
+            for(const fraction of [.18,.82,.1,.9,.28,.72]){
+              const pt=el.getPointAtLength(fraction*el.getTotalLength()).matrixTransform(el.getScreenCTM());
+              if(at(pt.x,pt.y)===el)return {x:pt.x,y:pt.y,previous:now?.outerHTML.slice(0,100)};
+            }
+            throw Error('Wire is covered');
+          },{x,y});
+          console.log('Path inspection',hit);
+          if(hit.ok){await shot(2,true);break;}
+          x=hit.x;y=hit.y;
+          await p.mouse.move(x,y);
+          await shot();
+        }
+        assert.ok(await line.evaluate((el,{x,y})=>document.elementFromPoint(x,y)===el,{x,y}));
         await p.mouse.click(x,y);
       }
       for(let i=0;i<2;i++) await shot();
@@ -211,14 +226,14 @@ async function capture(name) {
         }
       });
       const point=await line.evaluate(el=>{
-        for(const fraction of [.24,.76,.14,.86,.06,.94,.33,.67]){
+        for(const fraction of [.14,.86,.24,.76,.06,.94,.33,.67]){
           const {x,y}=el.getPointAtLength(fraction*el.getTotalLength()).matrixTransform(el.getScreenCTM());
           if([-5,0,5].every(dx=>document.elementFromPoint(x+dx,y)===el))return {x,y};
         }
         throw Error('Cannot reach a visible point on the message path');
       });
       console.log('Clicking the actual path',point);
-      await clickAt(point.x,point.y,2);
+      await clickAt(point.x,point.y,2,null,line);
       await panel.getByText(ask,{exact:true}).waitFor();
       await panel.getByText('Opened by recipient',{exact:true}).waitFor();
       await shot(21);
