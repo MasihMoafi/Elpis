@@ -398,7 +398,10 @@ test('Astra Fast switches on and off after refreshing the ChatGPT catalog withou
     threads: [{ id: 'chat-a', name: 'Fix the parser', preview: 'Fix the parser', cwd: '/tmp/chat',
       model, modelProvider: 'openai', serviceTier: 'default', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } }],
     routes: {
-      '/api/settings': () => ({ main: { provider: 'openai', model }, providers: [], options: {} }),
+      '/api/settings': () => ({
+        version: 'v1', main: { provider: 'openai', model }, providers: [], options: {},
+        background: {}, smartPrune: { explicitOverride: {} }, memory: {}, write: { available: true },
+      }),
       '/api/models': (_: unknown, url: URL) => ({ data: [url.searchParams.get('provider') === 'openai'
         ? toModel(profile) : { model, id: model, displayName: 'Astra', serviceTiers: tiers }] }),
       '/api/threads/chat-a/service-tier': ({enabled}: {enabled: boolean}) => ({serviceTier: enabled ? 'priority' : 'default'}),
