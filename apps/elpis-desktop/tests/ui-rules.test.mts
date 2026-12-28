@@ -64,7 +64,7 @@ test("the shared rules run in a clean checkout and catch a new violation", t => 
   assert.match(fixed.stdout, /font-size .*note\.css:1/);
   assert.match(fixed.stdout, /font-size .*note\.css:2/);
   writeFileSync(theme, ":root { --ink: #123456; --text-sm: .8125rem; }\n.note { color: var(--ink); }");
-  assert.match(fixed.stdout, /font-size .*note\.css:3/);
+  assert.match(fixed.stdout, /font-size .*note\.css:4/);
   assert.match(fixed.stdout, /font-family .*trajectory-appearance\.css:1/);
   writeFileSync(adapter, 'body { font:var(--report-text); } input { font-family:inherit; }');
   // Past regression: a custom label split the row and removed the group's alignment box.

@@ -61,6 +61,26 @@
   line-height:inherit;
 }
 :root body [role="toolbar"] :is(button, input) { font:var(--report-text); }
+/* Reserve separate space for the turn name and the role badge. The stock
+   dashboard positions both over the first cell and uses 8px monospace labels. */
+:root body table[data-scroll-ready] col:first-child { width:13rem; }
+:root body tr[data-kind] td:first-child > div:has([data-role-kind]) { justify-content:flex-end; }
+:root body [data-role-kind] { font-size:var(--text-xs); letter-spacing:normal; }
+:root body [data-sticky-turn],
+:root body tr[data-turn-start] td:first-child > span[aria-label] {
+  font:var(--text-xs)/1.2 var(--ui-font);
+  max-width:5rem;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+:root body tr[data-turn-start] td:first-child > span[aria-label] { top:50%; transform:translateY(-50%); }
+@container trajectory-table (width > 620px) {
+  :root body [data-role-kind] > span:last-child { max-width:none; }
+  :root body span:has(> [data-role-kind]) { width:auto; }
+}
+@container trajectory-table (width <= 620px) {
+  :root body table[data-scroll-ready] col:first-child { width:calc(5rem + 28px); }
+}
 :root body .notice, :root body .message { font-size:var(--text-xs); }
 :root body [role="toolbar"] :is(button, div:has(> input[type="search"])),
 :root body [data-stat] > button {

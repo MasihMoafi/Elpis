@@ -410,10 +410,25 @@ test('Ledger and Observability share the desktop report type scale', async () =>
       const entry = trajectory.locator('tbody tr[data-record-index] td:last-child > span').first();
       const tool = trajectory.locator('tr[data-kind="tool"] td:last-child').getByText('shell', { exact: true }).first();
       await tool.waitFor();
+      const verifyTurns = async () => {
+        const labels = trajectory.locator('tr[data-turn-start] td:first-child > span[aria-label]');
+        await labels.first().waitFor();
+        const gaps = await labels.evaluateAll(turns => turns.flatMap(turn => {
+          const badge = turn.parentElement?.querySelector('[data-role-kind]');
+          return badge ? [badge.getBoundingClientRect().left - turn.getBoundingClientRect().right] : [];
+        }));
+        assert.ok(gaps.length && gaps.every(gap => gap >= 2), 'turn names must clear the role badges: ' + gaps);
+      };
+      await verifyTurns();
       await capture('Trajectory');
       assert.deepEqual(await picker.evaluate(type), body);
       assert.deepEqual(await title.evaluate(type), heading);
       for (const row of [search, entry, tool]) assert.deepEqual(await row.evaluate(type), body);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.setViewportSize({ width: 420, height: 540 });
+      await verifyTurns();
+      await capture('narrow');
+      await page.setViewportSize({ width, height: 776 });
       await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
       const report = page.frameLocator('iframe[title="Codebase"]');
       await report.locator('.report-heading h1').first().waitFor();
