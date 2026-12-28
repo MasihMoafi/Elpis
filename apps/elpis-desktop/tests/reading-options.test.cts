@@ -218,6 +218,7 @@ test('chat and interface fonts preview immediately, survive reload and reset ind
     const checkFonts = async () => {
       for (const text of [reply(page), prompt(page), f.composer]) assert.match(await font(text), /^system-ui/);
       assert.equal(await font(sidebar), serif);
+      assert.equal(await font(page.locator('aside.sidebar .section-count')), serif);
       assert.equal(await font(code), originalCode);
     };
     await checkFonts();

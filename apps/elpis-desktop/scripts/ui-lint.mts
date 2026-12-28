@@ -51,10 +51,16 @@ async function checkTypeSource(file: string, sourcePath: string) {
     return;
   }
   // JSX labels can override both the inherited UI family and the size of the whole graph.
-  const literal = /\btext-\[(?:\d*\.)?\d+(?:rem|px|pt)\]|\b(?:style|\w+Style)\s*=\s*\{\{[^}]*?\b(?:fontSize\s*:\s*(?:\d+|["']\d+(?:rem|px|pt))|fontFamily\s*:\s*["'](?!var\())|\bfont\s*:\s*["'](?:\d00\s+)?\d+px/g;
-  for (const match of source.matchAll(literal)) {
-    const line = source.slice(0, match.index).split('\n').length;
-    local.push({ rule: 'font-role', file, line, msg: 'inherit the current text style or use a shared font token' });
+  const literals = [
+    /\btext-\[(?:\d*\.)?\d+(?:rem|px|pt)\]/g,
+    /\b(?:style|\w+Style)\s*=\s*\{\{[^}]*?\b(?:fontSize\s*:\s*(?:\d+|["']\d+(?:rem|px|pt))|fontFamily\s*:\s*["'](?!var\())/g,
+    /\bfont\s*:\s*["'](?:\d00\s+)?\d+px/g,
+  ];
+  for (const literal of literals) {
+    for (const match of source.matchAll(literal)) {
+      const line = source.slice(0, match.index).split('\n').length;
+      local.push({ rule: 'font-role', file, line, msg: 'inherit the current text style or use a shared font token' });
+    }
   }
 }
 
