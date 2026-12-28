@@ -17,9 +17,7 @@ async function check(){
    const info=await photo.evaluate(async el=>{await el.decode();return [el.naturalWidth,el.naturalHeight,el.getBoundingClientRect().width];});
    console.log(width,info);assert.ok(info[0]>1300&&info[2]>210&&info[2]<width);
    await page.evaluate(()=>document.fonts.ready);
-   const area=await heading.boundingBox(),end=await secondary.boundingBox();
-   const [x,y]=await page.evaluate(()=>[scrollX,scrollY]);
-   await page.screenshot({path:'preview/readme-'+width+'.png',clip:{x:area.x+x,y:area.y+y,width:area.width,height:end.y+end.height-area.y+14}});
+   await photo.screenshot({path:'preview/readme-'+width+'.png'});
    assert.equal(await article.getByRole('link',{name:/Watch the Map/}).count(),1);
    console.log(width,info,'Map link preserved');
    if(width===1440){
