@@ -54,12 +54,28 @@ test("the shared rules run in a clean checkout and catch a new violation", t => 
   const theme = join(root, "components", "theme.css");
   writeFileSync(theme, ":root { --ink: #123456; --text-sm: .8125rem; }\n.note { color: #123456; }");
   writeFileSync(file, ".local-audio-bar { font-size: 13px; }\n.local-audio-time { font-size:\n  .75rem; }");
+  appendFileSync(file, '\n.loading { font:12px/18px Arial, sans-serif; }');
+  mkdirSync(join(root, 'public'));
+  const adapter = join(root, 'public/trajectory-appearance.css');
+  writeFileSync(adapter, 'body { font-family: "Unrelated Font"; }');
+  mkdirSync(join(root, 'desktop'));
+  const overlay = join(root, 'desktop/overlay.html');
+  writeFileSync(overlay, '<style>\n.hint { font:13px/1.3 Inter; }\n</style>');
+  const wire = join(root, 'components/wire.tsx');
+  writeFileSync(wire, 'export const Wire = () => <Edge labelStyle={{ fontSize: 12 }} />;');
   const fixed = check();
   assert.equal(fixed.status, 1, fixed.stdout + fixed.stderr);
   assert.match(fixed.stdout, /R4 .*theme\.css:2/);
   assert.match(fixed.stdout, /font-size .*note\.css:1/);
   assert.match(fixed.stdout, /font-size .*note\.css:2/);
   writeFileSync(theme, ":root { --ink: #123456; --text-sm: .8125rem; }\n.note { color: var(--ink); }");
+  assert.match(fixed.stdout, /font-size .*note\.css:4/);
+  assert.match(fixed.stdout, /font-family .*trajectory-appearance\.css:1/);
+  assert.match(fixed.stdout, /font-size .*overlay\.html:2/);
+  assert.match(fixed.stdout, /font-role .*wire\.tsx:1/);
+  writeFileSync(overlay, '<style>.hint { font:var(--text-sm)/1.3 var(--ui-font); }</style>');
+  writeFileSync(wire, 'export const Wire = () => <Edge className="text-xs" />;');
+  writeFileSync(adapter, 'body { font:var(--report-text); } input { font-family:inherit; }');
   // Past regression: a custom label split the row and removed the group's alignment box.
   writeFileSync(file, `.composer-controls:is([data-labeled-controls], :not(:has(.composer-plus))) {
     flex-wrap:wrap;

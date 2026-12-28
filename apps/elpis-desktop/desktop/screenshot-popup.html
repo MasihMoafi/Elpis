@@ -12,16 +12,16 @@
     :root.dark { --card:#111317; --foreground:#e6e0d3; --muted:#9c9587; --border:color-mix(in oklch, #f2a93b 20%, #191b20); --love:#ff5a6e; color-scheme:dark; }
     html, body { margin:0; height:100%; background:transparent; overflow:hidden; }
     /* The padding leaves room for the shadow that sets the card off any window behind it. */
-    body { display:flex; align-items:flex-end; justify-content:flex-end; box-sizing:border-box; padding:10px; font:13px/1.3 Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+    body { display:flex; align-items:flex-end; justify-content:flex-end; box-sizing:border-box; padding:10px; font:var(--text-sm, medium)/1.3 var(--ui-font, system-ui); -webkit-font-smoothing:antialiased; }
     .shot { position:relative; box-sizing:border-box; width:100%; padding:6px 6px 0; background:var(--card); color:var(--foreground); border:1px solid var(--border);
       border-radius:12px; box-shadow:0 6px 20px rgb(0 0 0 / .28); cursor:pointer; opacity:0; transform:translateX(24px); transition:opacity .18s ease, transform .18s ease; }
     .shot.in { opacity:1; transform:none; }
     .shot:focus-visible { outline:2px solid var(--love); outline-offset:-2px; }
-    img { display:block; width:100%; height:136px; object-fit:contain; border-radius:7px; background:color-mix(in oklch, var(--foreground) 6%, transparent); }
+    img { display:block; width:100%; height:min(136px, calc(100vh - 48px - 2.6em)); object-fit:contain; border-radius:7px; background:color-mix(in oklch, var(--foreground) 6%, transparent); }
     .hint { display:flex; align-items:center; gap:6px; padding:8px 4px 9px; color:var(--muted-foreground, var(--muted)); }
     .hint svg { flex:none; width:14px; height:14px; color:var(--love); }
     .close { position:absolute; top:10px; right:10px; display:none; width:22px; height:22px; padding:0; border:1px solid var(--border); border-radius:50%;
-      background:var(--card); color:var(--foreground); font:14px/1 system-ui, sans-serif; cursor:pointer; }
+      background:var(--card); color:var(--foreground); font:inherit; line-height:1; cursor:pointer; }
     .shot:hover .close { display:block; }
     /* A stack behind the card when several screenshots wait. */
     .shot[data-count]:not([data-count=""]) { box-shadow:4px -4px 0 -1px var(--card), 4px -4px 0 0 var(--border), 0 6px 20px rgb(0 0 0 / .28); }

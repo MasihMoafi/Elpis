@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkingMark } from "@/components/working-mark";
+import { LoveSpotWorkingMark } from "@/components/elpis-icons";
 import { useVoiceLines } from "@/components/live-voice";
 import { isReply, isCompaction } from "./transcript-activity";
 export { isReply, isCompaction } from "./transcript-activity";
@@ -31,12 +33,13 @@ export type Draw = {
 };
 type ObserveTurn = (element: HTMLElement, show: (visible: boolean) => boolean) => () => void;
 export const HasEarlierHistory = createContext(false);
-export const WorkingPlacement = createContext<{ host: HTMLElement | null; stopping: boolean }>({ host: null, stopping: false });
+export const WorkingPlacement = createContext<{ host: HTMLElement | null; stopping: boolean; loveSpot: boolean }>({ host: null, stopping: false, loveSpot: false });
 function WorkingStatus({ threadId, since }: { threadId?: string | undefined; since?: number | undefined }) {
-  const { host, stopping } = useContext(WorkingPlacement);
+  const { host, stopping, loveSpot } = useContext(WorkingPlacement);
   const status = (
     <div className="turn-working" role="status">
-      <LiveStep label={stopping ? "Stopping…" : "Working"} since={since} threadId={threadId} />
+      <LiveStep label={stopping ? "Stopping…" : "Working"} since={since}
+        mark={loveSpot ? <LoveSpotWorkingMark /> : <WorkingMark threadId={threadId} />} />
     </div>
   );
   return host ? createPortal(status, host) : status;

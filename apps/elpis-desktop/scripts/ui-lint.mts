@@ -30,8 +30,38 @@ function checkStyles(file: string, css: string) {
   report(/\.composer-actions\b[^{};]*\{[^{}]*?\bdisplay\s*:\s*contents\b/gi,
     'composer-actions', 'keep the action group intact so the last visible action stays on the right');
   report(fixedSize, 'font-size', 'use a shared text size such as var(--text-sm) so interface scaling applies');
+  // Shorthand used to let a loading line silently replace the selected font.
+  report(/(?<![\w-])font-family\s*:(?!\s*(?:var\(|inherit\b|revert\b))[^;{}]+/gi,
+    'font-family', 'inherit the interface font or use a shared font token');
+  report(/(?<![\w-])font\s*:\s*(?:(?:italic|normal|bold|[1-9]00)\s+)*(?:\d*\.)?\d+(?:px|rem|pt)\b(?![^;{}]*(?:var\(|\bemoji\b))/gi,
+    'font-size', 'use the shared text scale and font tokens in font shorthand');
   if (config.themeFiles?.includes(file) || file.startsWith('components/ui/'))
     report(literalColour, 'R4', 'use a theme token in this declaration and define the colour on a custom property');
+}
+
+// Native popups have their own documents. Check inline styles without treating their
+// scripts as CSS. Keep source lines intact so a new override points at the offending rule.
+async function checkTypeSource(file: string, sourcePath: string) {
+  const source = await readFile(sourcePath, 'utf8');
+  if (file.endsWith('.html')) {
+    for (const match of source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+      const offset = source.slice(0, match.index).split('\n').length - 1;
+      checkStyles(file, '\n'.repeat(offset) + match[1]);
+    }
+    return;
+  }
+  // JSX labels can override both the inherited UI family and the size of the whole graph.
+  const literals = [
+    /\btext-\[(?:\d*\.)?\d+(?:rem|px|pt)\]/g,
+    /\b(?:style|\w+Style)\s*=\s*\{\{[^}]*?\b(?:fontSize\s*:\s*(?:\d+|["']\d+(?:rem|px|pt))|fontFamily\s*:\s*["'](?!var\())/g,
+    /\bfont\s*:\s*["'](?:\d00\s+)?\d+px/g,
+  ];
+  for (const literal of literals) {
+    for (const match of source.matchAll(literal)) {
+      const line = source.slice(0, match.index).split('\n').length;
+      local.push({ rule: 'font-role', file, line, msg: 'inherit the current text style or use a shared font token' });
+    }
+  }
 }
 
 // Older shared walkers treat an unreadable directory as empty. Fail before reporting a clean tree.
@@ -40,8 +70,11 @@ async function checkTree(folder: string) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
     const path = join(folder, entry.name);
     if (entry.isDirectory()) await checkTree(path);
-    else if (entry.isFile() && /\.s?css$/.test(entry.name))
-      checkStyles(relative(dir, path).replaceAll('\\', '/'), await readFile(path, 'utf8'));
+    else if (entry.isFile()) {
+      const file = relative(dir, path).replaceAll('\\', '/');
+      if (/\.s?css$/.test(entry.name)) checkStyles(file, await readFile(path, 'utf8'));
+      else if (/\.(?:html|tsx)$|-preload\.cts$/.test(entry.name)) await checkTypeSource(file, path);
+    }
   }
 }
 for (const src of config.src ?? ['src']) {
@@ -51,6 +84,14 @@ for (const src of config.src ?? ['src']) {
     process.exit(2);
   }
   await checkTree(join(dir, src));
+}
+// Only app-owned public styles, never bundles or documents supplied by users.
+for (const extra of ['desktop', 'public']) {
+  const path = join(dir, extra);
+  if (!(await stat(path).catch(() => null))?.isDirectory()) continue;
+  if (extra === 'desktop') await checkTree(path);
+  else for (const file of await readdir(path))
+    if (/\.css$/.test(file)) checkStyles(`public/${file}`, await readFile(join(path, file), 'utf8'));
 }
 // The remaining visual exceptions describe rendered measurements. They may
 // never excuse a hand-written control or another source violation.

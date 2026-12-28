@@ -81,7 +81,7 @@ export function useIsoBoardState({
   const order = places.map(place => place.id),
     agents = places.filter(place => place.kind === "agent");
   const [size, setSize] = useState<{ width: number; height: number } | null>(null),
-    [family, setFamily] = useState("sans-serif");
+    [fonts, setFonts] = useState({ title: "medium sans-serif", wire: "small sans-serif" });
   // The user's own zoom and pan, kept for the layout it was made on: a new layout (an agent added, an architecture
   // loaded) is fitted again.
   const layout = places.map(place => `${place.id}@${place.at.x},${place.at.y}`).join(" ");
@@ -113,11 +113,22 @@ export function useIsoBoardState({
     if (!element) return;
     const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
     measure();
-    setFamily(getComputedStyle(element).fontFamily);
+    // Resolve the actual label roles. A font or scale change can leave the board's bounds unchanged.
+    const read = (selector: string) => {
+      const style = getComputedStyle(element.querySelector(selector) ?? element);
+      return `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    };
+    const updateFonts = () => {
+      const title = read(".iso-label"), wire = read(".iso-flow-label");
+      setFonts(old => old.title === title && old.wire === wire ? old : { title, wire });
+    };
+    updateFonts();
+    const appearance = new MutationObserver(updateFonts);
+    appearance.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+    return () => { observer.disconnect(); appearance.disconnect(); };
+  }, [graph.edges, graph.motherFlow, places.length]);
   const view: View =
     (moved?.layout === layout || moved?.layout === "free" ? moved.view : null) ??
     (size ? isoFit(content, size, INSET, FIT_ZOOM) : { zoom: 1, x: 0, y: 0 });
@@ -291,7 +302,7 @@ export function useIsoBoardState({
     nodes,
     agents,
     size,
-    family,
+    fonts,
     setMoved,
     setHovered,
     setFocused,

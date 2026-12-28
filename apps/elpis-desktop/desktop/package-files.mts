@@ -10,6 +10,7 @@ export const productionFiles = [
   "lib/theme-palettes.ts",
   "lib/custom-character-types.mts",
   "lib/preference-choices.cts",
+  "lib/reading-type.cts",
   "lib/attention-state.cts",
   "bridge/voice.mts",
   "bridge/voice-handoff.cts",

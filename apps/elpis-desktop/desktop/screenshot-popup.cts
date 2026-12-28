@@ -21,11 +21,13 @@ function createScreenshotPopupImpl({
   screen,
   ipcMain,
   dark,
+  typography,
 }: {
   BrowserWindow: typeof Window;
   screen: Screen;
   ipcMain: IpcMain;
   dark: () => boolean;
+  typography?: () => import("./preferences.cts").WindowType;
 }) {
   let window: Window | null = null,
     ready: Promise<void> | null = null,
@@ -79,6 +81,7 @@ function createScreenshotPopupImpl({
       image: shot.dataURL,
       name: shot.name,
       dark: dark(),
+      ...(typography && { type: typography() }),
       count: shot.count,
       colors: shot.colors,
     });

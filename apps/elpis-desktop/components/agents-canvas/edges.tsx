@@ -71,7 +71,6 @@ export function FlowEdge({ id, label, data, markerEnd, ...ends }: EdgeProps) {
         label={label}
         labelX={labelX}
         labelY={labelY}
-        labelStyle={{ fontSize: 12 }}
       />
     </>
   );

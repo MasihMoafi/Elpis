@@ -13,7 +13,7 @@ export function useIsoScene(previous: IsoBoardState) {
     selected,
     size,
     titleOf,
-    family,
+    fonts,
     workflowIdentity,
     subject,
     byId,
@@ -72,7 +72,7 @@ export function useIsoScene(previous: IsoBoardState) {
     // A pillar adds 5px of left padding; the workflow mark also occupies 9px + 6px margins + the 6px gap.
     const width = Math.min(
       LABEL.max,
-      textWidth(titleOf(place.id), family) +
+      textWidth(titleOf(place.id), fonts.title) +
         LABEL.chrome +
         (place.kind === "agent" ? LABEL.badge : 5 + (place.kind === "mother" && workflowIdentity ? 21 : 0)),
     );

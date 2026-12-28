@@ -29,6 +29,7 @@ function createCommentsImpl(ctx: BrowserContext) {
     });
     tab.view.webContents.send("elpis:annotate", {
       type: "state",
+      ...(ctx.annotationType && (annotating || tab.comments.length || tab.draft) && { typography: ctx.annotationType() }),
       mode: annotating && tab.id === ctx.activeId(),
       markersVisible,
       comments: tab.comments.map(anchor),

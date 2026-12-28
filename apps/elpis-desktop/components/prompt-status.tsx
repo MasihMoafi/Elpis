@@ -24,7 +24,7 @@ export function PromptStatusLine({ status }: { status: PromptStatus }) {
         ) : (
           <>
             <span className={status.failed ? "text-destructive" : undefined}>Search history:</span>
-            <span className="min-w-0 truncate font-mono text-foreground">
+            <span className="min-w-0 truncate text-foreground">
               {status.query}
               <span className="motion-safe:animate-pulse">▎</span>
             </span>

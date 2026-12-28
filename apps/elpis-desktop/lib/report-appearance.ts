@@ -1,6 +1,7 @@
 // The standalone Trajectory bundle has no desktop stylesheet. Pass resolved values
 // so e.g. a serif choice and a custom palette need no copy of their definitions.
 const reportTokens = [
+  "report-title", "report-text",
   "canvas", "ink", "background", "foreground", "card", "sidebar", "recessed", "muted", "muted-foreground",
   "subtle-foreground", "secondary", "context", "primary-foreground", "interface-size",
   "primary", "accent-text", "border", "hairline", "hover", "selected", "destructive", "success", "warning",

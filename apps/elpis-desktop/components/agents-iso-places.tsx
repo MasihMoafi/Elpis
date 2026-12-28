@@ -293,7 +293,7 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
               : scene.routeOf(wire);
           const [from, to] = longestSpan(route),
             at = scene.screen(project((from.u + to.u) / 2, (from.v + to.v) / 2));
-          const width = Math.min(LABEL.max, textWidth(wire.label!, scene.family) + 18);
+          const width = Math.min(LABEL.max, textWidth(wire.label!, scene.fonts.wire) + 18);
           const preferred = {
             x: Math.max(width / 2 + 6, Math.min((scene.size?.width ?? Infinity) - width / 2 - 6, at.x)),
             y: Math.max(LABEL.height + 6, Math.min((scene.size?.height ?? Infinity) - INSET.bottom, at.y - 10)),

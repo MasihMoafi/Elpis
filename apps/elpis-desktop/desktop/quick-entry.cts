@@ -187,9 +187,10 @@ type QuickOptions = {
   ipcMain: IpcMain;
   dark: () => boolean;
   onSubmit: (text: string) => void;
+  typography?: (() => import("./preferences.cts").WindowType) | undefined;
   drafts?: Drafts | undefined;
 };
-function createQuickEntryImpl({ BrowserWindow, screen, ipcMain, dark, onSubmit, drafts }: QuickOptions) {
+function createQuickEntryImpl({ BrowserWindow, screen, ipcMain, dark, onSubmit, drafts, typography }: QuickOptions) {
   let window: Window | null = null,
     ready: Promise<void> | null = null,
     position: [number, number] | null = null,
@@ -253,6 +254,7 @@ function createQuickEntryImpl({ BrowserWindow, screen, ipcMain, dark, onSubmit, 
     const draft = restoreDraft ? drafts?.read() : undefined;
     shown.webContents.send("elpis:quick-entry:show", {
       dark: dark(),
+      ...(typography && { type: typography() }),
       ...(typeof draft === "string" && draft ? { draft } : {}),
     });
     restoreDraft = false;
@@ -306,6 +308,7 @@ function startQuickEntryImpl({
   ipcMain,
   dark,
   onSubmit,
+  typography,
   drafts,
   saveShortcut,
   support = shortcutSupportImpl(),
@@ -315,7 +318,7 @@ function startQuickEntryImpl({
   saveShortcut: (accelerator: string) => Promise<unknown>;
   support?: Promise<{ supported: boolean; reason?: string }>;
 }) {
-  const quick = createQuickEntryImpl({ BrowserWindow, screen, ipcMain, dark, onSubmit, drafts });
+  const quick = createQuickEntryImpl({ BrowserWindow, screen, ipcMain, dark, onSubmit, drafts, typography });
   const shortcut = createShortcutImpl({ app, globalShortcut, onPress: () => void quick.toggle() });
   let problem: string | null = null; // Why the saved shortcut is not working, until a new one is set.
   let queue: Promise<unknown> = Promise.resolve();

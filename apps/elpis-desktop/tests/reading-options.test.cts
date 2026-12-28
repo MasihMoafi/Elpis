@@ -218,6 +218,7 @@ test('chat and interface fonts preview immediately, survive reload and reset ind
     const checkFonts = async () => {
       for (const text of [reply(page), prompt(page), f.composer]) assert.match(await font(text), /^system-ui/);
       assert.equal(await font(sidebar), serif);
+      assert.equal(await font(page.locator('aside.sidebar .section-count')), serif);
       assert.equal(await font(code), originalCode);
     };
     await checkFonts();
@@ -319,5 +320,66 @@ test('a missing chat font falls back to Inter and remains selectable after switc
     await eventually(async () => assert.equal(await style(reply(page), 'fontFamily'), family));
     assert.equal(await style(page.locator('aside.sidebar .thread-title'), 'fontFamily'), fallback);
     assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Desktop typography follows the same preferences in Quick Entry, screenshot cards and the workspace', async () => {
+  const { preloadPath } = require('../desktop/preload-path.cts');
+  const { readFileSync } = require('node:fs');
+  const { pathToFileURL } = require('node:url');
+  const path = require('node:path');
+  const { windowType } = require('../desktop/preferences.cts');
+  const prefs = { interfaceFont: 'serif', interfaceSize: 's', chatFont: 'system', transcriptSize: 's' };
+  const store = { read: () => ({ [PREFERENCES]: JSON.stringify(prefs) }) };
+  const f = await fixture({ storage: store.read(), width: 1376, height: 776, deviceScaleFactor: 1.8 });
+  const page: BrowserPage = f.page;
+  try {
+    await f.open('chat-a');
+    const popup = async (name: string, width: number, height: number) => {
+      const window = await page.context().browser()!.newPage({ deviceScaleFactor: 1.8 });
+      await window.setViewportSize({ width, height });
+      const script = readFileSync(preloadPath(name + '-preload'), 'utf8');
+      await window.addInitScript({ content: `
+        const listeners = {};
+        window.notify = (channel, state) => listeners[channel]({}, state);
+        (function(require){${script}\n})(() => ({
+          contextBridge: { exposeInMainWorld: (name, value) => window[name] = value },
+          ipcRenderer: { on: (name, action) => listeners[name] = action, send: () => {} }
+        }));` });
+      await window.goto(pathToFileURL(path.resolve(__dirname, '../desktop/' + name + '.html')).href);
+      return window;
+    };
+    const quick = await popup('quick-entry', 606, 470);
+    const shot = await popup('screenshot-popup', 292, 224);
+    const text = quick.locator('textarea'), hint = shot.locator('.label');
+    const sample = (target: import('playwright-core').Locator) => target.first().evaluate(el => {
+      const { fontSize, fontFamily } = getComputedStyle(el);
+      return { fontFamily, fontSize };
+    });
+    const show = async () => {
+      for (const [win, name] of [[quick, 'quick-entry'], [shot, 'screenshot-popup']] as const)
+        await win.evaluate(({ name, type }) => {
+          (window as Window & { notify?: (channel: string, state: object) => void }).notify?.('elpis:' + name + ':show',
+            { type, image: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="teal"/></svg>' });
+        }, { name, type: windowType(store) });
+      await shot.locator('.shot.in').waitFor();
+    };
+    await show();
+    await text.fill('Pick up the draft tomorrow');
+    await captureReview(quick, 'quick-small');
+    await captureReview(shot, 'thumbnail-small');
+    const before = [await sample(text), await sample(hint)];
+    const expected = [await sample(page.locator('.composer textarea')), await sample(page.locator('body'))];
+    assert.match(expected[1]!.fontFamily, /serif$/);
+    assert.deepEqual(before, expected, 'floating windows must follow the correct chat and interface roles');
+    Object.assign(prefs, { interfaceFont: 'sans', interfaceSize: 'l', chatFont: 'default', transcriptSize: 'l' });
+    await show();
+    assert.equal(await text.inputValue(), 'Pick up the draft tomorrow');
+    assert.match((await sample(text)).fontFamily, /^Inter/);
+    assert.equal((await sample(text)).fontSize, '16px');
+    assert.equal((await sample(hint)).fontSize, '14.625px');
+    assert.ok(await hint.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    await captureReview(shot, 'thumbnail-large');
+    await captureReview(quick, 'quick-large');
   } finally { await f.close(); }
 });

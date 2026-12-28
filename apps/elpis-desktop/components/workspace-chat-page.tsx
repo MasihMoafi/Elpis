@@ -153,6 +153,7 @@ export function WorkspaceChatPage({
             models={models}
             chatConversation={chatConversation}
             workingHost={workingHost}
+            selectedLoveChat={selectedLoveChat}
             activeTurn={activeTurn}
             proposedPlan={proposedPlan}
             permissionMode={permissionMode}

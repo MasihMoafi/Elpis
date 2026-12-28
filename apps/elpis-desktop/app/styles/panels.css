@@ -51,7 +51,7 @@
 .sidebar-group-toggle[aria-expanded="true"] .sidebar-group-chevron, .section-toggle[aria-expanded="true"] .section-chevron { transform:rotate(90deg); }
 .section-toggle { display:flex; align-items:center; gap:var(--disclosure-gap); border:0; background:none; padding:0; cursor:pointer; text-align:left; font:inherit; letter-spacing:inherit; text-transform:inherit; color:inherit; }
 .thread-list .section-label { color:var(--primary); font-weight:500; }
-.section-count { color:var(--muted-foreground); font-weight:400; }
+.section-count { color:var(--muted-foreground); font-family:var(--ui-font); font-weight:400; font-variant-numeric:tabular-nums; }
 .section-toggle > svg + .section-count, .sidebar-group-toggle > svg:not(.sidebar-group-chevron) + .sidebar-group-name { margin-inline-start:calc(var(--icon-label-gap) - var(--disclosure-gap)); }
 .section-label-row > button:only-child { width:auto; }
 .sidebar-group-row.active .sidebar-group-toggle svg:not(.sidebar-group-chevron) { color:var(--primary); }
@@ -443,20 +443,24 @@ button.context-file-name { text-decoration:underline; text-underline-offset:2px;
   height:var(--page-control-h);
 }
 /* Observability: the Trajectory page fills the view (5 Nov). */
-:root { --project-control-h:32px; }
+/* Shared with both embedded reports through followReportAppearance. */
+:root {
+  --project-control-h:32px;
+  --report-title:600 var(--page-title-size)/1.3 var(--ui-font, system-ui);
+  --report-text:var(--text-sm)/1.5 var(--ui-font, system-ui);
+}
 .observability { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .observability > .prune-history { padding-inline:max(16px, (100% - var(--page-content-width)) / 2); overflow-wrap:anywhere; }
 .observability > iframe { flex:1; width:100%; min-height:0; border:0; }
 /* Its empty-state line starts on the title's edge, as the bar's controls do (11 Nov: it sat 14 px left of them). */
 .observability > .settings-notice { margin-inline:16px; }
-.observability[data-observation="codebase"] > .observability-bar { align-items:center; }
+.observability > .observability-bar { align-items:center; font:var(--report-text); }
 .observability[data-observation="codebase"] .observability-repositories > button {
-  height:var(--project-control-h); font-size:var(--text-sm);
+  height:var(--project-control-h); font-size:inherit;
 }
-.observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; align-items:center; font-size:var(--text-sm); }
-.observability[data-view="ledger"] .observability-chat { font-size:inherit; }
+.observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; }
 /* Keep the active chat or project beside the switch wherever the remaining width permits. */
-.observability-chat { flex:0 1 auto; min-width:0; display:inline-flex; align-items:center; gap:6px; max-width:min(520px, 100%); height:var(--project-control-h); padding:0 12px; font-size:var(--text-base); }
+.observability-chat { flex:0 1 auto; min-width:0; display:inline-flex; align-items:center; gap:6px; max-width:min(520px, 100%); height:var(--project-control-h); padding:0 12px; font:inherit; }
 .observability-chat > svg { flex-shrink:0; }
 .observability-chat:hover { background:var(--accent); }
 .observability-chat-menu { width:min(480px, 90vw); }

@@ -39,8 +39,23 @@ test('annotation mode: click picks an element, drag picks an area, a selection p
     await page.mouse.click(button.x, button.y);
     assert.equal(await page.evaluate(() => (window as AnnotationWindow).clicked), 1, 'outside annotation mode the page works normally');
 
-    await page.evaluate(() => (window as AnnotationWindow).__emit({ type: 'state', mode: true, markersVisible: true, comments: [], draft: null }));
+    const original = await page.locator('body').evaluate(body => getComputedStyle(body).font);
+    const typography = { uiFont: 'Georgia, serif', captionSize: '13.5px' };
+    await page.evaluate(typography => (window as AnnotationWindow).__emit({ type: 'state', mode: true, markersVisible: true, comments: [], draft: null, typography }), typography);
     await page.mouse.move(button.x, button.y);
+    // Inspect the closed overlay via the browser, without giving the visited page access.
+    const session = await page.context().newCDPSession(page);
+    try {
+      await page.waitForFunction(() => !!document.querySelector('elpis-annotations'));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const { strings, documents } = await session.send('DOMSnapshot.captureSnapshot', { computedStyles: ['font-family', 'font-size'] });
+      const layout = documents[0]!.layout;
+      const i = layout.text.findIndex(index => strings[index]?.startsWith('button ·'));
+      assert.ok(i >= 0, 'visible hover label');
+      assert.deepEqual(layout.styles[i]!.map(index => strings[index]), [typography.uiFont, typography.captionSize]);
+      assert.equal(await page.locator('body').evaluate(body => getComputedStyle(body).font), original);
+      if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({path: process.env.ELPIS_REVIEW_SHOTS + '/annotation-label.png'});
+    } finally { await session.detach(); }
     assert.equal(await page.evaluate(() => document.querySelector('elpis-annotations')?.shadowRoot), null, 'the layer is a closed shadow root');
     await page.mouse.click(button.x, button.y);
     assert.equal(await page.evaluate(() => (window as AnnotationWindow).clicked), 1, 'annotating does not press the button');

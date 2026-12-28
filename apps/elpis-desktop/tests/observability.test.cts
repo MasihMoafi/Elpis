@@ -363,3 +363,85 @@ test('Trajectory keeps the desktop palette, type and controls during a live them
     } finally { await f.close(); }
   }
 });
+
+test('Ledger and Observability share the desktop report type scale', async () => {
+  const { PROJECTS, routes }: import('./codebase-report-fixture.cts').CodebaseFixture = require('./codebase-report-fixture.cts');
+  const sample = require('../../elpis-trajectory/fixtures/sample.json');
+  for (const [interfaceFont, interfaceSize, width] of [['serif', 's', 1376], ['sans', 'l', 900]] as const) {
+    const f = await parityFixture({ width, height: 776, deviceScaleFactor: 1.8,
+      storage: { 'elpis-preferences-v1': JSON.stringify({
+        selectedPalette: 'palette-teal', interfaceFont, interfaceSize, cornerStyle: 'rounded',
+      }) },
+      routes: {
+        ...routes(PROJECTS.map(p => ({ ...p, hasLedger: true })), '/work/demo'),
+        '/api/codebase/ledger': () => ({ name: 'Demo', asOf: 'Today', tasks: ['Review the changes', 'Check the release'].map(
+          (title, i) => ({ id: 'check' + i, title, area: 'Release', note: title, priority: 1, status: 'Open', needs: [] }),
+        ) }),
+        '/api/trajectory': () => sample,
+        '/api/smart-prune': () => ({ data: [], unreadable: 0, nextCursor: null }),
+      },
+    });
+    try {
+      const page: import('playwright-core').Page = f.page;
+      const nav = (name: string) => page.locator('.nav-list').getByRole('button', { name, exact: true }).click();
+      const type = (e: Element) => {
+        const s = getComputedStyle(e);
+        return [s.fontFamily, s.fontSize, s.lineHeight, s.fontWeight];
+      };
+      const capture = async (name: string) => {
+        if (process.env.ELPIS_REVIEW_SHOTS) {
+          await fs.mkdir(process.env.ELPIS_REVIEW_SHOTS, { recursive: true });
+          await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'type-' + name + '-' + interfaceFont + '.png') });
+        }
+      };
+      await f.open('chat-a');
+      await nav('Ledger');
+      const body = await page.locator('body').evaluate(type);
+      const heading = await page.locator('.ledger-project').evaluate(type);
+      const picker = page.locator('.observability-chat');
+      assert.deepEqual(await picker.evaluate(type), body);
+      assert.deepEqual((await page.locator('.ledger-row-title').first().evaluate(type)).slice(0, 3), body.slice(0, 3));
+      await capture('Ledger');
+      await nav('Observability');
+      const trajectory = page.frameLocator('iframe[title="Trajectory"]');
+      const search = trajectory.getByRole('searchbox', { name: 'Search trajectory' });
+      await search.focus();
+      const title = trajectory.locator('header > span:first-child').first();
+      const entry = trajectory.locator('tbody tr[data-record-index] td:last-child > span').first();
+      const tool = trajectory.locator('tr[data-kind="tool"] td:last-child').getByText('shell', { exact: true }).first();
+      await tool.waitFor();
+      const verifyTurns = async () => {
+        const labels = trajectory.locator('tr[data-turn-start] td:first-child > span[aria-label]');
+        await labels.first().waitFor();
+        const gaps = await labels.evaluateAll(turns => turns.flatMap(turn => {
+          const badge = turn.parentElement?.querySelector('[data-role-kind]');
+          return badge ? [badge.getBoundingClientRect().left - turn.getBoundingClientRect().right] : [];
+        }));
+        assert.ok(gaps.length && gaps.every(gap => gap >= 2), 'turn names must clear the role badges: ' + gaps);
+      };
+      await verifyTurns();
+      await capture('Trajectory');
+      assert.deepEqual(await picker.evaluate(type), body);
+      assert.deepEqual(await title.evaluate(type), heading);
+      for (const row of [search, entry, tool]) assert.deepEqual(await row.evaluate(type), body);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.setViewportSize({ width: 420, height: 540 });
+      await verifyTurns();
+      await capture('narrow');
+      await page.setViewportSize({ width, height: 776 });
+      await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
+      const report = page.frameLocator('iframe[title="Codebase"]');
+      await report.locator('.report-heading h1').first().waitFor();
+      assert.deepEqual(await picker.evaluate(type), body);
+      assert.deepEqual(await report.locator('.report-heading h1').first().evaluate(type), heading);
+      assert.deepEqual(await report.locator('.report-body').evaluate(type), body);
+      await capture('Codebase');
+      await page.getByRole('radio', { name: 'Smart Prune', exact: true }).click();
+      await page.locator('.prune-history h2').waitFor();
+      assert.deepEqual((await page.locator('.prune-history').evaluate(type)).slice(0, 2), body.slice(0, 2));
+      await capture('Prune');
+      console.log('Report type', interfaceFont, { body, heading });
+      assert.deepEqual(f.errors, []);
+    } finally { await f.close(); }
+  }
+});

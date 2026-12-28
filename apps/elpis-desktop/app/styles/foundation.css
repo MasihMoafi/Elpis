@@ -11,6 +11,8 @@
 .side-chat-form { display:flex; align-items:flex-end; gap:8px; padding:12px; border-top:1px solid var(--border); }
 .side-chat-form textarea { min-width:0; max-height:120px; overflow:auto; }
 html { font-size:var(--interface-size, 16px); }
+/* Utility classes and native code elements respect the same settings as the reader and editor. */
+:root { --font-sans:var(--ui-font); --font-mono:var(--mono); --default-mono-font-family:var(--mono); }
 :root[data-corners="sharp"] { --corner-shape:round; --corner-radius:0; --corner-radius-sm:0; --corner-radius-lg:0; --corner-tray:0; --radius:0px; --radius-sm:0px; --radius-md:0px; --radius-lg:0px; }
 :root[data-corners="rounded"] { --corner-shape:round; --corner-radius:var(--radius); --corner-radius-sm:var(--radius-sm); --corner-radius-lg:var(--radius-lg); --corner-tray:var(--radius-lg) var(--radius-lg) 0 0; }
 @custom-variant dark (&:is(.dark *));

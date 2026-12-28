@@ -19,8 +19,7 @@ import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies, type MatildaProfile } from "@/components/matilda-mini-voice";
-import { AttachIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
-import { WorkingMark } from "@/components/working-mark";
+import { AttachIcon, LoveSpotWorkingMark, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 import { GeneratedPicture, pictureUrl } from "@/components/matilda-generated-picture";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
@@ -696,7 +695,7 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       )}
       {(chat.posting || chat.conversation.busy) && (
         <p className="matilda-mini-status" role="status">
-          {bb && <span ref={alignMatildaSignal} className="matilda-signal" aria-hidden="true"><WorkingMark threadId={threadId} animatedEdges={false} /></span>}
+          {bb && <span ref={alignMatildaSignal} className="matilda-signal" aria-hidden="true"><LoveSpotWorkingMark /></span>}
           <span className={bb ? "sr-only" : undefined}>{name} is replying…</span>
         </p>
       )}
