@@ -6,7 +6,11 @@ import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 
+type Tier = { id: string; name: string; description?: string };
 type CatalogEntry = {
+  service_tiers?: Tier[];
+  additional_speed_tiers?: string[];
+  default_service_tier?: string | null;
   slug: string;
   display_name?: string;
   description?: string;
@@ -16,6 +20,9 @@ type CatalogEntry = {
   default_reasoning_level?: string;
 };
 type CatalogModel = {
+  serviceTiers?: Tier[];
+  additionalSpeedTiers?: string[];
+  defaultServiceTier?: string | null;
   id: string;
   model: string;
   displayName: string;
@@ -37,6 +44,10 @@ export const toModel = (entry: CatalogEntry): CatalogModel => ({
   model: entry.slug,
   displayName: entry.display_name || entry.slug,
   description: entry.description ?? "",
+  // The provider picker replaces the startup catalog. Keep the same account's capabilities.
+  ...(Array.isArray(entry.service_tiers) ? { serviceTiers: entry.service_tiers } : {}),
+  ...(Array.isArray(entry.additional_speed_tiers) ? { additionalSpeedTiers: entry.additional_speed_tiers } : {}),
+  ...(entry.default_service_tier !== undefined ? { defaultServiceTier: entry.default_service_tier } : {}),
   hidden: entry.visibility !== "list",
   ...(entry.input_modalities ? { inputModalities: entry.input_modalities } : {}),
   supportedReasoningEfforts: (entry.supported_reasoning_levels ?? []).map(level => ({

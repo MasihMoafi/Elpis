@@ -335,7 +335,7 @@ test('showing Fast from the right-click menu keeps a running chat’s confirmed 
   await fast.hover();
   assert.equal(await fast.isDisabled(), true);
   assert.equal(await fast.getAttribute('aria-pressed'), 'true');
-  await page.getByRole('tooltip').filter({ hasText: 'Fast is on. Speed changes are unavailable for this model.' }).waitFor();
+  await page.getByRole('tooltip').filter({ hasText: 'Fast is on. No speed options were listed for this connection.' }).waitFor();
   assert.equal(await fast.evaluate((button: HTMLElement) => getComputedStyle(button).opacity), '1');
   assert.equal(await composer.inputValue(), 'Keep this draft — ادامه بده');
   assert.deepEqual(f.posts.filter(({ path }: { path: string }) => /\/(service-tier|turns|steer|settings)$/.test(path)), []);
@@ -376,14 +376,54 @@ test('Fast stays on screen, switched off with its reason, when the chat model of
   assert.equal(await fast.isDisabled(), true, 'a model without a Fast tier cannot switch Fast on');
   assert.equal(await fast.getAttribute('aria-pressed'), 'false');
   await fast.hover();
-  await f.page.getByRole('tooltip').filter({ hasText: 'Fast is not offered for this model.' }).waitFor();
+  await f.page.getByRole('tooltip').filter({ hasText: 'Fast is off. No speed options were listed for this connection.' }).waitFor();
   await f.page.locator('.composer').evaluate((element: HTMLElement) => { element.style.width = '520px'; });
   await fast.waitFor({ state: 'hidden' });
   await f.page.getByRole('button', { name: 'Add files and more' }).click();
   const item = f.page.getByRole('menuitem', { name: /Fast mode/ });
   await item.waitFor();
-  assert.match(await item.innerText(), /Not offered for this model/);
+  assert.match(await item.innerText(), /No speed options were listed for this connection/);
 });
 
 // Matilda's error stays in her own place (1 Nov): it sat fixed at the bottom right, over the Send button. Positive: the
 // alert shows; negative: it touches neither the composer nor Send, in both themes and a narrow window.
+
+test('Astra Fast switches on and off after refreshing the ChatGPT catalog without resending the draft', async (t: import('node:test').TestContext) => {
+  const { toModel } = await import('../bridge/subscription-models.mts');
+  const model = 'gpt-6.3-astra';
+  const tiers = [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }];
+  const profile = { slug: model, visibility: 'list', display_name: 'GPT-6.3-Astra', service_tiers: tiers, additional_speed_tiers: ['fast'] };
+  const f = await fixture({ width: 1376, height: 776, deviceScaleFactor: 1.8,
+    storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', interfaceSize: 's', selectedPalette: 'palette-teal' }) },
+    threads: [{ id: 'chat-a', name: 'Fix the parser', preview: 'Fix the parser', cwd: '/tmp/chat',
+      model, modelProvider: 'openai', serviceTier: 'default', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } }],
+    routes: {
+      '/api/settings': () => ({ main: { provider: 'openai', model }, providers: [], options: {} }),
+      '/api/models': (_: unknown, url: URL) => ({ data: [url.searchParams.get('provider') === 'openai'
+        ? toModel(profile) : { model, id: model, displayName: 'Astra', serviceTiers: tiers }] }),
+      '/api/threads/chat-a/service-tier': ({enabled}: {enabled: boolean}) => ({serviceTier: enabled ? 'priority' : 'default'}),
+    },
+  });
+  t.after(f.close);
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  await f.composer.fill('Keep this draft');
+  const fast = page.getByRole('button', { name: 'Fast mode', exact: true });
+  await page.getByRole('combobox', { name: 'Model', exact: true }).click();
+  await page.getByRole('option').filter({ hasText: 'GPT-6.3-Astra' }).first().waitFor();
+  await page.keyboard.press('Escape');
+  await fast.hover();
+  await require('./controls.cts').captureReview(page, 'astra-standard');
+  assert.equal(await fast.isEnabled(), true);
+  await fast.click();
+  await page.getByRole('button', { name: 'Fast mode', exact: true, pressed: true }).waitFor();
+  await require('./controls.cts').captureReview(page, 'astra-fast');
+  await fast.click();
+  await page.getByRole('button', { name: 'Fast mode', exact: true, pressed: false }).waitFor();
+  assert.equal(await f.composer.inputValue(), 'Keep this draft');
+  assert.deepEqual(f.posts.filter(({path}: {path: string}) => /\/(service-tier|turns|steer|settings)$/.test(path)), [
+    {path:'/api/threads/chat-a/service-tier', body:{enabled:true}},
+    {path:'/api/threads/chat-a/service-tier', body:{enabled:false}},
+  ]);
+  assert.deepEqual(f.errors, []);
+});

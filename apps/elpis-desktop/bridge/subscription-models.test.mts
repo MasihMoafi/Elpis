@@ -104,3 +104,19 @@ test("a model menu that opens (refresh) asks the engine again, per connection, a
     "model_provider=openai",
   ]);
 });
+
+test('the subscription picker preserves advertised Fast, older speed offers and an explicit empty list', async () => {
+  forgetSubscriptionModels();
+  const tiers = [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }];
+  const run = async () => JSON.stringify({ models: [
+    { slug: 'gpt-6.3-astra', visibility: 'list', service_tiers: tiers, additional_speed_tiers: ['fast'], default_service_tier: 'default' },
+    { slug: 'older', visibility: 'list', additional_speed_tiers: ['fast'] },
+    { slug: 'standard', visibility: 'list', service_tiers: [], additional_speed_tiers: [] },
+  ] });
+  const result = await subscriptionModels({ run });
+  assert.deepEqual(result.data[0]?.serviceTiers, tiers);
+  assert.equal(result.data[0]?.defaultServiceTier, 'default');
+  assert.deepEqual(result.data[1]?.additionalSpeedTiers, ['fast']);
+  assert.deepEqual(result.data[2]?.serviceTiers, []);
+  forgetSubscriptionModels();
+});

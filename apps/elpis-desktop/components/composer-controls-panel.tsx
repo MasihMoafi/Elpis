@@ -164,9 +164,7 @@ function ControlsRow({
   const speedLocked = !fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun;
   const activeTierId = serviceTierById(knownModel, activeServiceTier)?.id;
   function speedHint(picker = false) {
-    if (!fastAvailable) return fastOn
-      ? `${speedStatus} Speed changes are unavailable for this model.`
-      : "Fast is not offered for this model.";
+    if (!fastAvailable) return `${speedStatus} No speed options were listed for this connection.`;
     if (readOnlyRun) return `${speedStatus} This chat is read-only.`;
     if (speedLocked) return `${speedStatus} Speed changes are temporarily unavailable.`;
     if (picker) return `${speedStatus} Choose speed for the next model request.`;
@@ -188,7 +186,7 @@ function ControlsRow({
               plain={!!selected?.motherAgent}
               returnFocus={composerRef}
               fast={{
-                hint: !fastAvailable && !fastOn ? "Not offered for this model" : speedHint(),
+                hint: speedHint(),
                 on: fastOn,
                 disabled: speedLocked,
                 onChange: toggleFast,
