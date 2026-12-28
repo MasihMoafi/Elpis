@@ -8,10 +8,10 @@ function applyCategoryPalette() {
 applyCategoryPalette();
 const recordings = document.querySelectorAll('.release-choices a');
 function selectRecording() {
-  const active = location.hash === '#team-map' ? '#team-map' : '#demo';
+  const active = Array.from(recordings).find(link => link.hash === location.hash) ?? recordings[0];
   for (const link of recordings) {
     const panel = document.getElementById(link.getAttribute('aria-controls'));
-    const selected = link.hash === active;
+    const selected = link === active;
     if (!selected) panel.querySelector('video').pause();
     panel.hidden = !selected;
     link.setAttribute('aria-current', String(selected));

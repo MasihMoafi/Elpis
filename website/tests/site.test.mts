@@ -66,7 +66,7 @@ test("current public media and evidence links resolve locally", async () => {
 test("the README demos exist and download instructions match the packaged release", async () => {
   const readme = await read("../readme.md");
   for (const asset of [
-    "plan-tour.webm", "map-guide.webm", "ledger-path.png",
+    "plan-tour.webm", "map-guide.webm", "map-tour.mp4", "ledger-path.png",
     "ledger-checklist.png", "codebase-changes.png", "trajectory-usage.png",
   ]) {
     const file = "website/assets/technical/" + asset;

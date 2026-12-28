@@ -60,7 +60,9 @@ In **Workflows → Board**, choose **Draw from Ledger**. The two checks can run 
 
 Open **Workflows → Map**. Click the line between two agents to read the message. Select **Newer message** to see the reply.
 
-![A click on the connecting line opens the reviewer’s question and the worker’s reply about the missing file](docs/assets/core-features/team-map.gif)
+| Read the exchange | [Watch the Map · 11 seconds](website/assets/technical/map-tour.mp4) |
+| --- | :---: |
+| ![A click on the connecting line opens the reviewer’s question and the worker’s reply about the missing file](docs/assets/core-features/team-map.gif) | [<img src="website/assets/technical/map-team.png" width="160" alt="One coordinator, ten leads and twenty child agents. Play the Map tour.">](website/assets/technical/map-tour.mp4) |
 
 ### Observability
 

@@ -21,7 +21,7 @@
     <meta name="twitter:image:alt" content="The Elpis Map connects the main chat to three teams in a sample release review." />
     <link rel="icon" href="./assets/branding/favicon-amber.svg" />
     <link rel="stylesheet" href="./styles.css?v=055" />
-    <script src="./app.js?v=055" type="module"></script>
+    <script src="./app.js?v=055-map" type="module"></script>
     <link rel="stylesheet" href="./assets/branding/brand.css?v=amber-20261020" />
     <script src="./assets/branding/brand.js?v=amber-20261020"></script>
     <script type="application/ld+json">
@@ -91,13 +91,14 @@
       </section>
 
       <section class="site-section release-demo" id="demo" aria-labelledby="release-title">
-        <span id="team-map" aria-hidden="true"></span>
+        <span id="team-map" aria-hidden="true"><span id="map-tour"></span></span>
         <div class="release-copy">
           <p class="section-kicker">Desktop preview · main</p>
           <h2 class="section-title" id="release-title">Follow the<br /><em>work.</em></h2>
           <p class="section-copy">Start with the plan. Follow any task back to the conversation behind it.</p>
           <nav aria-label="Desktop recordings" class="release-choices">
             <a class="btn btn-ghost" href="#demo" aria-controls="plan-video" aria-current="true">Edit a plan <span>0:19</span></a>
+            <a class="btn btn-ghost" href="#map-tour" aria-controls="tour-video">Follow ten teams <span>0:11</span></a>
             <a class="btn btn-ghost" href="#team-map" aria-controls="map-video">Find a chat <span>0:26</span></a>
           </nav>
         </div>
@@ -105,6 +106,10 @@
           <figure id="plan-video">
             <video controls playsinline preload="none" width="1480" height="840" aria-label="Draw and edit a workflow" aria-describedby="plan-caption" poster="./assets/technical/plan-shown.png" src="./assets/technical/plan-tour.webm"></video>
             <figcaption id="plan-caption">Four sample Ledger tasks become an editable plan. Two checks can run in parallel.</figcaption>
+          </figure>
+          <figure id="tour-video" hidden>
+            <video controls playsinline preload="none" width="1600" height="984" aria-label="Follow the ten teams on a release Map" aria-describedby="tour-caption" poster="./assets/technical/map-team.png" src="./assets/technical/map-tour.mp4"></video>
+            <figcaption id="tour-caption">One sample release, ten leads and twenty child agents. <a href="./assets/technical/map-team.png">Open the full Map</a></figcaption>
           </figure>
           <figure id="map-video">
             <video controls playsinline preload="none" width="1664" height="840" aria-label="Find a worker’s chat in the Map" aria-describedby="map-caption" poster="./assets/technical/team-map-poster.png" src="./assets/technical/map-guide.webm"></video>
