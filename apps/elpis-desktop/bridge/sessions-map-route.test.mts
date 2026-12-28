@@ -338,3 +338,70 @@ test("a cold Map restores previewless families through the engine, including gra
   await mapOf(client, "?all=1", home);
   assert.equal(calls.length, 3, "the two views share the same reading");
 });
+
+test("Map pairs actual sibling receipts, keeps reports separate and never exposes sealed text", async t => {
+  const { writeFileSync, mkdirSync } = await import("node:fs");
+  const { messagePage, siblingDetails } = await import("./roadmap-messages.mts");
+  const home = createTestTempDir(path.join(os.tmpdir(), "map-pair-"));
+  t.after(() => removeTestTempDir(home));
+  mkdirSync(path.join(home, "sessions"));
+  const state = new DatabaseSync(path.join(home, "state_5.sqlite"));
+  state.exec("CREATE TABLE threads(id,name,archived,agent_nickname,agent_path,rollout_path); CREATE TABLE thread_spawn_edges(parent_thread_id,child_thread_id)");
+  const history = new DatabaseSync(path.join(home, "thread_history_1.sqlite"));
+  history.exec("CREATE TABLE thread_items(thread_id,turn_id,item_id,item_type,item_json,created_at_ms,started_at_ms,completed_at_ms,rollout_ordinal)");
+  const a = "11111111-1111-4111-8111-111111111111", b = "22222222-2222-4222-8222-222222222222";
+  const root = "33333333-3333-4333-8333-333333333333";
+  const file = (id: string) => path.join(home, "sessions", "rollout-sample-" + id + ".jsonl");
+  const when = (ms: number) => new Date(ms).toISOString();
+  const entry = (ms: number, payload: object) => JSON.stringify({ type: "response_item", timestamp: when(ms), payload });
+  const call = (ms: number, id: string, target: string, message: string) => entry(ms, {
+    type: "function_call", call_id: id, name: "send_message", arguments: JSON.stringify({ target, message }),
+  });
+  const note = (ms: number, author: string, recipient: string, body: object) => entry(ms, {
+    type: "agent_message", author, recipient, content: [{ type: "input_text", text: "Message Type: MESSAGE\n" }, body],
+  });
+  const add = state.prepare("INSERT INTO threads VALUES(?,?,0,?,?,?)");
+  add.run(root, "Publish", null, "/root", "");
+  for (const [id, route] of [[a, "/root/check"], [b, "/root/write"]] as const) {
+    add.run(id, null, route.slice(6), route, file(id));
+    state.prepare("INSERT INTO thread_spawn_edges VALUES(?,?)").run(root, id);
+  }
+  const header = (id: string, agent_path: string) => JSON.stringify({
+    type: "session_meta", payload: { id, agent_path, parent_thread_id: root },
+  });
+  const sealed = "opaque-value-must-stay-private";
+  const readable = "I restored the example.";
+  const check = "/root/check", write = "/root/write";
+  writeFileSync(file(a), [header(a, check), call(1000, "one", write, sealed),
+    note(3300, write, check, { type: "input_text", text: readable }), call(4000, "lost", write, "unconfirmed-only")].join("\n"));
+  writeFileSync(file(b), [header(b, write), note(1100, check, write, { type: "encrypted_content", encrypted_content: sealed }),
+    call(3000, "two", check, readable), note(4200, "/root/other", write, { type: "input_text", text: "unconfirmed-only" })].join("\n"));
+  const put = history.prepare("INSERT INTO thread_items VALUES(?,?,?,?,?,?,?,?,?)");
+  const send = (id: string, from: string, to: string, route: string, at: number) =>
+    put.run(from, "turn", id, "subAgentActivity", JSON.stringify({ type: "subAgentActivity", kind: "interacted", id,
+      agentThreadId: to, agentPath: route }), at, at, at, at);
+  send("one", a, b, write, 1000);
+  send("two", b, a, check, 3000);
+  send("lost", a, b, write, 4000);
+  send("parent", a, root, "/root", 4100);
+  send("wrong-path", b, a, "/root/other", 4200);
+  for (const [turn, phase] of [["turn", "commentary"], ["turn", "analysis"], ["later-turn", "final_answer"]]) {
+    const value = { type: "agentMessage", phase, text: phase === "commentary" ? "Example checked." : "private or unrelated" };
+    put.run(a, turn!, "status-" + phase, value.type, JSON.stringify(value), 1200, 1200, 1200, 1200);
+  }
+  history.close();
+  t.after(() => state.close());
+  const page = await messagePage(home);
+  assert.deepEqual(page.messages.map(m => m.item), ["lost", "two", "one"]);
+  const received = await siblingDetails(home, b, a);
+  assert.deepEqual(received.messages, [
+    { from: a, item: "one", sent: 1000, delivered: 1100, encrypted: true },
+    { from: b, item: "two", sent: 3000, delivered: 3300, text: readable },
+    { from: a, item: "lost", sent: 4000 },
+  ]);
+  assert.deepEqual(received.reports.map(r => r.text), ["Example checked."]);
+  assert.doesNotMatch(JSON.stringify([page, received]), /opaque-value|unconfirmed-only|private or unrelated|rollout-sample/);
+  state.prepare("UPDATE threads SET archived=1 WHERE id=?").run(a);
+  assert.deepEqual((await messagePage(home)).messages, []);
+  assert.deepEqual(await siblingDetails(home, a, b), { messages: [], reports: [] });
+});

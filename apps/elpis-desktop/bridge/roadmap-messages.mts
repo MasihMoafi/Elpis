@@ -1,3 +1,4 @@
+import { inspectSiblings, siblingReader, type Siblings, type SiblingDetail } from "./sibling-messages.mts";
 import { recentMail } from "./session-mail.mts";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
@@ -11,7 +12,8 @@ export type Exchange = {
   text: string;
   item: string;
   turn: string;
-  source: "sendInput" | "sendMessage" | "followupTask" | "steer" | "send" | "inbox";
+  source: "sendInput" | "sendMessage" | "followupTask" | "steer" | "send" | "inbox" | "sibling";
+  sibling?: Siblings;
   opened?: boolean;
   receipt?: { turn: string; item: string };
 };
@@ -53,13 +55,19 @@ export function readMessagePage(file: string, before?: number): MessagePage {
     const bottom = Math.max(1, top - 5000);
     const rows = db.prepare(
       "SELECT thread_id,turn_id,item_id,coalesce(started_at_ms,created_at_ms) at,completed_at_ms AS end,item_json " +
-      "FROM thread_items WHERE rowid>=? AND rowid<? AND (item_type='collabAgentToolCall' OR " +
+      "FROM thread_items WHERE rowid>=? AND rowid<? AND (item_type IN ('collabAgentToolCall','subAgentActivity') OR " +
       "(item_type='commandExecution' AND instr(item_json,'DesktopClient.connect(')>0)) ORDER BY rowid DESC",
     ).iterate(bottom, top);
     const messages: Exchange[] = [];
+    const sibling = siblingReader(path.dirname(file));
     for (const raw of rows) {
       const row = raw as Row;
       const item = JSON.parse(row.item_json);
+      if (item.type === "subAgentActivity") {
+        const sent = sibling(row, item);
+        if (sent) messages.push(sent);
+        continue;
+      }
       if (item.status !== "completed") continue;
       if (item.type === "commandExecution" && typeof item.command === "string") {
         const sent = recordedSend(db, row, item.command, item.aggregatedOutput ?? "");
@@ -77,18 +85,33 @@ export function readMessagePage(file: string, before?: number): MessagePage {
   } finally { db.close(); }
 }
 
-if (parentPort && workerData?.roadmapFile)
-  parentPort.postMessage(readMessagePage(workerData.roadmapFile, workerData.before));
+if (parentPort && workerData?.roadmapFile) {
+  const { roadmapFile, before, pair } = workerData;
+  parentPort.postMessage(pair
+    ? await inspectSiblings(roadmapFile, pair.from, pair.to)
+    : readMessagePage(roadmapFile, before));
+}
 
-export async function messagePage(home: string, before?: number): Promise<MessagePage> {
-  const file = path.join(home, "thread_history_1.sqlite");
-  const mail = before === undefined ? recentMail(home) : [];
-  if (!existsSync(file)) return { messages: mail, before: null };
-  return new Promise<MessagePage>((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), { workerData: { roadmapFile: file, before } });
-    worker.once("message", (page: MessagePage) => resolve(mail.length
-      ? { ...page, messages: [...mail, ...page.messages].sort((a, b) => b.at - a.at) } : page));
+function history<T>(roadmapFile: string, query: { before?: number | undefined; pair?: { from: string; to: string } }) {
+  return new Promise<T>((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { roadmapFile, ...query } });
+    worker.once("message", resolve);
     worker.once("error", reject);
     worker.once("exit", code => { if (code) reject(Error("Could not read agent exchanges.")); });
   });
+}
+
+const historyFile = (home: string) => path.join(home, "thread_history_1.sqlite");
+
+export async function siblingDetails(home: string, from: string, to: string): Promise<SiblingDetail> {
+  const file = historyFile(home);
+  return existsSync(file) ? history<SiblingDetail>(file, { pair: { from, to } }) : { messages: [], reports: [] };
+}
+
+export async function messagePage(home: string, before?: number): Promise<MessagePage> {
+  const file = historyFile(home);
+  const mail = before === undefined ? recentMail(home) : [];
+  if (!existsSync(file)) return { messages: mail, before: null };
+  const page = await history<MessagePage>(file, { before });
+  return mail.length ? { ...page, messages: [...mail, ...page.messages].sort((a, b) => b.at - a.at) } : page;
 }

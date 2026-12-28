@@ -19,6 +19,7 @@ import { workflowMembers, type WorkflowRun } from "@/lib/workflow-identity";
 import { mapThreadState, mergeSessionTeam, sessionTeamMap } from "@/lib/session-team-map";
 import { TeamNavigation } from "./team-navigation";
 import { FocusedSession, SessionNode } from "./session-node";
+import { pairKey, siblingPairs, SiblingMessages, type Selection } from "./sibling-messages";
 
 function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) {
   const { sourceX, sourceY, targetX, targetY } = ends;
@@ -96,14 +97,20 @@ export function SessionsMap({
   const named = useRef(runNames);
   const { messages, earlier, loaded, error: historyError } = useExchanges();
   const [selected, select] = useState<string>();
+  const [siblings, setSiblings] = useState<Selection>();
+  const pairs = siblingPairs(messages, new Set(nodes.flatMap(node => node.data.threadId ? [node.data.threadId] : [])));
+  const pair = siblings && pairs.find(p => p.key === siblings.key);
   const trigger = useRef<HTMLElement | SVGElement | null>(null);
-  function inspect(id: string, element: HTMLElement | SVGElement) {
+  function inspect(id: string, element: HTMLElement | SVGElement, conversation?: Selection) {
     trigger.current = element;
-    select(id);
+    setSiblings(conversation);
+    select(conversation ? undefined : id);
   }
   function close() {
     select(undefined);
-    trigger.current?.focus({ preventScroll: true });
+    setSiblings(undefined);
+    const original = trigger.current;
+    requestAnimationFrame(() => original?.focus({ preventScroll: true }));
   }
   const sources = useRef({ messages, runs, threads, teamRoot, waitingIds, filter });
   useEffect(() => {
@@ -161,6 +168,8 @@ export function SessionsMap({
         const first = link.messages[0];
         if (!first && (link.kind !== "Depends on" || !lookup.has(link.from) || !lookup.has(link.to))) continue;
         const source = endpoint(link.from), target = endpoint(link.to);
+        const sibling = link.messages.find(message => message.sibling)?.sibling;
+        const conversation = sibling ? { key: pairKey(link.from, link.to), direction: link.from } : undefined;
         const label = first
           ? link.messages.length + " · " + new Date(first.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
           : "Depends on";
@@ -170,8 +179,8 @@ export function SessionsMap({
           ariaLabel: first ? "Messages from " + link.from + " to " + link.to : "Task dependency",
           style: { stroke: color, strokeDasharray: first ? undefined : "5 4" },
           markerEnd: { type: MarkerType.ArrowClosed, color },
-          data: first ? { inspect: (button: HTMLElement) => inspect(id, button),
-            description: "Inspect messages from " + (people.get(link.from)?.name || link.from) + " to " + (people.get(link.to)?.name || link.to) } : {} });
+          data: first ? { conversation, inspect: (button: HTMLElement) => inspect(id, button, conversation),
+            description: "Inspect messages from " + (sibling?.sender || people.get(link.from)?.name || link.from) + " to " + (sibling?.recipient || people.get(link.to)?.name || link.to) } : {} });
       }
       const layout = { nodes: value.nodes, edges: [...value.edges, ...extra] };
       // A reading that says the same as the one on screen changes nothing.
@@ -217,17 +226,21 @@ export function SessionsMap({
   const initialViewport = viewId
     ? teamViews.current.get(viewId) ?? { x: 48, y: 48 - (nodes[0]?.position.y ?? 0) * OPEN_ZOOM, zoom: OPEN_ZOOM }
     : viewport.current ?? { x: 48, y: 48, zoom: OPEN_ZOOM };
+  function inspectWire(id: string, line: SVGElement) {
+    inspect(id, line, edges.find(item => item.id === id)?.data?.conversation as Selection | undefined);
+  }
   const edge = edges.find(item => item.id === selected);
   const endpoint = (id: string) => nodes.find(n => n.id === id)?.data;
   const from = edge && endpoint(edge.source);
   const to = edge && endpoint(edge.target);
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label="Sessions map"
+    <section className="relative flex min-h-0 flex-1 flex-col" aria-label="Sessions map"
       onFocusCapture={event => {
         if (event.target.matches(".react-flow__node")) setKeyboardCard(event.target.dataset.id);
       }}
       onBlurCapture={() => setKeyboardCard(undefined)}
       onKeyDownCapture={event => {
+        if (pair) return;
         if (event.key === "Escape") setKeyboardCard(undefined);
         if (event.key === "Escape" && selected) {
           close();
@@ -251,10 +264,12 @@ export function SessionsMap({
         if (id) {
           event.stopPropagation();
           event.preventDefault();
-          inspect(id, line);
+          inspectWire(id, line);
         }
       }}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+      {pair && siblings && <SiblingMessages key={pair.key} pairs={pairs} pair={pair} selection={siblings}
+        select={setSiblings} close={close} open={onOpenChat} earlier={earlier} />}
+      <div inert={!!pair} className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Switch aria-label="Show all chats" checked={showAll} onCheckedChange={onShowAll} />
         <span>Show all chats</span>
         {!showAll && roots.length > (focused ? 1 : 0) ? (
@@ -274,6 +289,10 @@ export function SessionsMap({
               setFilter({ root: focused.nodes[0]?.threadId ?? "", value, leads });
             }} />
         )}
+        {pairs.length > 0 && <Button size="sm" variant="outline" aria-label="Sibling messages"
+          onClick={event => inspect("", event.currentTarget, { key: pairs[0]!.key, direction: "" })}>
+          <ChatIcon aria-hidden="true" />Sibling messages · {pairs.reduce((total, item) => total + item.count, 0)}
+        </Button>}
         {focused && (
           <Popover>
             <PopoverTrigger render={<Button type="button" size="sm" variant="ghost" />}>
@@ -295,7 +314,7 @@ export function SessionsMap({
         !focused && (loading || (!showAll && teamLoading)) ? <p className="p-4">Loading map…</p> : !nodes.length ? (
           <p className="p-4">No chats with agents yet. Start a workflow on the Board, or ask Elpis to run something.</p>
         ) : (
-          <div className="canvas-board relative flex-1 min-h-0">
+          <div inert={!!pair} className="canvas-board relative flex-1 min-h-0">
             <FocusedSession.Provider value={keyboardCard}>
             <ReactFlow key={viewId ?? "sessions"} nodes={nodes}
               edges={edge ? edges.map(e => e.id === selected ? { ...e, selected: true } : e) : edges}
@@ -311,7 +330,7 @@ export function SessionsMap({
               onPaneClick={() => select(undefined)}
               onEdgeClick={(event, link) => {
                 const line = (event.target as Element).closest<SVGElement>(".react-flow__edge");
-                if (line) inspect(link.id, line);
+                if (line) inspectWire(link.id, line);
               }}
               onNodeClick={(_, node) => { if (node.data.threadId) onOpenChat(node.data.threadId); }}
               colorMode={dark ? "dark" : "light"} proOptions={{ hideAttribution: true }}>

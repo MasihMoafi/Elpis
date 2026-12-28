@@ -58,6 +58,7 @@ export function ExchangeDetails({ messages, name, open }: People & { messages: E
       <p className="text-sm text-muted-foreground">
         {m.source === "inbox"
           ? (m.opened ? "Opened by recipient" : "In recipient inbox")
+          : m.sibling ? "Sibling message · Inspect the exchange in Workflows → Map"
           : m.receipt ? "Recorded in recipient chat" : "Sent · Receipt unconfirmed"}
       </p>
       <div className="flex flex-wrap items-center gap-2">

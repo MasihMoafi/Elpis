@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { agentParentId, recordedAgentName } from "../lib/agent-runs.mts";
-import { BridgeError, object, text } from "./validate.mts";
+import { BridgeError, object, text, threadId } from "./validate.mts";
 import { elpisHome } from "./client-paths.mts";
 import { planCanvas } from "./canvas-plan.mts";
 import { workflowWorkspace } from "./folders.mts";
 import { body, json } from "./server-http.mts";
-import { messagePage } from "./roadmap-messages.mts";
+import { messagePage, siblingDetails } from "./roadmap-messages.mts";
 import { buildSessionsMap, type MapThread, type SessionsMapInputs } from "./sessions-map.mts";
 
 const START_WAIT = 15 * 60_000;
@@ -298,6 +298,12 @@ export async function handleWorkflowRoutes(
   automationTool = false,
 ) {
   const { client, options, automations, workflowDispatcher } = state;
+  if (url.pathname === "/api/workflows/sibling-messages" && method === "GET") {
+    const from = threadId(url.searchParams.get("from"));
+    const to = threadId(url.searchParams.get("to"));
+    json(response, 200, await siblingDetails(options.elpisHome ?? elpisHome(), from, to));
+    return true;
+  }
   if (url.pathname === "/api/workflows/messages" && method === "GET") {
     const before = url.searchParams.has("before") ? Number(url.searchParams.get("before")) : undefined;
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw new BridgeError("Invalid history cursor.");

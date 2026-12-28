@@ -496,3 +496,76 @@ test('two chats can each send and receive without covering another exchange', as
     assert.deepEqual(f.errors, []);
   } finally { sendMessages(); finishRefresh(); await f.close(); }
 });
+
+test('siblings have a direct Map path, a readable exchange and separate work reports', async () => {
+  const { captureReview } = require('./controls.cts');
+  const siblings = {
+    nodes: [
+      { id: 'thread:chat-a', threadId: 'chat-a', title: 'Release guide', kind: 'chat', state: 'idle' },
+      { id: 'thread:chat-b', threadId: 'chat-b', title: 'Check the links', kind: 'agent', state: 'done' },
+      { id: 'thread:chat-c', threadId: 'chat-c', title: 'Run the examples', kind: 'agent', state: 'done' },
+    ],
+    edges: ['chat-b', 'chat-c'].map(child => ({ source: 'thread:chat-a', target: 'thread:' + child })),
+  };
+  const time = Date.UTC(2026, 9, 9, 9, 45, 0);
+  const sent = { from: 'chat-b', to: 'chat-c', at: time, item: 'ask', turn: 'sample', source: 'sibling', text: '',
+    sibling: { parent: 'chat-a', parentName: 'Release guide', sender: 'Kepler', recipient: 'Curie' } };
+  const answer = { ...sent, from: 'chat-c', to: 'chat-b', at: time + 18000, item: 'answer',
+    sibling: { ...sent.sibling, sender: 'Curie', recipient: 'Kepler' } };
+  const message = 'Run the second example with sample.csv.';
+  const report = 'Both examples ran after restoring the sample data.';
+  const f = await fixture({ width: 1240, height: 780, storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
+    '/api/sessions-map': () => siblings,
+    '/api/workflows/workspace': () => ({ cwd: '/tmp/parity-fixture' }),
+    '/api/workflows/messages': () => ({ messages: [answer, sent], before: null }),
+    '/api/workflows/sibling-messages': () => ({
+      messages: [
+        { from: sent.from, sent: time, delivered: time + 1000, item: sent.item, encrypted: true },
+        { from: answer.from, sent: answer.at, delivered: answer.at + 1500, item: answer.item, text: message },
+      ],
+      reports: [{ at: time + 35000, item: 'result', text: report, author: answer.from }],
+    }),
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Sessions map' });
+    const opener = map.getByRole('button', { name: 'Sibling messages', exact: true });
+    await opener.waitFor();
+    await map.getByRole('button', { name: /fit view/i }).click();
+    const line = map.locator('.react-flow__edge[aria-label="Messages from chat-b to chat-c"] .react-flow__edge-interaction');
+    await line.waitFor({ state: 'attached' });
+    await captureReview(page, 'sibling-paths');
+    const tip = await line.evaluate((el: SVGPathElement) => {
+      for (const fraction of [.2, .8, .12, .88, .04, .96]) {
+        const { x, y } = el.getPointAtLength(fraction * el.getTotalLength()).matrixTransform(el.getScreenCTM()!);
+        if (document.elementFromPoint(x, y) === el) return { x, y };
+      }
+      throw Error('The sibling path is not reachable');
+    });
+    await page.mouse.click(tip.x, tip.y);
+    const panel = map.getByRole('region', { name: 'Sibling messages' });
+    const timeline = panel.getByRole('region', { name: 'Delivery history' });
+    await timeline.getByText('Encrypted messages show delivery times only.').waitFor();
+    assert.equal(await timeline.getByText(message).count(), 0);
+    await panel.getByRole('button', { name: 'Messages from Curie to Kepler' }).click();
+    await timeline.getByText(message).waitFor();
+    await panel.getByRole('button', { name: 'Show both directions' }).click();
+    assert.equal(await timeline.getByRole('listitem').count(), 2);
+    await panel.getByRole('region', { name: 'Work reports' }).getByText(report).waitFor();
+    assert.equal(await timeline.getByText(report).count(), 0);
+    await captureReview(page, 'sibling-exchange');
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await panel.getByText('2 of 2 delivered').waitFor();
+    await page.setViewportSize({ width: 500, height: 670 });
+    assert.equal(await panel.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), true);
+    await captureReview(page, 'sibling-narrow');
+    await panel.getByRole('button', { name: 'Back to Map' }).click();
+    await panel.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Sibling messages');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
