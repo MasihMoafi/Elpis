@@ -182,7 +182,8 @@ export function SessionsMap({
           style: { stroke: color, strokeDasharray: first ? undefined : "5 4" },
           markerEnd: { type: MarkerType.ArrowClosed, color },
           data: first ? { conversation, inspect: (button: HTMLElement) => inspect(id, button, conversation),
-            description: "Inspect messages from " + (sibling?.sender || people.get(link.from)?.name || link.from) + " to " + (sibling?.recipient || people.get(link.to)?.name || link.to) } : {} });
+            description: "Inspect messages from " + (sibling?.sender || people.get(link.from)?.name || link.from)
+              + " to " + (sibling?.recipient || people.get(link.to)?.name || link.to) } : {} });
       }
       const layout = { nodes: value.nodes, edges: [...value.edges, ...extra] };
       // A reading that says the same as the one on screen changes nothing.
