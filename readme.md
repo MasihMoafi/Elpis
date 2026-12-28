@@ -64,6 +64,16 @@ Open **Workflows → Map**. Click the line between two agents to read the messag
 | --- | :---: |
 | ![A click on the connecting line opens the reviewer’s question and the worker’s reply about the missing file](docs/assets/core-features/team-map.gif) | [<img src="website/assets/technical/map-team.png" width="160" alt="One coordinator, ten leads and twenty child agents. Play the Map tour.">](website/assets/technical/map-tour.mp4) |
 
+#### Sibling messages
+
+Two agents exchanged 12 messages while investigating a bug in private mail. Could a third agent get in just by copying a name?
+
+In the desktop preview, open **Sibling messages** to follow the investigation. This example shows summarized work reports and sample delivery times. The messages themselves are encrypted.
+
+![Nietzsche sent five messages and Poincare sent seven. Their reports describe the pairing bug, the fix and when access ends.](docs/assets/core-features/sibling-review.png)
+
+[See how Erdos and Lagrange spotted a nearly invisible progress ring](docs/assets/core-features/sibling-contrast.png)
+
 ### Observability
 
 #### Trajectory
