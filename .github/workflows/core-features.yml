@@ -1,0 +1,64 @@
+name: Preview core features
+on:
+  push:
+    branches: [demo/guide-dec28]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer
+          run-id: 52146491756
+          github-token: ${{ github.token }}
+          path: apps/elpis-desktop
+      - run: |
+          test "$(cat out/.commit)" = 0ff250b156b2f7aea5707a24cf4be86e7e4c56f8
+          npm ci --ignore-scripts --no-audit --no-fund
+          pip install --quiet imageio-ffmpeg==0.6.0
+      - name: Record interactions
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          mkdir -p preview
+          node --test --test-name-pattern='existing chats exchange attributed mail|message history survives restart|map dialogue follows|a recorded exchange' bridge/{browser-mcp,sessions-map-route}.test.mts tests/sessions-map.test.cts
+          node scripts/feature-preview.cts team-map release-ledger &
+          a=$!
+          node scripts/feature-preview.cts board trajectory &
+          b=$!
+          node scripts/feature-preview.cts observability &
+          c=$!
+          status=0
+          for pid in "$a" "$b" "$c"; do wait "$pid" || status=1; done
+          exit "$status"
+      - name: Prepare loops and inspect decoded frames
+        if: always()
+        run: |
+          ffmpeg=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')
+          for item in team-map board release-ledger trajectory observability; do
+            test -f "$item/0000.png" || continue
+            input=(-framerate 16 -i "$item/%04d.png")
+            "$ffmpeg" -hide_banner -loglevel error "${input[@]}" -vf 'fps=16,scale=min(1480\,iw):-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle' -loop 0 "preview/$item.gif"
+            "$ffmpeg" -hide_banner -loglevel error -i "preview/$item.gif" -vf 'fps=2,scale=410:-1,tile=3x4:padding=4:margin=4:color=gray' -fps_mode vfr "preview/$item-%02d.jpg"
+            ls -lh preview
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: light-teal-loops
+          path: apps/elpis-desktop/preview
+          retention-days: 3
