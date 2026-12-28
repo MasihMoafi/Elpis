@@ -13,7 +13,7 @@
 
 <p align="center"><a href="#project-ledger">Ledger</a> · <a href="#workflows">Board</a> · <a href="#map">Map</a> · <a href="#trajectory">Trajectory</a> · <a href="#codebase">Codebase</a></p>
 
-> **Download or preview?** [v0.5.4](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4) is the published Linux build. The walkthroughs below use sample data from the upcoming release. See [what changed since the release](https://github.com/MasihMoafi/Elpis/compare/v0.5.4...main).
+> [Download Elpis 0.5.5 for Linux](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5)
 
 ## Quick start
 
@@ -30,19 +30,19 @@ Open `elpis-app` on the desktop or `elpis` in a terminal. Sign in with ChatGPT, 
 <details>
 <summary>Other ways to install</summary>
 
-Choose a package from the [v0.5.4 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.4). Each package has a matching SHA-256 checksum.
+Choose a package from the [v0.5.5 release](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5). Each package has a matching SHA-256 checksum.
 
-- **Ubuntu 24.04 or Debian 13 and later** — `sudo apt install ./elpis_0.5.4_amd64.deb ./elpis-desktop_0.5.4_amd64.deb`
-- **Fedora, Arch and Omarchy** — Run `chmod +x Elpis-0.5.4-x86_64.AppImage`, then `./Elpis-0.5.4-x86_64.AppImage`. Add `elpis` to open the terminal app.
+- **Ubuntu 24.04 or Debian 13 and later** — `sudo apt install ./elpis_0.5.5_amd64.deb ./elpis-desktop_0.5.5_amd64.deb`
+- **Fedora, Arch and Omarchy** — Run `chmod +x Elpis-0.5.5-x86_64.AppImage`, then `./Elpis-0.5.5-x86_64.AppImage`. Add `elpis` to open the terminal app.
 - **Arch or Omarchy with a native package** — `git clone https://github.com/MasihMoafi/Elpis && cd Elpis/packaging/aur/elpis-bin && makepkg -si`
-- **Terminal only** — `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.4/scripts/install-elpis.sh | bash`
+- **Terminal only** — `curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/v0.5.5/scripts/install-elpis.sh | ELPIS_RELEASE_VERSION=v0.5.5 bash`
 - **Terminal with npm** — `npm install -g elpis-cli`, then `elpis`. The first run downloads and verifies the binary.
 
 </details>
 
 ## Core features
 
-A guide is ready to ship. The links work. Did both examples pass?
+In this sample project, a guide is ready to ship. The links work. Did both examples pass?
 
 ### Project Ledger
 
@@ -58,7 +58,7 @@ In **Workflows → Board**, choose **Draw from Ledger**. The two checks can run 
 
 ### Map
 
-Open **Workflows → Map**. Click the line between two agents to read the message. Select **Newer message** to see the reply.
+Open **Workflows → Map**. Click the line between two agents to read the message. Select **Newer message** to see the reply. The receipt shows whether the recipient opened the message.
 
 | Read the exchange | [Watch the Map · 11 seconds](website/assets/technical/map-tour.mp4) |
 | --- | :---: |
@@ -127,7 +127,7 @@ The Ledger, Codebase and Trajectory screenshots use a sample project in the desk
 
 [Original 0.5.4 guide and demos](https://github.com/MasihMoafi/Elpis/blob/v0.5.4/readme.md) · [Earlier recordings](https://github.com/MasihMoafi/Elpis/tree/91d57176c8c1d1a8515c6e9d38f9af46bc34ebdc/docs/assets/core-features) · [Original recording run](https://github.com/MasihMoafi/Elpis/actions/runs/52056649409) · [Message exchange check](https://github.com/MasihMoafi/Elpis/actions/runs/52220306350)
 
-## What’s new on main
+## What’s new in 0.5.5
 
 - **Correct one follow-up.** Edit or rewind at the message that changed the request, even when several follow-ups arrived during the same turn. Collapse the chat box to read more of the answer. Stop stays within reach while the agent works.
 - **See who is working together.** The Map can include standalone chats. Agents can distinguish their parent, children, siblings and independent peers when routing a message. Open the conversation to inspect the handoff.
