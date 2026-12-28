@@ -16,7 +16,7 @@ import { cacheUse, reconciledCategories } from "@/bridge/token-accounting.mts";
 import { beginCompaction, useAwaitingCompaction, useCompactionPlan } from "@/lib/follow-ups";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
-import { useComposerDisplay } from "@/components/composer-visibility";
+import { useComposerDisplay } from "@/components/use-composer-display";
 import { errorText } from "@/lib/error-text.mts";
 
 /** The bridge's Context Ledger for a chat (bridge/elpis-features.mjs `contextLedger`): `used` and `window` are

@@ -12,6 +12,9 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ComposerMenuIcon, type ControlIdentity } from "@/components/composer-menu-icon";
+import { useComposerDisplay } from "@/components/use-composer-display";
+import { FileEditIcon, ModelsIcon, PlusIcon, SettingsIcon } from "@/components/elpis-icons";
 import { ZenSession } from "@/components/use-zen-session";
 import { recordChatStep } from "@/lib/chat-undo";
 import {
@@ -26,13 +29,9 @@ import {
   visibleComposerLabels,
   type Control,
 } from "@/lib/composer-display";
-import { DEFAULT_PREFERENCES, readPreferences, savePreferences, usePreferences, type Preferences } from "@/lib/preferences";
+import { DEFAULT_PREFERENCES, readPreferences, savePreferences, type Preferences } from "@/lib/preferences";
 
-export { composerVisibility };
-
-export function useComposerDisplay() {
-  return composerDisplay(usePreferences(), useContext(ZenSession));
-}
+export { composerVisibility, useComposerDisplay };
 
 const rowControls = {
   "composer-frame": [],
@@ -90,7 +89,7 @@ function fitChatControls(row: HTMLElement, tray: boolean) {
   };
 }
 
-export function ComposerRow({ className, children }: { className: keyof typeof rowControls; children: ReactNode }) {
+export function ComposerRow({ className, children, ...identity }: ControlIdentity & { className: keyof typeof rowControls; children: ReactNode }) {
   const zen = useContext(ZenSession);
   const frame = className === "composer-frame";
   const preferences = useComposerDisplay();
@@ -135,6 +134,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
             save(change(current(), key, next), menu);
           }}
         >
+          <ComposerMenuIcon control={key} {...identity} />
           {label}
         </DropdownMenuCheckboxItem>
       );
@@ -161,7 +161,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent aria-label="Chat controls" className="w-56">
+      <ContextMenuContent aria-label="Chat controls" className="w-60 max-w-(--available-width)">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Show buttons in chat</DropdownMenuLabel>
           {/* Scroll only the choices so the label and restore actions stay within reach. */}
@@ -185,11 +185,12 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
             });
           }}
         >
+          {iconsOnly ? <FileEditIcon /> : <ModelsIcon />}
           {iconsOnly ? "Icons and text" : "All icons"}
         </DropdownMenuItem>
         <DropdownMenuSub onOpenChange={() => setError(null)}>
-          <DropdownMenuSubTrigger>Show labels</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="max-h-[min(var(--available-height),22rem)] w-56">
+          <DropdownMenuSubTrigger><FileEditIcon />Show labels</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-[min(var(--available-height),22rem)] w-60 max-w-(--available-width)">
             <DropdownMenuGroup>
               <DropdownMenuLabel>Button labels</DropdownMenuLabel>
               {choices("labels")}
@@ -203,7 +204,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
             if (!save({ hiddenComposerControls: "", showContextUsage: true })) event.preventDefault();
           }}
         >
-          Show all controls
+          <PlusIcon />Show all controls
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={event => {
@@ -211,7 +212,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
             if (!save({ hiddenComposerControls, showContextUsage, composerControlLabels })) event.preventDefault();
           }}
         >
-          Reset controls
+          <SettingsIcon />Reset controls
         </DropdownMenuItem>
         {error === "visibility" && failure}
       </ContextMenuContent>

@@ -2,6 +2,7 @@ import type React from "react";
 import { useState } from "react";
 import { CalendarClock, PanelLeft, SlidersHorizontal } from "lucide-react";
 import { BrandWordmark } from "@/components/brand-wordmark";
+import { sectionHeadings } from "@/components/sidebar-group";
 import { NewChatIcon, SettingsIcon, ThemeIcon } from "@/components/elpis-icons";
 import { ReorderItem, type useReorder } from "@/components/reorder";
 import { AccountRow } from "@/components/account-row";
@@ -69,6 +70,16 @@ type Props = {
   children: React.ReactNode;
 };
 
+const sectionKeys = {
+  sidebarPinned: "pinned", sidebarProjects: "projects", sidebarBrowser: "browser", sidebarLove: "love",
+  sidebarWorkflows: "workflows", sidebarRecents: "recents", showAgentRuns: "agentRuns",
+} satisfies Record<(typeof SIDEBAR_SECTIONS)[number][0], keyof typeof sectionHeadings>;
+
+function SectionIcon({ section }: { section: keyof typeof sectionKeys }) {
+  const Icon = sectionHeadings[sectionKeys[section]][1];
+  return <Icon size={16} aria-hidden="true" />;
+}
+
 function SidebarSections({ preferences }: Pick<Props, "preferences">) {
   const [error, setError] = useState("");
   function update(action: string, save: () => void) {
@@ -79,7 +90,7 @@ function SidebarSections({ preferences }: Pick<Props, "preferences">) {
       setError(`Could not ${action}. Try again.`);
     }
   }
-  function pageItem(id: SidebarPageKey, name: string) {
+  function pageItem(id: SidebarPageKey, name: string, Icon: React.ElementType) {
     return (
       <DropdownMenuCheckboxItem
         key={id}
@@ -87,6 +98,7 @@ function SidebarSections({ preferences }: Pick<Props, "preferences">) {
         closeOnClick={false}
         onCheckedChange={visible => update(`save ${name}`, () => setSidebarPageVisible(id, visible))}
       >
+        <Icon size={16} aria-hidden="true" />
         {name}
       </DropdownMenuCheckboxItem>
     );
@@ -102,20 +114,21 @@ function SidebarSections({ preferences }: Pick<Props, "preferences">) {
             closeOnClick={false}
             onCheckedChange={visible => update(`save ${title}`, () => setSidebarSection(key, visible))}
           >
+            <SectionIcon section={key} />
             {title}
           </DropdownMenuCheckboxItem>
         ))}
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger>Pages</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent aria-label="Pages" className="max-h-(--available-height) w-48 overflow-y-auto">
-          {orderedSidebarPages(preferences).map(({ id, name }) =>
-            id === "canvas" ? [pageItem(id, name), pageItem("schedule", SCHEDULE_LABEL)] : pageItem(id, name),
+        <DropdownMenuSubTrigger><PanelLeft aria-hidden="true" />Pages</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent aria-label="Pages" className="max-h-(--available-height) w-56 max-w-(--available-width) overflow-y-auto">
+          {orderedSidebarPages(preferences).map(({ id, name, Icon }) =>
+            id === "canvas" ? [pageItem(id, name, Icon), pageItem("schedule", SCHEDULE_LABEL, CalendarClock)] : pageItem(id, name, Icon),
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem closeOnClick={false} onClick={() => update("reset pages", resetSidebarPages)}>
-            Reset pages
+            <SettingsIcon />Reset pages
           </DropdownMenuItem>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
@@ -124,7 +137,7 @@ function SidebarSections({ preferences }: Pick<Props, "preferences">) {
         closeOnClick={false}
         onCheckedChange={sidebarSectionIcons => update("save section icons", () => savePreferences({ sidebarSectionIcons }))}
       >
-        Use section icons
+        <SlidersHorizontal aria-hidden="true" />Use section icons
       </DropdownMenuCheckboxItem>
       {error && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
     </>
@@ -139,7 +152,7 @@ function SidebarMenu({ preferences }: Pick<Props, "preferences">) {
       >
         <SlidersHorizontal aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-(--available-height) w-48 overflow-y-auto">
+      <DropdownMenuContent align="end" className="max-h-(--available-height) w-56 max-w-(--available-width) overflow-y-auto">
         <SidebarSections preferences={preferences} />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -319,7 +332,7 @@ export function WorkspaceSidebar({
         onClose={() => showSidebar(false)}
       />
     </ContextMenuTrigger>
-    <ContextMenuContent aria-label="Sidebar sections" className="max-h-(--available-height) w-48 overflow-y-auto">
+    <ContextMenuContent aria-label="Sidebar sections" className="max-h-(--available-height) w-56 max-w-(--available-width) overflow-y-auto">
       <SidebarSections preferences={preferences} />
       <DropdownMenuSeparator />
     </ContextMenuContent>

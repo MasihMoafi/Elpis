@@ -2,6 +2,8 @@
 
 import { cloneElement, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { Check, MoreHorizontal } from "lucide-react";
+import { CopyIcon } from "@/components/branch-chip";
+import { BranchIcon, BrowserIcon, ChatIcon, CloseIcon, FileEditIcon, FolderIcon, PinIcon, ThemeIcon, ToolIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -35,6 +37,26 @@ export type MenuAction = {
   separated?: boolean;
 };
 
+// Command identity stays stable when labels, counts and paths change. Both right-click
+// and the overflow button use this fallback when the action has no specialized artwork.
+const actionSymbols = new Map<string, React.ElementType>([
+  ["files", FolderIcon], ["folder", FolderIcon], ["reveal", FolderIcon], ["collapse", FolderIcon],
+  ["close", CloseIcon], ["others", CloseIcon], ["all", CloseIcon], ["remove", CloseIcon], ["hide", CloseIcon],
+  ["delete", CloseIcon], ["default", BrowserIcon], ["take-out", BranchIcon], ["colour:reset", ThemeIcon],
+  ["edit", FileEditIcon], ["review-edit", FileEditIcon], ["review-mark", PinIcon], ["review-remove", CloseIcon],
+  ["wrap", FileEditIcon], ["hidden", FolderIcon], ["none", FolderIcon], ["empty", ChatIcon],
+]);
+
+function actionSymbol(action: MenuAction) {
+  if (action.icon != null) return action.icon;
+  const { id } = action;
+  const Icon = id.startsWith("copy-") ? CopyIcon
+    : id.startsWith("editor-") ? FileEditIcon
+    : id.startsWith("project:") ? FolderIcon
+    : actionSymbols.get(id) ?? (action.current !== undefined ? ChatIcon : ToolIcon);
+  return <Icon size={16} aria-hidden="true" />;
+}
+
 /** Neighbouring choices (actions with `checked`) are one radio group; every other action stands alone. */
 function runs(actions: MenuAction[]) {
   const out: MenuAction[][] = [];
@@ -64,7 +86,7 @@ function ActionItems({ actions }: { actions: NonNullable<MenuAction["items"]> })
               {line}
               {run.map(action => (
                 <DropdownMenuRadioItem key={action.id} value={action.id} closeOnClick>
-                  {action.icon}
+                  {actionSymbol(action)}
                   {action.label}
                 </DropdownMenuRadioItem>
               ))}
@@ -75,7 +97,7 @@ function ActionItems({ actions }: { actions: NonNullable<MenuAction["items"]> })
             <DropdownMenuSub key={first.id}>
               {line}
               <DropdownMenuSubTrigger>
-                {first.icon}
+                {actionSymbol(first)}
                 {first.label}
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent
@@ -106,7 +128,7 @@ function ActionItem({ action, line }: { action: MenuAction; line: ReactNode }) {
         onClick={action.run}
         data-hint={action.hint?.toLowerCase()}
       >
-        {action.icon}
+        {actionSymbol(action)}
         {action.current !== undefined ? (
           <span dir="auto" className="min-w-0 wrap-anywhere">{action.label}</span>
         ) : action.label}

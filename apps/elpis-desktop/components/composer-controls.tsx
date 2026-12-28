@@ -42,6 +42,7 @@ type PermissionChoice = {
   description: string;
   Icon: ElementType;
 };
+export const FastIcon = Zap;
 export const PERMISSION_MODES: [PermissionChoice, ...PermissionChoice[]] = [
   {
     id: "ask",

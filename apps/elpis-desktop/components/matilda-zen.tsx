@@ -91,6 +91,7 @@ export function NoticeSource({ source, close, children }: {
       <ContextMenuContent data-matilda-notice-menu="" aria-label="Notice actions">
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={() => { zen.open({ thread }); close(); }}>
+            <ChatIcon />
             <span className="shrink-0">Open source chat</span>
             <bdi className="truncate">{name}</bdi>
           </DropdownMenuItem>

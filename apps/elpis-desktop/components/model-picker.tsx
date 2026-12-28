@@ -38,6 +38,8 @@ import {
 import { errorText } from "@/lib/error-text.mts";
 import { modelLogo } from "@/lib/model-logos";
 
+export const EffortIcon = Brain;
+export { Logo as ModelLogo };
 /** Only the composer needs a fallback glyph for models without a known maker. */
 function Logo({ model, name, fallback }: { model: string; name?: string | undefined; fallback?: boolean }) {
   const logo = modelLogo(model, name);

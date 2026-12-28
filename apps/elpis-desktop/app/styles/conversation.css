@@ -531,6 +531,9 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .hud-dialog { padding:var(--space-5); }
 .hud-menu-title { line-height:1.2; color:var(--muted-foreground); padding:6px 8px 8px; margin:0; }
 .hud-menu-item { display:flex; align-items:center; gap:8px; padding:var(--menu-row-pad) var(--space-2); }
+[data-control-symbol] { display:grid; place-items:center; flex:none; width:16px; height:16px; color:var(--primary); }
+[data-control-symbol] > :is(img, svg) { display:block; width:100%; height:100%; object-fit:contain; }
+[data-control-symbol] .context-ring-icon .context-ring-track { stroke:currentColor; }
 .hud-menu-item > .grid { min-width:0; overflow-wrap:anywhere; }
 .hud-menu-item small { color:var(--muted-foreground); font-size:var(--text-small); line-height:1.35; }
 .hud-menu-item[data-highlighted] { background:var(--hover); }

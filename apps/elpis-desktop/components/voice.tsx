@@ -9,6 +9,8 @@ import { useLiveVoice } from "@/components/live-voice";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 
+export const VoiceIcon = AudioLines;
+
 /** The chat's voice controls. The call itself is the app's (components/live-voice.tsx): a `persistent` call (Love Spot's
  * chat) keeps going when this chat or page closes; any other chat's call ends with its chat, as before. */
 export function Voice({

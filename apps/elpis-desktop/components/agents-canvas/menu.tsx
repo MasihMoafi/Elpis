@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { MenuRow } from "@/components/ui/menu-row";
 import { MenuAt } from "./types";
 
-export type MenuItem = { label: string; hint?: string; keys?: string; take: () => void };
+export type MenuItem = { Icon: React.ElementType; label: string; hint?: string; keys?: string; take: () => void };
 
 /** A menu where the board was clicked, as ComfyUI's, Slate's and Grasshopper's: on a wire (insert agents or remove
  * it), an agent, the Mother or the empty board. ↑↓ move, Enter takes, Esc closes; Delete answers `onDelete`. */
@@ -90,6 +90,7 @@ export function CanvasMenu({
               item.take();
             }}
           >
+            <item.Icon size={16} aria-hidden="true" />
             <span className="select-option">
               {item.label}
               {item.hint && <small>{item.hint}</small>}

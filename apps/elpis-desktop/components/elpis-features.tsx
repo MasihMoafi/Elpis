@@ -2,10 +2,11 @@
 
 import { BookOpen, Scissors, UsersRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { composerVisibility, useComposerDisplay } from "@/components/composer-visibility";
+import { composerVisibility } from "@/lib/composer-display";
+import { useComposerDisplay } from "@/components/use-composer-display";
 import { switchLocked, switchRows, useContextSwitches } from "@/components/context-usage";
 
-const featureIcons = { smartPrune: Scissors, subagents: UsersRound, rag: BookOpen };
+export const featureIcons = { smartPrune: Scissors, subagents: UsersRound, rag: BookOpen };
 
 /** Elpis's own features under the message box, as the TUI's ledger sits beside its composer: the
  * Smart Prune, Subagents and RAG switches, one click each (the chat accent when on). The Elpis chat has no Subagents

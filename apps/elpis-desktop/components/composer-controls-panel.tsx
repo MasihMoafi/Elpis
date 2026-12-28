@@ -175,7 +175,7 @@ function ControlsRow({
   }
   const toggleFast = () => void chooseFast(fastOn ? "off" : "on");
   return (
-    <ComposerRow className="composer-controls">
+    <ComposerRow className="composer-controls" permission={permissionMode} model={(selected ? turnModel : options.model) || defaultModel || ""}>
       <div className="composer-right">
         <div className="model-controls">
           {visible("add") && (

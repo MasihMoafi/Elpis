@@ -13,6 +13,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescripti
 import { api } from "@/lib/api";
 import type { Project } from "@/lib/projects";
 
+export const EnvironmentIcon = Laptop;
 export const message = (e: unknown) =>
   plainMessage(
     e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(e),

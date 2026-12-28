@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
-import { PinIcon, MusicIcon, MusicOffIcon } from "@/components/elpis-icons";
+import { CloseIcon, PinIcon, MusicIcon, MusicOffIcon } from "@/components/elpis-icons";
 
 import { ContextMenu, ContextMenuContent } from "@/components/ui/context-menu";
 import { DropdownMenuGroup, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -210,7 +210,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         </ContextMenuPrimitive.Trigger>
         <ContextMenuContent data-matilda-portrait-menu>
           <DropdownMenuGroup>
-            <DropdownMenuItem onClick={() => void act("unpin")}>Hide</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void act("unpin")}><CloseIcon />Hide</DropdownMenuItem>
           </DropdownMenuGroup>
         </ContextMenuContent>
       </ContextMenu>

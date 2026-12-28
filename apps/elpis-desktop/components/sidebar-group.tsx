@@ -96,7 +96,7 @@ export function SidebarGroup({
   );
 }
 
-const sectionHeadings = {
+export const sectionHeadings = {
   pinned: ["Pinned", PinIcon],
   projects: ["Projects", Folders],
   browser: ["Browser", BrowserIcon],

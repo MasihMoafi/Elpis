@@ -182,7 +182,7 @@ export function WorkspaceComposer({
         <TaskList plan={selectedPlan} running={activeTurns[selected.id] === selectedPlan.turnId} />
       )}
       {!selected && (visible("environment") || visible("project")) && (
-        <ComposerRow className="composer-tray">
+        <ComposerRow className="composer-tray" worktree={newWorktree}>
           {visible("environment") && (
             <EnvironmentMenu
               folder={chatFolder || null}

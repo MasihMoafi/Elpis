@@ -3,7 +3,13 @@ import { type IsoController } from "@/components/agents-iso";
 import { MOTHER, type CanvasEdge, type CanvasGraph, type CanvasNode } from "@/lib/canvas";
 import type * as React from "react";
 import { Adding, MenuAt, BoardMenu } from "./types";
-import { MenuItem } from "./menu";
+import type { MenuItem } from "./menu";
+import { CopyIcon } from "@/components/branch-chip";
+import { featureIcons } from "@/components/elpis-features";
+import {
+  AgentsIcon, AskIcon, BranchIcon, CloseIcon, FileEditIcon, PlanIcon, PlayIcon, PlusIcon, SearchIcon,
+  SettingsIcon, SoundIcon, SoundOffIcon, WorkflowsIcon,
+} from "@/components/elpis-icons";
 
 export function canvasMenuItems({
   titleOf,
@@ -81,7 +87,7 @@ export function canvasMenuItems({
         onDelete: removeIt,
         items: [
           {
-            label: "Describe the flow",
+            Icon: FileEditIcon, label: "Describe the flow",
             hint: "Name what the receiving agent gets",
             take: () => {
               const at = menuAt({ clientX: current.client.x, clientY: current.client.y }, 1);
@@ -92,7 +98,7 @@ export function canvasMenuItems({
             ? []
             : [
                 {
-                  label: "Insert agents here",
+                  Icon: AgentsIcon, label: "Insert agents here",
                   hint: from ? `Between ${from} and ${to}` : `Before ${to}, started by the Mother agent`,
                   take: () => openAdder(current.client, undefined, current.edge),
                 },
@@ -101,12 +107,12 @@ export function canvasMenuItems({
             ? [
                 sideBySide
                   ? {
-                      label: "Make it one-way",
+                      Icon: BranchIcon, label: "Make it one-way",
                       hint: `${to} waits for ${from}`,
                       take: () => setKind(current.edge, undefined),
                     }
                   : {
-                      label: "Make it two-way",
+                      Icon: WorkflowsIcon, label: "Make it two-way",
                       hint: `${from} and ${to} work at the same time, each told about the other`,
                       take: () => setKind(current.edge, "alongside"),
                     },
@@ -115,7 +121,7 @@ export function canvasMenuItems({
           ...(removeIt
             ? [
                 {
-                  label: "Remove wire",
+                  Icon: CloseIcon, label: "Remove wire",
                   hint: sideBySide ? `${from} and ${to} stop working alongside` : `${to} stops waiting for ${from}`,
                   keys: "Delete",
                   take: removeIt,
@@ -131,8 +137,8 @@ export function canvasMenuItems({
         title: "Mother agent",
         detail: "the run's chat",
         items: [
-          { label: "Run settings", hint: "The brief, her model, how many agents", take: () => setSelection([MOTHER]) },
-          { label: "Add agents she starts", take: () => openAdder(current.client, { id: MOTHER, as: "target" }) },
+          { Icon: SettingsIcon, label: "Run settings", hint: "The brief, her model, how many agents", take: () => setSelection([MOTHER]) },
+          { Icon: AgentsIcon, label: "Add agents she starts", take: () => openAdder(current.client, { id: MOTHER, as: "target" }) },
         ],
       };
     if (current.kind === "board") {
@@ -142,9 +148,9 @@ export function canvasMenuItems({
         name: "Board",
         title: "Board",
         items: [
-          { label: "Add agents", keys: "Shift+A / Tab", take: () => openAdder(current.client) },
+          { Icon: AgentsIcon, label: "Add agents", keys: "Shift+A / Tab", take: () => openAdder(current.client) },
           {
-            label: "Add a note",
+            Icon: PlusIcon, label: "Add a note",
             keys: "Shift+S",
             take: () => {
               checkpoint();
@@ -156,14 +162,14 @@ export function canvasMenuItems({
           ...(clip
             ? [
                 {
-                  label: `Paste ${describe(inClip, clip.nodes.length - inClip)}`,
+                  Icon: PlanIcon, label: `Paste ${describe(inClip, clip.nodes.length - inClip)}`,
                   keys: "Ctrl+V",
                   take: () => paste(flow.screenToFlowPosition(current.client)),
                 },
               ]
             : []),
-          { label: "Arrange by run order", keys: "Shift+Alt+T", take: tidySelection },
-          { label: "Fit the view", keys: "Home", take: fitAll },
+          { Icon: WorkflowsIcon, label: "Arrange by run order", keys: "Shift+Alt+T", take: tidySelection },
+          { Icon: SearchIcon, label: "Fit the view", keys: "Home", take: fitAll },
         ],
       };
     }
@@ -171,24 +177,25 @@ export function canvasMenuItems({
       picked = graph.nodes.filter(node => ids.includes(node.id)),
       count = picked.filter(node => node.type === "agent").length;
     const removeThem = () => remove(ids);
+    const mutedAction = picked.some(node => node.type === "agent" && !node.data.muted);
     const editingItems: MenuItem[] = [
       ...(count
         ? [
             {
-              label: picked.some(node => node.type === "agent" && !node.data.muted) ? "Mute" : "Unmute",
+              Icon: mutedAction ? SoundOffIcon : SoundIcon, label: mutedAction ? "Mute" : "Unmute",
               keys: "M",
               hint: "Muted agents are skipped in runs; the drawing stays",
               take: () => mute(ids),
             },
-            { label: "Run selected", keys: "Ctrl+Shift+Enter", take: previewRun },
+            { Icon: PlayIcon, label: "Run selected", keys: "Ctrl+Shift+Enter", take: previewRun },
           ]
         : []),
-      { label: "Frame selection", keys: "Ctrl+G", take: () => frameSelection(ids) },
+      { Icon: WorkflowsIcon, label: "Frame selection", keys: "Ctrl+G", take: () => frameSelection(ids) },
       ...(graph.frames?.some(frame => frame.nodeIds.some(id => ids.includes(id)))
-        ? [{ label: "Ungroup", keys: "Ctrl+Shift+G", take: ungroup }]
+        ? [{ Icon: BranchIcon, label: "Ungroup", keys: "Ctrl+Shift+G", take: ungroup }]
         : []),
       {
-        label: "Cut",
+        Icon: featureIcons.smartPrune, label: "Cut",
         keys: "Ctrl+X",
         take: () => {
           copy(ids);
@@ -204,22 +211,22 @@ export function canvasMenuItems({
         detail: only.data.title || "Untitled",
         onDelete: removeThem,
         items: [
-          { label: "Info", keys: "Enter", take: () => setDashboardId(only.id) },
-          { label: "Rename", keys: "F2", take: rename },
+          { Icon: AskIcon, label: "Info", keys: "Enter", take: () => setDashboardId(only.id) },
+          { Icon: FileEditIcon, label: "Rename", keys: "F2", take: rename },
           {
-            label: "Add agents after it",
+            Icon: AgentsIcon, label: "Add agents after it",
             hint: "They wait for it",
             take: () => openAdder(current.client, { id: only.id, as: "target" }),
           },
-          { label: "Duplicate", keys: "Ctrl+D", take: () => duplicate(ids) },
-          { label: "Copy", keys: "Ctrl+C", take: () => copy(ids) },
+          { Icon: CopyIcon, label: "Duplicate", keys: "Ctrl+D", take: () => duplicate(ids) },
+          { Icon: CopyIcon, label: "Copy", keys: "Ctrl+C", take: () => copy(ids) },
           {
-            label: "Delete, keep the flow",
+            Icon: BranchIcon, label: "Delete, keep the flow",
             hint: "Reconnect its inputs and outputs across every link kind",
             keys: "Ctrl+Del",
             take: () => removeKeepingFlow(ids),
           },
-          { label: "Delete", keys: "Delete", take: removeThem },
+          { Icon: CloseIcon, label: "Delete", keys: "Delete", take: removeThem },
         ],
       };
     }
@@ -229,11 +236,11 @@ export function canvasMenuItems({
       title: what,
       onDelete: removeThem,
       items: [
-        { label: `Duplicate ${what}`, keys: "Ctrl+D", take: () => duplicate(ids) },
-        { label: `Copy ${what}`, keys: "Ctrl+C", take: () => copy(ids) },
+        { Icon: CopyIcon, label: `Duplicate ${what}`, keys: "Ctrl+D", take: () => duplicate(ids) },
+        { Icon: CopyIcon, label: `Copy ${what}`, keys: "Ctrl+C", take: () => copy(ids) },
         ...editingItems,
-        ...(count ? [{ label: "Delete, keep the flow", keys: "Ctrl+Del", take: () => removeKeepingFlow(ids) }] : []),
-        { label: `Delete ${what}`, keys: "Delete", take: removeThem },
+        ...(count ? [{ Icon: BranchIcon, label: "Delete, keep the flow", keys: "Ctrl+Del", take: () => removeKeepingFlow(ids) }] : []),
+        { Icon: CloseIcon, label: `Delete ${what}`, keys: "Delete", take: removeThem },
       ],
     };
   };

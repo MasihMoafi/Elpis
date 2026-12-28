@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, type Thread } from "@/lib/api";
 import "@/lib/desktop";
+import { FileEditIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { appendContextMenuItem } from "@/components/ui/context-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -148,7 +149,7 @@ export function ImproveElpis({ threadId }: { threadId?: string }) {
       appendContextMenuItem(
         event,
         <DropdownMenuItem data-slot="change-menuitem" onClick={() => void begin(element)}>
-          {changeLabel}
+          <FileEditIcon />{changeLabel}
         </DropdownMenuItem>,
       );
       contextActive.current = true;
@@ -299,7 +300,7 @@ export function ImproveElpis({ threadId }: { threadId?: string }) {
         void begin(pointed.current);
       }}
     >
-      {changeLabel}
+      <FileEditIcon />{changeLabel}
     </Button>
   );
   return (
