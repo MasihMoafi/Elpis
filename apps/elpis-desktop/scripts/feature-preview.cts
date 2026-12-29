@@ -1,7 +1,7 @@
 const { chromium }=require('playwright-core');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const sha='8a5cf471fb17a321ec1b784b0e75276337c42ada';
+const sha='92c54900ce8e61dad3d425b81aa6113f01bdf2dc';
 const evidence='preview/';
 const headingOrder=['Demo','Quick start','The problem','How it works','Current state','What sets it apart','Evidence','Next','More projects'];
 async function target(browser,which,width,mode){
@@ -89,6 +89,10 @@ async function target(browser,which,width,mode){
   const tour=article.locator('img[src*="map-tour.webp"]').first();
   await tour.scrollIntoViewIfNeeded();
   await tour.evaluate(img=>img.decode());
+  const still=await tour.evaluate(img=>img.currentSrc.includes('map-tour-poster.png'));
+  assert.equal(still,width===360);
+  const panorama=await thumb.boundingBox(),motion=await tour.boundingBox();
+  assert.ok(Math.abs(panorama.y-motion.y)<8 && Math.abs(panorama.height-motion.height)<8,'Map figures should share a row and height');
   console.log("Tour dimensions",width,await tour.boundingBox(),await thumb.boundingBox());
   await tour.locator('xpath=ancestor::div[@align="center"][1]').screenshot({path:base+'-tour.png'});
   if(width===1440&&mode==='light'){
