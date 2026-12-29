@@ -89,6 +89,8 @@ test("the README demos exist and download instructions match the packaged releas
     assert.ok(images.includes(asset), asset);
     assert.ok(existsSync(new URL("../" + asset, root)), asset);
   }
+  const still = "docs/assets/core-features/map-reply.png";
+  assert.ok(readme.includes('srcset="' + still + '"') && existsSync(new URL("../" + still, root)));
   assert.ok(!readme.includes("map-overview.png"), "The old eight-strip Map is unreadable at README width");
   // The installer can target a published version while the app version moves ahead.
   const version = (await read("../scripts/install-elpis.sh")).match(/ELPIS_RELEASE_VERSION:-v([0-9.]+)\}/)?.[1];

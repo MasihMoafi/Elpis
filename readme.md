@@ -1,18 +1,21 @@
 <div align="center">
 
-<img src="apps/elpis-desktop/desktop/elpis-icon.png" width="96" height="96" alt="Elpis">
+<img src="apps/elpis-desktop/desktop/elpis-icon.png" width="76" height="76" alt="Elpis">
 
 # Elpis
 
-**Run coding agents in parallel on Linux. Review each change before you merge.**
+**Run coding agents in parallel on Linux. See what they say to each other.**
 
 [**Download for Linux**](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5) · [**Quick start**](#quick-start)
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/core-features/map-reply.png">
+  <img src="docs/assets/core-features/team-map.gif" width="800" alt="Ada asks Lin if both examples passed. Click their connection in Map to read Lin’s reply. The second example needs sample.csv.">
+</picture>
+
+In [Map](#map), click the line between Ada and Lin to read their messages.
+
 [Project overview](https://elpis.masihmoafi.com) · [Try the Context Ledger](https://elpis.masihmoafi.com/#context) · [Core features](#core-features) · [Compare with Codex](#elpis-vs-codex)
-
-<a href="website/assets/technical/map-team.png"><img src="website/assets/technical/map-team.png" width="21%" alt="The complete release Map. One coordinator branches into ten leads, each with two agents."></a> <a href="website/assets/technical/map-tour.mp4"><img src="website/assets/technical/map-tour.webp" width="76%" alt="Follow the Map from the documentation team at the top to the release team at the bottom."></a>
-
-*One release, ten teams.* [Open the full Map](website/assets/technical/map-team.png) · [Watch the 11-second tour](website/assets/technical/map-tour.mp4)
 
 </div>
 
@@ -109,11 +112,22 @@ Choose **Board → Draw from Ledger**. The two checks can run side by side. Revi
 
 ### Map
 
-Click the line between two agents to read a recorded message. Choose **Newer message** to see the reply. In this example, the second command needs `sample.csv`. Give that worker the file and retry its step. The link check keeps its result.
+Open **Workflows → Map** and click the line from Ada to Lin. Choose **Newer message** to see Lin’s reply.
 
-![Open Workflows, select Map, click a connection and read the question and reply](docs/assets/core-features/team-map.gif)
+**Ada** · Did both examples pass?<br>
+**Lin** · The first passed. The second needs `sample.csv`.
 
-To find one worker in a larger team, search by task and open its card. **Show all chats** includes independent conversations.
+Give Lin the missing file and retry the second example. The link check keeps its result.
+
+To find one agent in a larger team, search by task and open its card. **Show all chats** includes independent conversations.
+
+<div align="center">
+
+<a href="website/assets/technical/map-team.png"><img src="website/assets/technical/map-team.png" width="21%" alt="The complete release Map. One coordinator branches into ten leads, each with two agents."></a> <a href="website/assets/technical/map-tour.mp4"><img src="website/assets/technical/map-tour.webp" width="76%" alt="Follow the Map from the documentation team at the top to the release team at the bottom."></a>
+
+[Open the full Map](website/assets/technical/map-team.png) · [Watch the 6-second tour](website/assets/technical/map-tour.mp4)
+
+</div>
 
 [Find a worker among 18 chats · 26 seconds](website/assets/technical/map-guide.webm) · [Open the team view](website/assets/technical/team-map-poster.png)
 
