@@ -107,6 +107,7 @@ quit_app() {
     wait "$pid"
     if kill -0 -- "-$pid" 2>/dev/null; then
         echo 'A child process outlived the native window' >&2
+        ps -eo pid,ppid,pgid,stat,comm | awk -v group="$pid" '$3 == group' >&2
         exit 1
     fi
     unset pid

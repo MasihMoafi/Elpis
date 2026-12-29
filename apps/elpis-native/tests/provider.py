@@ -114,6 +114,11 @@ model_provider = "fixture"
 approval_policy = "never"
 default_permissions = ":read-only"
 
+# This loopback provider has no marketplace. A signed-out engine otherwise
+# starts an unrelated remote Git fetch during the short shutdown test.
+[features]
+plugins = false
+
 [model_providers.fixture]
 name = "Fixture"
 base_url = "http://127.0.0.1:{server.server_port}/v1"

@@ -437,7 +437,9 @@ mod tests {
         );
         drop(engine);
         assert_eq!(
-            fs::read_to_string(fixture.0.join("cleanup")).unwrap().trim(),
+            fs::read_to_string(fixture.0.join("cleanup"))
+                .unwrap()
+                .trim(),
             "closed"
         );
     }
