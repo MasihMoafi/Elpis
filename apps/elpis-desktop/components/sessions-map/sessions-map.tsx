@@ -320,6 +320,8 @@ export function SessionsMap({
           <div inert={!!pair} className="canvas-board relative flex-1 min-h-0">
             <FocusedSession.Provider value={keyboardCard}>
             <ReactFlow key={viewId ?? "sessions"} nodes={nodes}
+              // Let Space toggle disclosures while the map behind the exchange is inert.
+              panActivationKeyCode={pair ? null : "Space"}
               edges={edge ? edges.map(e => e.id === selected ? { ...e, selected: true } : e) : edges}
               nodeTypes={NODE_TYPES} edgeTypes={MAP_EDGES}
               // The map keeps what it measures of its cards, and nothing else: a card is not moved or selected.
