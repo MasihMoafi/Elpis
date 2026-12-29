@@ -55,7 +55,8 @@ export function TeamNavigation({ graph, rootId, preference }: {
     setOpen(false);
     setQuery("");
     const bounds = flow.getNodesBounds([id]);
-    void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom: 1 });
+    const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 360;
+    void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom: 1, duration });
   }
 
   function toggle(id: string) {

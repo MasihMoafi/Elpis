@@ -4,7 +4,8 @@ import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useNode
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from "@xyflow/react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { ChatIcon } from "@/components/elpis-icons";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { ConnectionKey, agentEndpoint, dependencyMark, messageMark } from "./connection-key";
 import { TeamFilter } from "./team-filter";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -25,7 +26,8 @@ function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) 
   const { sourceX, sourceY, targetX, targetY } = ends;
   const backward = targetX < sourceX;
   const Direction = backward ? ArrowLeft : ArrowRight;
-  const vertical = data?.conversation && backward && sourceY !== targetY;
+  const vertical = data?.sameColumn && backward && sourceY !== targetY;
+  const { icon: Icon, color, name } = messageMark(data?.agents === true);
   // The receiving card owns the outgoing label. Its reply travels in the gap
   // immediately below it. Midpoints collide when one coordinator talks to siblings.
   let [path, x, y] = getSmoothStepPath(ends);
@@ -46,10 +48,10 @@ function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) 
   return <>
     <BaseEdge id={id} path={path} {...(style ? { style } : {})} {...(markerEnd ? { markerEnd } : {})} />
     <EdgeLabelRenderer>
-      <Button variant="outline" size="sm" className="nodrag nopan pointer-events-auto absolute"
-        style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
+      <Button variant="outline" size="sm" className="map-message-label nodrag nopan pointer-events-auto absolute" title={name}
+        style={{ color, borderColor: color, transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
         aria-label={String(data?.description)} onClick={e => { if (typeof inspect === "function") inspect(e.currentTarget); }}>
-        <ChatIcon size={16} />{label}<Direction size={16} className={vertical ? (sourceY < targetY ? "-rotate-90" : "rotate-90") : undefined} />
+        <Icon size={16} aria-hidden="true" />{label}<Direction size={16} className={vertical ? (sourceY < targetY ? "-rotate-90" : "rotate-90") : undefined} />
       </Button>
     </EdgeLabelRenderer>
   </>;
@@ -107,12 +109,17 @@ export function SessionsMap({
     setSiblings(conversation);
     select(conversation ? undefined : id);
   }
+  // The toolbar is inert until React commits the reader's removal.
+  const restoreFocus = useRef<HTMLElement | SVGElement | null>(null);
+  useLayoutEffect(() => {
+    if (siblings || selected !== undefined) return;
+    restoreFocus.current?.focus({ preventScroll: true });
+    restoreFocus.current = null;
+  }, [siblings, selected]);
   function close() {
+    restoreFocus.current = trigger.current;
     select(undefined);
     setSiblings(undefined);
-    const original = trigger.current;
-    if (siblings) requestAnimationFrame(() => original?.focus({ preventScroll: true }));
-    else original?.focus({ preventScroll: true });
   }
   const sources = useRef({ messages, runs, threads, teamRoot, waitingIds, filter });
   useEffect(() => {
@@ -164,6 +171,7 @@ export function SessionsMap({
         }
         return lookup.get(id)!;
       };
+      const agentIds = new Set(value.nodes.filter(agentEndpoint).map(node => node.id));
       const extra: Edge[] = [];
       for (const link of connections(runs ?? [], messages)) {
         if (focus && (!lookup.has(link.from) || !lookup.has(link.to))) continue;
@@ -175,13 +183,15 @@ export function SessionsMap({
         const label = first
           ? link.messages.length + " · " + new Date(first.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
           : "Depends on";
-        const color = first ? "var(--primary)" : "var(--muted-foreground)";
+        const agents = !!sibling || (agentIds.has(source) && agentIds.has(target));
+        const { color } = first ? messageMark(agents) : dependencyMark;
         const id = JSON.stringify([link.kind, source, target]);
         extra.push({ id, source, target, type: first ? "message" : "smoothstep", label,
           ariaLabel: first ? "Messages from " + link.from + " to " + link.to : "Task dependency",
-          style: { stroke: color, strokeDasharray: first ? undefined : "5 4" },
-          markerEnd: { type: MarkerType.ArrowClosed, color },
-          data: first ? { conversation, inspect: (button: HTMLElement) => inspect(id, button, conversation),
+          className: first ? "map-message" : "map-dependency",
+          style: { stroke: color, strokeDasharray: first ? undefined : "6 5" },
+          markerEnd: { type: MarkerType.ArrowClosed, color, markerUnits: "userSpaceOnUse", width: 15, height: 15 },
+          data: first ? { conversation, agents, inspect: (button: HTMLElement) => inspect(id, button, conversation),
             description: "Inspect messages from " + (sibling?.sender || people.get(link.from)?.name || link.from)
               + " to " + (sibling?.recipient || people.get(link.to)?.name || link.to) } : {} });
       }
@@ -194,7 +204,12 @@ export function SessionsMap({
       setScopes(options);
       setSelectedScope(scope?.value ?? "all");
       setFocused(focus ? family : null);
-      setNodes(current => keepMeasured<Node<MapNode>>(layoutSessions(layout).map(node => extra.length
+      const arranged = layoutSessions(layout);
+      const columns = new Map(arranged.map(node => [node.id, node.position.x]));
+      for (const edge of extra) {
+        if (edge.type === "message" && edge.data) edge.data.sameColumn = columns.get(edge.source) === columns.get(edge.target);
+      }
+      setNodes(current => keepMeasured<Node<MapNode>>(arranged.map(node => extra.length
         ? { ...node, position: { ...node.position, x: node.position.x * 1.4 } } : node), current));
       setEdges([...value.edges.map(edge => ({ ...edge, id: `${edge.source}:${edge.target}` })), ...extra]);
     };
@@ -237,7 +252,7 @@ export function SessionsMap({
   const from = edge && endpoint(edge.source);
   const to = edge && endpoint(edge.target);
   return (
-    <section className="relative flex min-h-0 flex-1 flex-col" aria-label="Sessions map"
+    <section className="sessions-map relative flex min-h-0 flex-1 flex-col" aria-label="Sessions map"
       onFocusCapture={event => {
         if (event.target.matches(".react-flow__node")) setKeyboardCard(event.target.dataset.id);
       }}
@@ -309,7 +324,7 @@ export function SessionsMap({
             </PopoverContent>
           </Popover>
         )}
-        {messages.length > 0 && !focused && <span className="text-sm text-muted-foreground">Messages show count and time · Dashed arrows show dependencies</span>}
+        <ConnectionKey edges={edges} />
         {!focused && earlier}
         {!focused && historyError && <span role="alert">{historyError}</span>}
       </div>

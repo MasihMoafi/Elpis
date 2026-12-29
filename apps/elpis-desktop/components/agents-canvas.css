@@ -154,6 +154,17 @@
 .canvas-board .react-flow__edge.canvas-edge-alongside .react-flow__edge-path { stroke-dasharray:7 5; }
 /* Chevrons on every wire point the way the work flows; on a live wire they stream (FlowEdge). */
 .canvas-board .react-flow__edge-path { stroke-width:1.6; }
+/* Stable categories on every accent palette. The same tokens drive the key, wires, tips and message controls. */
+.sessions-map { --map-chat:#086895; --map-agents:#7141b1; }
+.dark .sessions-map { --map-chat:#77d4ff; --map-agents:#cfaaff; }
+.sessions-map .map-key-line { display:inline-block; width:20px; border-top:3px solid; }
+.sessions-map .map-key-line[data-kind="team"] { border-width:1.5px; }
+.sessions-map .map-key-line[data-kind="dependency"] { border-width:2px; border-top-style:dashed; }
+.sessions-map .map-message-label { font-variant-numeric:tabular-nums; box-shadow:0 0 0 2px var(--background); white-space:nowrap; }
+.sessions-map .map-message-label:is(:hover,:focus-visible) { background:color-mix(in srgb,currentColor 10%,var(--card)); }
+.sessions-map .canvas-board .react-flow__edge.map-message .react-flow__edge-path { stroke-width:3; stroke-linecap:round; vector-effect:non-scaling-stroke; }
+.sessions-map .canvas-board .react-flow__edge.map-message:is(:hover,:focus-visible,.selected) .react-flow__edge-path { stroke-width:4.5; }
+.sessions-map .canvas-board .react-flow__edge.map-dependency .react-flow__edge-path { stroke-width:2; vector-effect:non-scaling-stroke; }
 .canvas-board .react-flow__edge-text, .iso-flow-label { font-family:var(--ui-font); font-size:var(--text-xs); }
 .canvas-board .react-flow__controls-button { width:var(--control-h); height:var(--control-h); }
 .canvas-board .react-flow__controls-button svg { width:var(--icon-size); height:var(--icon-size); max-width:var(--icon-size); max-height:var(--icon-size); }

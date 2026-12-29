@@ -457,6 +457,54 @@ test('map dialogue follows the clicked wire, pages through replies and returns f
   } finally { await f.close(); }
 });
 
+test('the full Map distinguishes team paths, chat messages and direct agent messages in both themes', async () => {
+  const names = ['Release plan', 'Review examples', 'Check files'];
+  const ids = ['chat-a', 'chat-b', 'chat-c'];
+  const nodes = ids.map((threadId, i) => ({ id: 'thread:' + threadId, threadId, title: names[i],
+    kind: i ? 'agent' : 'chat', state: 'done' }));
+  const edges = nodes.slice(1).map(n => ({ source: nodes[0]!.id, target: n.id }));
+  const messages = [[0, 1], [1, 2], [2, 1]].map(([a, b], i) => ({
+    from: ids[a!], to: ids[b!], item: 'demo-' + i, turn: '', source: 'inbox', opened: true,
+    text: ['Please verify both examples.', 'What is missing?', 'The second needs sample.csv.'][i], at: 1797174004910 + i,
+  }));
+  for (const colorScheme of ['light', 'dark'] as const) {
+    const f = await fixture({ width: 1280, height: 800, colorScheme,
+      storage: { 'elpis-workflows-view-v1': 'map', 'elpis-theme': colorScheme },
+      threads: ids.map((id, i) => ({ ...THREADS[0], id, name: names[i] })),
+      routes: {
+        '/api/sessions-map': () => ({ nodes, edges }),
+        '/api/workflows/workspace': () => ({ cwd: '/tmp/parity-fixture' }),
+        '/api/workflows/messages': () => ({ messages, before: null }),
+      } });
+    try {
+      const { page } = f;
+      await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+      const map = page.getByRole('region', { name: 'Sessions map' });
+      const legend = map.getByRole('group', { name: 'Map connections' });
+      const colors = [];
+      for (const name of ['Team', 'Chat', 'Agent to agent']) {
+        const mark = legend.getByText(name, { exact: true });
+        await mark.waitFor();
+        colors.push(await mark.evaluate((el: HTMLElement) => getComputedStyle(el).color));
+      }
+      assert.equal(new Set(colors).size, 3);
+      for (const [i, note] of messages.entries()) {
+        const path = map.locator(`.react-flow__edge[aria-label="Messages from ${note.from} to ${note.to}"] .react-flow__edge-path`);
+        const stroke = await path.evaluate((el: SVGElement) => getComputedStyle(el).stroke);
+        assert.equal(stroke, colors[i === 0 ? 1 : 2]);
+        const from = names[ids.indexOf(note.from!)]!, to = names[ids.indexOf(note.to!)]!;
+        const button = map.getByRole('button', { name: `Inspect messages from ${from} to ${to}` });
+        await button.click();
+        const panel = map.getByRole('region', { name: 'Message exchange' });
+        await panel.getByText(note.text!, { exact: true }).waitFor();
+        await page.keyboard.press('Escape');
+        await panel.waitFor({ state: 'detached' });
+      }
+      assert.deepEqual(f.errors, []);
+    } finally { await f.close(); }
+  }
+});
+
 test('two chats can each send and receive without covering another exchange', async () => {
   const { captureReview } = require('./controls.cts');
   const names = ['Fix the parser', 'Write the docs', 'Plan the release'];
