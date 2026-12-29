@@ -54,7 +54,7 @@ async function capture(name) {
     console.log('Map bounds',clip);
     // Set up the canvas with native panning. Leave room below both connections for the inspector.
     await p.mouse.move(clip.x+clip.width/2,clip.y+clip.height/2);
-    await p.mouse.wheel(0,92);
+    await p.mouse.wheel(0,168);
     await p.waitForTimeout(340);
     const startX=clip.x+clip.width*.60,startY=clip.y+clip.height-52;
     await p.mouse.move(startX,startY);
@@ -64,7 +64,7 @@ async function capture(name) {
     await p.waitForTimeout(300);
     await p.screenshot({path:'preview/workspace.png'});
     await fs.mkdir(name);
-    let count=0,x=clip.x+clip.width*.32,y=clip.y+clip.height*.31;
+    let count=0,x=clip.x+clip.width*.41,y=clip.y+clip.height*.48;
     await p.evaluate(()=>{
       const cursor=document.createElement('div');
       cursor.id='demo-pointer';
