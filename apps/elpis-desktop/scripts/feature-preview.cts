@@ -66,7 +66,8 @@ async function target(browser,which,width,mode){
   await article.getByText('Click the line between two agents',{exact:false}).first().waitFor();
   console.log('Map link verified',width,mode);
   const thumb=article.locator('img[src*="map-team.png"]').first();
-  assert.ok(await thumb.evaluate(img=>img.naturalWidth===1080&&img.naturalHeight===2410));
+  await thumb.evaluate(img=>img.decode());
+  assert.ok(await thumb.evaluate(img=>img.naturalWidth===1440&&img.naturalHeight===2274));
   assert.deepEqual(split,[]);
   assert.deepEqual(broken,[]);
   for(const asset of ['elpis-demo.gif','workflows-team.gif']){
@@ -92,9 +93,10 @@ async function target(browser,which,width,mode){
   const still=await tour.evaluate(img=>img.currentSrc.includes('map-tour-poster.png'));
   assert.equal(still,width===360);
   const panorama=await thumb.boundingBox(),motion=await tour.boundingBox();
-  assert.ok(Math.abs(panorama.y-motion.y)<8 && Math.abs(panorama.height-motion.height)<8,'Map figures should share a row and height');
+
   console.log("Tour dimensions",width,await tour.boundingBox(),await thumb.boundingBox());
   await tour.locator('xpath=ancestor::div[@align="center"][1]').screenshot({path:base+'-tour.png'});
+  assert.ok(Math.abs(panorama.y-motion.y)<8 && Math.abs(panorama.height-motion.height)<8,'Map figures should share a row and height');
   if(width===1440&&mode==='light'){
     const frame=await tour.screenshot();
     await page.waitForTimeout(900);
