@@ -10,6 +10,10 @@ on:
         description: 'Repeat the five-chat command comparison in balanced pairs using the same engine'
         type: boolean
         default: false
+      history_reference:
+        description: 'Compare retained bridge memory after reading saved chats against an ancestor SHA'
+        type: string
+        default: ''
       memory_reference:
         description: 'Optional ancestor commit for comparing the previous bridge on the same worker'
         type: string
@@ -177,6 +181,37 @@ jobs:
             ip link set lo up
             exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin CI=true ELPIS_MAIL_RUNTIME_REQUIRED=1 A124_ENGINE="$2" "$3" --test tools/elpis-claude/test/sibling-mail-runtime.test.mts
           ' sh "$(id -un)" "$PWD/engine/elpis-linux-x86_64" "$(command -v node)"
+  history:
+    if: inputs.history_reference != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - name: Check live transcript paging with the same scripted engine
+        env:
+          BASE: ${{ inputs.history_reference }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --exit-code "$BASE" HEAD -- tools/elpis-claude/package{,-lock}.json
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          ref=$(mktemp -d "$PWD/tools/reference-XXXXXX")
+          git archive "$BASE:tools/elpis-claude" | tar -xf - -C "$ref"
+          ln -s "$PWD/tools/elpis-claude/node_modules" "$ref/node_modules"
+          uptime
+          nproc
+          node --test tools/elpis-claude/test/bridge-store.test.mts
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH="$2" HOME="$3" CI=true node scripts/profile-bridge-history.mts "$4"
+          ' sh "$(id -un)" "$PATH" "$HOME" "$ref"
   memory:
     if: inputs.memory || inputs.precompile_bridge || inputs.paired_commands
     strategy:
@@ -407,7 +442,7 @@ jobs:
             --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
             tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
-    if: inputs.stream_base == '' && !inputs.paired_commands && !inputs.memory && !inputs.precompile_bridge && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
+    if: inputs.stream_base == '' && inputs.history_reference == '' && !inputs.paired_commands && !inputs.memory && !inputs.precompile_bridge && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

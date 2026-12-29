@@ -70,9 +70,16 @@ and [sidebar](apps/elpis-desktop/tests/desktop-small-fixes.test.cts) tests.
   changes reversible. Ask before irreversible actions or changes in scope.
 - Automate repeated work and turn recurring mistakes into types, checks or
   regression tests. Test observable behavior, not private helper calls.
-- Before claiming a speedup, define the comparison and measure the same
-  completed work. Report the bottleneck, run count and variation. Separate
-  earlier visual feedback from faster execution.
+- Keep input and the first usable frame independent of optional services
+  and old chat contents. Start helpers on demand. Use completion events
+  when available. Bound caches and queues at their owner. A preview must
+  lead back to the full result. Never silently discard accepted work.
+- Compare the same completed work in alternating runs. Verify outputs and
+  recovery, then report the bottleneck, median and range. Distinguish time
+  to first input from completion, executable bytes from resident memory,
+  and one process from the whole tree. Explain growth against the base.
+  See the [desktop comparison](apps/elpis-desktop/scripts/profile-memory.mts)
+  and [saved chat replay](scripts/profile-bridge-history.mts).
 - Summarize long logs and keep evidence private. Record the revision,
   checked behavior, evidence location and unverified cases for the next agent.
 

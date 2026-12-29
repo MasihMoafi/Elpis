@@ -45,22 +45,45 @@ const isStore = (v: unknown): v is Store => wireObject(v) && Object.entries(v).e
   key === "_default" ? wireObject(value) && string(value.model) && optional(value.effort, x => nullable(x, string))
     : key === "_delegations" ? record(value, isHelper) : isSession(value));
 
-// A list, ownership check or usage lookup needs the turn structure, but not every
-// old reply and command output. Only compact the validated, read-only snapshot.
-// A first content read promotes that field back to an ordinary string.
+// A listing needs the turn structure, but no old replies or command output.
+// Keep at most one maximum-size body's worth of decoded UTF-16 per snapshot.
+// Reopening an evicted body reads the original compressed bytes, never the disk.
+const maxBodyUnits = 1_048_576;
 type Body = "text" | "aggregatedOutput";
-function coldBody(key: Body, bytes: Buffer) {
+function historyReader() {
+  const recent = new Map<Buffer, string>();
+  let units = 0;
+  return (bytes: Buffer) => {
+    const hit = recent.get(bytes);
+    if (hit !== undefined) {
+      recent.delete(bytes);
+      recent.set(bytes, hit);
+      return hit;
+    }
+    const value = inflateRawSync(bytes).toString("utf16le");
+    for (const [key, text] of recent) {
+      if (units + value.length <= maxBodyUnits) break;
+      recent.delete(key);
+      units -= text.length;
+    }
+    recent.set(bytes, value);
+    units += value.length;
+    return value;
+  };
+}
+
+function coldBody(key: Body, bytes: Buffer, read: ReturnType<typeof historyReader>) {
   return {
     configurable: true, enumerable: true,
-    get(this: TranscriptItem) {
-      const value = inflateRawSync(bytes).toString("utf16le");
+    get() { return read(bytes); },
+    set(this: TranscriptItem, value: string) {
       Object.defineProperty(this, key, { value, writable: true, configurable: true, enumerable: true });
-      return value;
     },
   };
 }
 
 async function compactHistory(store: Store) {
+  const read = historyReader();
   let processed = 0;
   for (const [id, session] of Object.entries(store)) {
     if (id === "_default" || id === "_delegations") continue;
@@ -68,12 +91,12 @@ async function compactHistory(store: Store) {
       for (const item of turn.items) {
         for (const key of ["text", "aggregatedOutput"] as const) {
           const text = item[key];
-          if (typeof text !== "string" || text.length < 16_384 || text.length > 1_048_576) continue;
+          if (typeof text !== "string" || text.length < 16_384 || text.length > maxBodyUnits) continue;
           // UTF-16 preserves lone surrogates from JSON. Copy small outputs out of
           // zlib's larger backing buffers and skip incompressible data.
           const compressed = deflateRawSync(Buffer.from(text, "utf16le"), { level: 1 });
           if (compressed.length < text.length / 2) {
-            Object.defineProperty(item, key, coldBody(key, Buffer.from(compressed)));
+            Object.defineProperty(item, key, coldBody(key, Buffer.from(compressed), read));
           }
           processed += text.length;
           if (processed >= 512 * 1024) {
