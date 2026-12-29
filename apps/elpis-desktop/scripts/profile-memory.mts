@@ -28,7 +28,7 @@ const provider = `
 const native = path.resolve('bridge/resources/elpis-desktop-tool');
 const chats = 5;
 let baseline: { browser: number; schedule: number } | undefined;
-// Rotate each arm through each position to distribute warm-up and runner drift.
+// Rotate the first arm in each round to distribute warm-up and runner drift.
 const reference = process.env.ELPIS_MEMORY_REFERENCE_BRIDGE;
 const referenceRenderer = process.env.ELPIS_MEMORY_REFERENCE_OUT;
 if (referenceRenderer) {
@@ -38,6 +38,12 @@ if (referenceRenderer) {
 }
 const screens = process.env.ELPIS_MEMORY_SHOTS;
 const compiled = process.env.ELPIS_MEMORY_COMPILED_BRIDGE;
+const prepared = process.env.ELPIS_MEMORY_COMPILED_DESKTOP;
+if (prepared) {
+  assert.ok(compiled && path.isAbsolute(prepared));
+  assert.equal(fs.realpathSync(path.join(prepared, 'out')), fs.realpathSync('out'));
+  assert.equal(fs.readFileSync(path.join(prepared, 'bridge/resources/elpis-desktop-tool')).equals(fs.readFileSync(native)), true);
+}
 if (screens) {
   assert.equal(process.env.CI, 'true');
   assert.ok(path.isAbsolute(screens));
@@ -49,7 +55,8 @@ if (compiled) {
   assert.ok(!reference && !referenceRenderer && path.isAbsolute(compiled), 'Change only the bridge format');
 }
 const experiment = reference || referenceRenderer || candidateEngine ? 'candidate' : 'rust-trim';
-const modes = ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
+const arms = [...(prepared ? ['desktop'] : []), 'node', 'rust', experiment];
+const modes = [0, 1, 2].flatMap(i => [...arms.slice(i), ...arms.slice(0, i)]);
 // Only the disposable app roots receive this override. Leave the driver and launcher defaults alone.
 const tuning = 'glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=65536';
 // Follow one engine throughout a trial. Never combine a restarted process with earlier readings.
@@ -129,7 +136,9 @@ for (const mode of modes) {
     fs.symlinkSync(referenceRenderer, 'out', 'dir');
   }
   const started = performance.now();
-  const entry = mode === experiment ? compiled || bridge : reference || bridge;
+  const useCandidate = mode === experiment || mode === 'desktop';
+  const application = mode === 'desktop' ? prepared! : process.cwd();
+  const entry = useCandidate ? compiled || bridge : reference || bridge;
   const service = spawn(process.execPath, ['--optimize-for-size', entry], { cwd: home, stdio: 'inherit', env: {
     ...env, ACP_BRIDGE_STORE: store, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
   } });
@@ -144,9 +153,10 @@ for (const mode of modes) {
     for (let n = 0; n < 200 && !fs.existsSync(socket); n++) await pause(50);
     assert.ok(fs.existsSync(socket));
     app = await _electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'),
-      args: [process.cwd(), '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', '--js-flags=--optimize-for-size'],
+      args: [application, '--no-sandbox', '--disable-gpu', '--ozone-platform=x11', '--js-flags=--optimize-for-size'],
       env: { ...env, ELPIS_APP_BRIDGE_SOCKET: socket } });
     const page = await app.firstWindow();
+    if (prepared) assert.equal(await app.evaluate(({ app }) => app.getAppPath()), application);
     await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor({timeout: 15000});
     await page.locator('.startup-splash').waitFor({state:'detached'});
     const readyMs = performance.now() - started;
@@ -175,7 +185,7 @@ for (const mode of modes) {
           const expected = path.join(path.dirname(entry), 'elpis-agents-mcp.mts');
           assert.ok(agents.length && agents.every(agent => agent === expected), JSON.stringify(agents));
           for (const script of [entry, creditModule, expected]) {
-            assert.equal(fs.realpathSync(script).endsWith('.elpis.mjs'), mode === experiment);
+            assert.equal(fs.realpathSync(script).endsWith('.elpis.mjs'), useCandidate);
           }
           console.log('verified modules', mode, entry, creditModule.href, expected);
         }
@@ -288,4 +298,4 @@ for (const mode of modes) {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-reportMemory(results, experiment);
+reportMemory(results, experiment, ...(prepared ? ['desktop'] : []));
