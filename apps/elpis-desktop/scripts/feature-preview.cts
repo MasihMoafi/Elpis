@@ -1,7 +1,7 @@
 const { chromium }=require('playwright-core');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const sha='4ac2dfeeec100126597372ccc50366a0cad98da0';
+const sha='aa52154f5f982746fc6b3d4685f4097724fa0204';
 const evidence='preview/';
 const headingOrder=['Demo','Quick start','The problem','How it works','Current state','What sets it apart','Evidence','Next','More projects'];
 async function target(browser,which,width,mode){
