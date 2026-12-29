@@ -119,9 +119,11 @@ In the demo, Lin tells Ada that the second example needs `sample.csv`. Give Lin 
 
 To find one agent in a larger team, search by task and open its card. **Show all chats** includes independent conversations.
 
+In this preview, thin lines show who assigned the work. Blue arrows mark chat messages. Violet arrows show what agents sent each other.
+
 <div align="center">
 
-<a href="website/assets/technical/map-team.png"><img src="website/assets/technical/map-team.png" width="21%" alt="The complete release Map. One coordinator branches into ten leads, each with two agents."></a> <a href="website/assets/technical/map-tour.mp4"><img src="website/assets/technical/map-tour.webp" width="76%" alt="Follow the Map from the documentation team at the top to the release team at the bottom."></a>
+<a href="website/assets/technical/map-team.png"><img src="website/assets/technical/map-team.png" width="25%" alt="The full sample Map with ten leads and twenty child agents."></a> <a href="website/assets/technical/map-tour.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="website/assets/technical/map-tour-poster.png"><img src="website/assets/technical/map-tour.webp" width="71%" alt="Scroll from Documentation to Release. Thin lines show team structure, blue arrows show chats and violet arrows show messages between agents."></picture></a>
 
 [Open the full Map](website/assets/technical/map-team.png) · [Watch the tour](website/assets/technical/map-tour.mp4)
 
