@@ -4,19 +4,19 @@
 
 # Elpis
 
-**Run a team of coding agents on Linux. Review each change and retry only the step that failed.**
+**Run coding agents in parallel on Linux. Review each change before you merge.**
 
 [**Download for Linux**](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5) · [**Quick start**](#quick-start)
 
-[Website](https://elpis.masihmoafi.com) · [Try the Context Ledger](https://elpis.masihmoafi.com/#context) · [Core features](#core-features) · [Elpis vs. Codex](#elpis-vs-codex) · [Technical guide](docs/GUIDE.md)
+[Project overview](https://elpis.masihmoafi.com) · [Try the Context Ledger](https://elpis.masihmoafi.com/#context) · [Core features](#core-features) · [Compare with Codex](#elpis-vs-codex)
 
 <a href="website/assets/technical/map-team.png"><img src="website/assets/technical/map-team.png" width="21%" alt="The complete release Map. One coordinator branches into ten leads, each with two agents."></a> <a href="website/assets/technical/map-tour.mp4"><img src="website/assets/technical/map-tour.webp" width="76%" alt="Follow the Map from the documentation team at the top to the release team at the bottom."></a>
 
-*One release, ten teams.* [Open the full Map](website/assets/technical/map-team.png) · [Watch the 11-second tour](website/assets/technical/map-tour.mp4)
+*One release, ten teams.* [Open the full Map](website/assets/technical/map-team.png) · [Watch the 11-second tour](website/assets/technical/map-tour.mp4)
 
 </div>
 
-Elpis is an open-source fork of [OpenAI Codex](https://github.com/openai/codex). Its desktop and terminal share one Rust engine and a local chat history. Choose what goes into the next request, give each writer its own worktree and check the evidence before you merge.
+Elpis is an open-source fork of [OpenAI Codex](https://github.com/openai/codex). Its desktop and terminal share one Rust engine and a local chat history. Choose what goes into the next request, give each writer its own worktree and retry just the step that failed.
 
 ## Demo
 
