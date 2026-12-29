@@ -117,37 +117,51 @@ export function SiblingMessages({ pairs, pair, selection, select, close, open, e
         {error ? <div role="alert">Could not read the exchange. <Button variant="outline" size="sm" onClick={() => refresh(n => n + 1)}>Retry</Button></div>
           : !detail ? <p role="status">Reading both agents’ records…</p>
             : !all.length ? <p role="status">This pair is no longer available.</p>
-              : <div className="grid items-start gap-4 @3xl:grid-cols-2">
-          <section aria-label="Delivery history" className="min-w-0 space-y-2">
-            <h3 className="text-base font-semibold">Delivery history</h3>
-            {visible.some(m => m.encrypted) && <p className="text-sm text-muted-foreground">Encrypted messages show delivery times only.</p>}
-            <ol className="hud-cut divide-y divide-border border border-border bg-card">
-              {visible.map(m => <li key={m.item} className="space-y-1 px-3 py-2 text-sm">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-                  <strong className="min-w-0 [overflow-wrap:anywhere]">{name(m.from)} → {m.from === left.id ? right.name : left.name}</strong>
-                  <span className="tabular-nums text-muted-foreground" title={new Date(m.sent).toLocaleString()}>
-                    {stamp(m.sent)} · {m.delivered === undefined ? "Unconfirmed" : "Delivered " + stamp(m.delivered)}
-                  </span>
-                </div>
-                {m.text && <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>}
-              </li>)}
-            </ol>
-            {otherMessages.length > 0 && <Disclosure><DisclosureSummary>Other recorded messages · {otherMessages.length}</DisclosureSummary>
-              <ExchangeDetails messages={otherMessages} name={name} open={open} /></Disclosure>}
+              : <div className="grid gap-4 @3xl:grid-cols-2 @3xl:gap-y-2">
+          <section aria-label="Delivery history" className="grid min-w-0 gap-2 @3xl:row-span-2 @3xl:grid-rows-subgrid">
+            <div className="space-y-2">
+              <h3 className="text-base font-semibold">Delivery history</h3>
+              {visible.some(m => m.encrypted) && <p className="text-sm text-muted-foreground">Encrypted messages show delivery times only.</p>}
+            </div>
+            <div className="min-w-0 space-y-2">
+              <ol className="hud-cut divide-y divide-border border border-border bg-card">
+                {visible.map(m => <li key={JSON.stringify([m.from, m.item])} className="text-sm">
+                  <Disclosure>
+                    <DisclosureSummary className="cursor-pointer gap-2 px-3 py-2 focus-visible:-outline-offset-2">
+                      <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                        <strong className="min-w-0 [overflow-wrap:anywhere]">{name(m.from)} → {m.from === left.id ? right.name : left.name}</strong>
+                        <span className="text-xs tabular-nums text-muted-foreground" title={new Date(m.sent).toLocaleString()}>
+                          {stamp(m.sent)} · {m.delivered === undefined ? "Unconfirmed" : "Delivered " + stamp(m.delivered)}
+                        </span>
+                      </span>
+                    </DisclosureSummary>
+                    <p dir="auto" className="whitespace-pre-wrap px-3 pb-2 [overflow-wrap:anywhere]">
+                      {m.encrypted ? "This message is encrypted. Its text is unavailable." : m.text || "No matching message text was saved."}
+                    </p>
+                  </Disclosure>
+                </li>)}
+              </ol>
+              {otherMessages.length > 0 && <Disclosure><DisclosureSummary>Other recorded messages · {otherMessages.length}</DisclosureSummary>
+                <ExchangeDetails messages={otherMessages} name={name} open={open} /></Disclosure>}
+            </div>
           </section>
-          <section aria-label="Work reports" className="min-w-0 space-y-2">
-            <h3 className="text-base font-semibold">Work reports</h3>
-            <p className="text-sm text-muted-foreground">The agents posted these updates in their own chats during the same turns.</p>
-            {!reports.length && <p>No work reports were saved for these turns.</p>}
-            {reports.map(report => <article key={report.author + report.item} className="hud-cut space-y-2 border border-border bg-card p-3">
-              <div className="flex flex-wrap items-center justify-between gap-1 text-sm">
-                <strong className="text-primary [overflow-wrap:anywhere]">{name(report.author)}</strong>
-                <time className="tabular-nums text-muted-foreground" dateTime={new Date(report.at).toISOString()}>{stamp(report.at)}</time>
-              </div>
-              {report.text.length > 480 ? <Disclosure><DisclosureSummary>Read full report</DisclosureSummary>
-                <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{report.text}</p></Disclosure>
-                : <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{report.text}</p>}
-            </article>)}
+          <section aria-label="Work reports" className="grid min-w-0 gap-2 @3xl:row-span-2 @3xl:grid-rows-subgrid">
+            <div className="space-y-2">
+              <h3 className="text-base font-semibold">Work reports</h3>
+              <p className="text-sm text-muted-foreground">Updates from each chat in the same turns.</p>
+            </div>
+            <div className="min-w-0 space-y-2">
+              {!reports.length && <p>No work reports were saved for these turns.</p>}
+              {reports.map(report => <article key={report.author + report.item} className="hud-cut space-y-2 border border-border bg-card p-3">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-sm">
+                  <strong className="text-primary [overflow-wrap:anywhere]">{name(report.author)}</strong>
+                  <time className="tabular-nums text-muted-foreground" dateTime={new Date(report.at).toISOString()}>{stamp(report.at)}</time>
+                </div>
+                {report.text.length > 480 ? <Disclosure><DisclosureSummary>Read full report</DisclosureSummary>
+                  <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{report.text}</p></Disclosure>
+                  : <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{report.text}</p>}
+              </article>)}
+            </div>
           </section>
         </div>}
       </div>
