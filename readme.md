@@ -72,8 +72,6 @@ In one recorded coding task, tool results accounted for about 658,000 raw candid
 
 The chart records an older automatic pruning configuration. Current Smart Prune acts on fresh tool results before they enter history. [See the original search result beside its shortened version.](website/technical.md#historical-pruning-example)
 
-![Terminal demo of shortening a long search result before it enters the conversation](website/assets/technical/elpis-demo.gif)
-
 ## How it works
 
 ### Core features

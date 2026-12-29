@@ -73,7 +73,12 @@ test("the README demos exist and download instructions match the packaged releas
     assert.ok(readme.includes("](" + file + ")"), file);
     assert.ok(existsSync(new URL("../" + file, root)), file);
   }
-  // Check embedded artwork as well as the larger recordings opened from the guide.
+  // A full-size link is fine, but each demo should play only once on the page.
+  const images = Array.from(
+    readme.matchAll(/!\[[^\]]*\]\(([^)]+)\)|<img\b[^>]*\bsrc="([^"]+)"/g),
+    (match) => match[1] ?? match[2],
+  );
+  assert.equal(new Set(images).size, images.length, "The README repeats an image or demo");
   for (const asset of [
     "apps/elpis-desktop/desktop/elpis-icon.png", "website/assets/technical/map-tour.webp",
     "website/assets/technical/elpis-demo.gif", "website/assets/technical/workflows-team.gif",
@@ -81,7 +86,7 @@ test("the README demos exist and download instructions match the packaged releas
     "docs/assets/core-features/team-map.gif", "docs/assets/core-features/trajectory.gif",
     "docs/assets/core-features/observability.gif",
   ]) {
-    assert.ok(readme.includes('src="' + asset + '"') || readme.includes("](" + asset + ")"), asset);
+    assert.ok(images.includes(asset), asset);
     assert.ok(existsSync(new URL("../" + asset, root)), asset);
   }
   assert.ok(!readme.includes("map-overview.png"), "The old eight-strip Map is unreadable at README width");
