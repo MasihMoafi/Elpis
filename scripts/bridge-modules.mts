@@ -7,9 +7,9 @@ import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
 
 const [action, directory, archive, revision, digest] = process.argv.slice(2);
-const sha = data => createHash('sha256').update(data).digest('hex');
-const generated = file => file.replace(/\.mts$/, '.elpis.mjs');
-const files = [];
+const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+const generated = (file: string) => file.replace(/\.mts$/, '.elpis.mjs');
+const files: string[] = [];
 for (const part of ['', 'matilda']) {
   const parent = path.join(directory, part);
   if (part && !fs.existsSync(parent)) continue;
@@ -40,7 +40,7 @@ if (action === 'build') {
 } else if (action === 'apply') {
   const bytes = fs.readFileSync(archive);
   assert.equal(sha(bytes), digest, 'Bridge archive checksum mismatch');
-  const pack = JSON.parse(bytes);
+  const pack: { revision: string; modules: { name: string; source: string; js: string }[] } = JSON.parse(bytes);
   assert.equal(pack.revision, revision, 'Bridge archive revision mismatch');
   assert.deepEqual(pack.modules.map(item => item.name), files, 'Bridge archive file list mismatch');
   for (const { name, source, js } of pack.modules) {

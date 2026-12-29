@@ -472,7 +472,7 @@ test('frontend-only selection routes interactive launches without replacing the 
 
 test('compiled bridge follows the chosen source through rollback and a later source-only install', t => {
   const f = fixture(t, true);
-  const tool = path.join(path.dirname(installer), 'bridge-modules.mjs');
+  const tool = path.join(path.dirname(installer), 'bridge-modules.mts');
   const bridge = path.join(f.source, 'tools/elpis-claude');
   const archive = path.join(f.home, 'modules.json');
   const shared = path.join(f.source, 'apps/elpis-desktop/bridge');

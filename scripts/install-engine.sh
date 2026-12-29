@@ -124,7 +124,7 @@ cp -a "$PROMPTS" "$NEW/codex-rs/"
 if [ "$FRONTEND_ONLY" = false ]; then
     cp -a "$OLD/tools/elpis-claude" "$NEW/tools/"
     if [ -f "$OLD/compiled-bridge.sha256" ]; then
-        node "$HERE/bridge-modules.mjs" clear "$NEW/tools/elpis-claude"
+        node "$HERE/bridge-modules.mts" clear "$NEW/tools/elpis-claude"
     fi
     while IFS= read -r -d '' file; do
         case "$file" in *.test.mjs|*.test.mts|*-e2e.mjs|*-e2e.mts|*/probe.mts|*/install-local.sh|*/elpis-wrapper|*/.gitignore) continue ;; esac
@@ -141,7 +141,7 @@ if [ "$FRONTEND_ONLY" = false ]; then
     cp "$R/apps/elpis-desktop/bridge/matilda-goals.mts" "$NEW/tools/elpis-claude/matilda/"
     cp "$R/apps/elpis-desktop/bridge/router/executor/discovery.mts" "$NEW/tools/elpis-claude/matilda/matilda-sessions.mts"
     if [ -n "$MODULES" ]; then
-        node "$HERE/bridge-modules.mjs" apply "$NEW/$BRIDGE" "$MODULES" "$HEADC" "$MODULES_SHA"
+        node "$HERE/bridge-modules.mts" apply "$NEW/$BRIDGE" "$MODULES" "$HEADC" "$MODULES_SHA"
         printf '%s\n' "$MODULES_SHA" > "$NEW/compiled-bridge.sha256"
     fi
 fi
