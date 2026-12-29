@@ -58,6 +58,7 @@ function showExplanation(button, text, pinned = false) {
 
 if (exampleLedger) {
   const sources = CONTEXT_EXAMPLE.sources.map(source => ({ ...source }));
+  const selectionSummary = source => `${source.name} ${source.admitted ? 'included in' : 'excluded from'} the next request.`;
   const selectionStatus = document.querySelector('[data-selection-status]');
   const findInstructions = document.querySelector('[data-find-instructions]');
   const projectRules = exampleLedger.querySelector('[data-ledger-source="Project AGENTS.md"]');
@@ -93,7 +94,7 @@ if (exampleLedger) {
     closeExplanations();
     if (selectionStatus) {
       selectionStatus.textContent = pending
-        ? `${source.name} ${source.admitted ? 'included in' : 'excluded from'} the next request.`
+        ? selectionSummary(source)
         : 'Original selection restored. No prompt was sent.';
     }
   }));
@@ -114,7 +115,7 @@ if (exampleLedger) {
     } else if (event.key === 'w' && selected >= 0) {
       const source = sources.find(item => item.name === controls[selected].dataset.ledgerSource);
       if (source) {
-        showExplanation(controls[selected], source.help || 'Explicitly admitted project context.', true);
+        showExplanation(controls[selected], `${selectionSummary(source)} The example sends no prompt.`, true);
       }
     }
   });
