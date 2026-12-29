@@ -73,7 +73,7 @@ export const note = (id: string, text: string, color = "#e03131", extra = {}) =>
 
 export async function fixture(
   t: TestContext,
-  { refuseFast = false, audio = enabledAudio, companion = false, standalone = false } = {},
+  { audio = enabledAudio, companion = false, standalone = false } = {},
 ) {
   const base = os.tmpdir();
   const directory = createTestTempDir(path.join(base, "love-talk-"));
@@ -113,7 +113,6 @@ export async function fixture(
     },
     setServiceTier: async (id: string, value: { enabled: boolean }) => {
       speeds.push({ id, ...value });
-      if (refuseFast) throw Error("no Fast here");
       return { serviceTier: "priority" };
     },
   });

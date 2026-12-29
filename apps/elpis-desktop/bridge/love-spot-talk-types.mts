@@ -15,7 +15,6 @@ export type Client = Pick<
   | "interrupt"
   | "settings"
   | "models"
-  | "setServiceTier"
   | "voiceStatus"
 > & { scheduledInputs?: Pick<import("./scheduled-inputs.mts").ScheduledInputs, "hidden" | "project"> };
 export type Item = import("./client-thread-list.mts").EngineItem & {

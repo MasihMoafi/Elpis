@@ -281,7 +281,7 @@ for (const message of [
     assert.equal(f.sent.at(-1)!.text, "Are you still there?");
   });
 
-test("Matilda defaults to medium effort and asks for Fast once even when the model refuses it", async t => {
+test("Love Spot keeps the selected speed on first send and follow-ups while defaulting to medium effort", async t => {
   const f = await fixture(t);
   await f.talk.send({ text: "Hello", model: "text" });
   f.finish();
@@ -291,10 +291,7 @@ test("Matilda defaults to medium effort and asks for Fast once even when the mod
     f.sent.map(item => item.effort),
     ["medium", "medium"],
   );
-  assert.deepEqual(f.speeds, [{ id: "chat", enabled: true }], "Fast is asked for once, not on every message");
-  const g = await fixture(t, { refuseFast: true });
-  await g.talk.send({ text: "Hello", model: "text" });
-  assert.equal(g.sent.length, 1, "a refused Fast does not stop the message");
+  assert.deepEqual(f.speeds, [], "sending must never switch the chat to Fast or reset a manual choice");
 });
 
 // Masih, 23 Oct: "I can't change her model!" A model from another connection starts her a new chat instead of being refused.
@@ -315,6 +312,7 @@ test("a model from another connection starts Matilda a new chat; one from the sa
   await f.talk.send({ text: "Now on Claude", model: "claude/sonnet", provider: "anthropic" });
   assert.equal(f.created.length, 2);
   assert.equal(f.created[1]!.provider, "anthropic");
+  assert.deepEqual(f.speeds, [], "switching connections must also preserve speed");
   assert.deepEqual(
     f.sent.map(item => [item.text, item.model]),
     [

@@ -138,7 +138,6 @@ function createSession({
   const listeners = new Set<(value: ReturnType<typeof snapshot> & { heartReaction?: HeartReaction }) => void>(),
     parts = new Map<string, Map<string, Item>>(),
     turnPages = new Map<string, { page: Page; boardQuestion: boolean }>(),
-    fastAsked = new Set<string>(),
     seen = new Map<string, string>();
   // Some clients forward every unknown property as a remote command.
   const receipts = () => "scheduledInputs" in client ? client.scheduledInputs : undefined;
@@ -665,13 +664,7 @@ function createSession({
           thread = linked;
           threadId = linkedId;
         }
-        // Request Fast once per chat. Unsupported models and accounts still respond at normal speed.
-        if (!fastAsked.has(threadId!)) {
-          fastAsked.add(threadId!);
-          await client
-            .setServiceTier(threadId, { enabled: true })
-            .catch(cause => console.warn(`Love Spot stays at normal speed: ${cause.message}`));
-        }
+        // Speed belongs to the chat. Opening a portrait or sending a note must preserve that choice.
         sendingPage = board?.scene.page;
         // The editor sends a revision or, on leave, its page session. A mirrored chat has neither.
         sendingBoardQuestion = !pinned && (body.revision !== undefined || pageSession !== undefined || drawingOnly !== undefined);
