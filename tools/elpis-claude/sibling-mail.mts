@@ -19,7 +19,11 @@ type Member = { id: string; conn: Connection; turn: () => string | null };
 type Pair = { parent: string; parentTurn: string; proof: string; first: Member; lifetime: AbortController };
 const id = z.string().min(1).max(512).refine(value => value.trim() === value);
 const check = z.object({ allowed: z.literal(true), senderGrant: id, recipientGrant: id }).strict();
-const envelope = z.object({ threadId: id, turnId: id, callId: id, namespace: z.null() }).strict();
+// Newer engines advertise an optional result format. We still return text to both versions.
+const envelope = z.object({
+  threadId: id, turnId: id, callId: id, namespace: z.null(),
+  supportedResultFormat: z.literal("structuredContent").optional(),
+}).strict();
 const call = z.discriminatedUnion("tool", [
   envelope.extend({ tool: z.literal("session_message"),
     arguments: z.object({ message: z.string().max(4096).refine(value => value.trim().length > 0) }).strict() }),
