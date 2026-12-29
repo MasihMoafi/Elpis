@@ -62,12 +62,20 @@ if (exampleLedger) {
   const selectionStatus = document.querySelector('[data-selection-status]');
   const findInstructions = document.querySelector('[data-find-instructions]');
   const projectRules = exampleLedger.querySelector('[data-ledger-source="Project AGENTS.md"]');
-  if (findInstructions && projectRules) {
+  const instructions = projectRules?.closest('.native-source-group');
+  if (findInstructions && instructions) {
+    const otherSections = [...instructions.parentElement.children].filter(item => item !== instructions);
     findInstructions.hidden = false;
     findInstructions.addEventListener('click', () => {
       closeExplanations();
-      projectRules.focus({ preventScroll: true });
-      projectRules.closest('.native-source-group').scrollIntoView({ block: 'start', behavior: 'instant' });
+      const showFiles = findInstructions.getAttribute('aria-expanded') === 'true';
+      otherSections.forEach(section => { section.hidden = showFiles; });
+      findInstructions.setAttribute('aria-expanded', String(!showFiles));
+      findInstructions.textContent = showFiles ? 'Show full context' : 'Show instruction files';
+      if (showFiles) {
+        projectRules.focus({ preventScroll: true });
+        exampleLedger.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
     });
   }
   exampleLedger.querySelectorAll('[data-ledger-switch]').forEach(button => button.addEventListener('click', () => {
@@ -99,14 +107,14 @@ if (exampleLedger) {
     }
   }));
   exampleLedger.addEventListener('keydown', event => {
-    const controls = [...exampleLedger.querySelectorAll('[data-ledger-switch], [data-ledger-source]')];
+    const controls = [...exampleLedger.querySelectorAll('[data-ledger-switch], [data-ledger-source]')].filter(button => !button.closest('[hidden]'));
     const selected = controls.indexOf(document.activeElement);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       controls[(selected + (event.key === 'ArrowDown' ? 1 : controls.length - 1)) % controls.length].focus();
     } else if (event.key === 'p' || event.key === 's') {
       event.preventDefault();
-      exampleLedger.querySelector(`[data-ledger-switch="${event.key === 'p' ? 'smart' : 'subagents'}"]`).click();
+      controls.find(button => button.dataset.ledgerSwitch === (event.key === 'p' ? 'smart' : 'subagents'))?.click();
     } else if (event.key === 'i') {
       event.preventDefault();
       const rows = controls.filter(button => button.hasAttribute('data-ledger-source'));
