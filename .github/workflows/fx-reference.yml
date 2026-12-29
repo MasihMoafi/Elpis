@@ -1,0 +1,56 @@
+name: FX Linux reference
+on:
+  push:
+    branches: [profile/fx-footprint-dec29]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Pin the published executable and its own benchmark harness
+        run: |
+          set -euo pipefail
+          uptime
+          nproc
+          mkdir "$RUNNER_TEMP/reference"
+          cp scripts/fx-reference.py "$RUNNER_TEMP/reference/"
+          cd "$RUNNER_TEMP/reference"
+          curl -fsSL --retry 3 https://github.com/vercel-labs/fx/releases/download/v0.0.21/fx-linux-x86_64.tar.gz -o release.tar.gz
+          echo '60aed37d851e524c262187e4b7a3403ed6a85581f0dbf735a1f71b01467a22b1  release.tar.gz' | sha256sum -c -
+          tar -xzf release.tar.gz fx
+          echo 'eb30e1246d8dd1b3a14441ae27c9c5584b9ff33d54a5ecfea904532090c35e9f  fx' | sha256sum -c -
+          for script in first_frame.py agent_capacity.py; do
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/vercel-labs/fx/1790ba8e60805e815050114481c3110f260ab7d0/benchmarks/$script" -o "$script"
+          done
+          test "$(git hash-object first_frame.py)" = 9f07c490289d707bdfde00d07c5325015b18bf63
+          test "$(git hash-object agent_capacity.py)" = d6f5072e3fea3ba8861ea621b734ed9f92c938d2
+          size -Ad fx
+      - name: Run five shell conversations with loopback only
+        id: shell
+        run: |
+          cd "$RUNNER_TEMP/reference"
+          sudo unshare --net -- sh -ec 'ip link set lo up; exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin HOME="$PWD" python3 fx-reference.py' sh "$(id -un)"
+      - name: Check idle, four concurrent children, delivery and closure
+        if: "!cancelled() && steps.shell.outcome != 'skipped'"
+        run: |
+          cd "$RUNNER_TEMP/reference"
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            for i in 1 2 3 4 5; do
+              runuser -u "$1" -- env -i PATH=/usr/bin:/bin HOME="$PWD" python3 agent_capacity.py --binary ./fx --children 4 --rounds 1 --timeout 30 --output "trial-$i"
+            done
+          ' sh "$(id -un)"
+          python3 - <<'PY'
+          import json, pathlib
+          for path in sorted(pathlib.Path('.').glob('trial-*/measurements.json')):
+              data = json.loads(path.read_text())
+              assert data['completed'] and not data['missing']
+              for s in data['samples']:
+                  print("FX agents", s["phase"], json.dumps(dict(pss=s["pss_kib"]/1024,rss=s["rss_kib"]/1024)))
+          PY
