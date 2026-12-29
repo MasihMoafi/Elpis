@@ -1,29 +1,24 @@
-// Only for a disposable same-source comparison. Production packages still use the original modules.
-import assert from 'node:assert/strict';
+// Verify the same self-contained modules used by the local engine installer.
 import fs from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
-assert.equal(process.env.CI, 'true');
-const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP!, 'bridge-js-'));
+const scratch = process.env.RUNNER_TEMP!;
+const root = fs.mkdtempSync(path.join(scratch, 'bridge-js-'));
 const source = path.resolve('../../tools/elpis-claude');
 const output = path.join(root, 'tools/elpis-claude');
 fs.mkdirSync(path.join(output, 'matilda'), { recursive: true });
-for (const name of ['node_modules', 'managed-agent-system.md', 'managed-worker.sh', 'claude-via-elpis', 'package.json']) {
-  fs.symlinkSync(path.join(source, name), path.join(output, name));
-}
+fs.cpSync(source, output, { recursive: true, filter: file => path.basename(file) !== 'node_modules' });
+fs.symlinkSync(path.join(source, 'node_modules'), path.join(output, 'node_modules'), 'dir');
 fs.symlinkSync(path.resolve('../../codex-rs'), path.join(root, 'codex-rs'), 'dir');
-const files = new Map(fs.readdirSync(source).filter(name => name.endsWith('.mts'))
-  .map(name => [name, path.join(source, name)]));
-files.set('matilda/matilda-goals.mts', 'bridge/matilda-goals.mts');
-files.set('matilda/matilda-sessions.mts', 'bridge/router/executor/discovery.mts');
-for (const [name, file] of files) {
-  // Resolve local module references, including executable URLs, only to files in this generated tree.
-  const js = stripTypeScriptTypes(fs.readFileSync(file, 'utf8')).replace(
-    /(['"])(\.\/|)([\w-]+\.mts)\1/g, (original, quote, prefix, target) => {
-      if (!files.has(prefix ? target : 'matilda/' + target)) return original;
-      return quote + prefix + target.replace(/\.mts$/, '.mjs') + quote;
-    });
-  fs.writeFileSync(path.join(output, name.replace(/\.mts$/, '.mjs')), js, { flag: 'wx' });
-}
-fs.appendFileSync(process.env.GITHUB_ENV!, 'ELPIS_MEMORY_COMPILED_BRIDGE=' + path.join(output, 'acp-bridge.mjs') + '\n');
+fs.symlinkSync(path.resolve('..'), path.join(root, 'apps'), 'dir');
+fs.copyFileSync('bridge/matilda-goals.mts', path.join(output, 'matilda/matilda-goals.mts'));
+fs.copyFileSync('bridge/router/executor/discovery.mts', path.join(output, 'matilda/matilda-sessions.mts'));
+const archive = path.join(scratch, 'bridge-modules.json');
+const args = ['../../scripts/bridge-modules.mjs', 'build', output, archive, process.env.GITHUB_SHA!];
+execFileSync(process.execPath, args, { stdio: 'inherit' });
+const digest = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+args[1] = 'apply';
+execFileSync(process.execPath, [...args, digest], { stdio: 'inherit' });
+fs.appendFileSync(process.env.GITHUB_ENV!, 'ELPIS_MEMORY_COMPILED_BRIDGE=' + path.join(output, 'acp-bridge.mts') + '\n');

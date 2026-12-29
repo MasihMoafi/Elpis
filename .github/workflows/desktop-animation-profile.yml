@@ -184,7 +184,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 50
+          fetch-depth: 120
       - name: Prepare the previous bridge for a matched comparison
         if: inputs.memory_reference != ''
         working-directory: .
@@ -278,6 +278,21 @@ jobs:
       - name: Prepare disposable JavaScript modules
         if: inputs.precompile_bridge
         run: node scripts/prepare-memory-bridge.mts
+      - name: Verify the module installer and run the compiled adapters before measuring
+        if: inputs.precompile_bridge
+        working-directory: .
+        run: |
+          node --test tests/install/install-engine.test.mts
+          (cd apps/elpis-desktop && ELPIS_CHROMIUM=/usr/bin/google-chrome ELPIS_PLAYWRIGHT_PACKAGE=playwright-core \
+            node --test --test-name-pattern="siblings have a direct Map path" tests/sessions-map.test.cts)
+          cd "$(dirname "$ELPIS_MEMORY_COMPILED_BRIDGE")"
+          node --test --test-concurrency=1 test/{sibling-mail,sibling-mail-authorization}.test.mts
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin CI=true ELPIS_MAIL_RUNTIME_REQUIRED=1 A124_ENGINE="$2" "$3" --test test/sibling-mail-runtime.test.mts
+          ' sh "$(id -un)" "${ELPIS_MEMORY_CANDIDATE_ENGINE:-$GITHUB_WORKSPACE/engine/elpis-linux-x86_64}" "$(command -v node)"
+          ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-concurrency=1 test/{delegate-start,approval-review,matilda-mcp,bridge-idle,openai-credits-acp}.test.mts
+          ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" test/openai-credits.test.mts
       - name: Measure complete application trees and compare workloads
         if: "!cancelled()"
         env:
@@ -307,6 +322,13 @@ jobs:
           path: ${{ runner.temp }}/desktop-memory
           if-no-files-found: error
           retention-days: 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: success() && inputs.precompile_bridge
+        with:
+          name: bridge-modules
+          path: ${{ runner.temp }}/bridge-modules.json
+          if-no-files-found: error
+          retention-days: 5
   stream:
     if: inputs.stream_base != ''
     runs-on: ubuntu-24.04

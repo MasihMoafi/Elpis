@@ -133,7 +133,7 @@ for (const mode of modes) {
   const service = spawn(process.execPath, ['--optimize-for-size', entry], { cwd: home, stdio: 'inherit', env: {
     ...env, ACP_BRIDGE_STORE: store, ELPIS_SHARED_BRIDGE: '1', ELPIS_BRIDGE_SOCKET: socket,
   } });
-  const creditModule = pathToFileURL(path.join(path.dirname(entry), 'openai-credits-tools' + path.extname(entry)));
+  const creditModule = pathToFileURL(path.join(path.dirname(entry), 'openai-credits-tools.mts'));
   const credit = spawn(process.execPath, ['--input-type=module', '-e', provider, creditModule.href], {
     env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
@@ -164,7 +164,7 @@ for (const mode of modes) {
         if (pid === engine.pid) pssKiB = pages;
         if (compiled && phase === 'five-chats') {
           const args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0');
-          agents.push(...args.filter(arg => arg.endsWith('/elpis-agents-mcp.mts') || arg.endsWith('/elpis-agents-mcp.mjs')));
+          agents.push(...args.filter(arg => arg.endsWith('/elpis-agents-mcp.mts')));
         }
       });
       assert.ok(pssKiB, 'Selected engine missing from bridge tree');
@@ -172,8 +172,11 @@ for (const mode of modes) {
       assert.ok(backend.count >= 2 && desktop.count >= 3);
       if (phase === 'five-chats') {
         if (compiled) {
-          const expected = path.join(path.dirname(entry), 'elpis-agents-mcp' + path.extname(entry));
+          const expected = path.join(path.dirname(entry), 'elpis-agents-mcp.mts');
           assert.ok(agents.length && agents.every(agent => agent === expected), JSON.stringify(agents));
+          for (const script of [entry, creditModule, expected]) {
+            assert.equal(fs.realpathSync(script).endsWith('.elpis.mjs'), mode === experiment);
+          }
           console.log('verified modules', mode, entry, creditModule.href, expected);
         }
         const executable = path.basename(mode === 'node' ? process.execPath : native);

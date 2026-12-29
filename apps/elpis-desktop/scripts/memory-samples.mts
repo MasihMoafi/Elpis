@@ -38,9 +38,7 @@ export function measure(root: number, proc = '/proc', observe?: (pid: number, pa
     observe?.(pid, pages);
     const args = fs.readFileSync(`${proc}/${pid}/cmdline`, 'utf8').split('\0');
     const kind = /(?:^| )--type=([a-z-]+)/.exec(args.join(' '))?.[1];
-    const entry = path.basename(args.find(arg => /\.m[jt]s$/.test(arg)) ?? args[0]!).split(' ')[0]!;
-    // Keep source and generated modules under one role, while verifying the actual entry separately.
-    const label = kind ?? entry.replace(/^(acp-bridge|elpis-agents-mcp|openai-credits-tools)\.mjs$/, '$1.mts');
+    const label = kind ?? path.basename(args.find(arg => arg.endsWith('.mts')) ?? args[0]!).split(' ')[0]!;
     const bucket = pagesKiB[label] ??= { total: 0, anonymous: 0, file: 0, shared: 0 };
     for (const key of ['total', 'anonymous', 'file', 'shared'] as const) bucket[key] += pages[key];
     kib += pages.total;
