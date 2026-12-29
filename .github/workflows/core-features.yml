@@ -21,7 +21,10 @@ jobs:
           ffmpeg=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')
           mkdir preview
           video=website/assets/technical/map-tour.mp4
-          "$ffmpeg" -v error -i "$video" -vf 'fps=15,scale=1040:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full:reserve_transparent=1[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle' -loop 0 preview/map-tour.gif
+          "$ffmpeg" -v error -i "$video" -vf 'fps=15,scale=1040:640:flags=lanczos' -c:v libwebp_anim -loop 0 -q:v 84 -compression_level 5 preview/map-tour.webp &
+          web=$!
+          "$ffmpeg" -v error -i "$video" -vf 'fps=12,scale=860:528:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle' -loop 0 preview/map-tour.gif
+          wait "$web"
           "$ffmpeg" -v error -i preview/map-tour.gif -vf 'fps=1,scale=310:-1,tile=3x4:padding=3:margin=3:color=white' -frames:v 1 preview/frames.jpg
           ls -lh preview
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
