@@ -96,3 +96,28 @@ test('a replayed question uses its latest source and respects a split answer env
   assert.deepEqual(cards.map(q => q.question), ['Which language?']);
   assert.equal(cards[0]?.source, updated);
 });
+
+test('only the typed reply counts across attachment formats, duplicate receipts and ordinary quotes', async () => {
+  const { attachmentInput } = await import('../bridge/attachments.mts');
+  const { PORTRAIT_ATTACHMENT_NAME, PORTRAIT_INSTRUCTIONS } = await import('../bridge/matilda-portrait.cts');
+  const text = questionReplyMessage([{ questionItemId: '["request_user_input_async","m",0]', question: 'Audience?', answer: 'Students' }]);
+  const typed = { type: 'text', text };
+  const file = attachmentInput('', [{ id: 'doc', type: 'text', mimeType: 'text/plain', name: 'notes.txt', text: 'سلام' }])[0]!;
+  assert.ok(file.type === 'text');
+  const portrait = { type: 'text', text: 'File: ' + PORTRAIT_ATTACHMENT_NAME + '\n' + PORTRAIT_INSTRUCTIONS };
+  type Block = { type: string; text?: string; [key: string]: unknown };
+  const pending = (...content: Block[]) => {
+    const answer = { ...user('reply', ''), item: { ...user('reply', '').item, content } };
+    return pendingQuestions([answer, ask, answer, answer]).map(q => q.question);
+  };
+  for (const extra of [portrait, file, { type: 'text', text: file.text, textElements: file.text_elements }])
+    assert.deepEqual(pending(typed, extra), ['Language?']);
+  for (const content of [
+    [{ type: 'text', text: 'I quoted this:' }, typed, portrait],
+    [typed, { type: 'text', text: 'ordinary suffix' }],
+    [typed, { type: 'text', text: 'File: Reply portrait.txt\nnot metadata' }],
+    [typed, { ...file, text: file.text + ' more words' }],
+    [{ type: 'text', text: text + '\n' + portrait.text }],
+    [{ type: 'text', text: '>' + text }, portrait],
+  ]) assert.deepEqual(pending(...content), ['Audience?', 'Language?']);
+});

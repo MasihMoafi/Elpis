@@ -628,3 +628,52 @@ test('sending a separate message preserves an unanswered question and its draft'
   assert.equal(f.posts.find(post => post.path.endsWith('/turns'))?.body.text, 'Keep the headline short');
   assert.deepEqual(f.errors, []);
 });
+
+test('pinned Love Spot Other answer with portrait context stays answered through live replay and reload', async t => {
+  const { attachmentInput } = await import('../bridge/attachments.mts');
+  const { prepareLoveSpotTurn } = await import('../bridge/server-love-spot.mts');
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const history: object[] = [];
+  const f = await using(t, {
+    running: true,
+    chat: [['initial', 'Prepare a note', 'Ready.', [ask]], ['t4', 'Continue', 'Reviewing.', history]],
+    routes: {
+      '/api/love-spot/companion': () => ({ pinned: true, threadId: 'chat-a', face: FACE_DATA_URL, reason: '' }),
+      '/api/threads/chat-a/steer': () => ({ turnId: 't4' }),
+    },
+  });
+  const other = 'Independent readers';
+  const card = cardOf(f);
+  await f.composer.fill('Keep my draft');
+  await card.getByRole('textbox', { name: 'Other answer: Which audience?' }).fill(other);
+  await submitAnswer(f, 'steer');
+  const sends = () => f.posts.filter(post => /\/(turns|steer)$/.test(post.path));
+  const body = sends()[0]!.body;
+  assert.equal(body.text, envelope([{ ...audience, answer: other }]));
+  const input: Record<string, unknown> = { ...body };
+  const store = { chat: async () => 'chat-a', linkedEffort: async () => null, matildaSettings: async () => ({ replies: true }) };
+  await prepareLoveSpotTurn(store as unknown as Parameters<typeof prepareLoveSpotTurn>[0], 'chat-a', 'steer', input);
+  const content = attachmentInput(input.text, input.attachments);
+  assert.equal(content.length, 2);
+  assert.match((content[1] as { text: string }).text, /^File: Reply portrait\.txt\n/);
+  const record = { id: 'received', type: 'userMessage', content };
+  emitItem(f, record);
+  emitItem(f, record);
+  emitItem(f, { type: 'agentMessage', id: 'ack', text: 'Receipt confirmed.' });
+  await f.page.getByText('Receipt confirmed.', { exact: true }).waitFor();
+  await f.page.locator('.message.user').getByText(other, { exact: true }).waitFor();
+  await f.page.locator('.async-questions').waitFor({ state: 'detached' });
+  assert.equal(await f.composer.inputValue(), 'Keep my draft');
+  const { captureReview } = require('./controls.cts');
+  await captureReview(f.page, 'answer-live');
+  history.push(record, { ...record, id: 'second' }, { ...record, id: 'third' });
+  await f.page.reload();
+  await f.open('chat-a');
+  const answers = f.page.locator('.message.user').getByText(other, { exact: true });
+  await answers.nth(2).waitFor();
+  assert.equal(await answers.count(), 3);
+  assert.equal(await f.page.locator('.async-questions').count(), 0);
+  assert.equal(sends().length, 1);
+  await captureReview(f.page, 'answer-reloaded');
+  assert.deepEqual(f.errors, []);
+});
