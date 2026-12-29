@@ -100,11 +100,12 @@ impl Profile {
         })
     }
 
+    pub fn directory_path(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.directory.as_raw_fd()))
+    }
+
     fn path(&self) -> PathBuf {
-        PathBuf::from(format!(
-            "/proc/self/fd/{}/workspace.json",
-            self.directory.as_raw_fd()
-        ))
+        self.directory_path().join("workspace.json")
     }
 
     fn revision(&self) -> io::Result<Option<(u64, i64, i64)>> {
