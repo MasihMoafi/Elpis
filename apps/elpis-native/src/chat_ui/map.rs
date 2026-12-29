@@ -264,7 +264,7 @@ fn diagram<'a>(
     };
     let bridge = Rect::from_center_size(pos2(center, y), vec2(gap, 42.0));
     let hit = ui
-        .interact(bridge, ui.id().with("messages"), Sense::click())
+        .interact(bridge, ui.scope_id().with("messages"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Inspect messages between these agents");
     hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &caption));
