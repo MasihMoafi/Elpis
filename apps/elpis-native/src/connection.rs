@@ -62,10 +62,11 @@ impl Backend {
         };
         let (sender, receiver) = mpsc::sync_channel(1);
         let repaint = ctx.clone();
+        let mode = state.mode;
         let launch = std::thread::Builder::new()
             .name("engine-startup".into())
             .spawn(move || {
-                let result = Engine::open(&binary, &directory, &project, repaint.clone());
+                let result = Engine::open(&binary, &directory, &project, mode, repaint.clone());
                 let _ = sender.send(result);
                 repaint.request_repaint();
             });

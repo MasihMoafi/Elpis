@@ -1,4 +1,4 @@
-use crate::session::{Command, Event, Message};
+use crate::session::{Command, Event, Message, Mode};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -43,7 +43,7 @@ impl Chat {
 pub struct ChatState {
     pub chats: Vec<Chat>,
     pub selected: usize,
-    pub mode: String,
+    pub mode: Mode,
     pub status: String,
     pub connected: bool,
     pub dirty: bool,
@@ -52,7 +52,7 @@ pub struct ChatState {
 }
 
 impl ChatState {
-    pub fn new(mode: String, mut chats: Vec<Chat>, selected: usize) -> Self {
+    pub fn new(mode: Mode, mut chats: Vec<Chat>, selected: usize) -> Self {
         let mut dirty = selected >= chats.len();
         for chat in &mut chats {
             if chat.busy {
@@ -195,6 +195,12 @@ impl ChatState {
             chat.messages.pop();
             if chat.messages.is_empty() {
                 chat.title = "New chat".into();
+                // FX only persists a session on its first prompt. A cancelled
+                // binding must not trap this draft on a missing session.
+                if self.mode == Mode::Fx && chat.thread.take().is_some() {
+                    chat.history = HistoryState::Unopened;
+                    self.commands.push(Command::Stop { id: id.to_owned() });
+                }
             }
         }
         self.finish(index);
@@ -364,7 +370,7 @@ mod tests {
     use super::*;
 
     fn session() -> ChatState {
-        let mut state = ChatState::new("test".into(), vec![], 0);
+        let mut state = ChatState::new(Mode::Server, vec![], 0);
         state.event(Event::Ready);
         state.chats[0].draft = "  سلام\nworld ".into();
         state
@@ -566,7 +572,7 @@ mod tests {
         state.send();
         state.chats[0].draft = "next".into();
         let saved = serde_json::to_string(&state.chats).unwrap();
-        let mut restored = ChatState::new("test".into(), serde_json::from_str(&saved).unwrap(), 0);
+        let mut restored = ChatState::new(Mode::Server, serde_json::from_str(&saved).unwrap(), 0);
         for session in [&mut state, &mut restored] {
             session.event(Event::Disconnect {
                 text: "Offline".into(),
@@ -617,6 +623,20 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_an_unprompted_fx_chat_recovers_a_sendable_draft() {
+        let mut state = session();
+        state.mode = Mode::Fx;
+        let id = state.chats[0].id.clone();
+        state.send();
+        state.take_commands();
+        state.event(Event::Bound { id: id.clone(), thread: "temporary".into() });
+        state.stop();
+        assert_eq!(state.take_commands(), [Command::Stop { id }]);
+        assert!(state.chats[0].thread.is_none());
+        assert!(state.can_send());
+    }
+
+    #[test]
     fn large_workspace_opens_only_the_selected_chat_and_reuses_loaded_history() {
         let chats = (0..1000)
             .map(|index| Chat {
@@ -625,7 +645,7 @@ mod tests {
                 ..Chat::default()
             })
             .collect();
-        let mut state = ChatState::new("test".into(), chats, 999);
+        let mut state = ChatState::new(Mode::Server, chats, 999);
         state.event(Event::Ready);
         assert_eq!(
             state.take_commands(),
@@ -656,7 +676,7 @@ mod tests {
             draft: "draft".into(),
             ..Chat::default()
         });
-        let mut state = ChatState::new("test".into(), chats.into(), 1);
+        let mut state = ChatState::new(Mode::Server, chats.into(), 1);
         state.chats[1].draft = "typed while connecting".into();
         state.send();
         assert!(state.take_commands().is_empty());

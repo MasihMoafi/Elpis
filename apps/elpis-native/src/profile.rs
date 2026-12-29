@@ -1,5 +1,5 @@
 use crate::chat_state::Chat;
-use crate::session::Message;
+use crate::session::{Message, Mode};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -13,7 +13,7 @@ pub struct Profile {
     directory: File,
     snapshot: Cell<Option<(u64, i64, i64)>>,
     project: PathBuf,
-    demo: bool,
+    mode: Mode,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -22,6 +22,8 @@ struct Workspace<T> {
     version: u32,
     project: PathBuf,
     demo: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fx: bool,
     selected: usize,
     chats: Vec<T>,
 }
@@ -61,7 +63,7 @@ fn validate(chats: &[Chat], selected: usize, demo: bool) -> io::Result<()> {
 }
 
 impl Profile {
-    pub fn open(dir: &Path, project: &Path, demo: bool) -> io::Result<Self> {
+    pub fn open(dir: &Path, project: &Path, mode: Mode) -> io::Result<Self> {
         let project = project.canonicalize()?;
         if !project.is_dir() {
             return Err(invalid("Expected a project directory"));
@@ -95,7 +97,7 @@ impl Profile {
         Ok(Self {
             directory,
             project,
-            demo,
+            mode,
             snapshot: Cell::new(None),
         })
     }
@@ -129,11 +131,14 @@ impl Profile {
         if workspace.version != 1 {
             return Err(invalid("Unsupported workspace version"));
         }
-        if workspace.project != self.project || workspace.demo != self.demo {
+        if workspace.project != self.project
+            || workspace.demo != (self.mode == Mode::Demo)
+            || workspace.fx != (self.mode == Mode::Fx)
+        {
             return Err(invalid("Profile belongs to another project or mode"));
         }
-        validate(&workspace.chats, workspace.selected, self.demo)?;
-        if !self.demo && workspace.chats.iter().any(|chat| !chat.messages.is_empty()) {
+        validate(&workspace.chats, workspace.selected, self.mode == Mode::Demo)?;
+        if self.mode != Mode::Demo && workspace.chats.iter().any(|chat| !chat.messages.is_empty()) {
             return Err(invalid("Engine messages must come from the engine"));
         }
         self.snapshot.set(revision);
@@ -141,11 +146,12 @@ impl Profile {
     }
 
     pub fn save(&self, chats: &[Chat], selected: usize) -> io::Result<()> {
-        validate(chats, selected, self.demo)?;
+        validate(chats, selected, self.mode == Mode::Demo)?;
         let workspace = Workspace {
             version: 1,
             project: self.project.clone(),
-            demo: self.demo,
+            demo: self.mode == Mode::Demo,
+            fx: self.mode == Mode::Fx,
             selected,
             chats: chats
                 .iter()
@@ -156,7 +162,7 @@ impl Profile {
                     busy: chat.busy,
                     thread: chat.thread.as_deref(),
                     pending: chat.pending.as_deref(),
-                    messages: if self.demo { &chat.messages } else { &[] },
+                    messages: if self.mode == Mode::Demo { &chat.messages } else { &[] },
                 })
                 .collect(),
         };
@@ -208,12 +214,32 @@ mod tests {
         }
 
         fn open(&self, demo: bool) -> io::Result<Profile> {
-            Profile::open(&self.0.join("profile"), &self.0, demo)
+            Profile::open(&self.0.join("profile"), &self.0, if demo { Mode::Demo } else { Mode::Server })
         }
 
         fn file(&self) -> PathBuf {
             self.0.join("profile/workspace.json")
         }
+    }
+
+    #[test]
+    fn provider_profiles_cannot_reuse_another_engines_threads() {
+        let fixture = Fixture::new();
+        let dir = fixture.0.join("profile");
+        let store = Profile::open(&dir, &fixture.0, Mode::Fx).unwrap();
+        let chat = Chat {
+            id: "one".into(),
+            thread: Some("saved-session".into()),
+            draft: "unsent".into(),
+            ..Chat::default()
+        };
+        store.save(&[chat], 0).unwrap();
+        drop(store);
+        for demo in [false, true] {
+            assert!(fixture.open(demo).unwrap().load().is_err());
+        }
+        let restored = Profile::open(&dir, &fixture.0, Mode::Fx).unwrap();
+        assert_eq!(restored.load().unwrap().0[0].draft, "unsent");
     }
 
     impl Drop for Fixture {
@@ -268,7 +294,7 @@ mod tests {
         assert!(fixture.open(false).and_then(|p| p.load()).is_err());
         let dir = file.parent().unwrap();
         assert!(
-            Profile::open(dir, dir, true)
+            Profile::open(dir, dir, Mode::Demo)
                 .and_then(|p| p.load())
                 .is_err()
         );
@@ -296,7 +322,7 @@ mod tests {
         let fixture = Fixture::new();
         let link = fixture.0.join("alias");
         symlink(&fixture.0, &link).unwrap();
-        assert!(Profile::open(&link.join(""), &fixture.0, true).is_err());
+        assert!(Profile::open(&link.join(""), &fixture.0, Mode::Demo).is_err());
         let profile = fixture.open(true).unwrap();
         profile.save(&chats(), 1).unwrap();
         let file = fixture.file();

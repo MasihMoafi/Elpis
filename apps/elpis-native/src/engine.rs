@@ -1,5 +1,5 @@
 use crate::protocol::Protocol;
-use crate::session::{Command, Event};
+use crate::session::{Command, Event, Mode};
 use eframe::egui;
 use serde_json::Value;
 use std::fs;
@@ -80,6 +80,7 @@ impl Engine {
         binary: &Path,
         profile: &Path,
         project: &Path,
+        mode: Mode,
         ctx: egui::Context,
     ) -> io::Result<Self> {
         let profile = fs::canonicalize(profile)?;
@@ -97,10 +98,24 @@ impl Engine {
         }
         let (input, stdin) = UnixStream::pair()?;
         let (output, stdout) = UnixStream::pair()?;
-        let child = std::process::Command::new(binary)
-            .args(["app-server", "--listen", "stdio://"])
+        let mut child = std::process::Command::new(binary);
+        child.env_clear();
+        let protocol = match mode {
+            Mode::Server => {
+                child.args(["app-server", "--listen", "stdio://"]);
+                Wire::Server(Protocol::new(project.to_owned()))
+            }
+            Mode::Fx => {
+                child.arg("acp")
+                    .env("FX_PERMISSION_MODE", "ask")
+                    .env("FX_SOUND", "0")
+                    .env("FX_AUTO_UPGRADE", "0");
+                Wire::Fx(crate::fx::Protocol::new(project.to_owned()))
+            }
+            Mode::Demo => return Err(io::Error::other("The demo does not use a process.")),
+        };
+        let child = child
             .current_dir(project)
-            .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", home)
             .env("ELPIS_HOME", &engine)
@@ -124,7 +139,6 @@ impl Engine {
         let signal = wake.clone();
         let stopping = Arc::new(AtomicBool::new(false));
         let shutdown = stopping.clone();
-        let project = project.to_owned();
         let worker = thread::Builder::new().spawn(move || {
             let result = thread::scope(|scope| {
                 // Reap the server before joining either potentially blocked socket thread.
@@ -166,7 +180,7 @@ impl Engine {
                     wake: awake,
                     stopping: shutdown,
                 };
-                run(Protocol::new(project), inbox, writes, &publish, &ctx)
+                run(protocol, inbox, writes, &publish, &ctx)
             });
             let event = match result {
                 Ok(None) => return,
@@ -223,8 +237,14 @@ impl Drop for Engine {
     }
 }
 
+// Both engines use the same bounded transport and shutdown path.
+enum Wire {
+    Server(Protocol),
+    Fx(crate::fx::Protocol),
+}
+
 fn run(
-    mut protocol: Protocol,
+    mut protocol: Wire,
     inbox: Inbox,
     writes: SyncSender<Vec<u8>>,
     publish: &SyncSender<Event>,
@@ -232,10 +252,16 @@ fn run(
 ) -> Result<Option<Event>, &'static str> {
     let mut ready = false;
     let mut pending = Vec::<(Value, Instant)>::new();
-    let mut batch = (vec![protocol.initialize()], Vec::new());
+    let init = match &mut protocol {
+        Wire::Server(server) => server.initialize(),
+        Wire::Fx(fx) => fx.initialize(),
+    };
+    let mut batch = (vec![init], Vec::new());
     loop {
         for request in batch.0 {
-            if let (Some(id), Some(method)) = (request.get("id"), request.get("method")) {
+            if let (Some(id), Some(method)) = (request.get("id"), request.get("method"))
+                && method != "session/prompt"
+            {
                 if pending.len() >= MAX_PENDING {
                     return Err("Too many unanswered engine requests.");
                 }
@@ -280,7 +306,10 @@ fn run(
                 && let Ok(command) = inbox.commands.try_recv()
             {
                 let prompt = matches!(command, Command::Send { .. });
-                let output = protocol.command(command);
+                let output = match &mut protocol {
+                    Wire::Server(server) => server.command(command),
+                    Wire::Fx(fx) => fx.command(command),
+                };
                 if prompt && output.0.is_empty() && output.1.is_empty() {
                     return Err("The engine could not accept this message.");
                 }
@@ -294,7 +323,10 @@ fn run(
                     {
                         pending.retain(|(request, _)| request != id);
                     }
-                    break protocol.receive(message);
+                    break match &mut protocol {
+                        Wire::Server(server) => server.receive(message),
+                        Wire::Fx(fx) => fx.receive(message),
+                    };
                 }
                 Err(TryRecvError::Disconnected) => return Err("Engine disconnected."),
                 Err(TryRecvError::Empty) => {}
@@ -340,6 +372,7 @@ mod tests {
                 &self.0.join("server"),
                 &self.0,
                 &self.0,
+                Mode::Server,
                 egui::Context::default(),
             )
         }
@@ -484,7 +517,7 @@ mod tests {
         };
         let worker = thread::spawn(move || {
             let result = run(
-                Protocol::new(PathBuf::from("/")),
+                Wire::Server(Protocol::new(PathBuf::from("/"))),
                 inbox,
                 writes,
                 &publish,

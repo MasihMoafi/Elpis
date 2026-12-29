@@ -81,7 +81,7 @@ pub fn render(ui: &mut Ui, state: &mut ChatState, surface: Surface) -> Option<Ac
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(&state.mode)
+                    RichText::new(state.mode.label())
                         .size(12.0)
                         .color(theme.accent_text),
                 );

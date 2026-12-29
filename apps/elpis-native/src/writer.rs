@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn held_write_preserves_the_latest_edit_without_copying_engine_history() {
-        let mut state = ChatState::new("test".into(), vec![], 0);
+        let mut state = ChatState::new(crate::session::Mode::Server, vec![], 0);
         state.event(Event::Ready);
         state.chats[0].messages.push(Message {
             role: "user".into(),

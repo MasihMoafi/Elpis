@@ -5,6 +5,7 @@ mod chat_ui;
 mod connection;
 mod demo;
 mod engine;
+mod fx;
 mod history;
 mod profile;
 mod protocol;
@@ -19,11 +20,11 @@ use connection::Backend;
 use demo::Demo;
 use eframe::egui;
 use profile::Profile;
-use session::{Command, Event};
+use session::{Command, Event, Mode};
 use std::path::PathBuf;
 
 const USAGE: &str =
-    "elpis-native --profile DIR [--project DIR] [--light] (--demo | --engine ABSOLUTE_PATH)";
+    "elpis-native --profile DIR [--project DIR] [--light] (--demo | --engine ABSOLUTE_PATH | --fx ABSOLUTE_PATH)";
 
 struct Desktop {
     surface: Surface,
@@ -224,11 +225,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut directory = None;
     let mut project = None;
     let mut engine = None;
-    let mut demo = false;
+    let mut mode = None;
     let mut light = false;
     while let Some(flag) = args.next() {
         match flag.to_str() {
-            Some("--demo") if !demo => demo = true,
+            Some("--demo") if mode.is_none() => mode = Some(Mode::Demo),
             Some("--light") if !light => light = true,
             Some("--profile") if directory.is_none() => {
                 directory = Some(PathBuf::from(args.next().ok_or(USAGE)?))
@@ -236,7 +237,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("--project") if project.is_none() => {
                 project = Some(PathBuf::from(args.next().ok_or(USAGE)?))
             }
-            Some("--engine") if engine.is_none() => {
+            Some(flag @ ("--engine" | "--fx")) if mode.is_none() => {
+                mode = Some(if flag == "--fx" { Mode::Fx } else { Mode::Server });
                 engine = Some(PathBuf::from(args.next().ok_or(USAGE)?))
             }
             Some("--help" | "-h") => {
@@ -246,15 +248,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(USAGE.into()),
         }
     }
-    if demo == engine.is_some() || engine.as_ref().is_some_and(|path| !path.is_absolute()) {
+    let mode = mode.ok_or(USAGE)?;
+    if engine.as_ref().is_some_and(|path| !path.is_absolute()) {
         return Err(USAGE.into());
     }
     let directory = directory.ok_or(USAGE)?;
     let project = project.unwrap_or(std::env::current_dir()?).canonicalize()?;
-    let profile = Profile::open(&directory, &project, demo)?;
+    let profile = Profile::open(&directory, &project, mode)?;
     let (chats, selected) = profile.load()?;
-    let mode = if demo { "Offline demo" } else { "Read-only" };
-    let mut state = ChatState::new(mode.into(), chats, selected);
+    let mut state = ChatState::new(mode, chats, selected);
     let project_name = project
         .file_name()
         .unwrap_or(project.as_os_str())
@@ -288,7 +290,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 notice: None,
                 state,
                 backend,
-                writer: writer::Writer::start(profile, demo, cc.egui_ctx.clone())?,
+                writer: writer::Writer::start(profile, mode == Mode::Demo, cc.egui_ctx.clone())?,
                 manual_save: false,
                 quitting: false,
                 discard: false,

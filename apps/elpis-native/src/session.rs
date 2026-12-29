@@ -1,6 +1,23 @@
 //! Commands and events belong to a local chat. Engine identifiers stay separate.
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Demo,
+    Server,
+    Fx,
+}
+
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Demo => "Offline demo",
+            Self::Server => "Read-only",
+            Self::Fx => "FX",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub role: String,
