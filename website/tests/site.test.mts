@@ -66,13 +66,25 @@ test("current public media and evidence links resolve locally", async () => {
 test("the README demos exist and download instructions match the packaged release", async () => {
   const readme = await read("../readme.md");
   for (const asset of [
-    "plan-tour.webm", "map-guide.webm", "map-overview.png", "ledger-path.png",
+    "plan-tour.webm", "map-guide.webm", "map-team.png", "map-tour.mp4", "ledger-path.png",
     "ledger-checklist.png", "codebase-changes.png", "trajectory-usage.png",
   ]) {
     const file = "website/assets/technical/" + asset;
     assert.ok(readme.includes("](" + file + ")"), file);
     assert.ok(existsSync(new URL("../" + file, root)), file);
   }
+  // Check embedded artwork as well as the larger recordings opened from the guide.
+  for (const asset of [
+    "apps/elpis-desktop/desktop/elpis-icon.png", "website/assets/technical/map-tour.webp",
+    "website/assets/technical/elpis-demo.gif", "website/assets/technical/workflows-team.gif",
+    "docs/assets/core-features/release-ledger.gif", "docs/assets/core-features/board.gif",
+    "docs/assets/core-features/team-map.gif", "docs/assets/core-features/trajectory.gif",
+    "docs/assets/core-features/observability.gif",
+  ]) {
+    assert.ok(readme.includes('src="' + asset + '"') || readme.includes("](" + asset + ")"), asset);
+    assert.ok(existsSync(new URL("../" + asset, root)), asset);
+  }
+  assert.ok(!readme.includes("map-overview.png"), "The old eight-strip Map is unreadable at README width");
   // The installer can target a published version while the app version moves ahead.
   const version = (await read("../scripts/install-elpis.sh")).match(/ELPIS_RELEASE_VERSION:-v([0-9.]+)\}/)?.[1];
   assert.ok(version);
