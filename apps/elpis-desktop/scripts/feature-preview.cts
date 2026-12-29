@@ -53,15 +53,18 @@ async function capture(name) {
     const clip={x:Math.ceil(r.x),y:Math.ceil(r.y),width:Math.floor(r.width),height:Math.floor(r.height)};
     console.log('Map bounds',clip);
     // Set up the canvas with native panning. Leave room below both connections for the inspector.
+    await p.mouse.move(clip.x+clip.width/2,clip.y+clip.height/2);
+    await p.mouse.wheel(0,92);
+    await p.waitForTimeout(340);
     const startX=clip.x+clip.width*.60,startY=clip.y+clip.height-52;
     await p.mouse.move(startX,startY);
     await p.mouse.down();
-    await p.mouse.move(startX,startY-clip.height/2+84,{steps:15});
+    await p.mouse.move(startX+12,startY-clip.height/2+88,{steps:15});
     await p.mouse.up();
     await p.waitForTimeout(300);
     await p.screenshot({path:'preview/workspace.png'});
     await fs.mkdir(name);
-    let count=0,x=clip.x+clip.width*.37,y=clip.y+clip.height*.38;
+    let count=0,x=clip.x+clip.width*.32,y=clip.y+clip.height*.31;
     await p.evaluate(()=>{
       const cursor=document.createElement('div');
       cursor.id='demo-pointer';
@@ -157,6 +160,10 @@ async function capture(name) {
       await p.screenshot({clip,path:'preview/answer.png'});
       const info=await p.evaluate(()=>[...document.querySelectorAll('.react-flow__node,.react-flow__controls,[aria-label="Message exchange"]')].map(el=>{const r=el.getBoundingClientRect();return [el.classList[0],r.x,r.y,r.width,r.height]}));
       console.log('Bounds after reply',JSON.stringify(info));
+      const [card,other,controls,inspector]=info;
+      assert.ok(card[1]>controls[1]+controls[3]+20,'Zoom controls must clear the return path');
+      assert.ok(other[1]+other[3]+16 < clip.x+clip.width);
+      assert.ok(card[2]+card[4]+32 < inspector[2]);
       await shot(35);
       await p.keyboard.press('Escape');
       await panel.waitFor({state:'detached'});
