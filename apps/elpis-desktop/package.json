@@ -67,7 +67,7 @@
     "katex": "$katex"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "2.15.0",
+    "@agentclientprotocol/sdk": "2.16.1",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@tailwindcss/postcss": "4.3.5",
     "@types/jsdom": "30.0.0",
@@ -81,7 +81,7 @@
     "jest-mock": "30.5.2",
     "jscpd": "5.4.4",
     "jsdom": "31.3.0",
-    "oxlint": "1.98.0",
+    "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",
     "playwright-core": "1.66.1",
     "tailwindcss": "4.3.5",
