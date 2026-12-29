@@ -114,7 +114,7 @@ Elpis keeps OpenAI Codex's Rust turn loop, tool execution, patch handling, sessi
 3. Eligible outputs go to a separate optimizer call (`gpt-5.6-luna` by default, with a 180-second inactivity timeout) under a strict JSON schema requiring `compact` or `unchanged` for every call ID.
 4. Validation is all-or-nothing: a missing, duplicate, or invalid call ID rejects the batch, returns the raw outputs, and disables Smart Prune for the rest of that turn. A `compact` decision is accepted only when it saves at least 256 tokens and at least 20 percent.
 5. Before admission, `codex-rs/core/src/session/smart_prune_audit.rs` writes the exact original and compacted output into a private `.pending-*` directory, fsyncs the record, publishes it with an atomic rename under `logs/smart-prune/admissions`, and attaches a SHA-256 source pointer.
-6. The admitted output is appended after the existing history prefix. Because that prefix never changes, provider prompt caching stays intact.
+6. Elpis appends the result without rewriting earlier messages. Shortening a new tool result preserves the existing prompt prefix. A [cache hit](https://developers.openai.com/api/docs/guides/prompt-caching/) depends on the provider finding a matching entry.
 
 ## The desktop app
 
@@ -235,6 +235,13 @@ Findings:
 The **Context Ledger** (`Tab`; during an active turn, `Alt+C` always toggles it) lists admitted goals, rules,
 memory, and other portable sources with their byte sizes and capped character-derived estimates. Toggling a row
 writes `admission.toml`, which controls what the next turn receives.
+
+[Try the example](https://elpis.masihmoafi.com/#context). Choose **Show instruction files**, then turn off **Project AGENTS.md**.
+Check which files stay included and how the estimated token count changes. The example sends no prompt.
+
+In a live conversation, [excluding a source](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/docs/context.md#1-admission-requirements)
+can change an earlier instruction section in the next request. That can reduce cache reuse.
+It does not revoke access to the file or retract anything already sent.
 
 Development rules are ordinary Markdown Ledger rows, not skills: newly discovered rules start included and an
 explicit exclusion persists. A nonempty configured development-rule root list replaces the managed fallback; an
@@ -431,7 +438,7 @@ regenerated from the recorded metrics by `python3 scripts/refresh-public-evidenc
 
 **Historical overhead, retained for comparison:**
 
-Pruning adds an auxiliary model call sequenced against the main agent, and rewriting history invalidates the provider's cached prefix. Both costs are real. The figures below are configured historical runs with automatic pruning enabled under the superseded high-frequency setup; they bound that configuration's penalty rather than describe the current default: 730,810 auxiliary tokens spent to reclaim 605,377 context tokens (0.83 reclaimed per spent token).
+An older configuration ran the optimizer frequently. Each optimization added a model call. Rewriting earlier messages can also reduce cache reuse. In those runs, the optimizer spent 730,810 tokens to reclaim 605,377 context tokens (0.83 reclaimed per token spent). These figures describe that configuration.
 
 ![What Pruning Spent to Hold That Window (41-Pass Breakdown)](docs/assets/elpis-what-pruning-spent.svg)
 

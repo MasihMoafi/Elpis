@@ -1,4 +1,4 @@
-<!-- README/article/template SHA256: 1f0e378ebe4eac82a9c9f60532fc6108a5a3ab2091305910525d17bc7a4cb0d7 -->
+<!-- README/article/template SHA256: a85f4996485d7f8c950743f744486cefc4fa11987b84f098fb311e32c68ba7ad -->
 <!doctype html>
 <html lang="en" data-theme="elpis">
 <head>
@@ -303,9 +303,10 @@ exact original and compacted output into a private
 <code>.pending-*</code> directory, fsyncs the record, publishes it with
 an atomic rename under <code>logs/smart-prune/admissions</code>, and
 attaches a SHA-256 source pointer.</li>
-<li>The admitted output is appended after the existing history prefix.
-Because that prefix never changes, provider prompt caching stays
-intact.</li>
+<li>Elpis appends the result without rewriting earlier messages.
+Shortening a new tool result preserves the existing prompt prefix. A <a
+href="https://developers.openai.com/api/docs/guides/prompt-caching/">cache
+hit</a> depends on the provider finding a matching entry.</li>
 </ol>
 <h2 id="the-desktop-app">The desktop app</h2>
 <p>The Electron desktop app and the terminal share a Rust engine and a
@@ -445,6 +446,15 @@ rules, memory, and other portable sources with their byte sizes and
 capped character-derived estimates. Toggling a row writes
 <code>admission.toml</code>, which controls what the next turn
 receives.</p>
+<p><a href="https://elpis.masihmoafi.com/#context">Try the example</a>.
+Choose <strong>Show instruction files</strong>, then turn off
+<strong>Project AGENTS.md</strong>. Check which files stay included and
+how the estimated token count changes. The example sends no prompt.</p>
+<p>In a live conversation, <a
+href="https://github.com/MasihMoafi/Elpis/blob/v0.5.5/docs/context.md#1-admission-requirements">excluding
+a source</a> can change an earlier instruction section in the next
+request. That can reduce cache reuse. It does not revoke access to the
+file or retract anything already sent.</p>
 <p>Development rules are ordinary Markdown Ledger rows, not skills:
 newly discovered rules start included and an explicit exclusion
 persists. A nonempty configured development-rule root list replaces the
@@ -736,13 +746,11 @@ href="./assets/technical/current-evidence-20260909.json">chart data and
 provenance</a> are regenerated from the recorded metrics by
 <code>python3 scripts/refresh-public-evidence.py</code>.</p>
 <p><strong>Historical overhead, retained for comparison:</strong></p>
-<p>Pruning adds an auxiliary model call sequenced against the main
-agent, and rewriting history invalidates the provider's cached prefix.
-Both costs are real. The figures below are configured historical runs
-with automatic pruning enabled under the superseded high-frequency
-setup; they bound that configuration's penalty rather than describe the
-current default: 730,810 auxiliary tokens spent to reclaim 605,377
-context tokens (0.83 reclaimed per spent token).</p>
+<p>An older configuration ran the optimizer frequently. Each
+optimization added a model call. Rewriting earlier messages can also
+reduce cache reuse. In those runs, the optimizer spent 730,810 tokens to
+reclaim 605,377 context tokens (0.83 reclaimed per token spent). These
+figures describe that configuration.</p>
 <p><img src="./assets/technical/elpis-what-pruning-spent.svg"
 alt="What Pruning Spent to Hold That Window (41-Pass Breakdown)" /></p>
 <h3 id="rq5-forensic-auditability">RQ5: Forensic Auditability</h3>
