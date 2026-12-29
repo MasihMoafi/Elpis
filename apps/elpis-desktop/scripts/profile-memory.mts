@@ -49,7 +49,11 @@ if (compiled) {
   assert.ok(!reference && !referenceRenderer && path.isAbsolute(compiled), 'Change only the bridge format');
 }
 const experiment = reference || referenceRenderer || candidateEngine ? 'candidate' : 'rust-trim';
-const modes = ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
+const replica = process.env.ELPIS_MEMORY_REPLICA;
+if (replica) assert.ok(compiled && ['1', '2'].includes(replica));
+const modes = replica
+  ? Array.from({ length: 12 }, (_, i) => (i + Number(replica)) % 2 ? ['rust', experiment] : [experiment, 'rust']).flat()
+  : ['node', 'rust', experiment, 'rust', experiment, 'node', experiment, 'node', 'rust'];
 // Only the disposable app roots receive this override. Leave the driver and launcher defaults alone.
 const tuning = 'glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=65536';
 // Follow one engine throughout a trial. Never combine a restarted process with earlier readings.
@@ -195,38 +199,69 @@ for (const mode of modes) {
     };
     sample('startup');
     const threadIds = new Set<string>();
+    // One replica retains the original polling path. The other observes the desktop's
+    // completion stream as well, without changing the calls or their polling cadence.
+    const events = replica === '2' ? await page.evaluateHandle(async () => {
+      const stream = new EventSource('/api/events');
+      const completed = new Map<string, number>();
+      stream.onmessage = event => {
+        const { method, params } = JSON.parse(event.data);
+        if (method === 'item/completed' && params?.item?.type === 'commandExecution') {
+          completed.set(params.threadId, performance.now());
+        }
+      };
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Missing desktop event stream')), 5000);
+        stream.addEventListener('connection', () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+      return completed;
+    }) : null;
+    const stages = [];
     let commandsMs = 0;
     for (let n = 0; n < chats; n++) {
       const commandStart = performance.now();
-      const id = await page.evaluate(async ({home, n}) => {
+      const result = await page.evaluate(async ({home, n, events}) => {
         async function request(route: string, body?: object) {
           const response = await fetch('/api/threads' + route, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {});
           if (!response.ok) throw Error(`${route} ${response.status} ${await response.text()}`);
           return response.json();
         }
+        const start = performance.now();
         const { thread } = await request('', {name: `Memory ${n}`, cwd: home, permissions: 'ask'});
         if (typeof thread.id !== 'string' || !thread.id) throw Error('Missing thread identifier');
+        const created = performance.now();
         await request(`/${thread.id}/shell`, { command: `seq 1 10000; printf 'complete-${n}\\n'` });
+        const accepted = performance.now();
         for (let k = 0; k < 80; k++) {
           await new Promise(resolve => setTimeout(resolve, 100));
           const page = await request(`/${thread.id}?limit=100`);
-          if (page.data.some((row: {item: {aggregatedOutput?: string}}) => row.item.aggregatedOutput?.includes(`complete-${n}`))) return thread.id;
+          if (page.data.some((row: {item: {aggregatedOutput?: string}}) => row.item.aggregatedOutput?.includes(`complete-${n}`))) {
+            const end = performance.now(), event = events?.get(thread.id);
+            return { id: thread.id, createMs: created - start, acceptMs: accepted - created,
+              eventMs: event === undefined ? null : event - created, pollMs: end - accepted, polls: k + 1 };
+          }
         }
         throw Error('Command output missing');
-      }, {home,n});
+      }, {home, n, events});
       commandsMs += performance.now() - commandStart;
+      const { id, ...timing } = result;
       threadIds.add(id);
+      if (replica) stages.push(timing);
       if (!n) sample('one-chat');
     }
     assert.equal(threadIds.size, chats);
     sample('five-chats');
     verifyAllocator(engine, service.pid!, app.process().pid!, credit.pid!, env.GLIBC_TUNABLES);
     console.log('workload', mode, JSON.stringify({ readyMs, commandsMs, scriptBytes, chats: threadIds.size, glibc: env.GLIBC_TUNABLES }));
-    await pause(18000);
-    sample('settled');
+    if (replica) console.log('paired', mode, JSON.stringify({ readyMs, commandsMs, scriptBytes, stages }));
+    else {
+      await pause(18000);
+      sample('settled');
+    }
     const closed = once(credit, 'exit', { signal: AbortSignal.timeout(10000) });
     credit.send('close');
     await closed;
+    if (replica) continue;
     await pause(3000);
     sample('idle');
     if (mode !== 'node' && !observedTrim.has(binary)) {
@@ -288,4 +323,6 @@ for (const mode of modes) {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-reportMemory(results, experiment);
+if (replica) {
+  for (const mode of ['rust', experiment]) assert.equal(results.get(mode + ' five-chats')?.length, 12);
+} else reportMemory(results, experiment);

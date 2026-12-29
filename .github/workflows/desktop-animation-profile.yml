@@ -6,6 +6,10 @@ on:
         description: 'Measure total desktop and engine memory on Linux'
         type: boolean
         default: false
+      paired_commands:
+        description: 'Repeat the five-chat command comparison in balanced pairs using the same engine'
+        type: boolean
+        default: false
       memory_reference:
         description: 'Optional ancestor commit for comparing the previous bridge on the same worker'
         type: string
@@ -174,7 +178,11 @@ jobs:
             exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin CI=true ELPIS_MAIL_RUNTIME_REQUIRED=1 A124_ENGINE="$2" "$3" --test tools/elpis-claude/test/sibling-mail-runtime.test.mts
           ' sh "$(id -un)" "$PWD/engine/elpis-linux-x86_64" "$(command -v node)"
   memory:
-    if: inputs.memory || inputs.precompile_bridge
+    if: inputs.memory || inputs.precompile_bridge || inputs.paired_commands
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: ${{ fromJSON(inputs.paired_commands && '[1,2]' || '[1]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -185,6 +193,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 120
+      - name: Require a standalone timing comparison
+        if: inputs.paired_commands && (inputs.memory || inputs.precompile_bridge || inputs.memory_reference || inputs.renderer_reference || !inputs.candidate_engine)
+        run: |
+          echo "Specify paired_commands with just the candidate_engine run." >&2
+          exit 1
       - name: Prepare the previous bridge for a matched comparison
         if: inputs.memory_reference != ''
         working-directory: .
@@ -276,7 +289,7 @@ jobs:
           node --test ../../tools/elpis-claude/test/openai-credits-acp.test.mts
           ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
       - name: Prepare disposable JavaScript modules
-        if: inputs.precompile_bridge
+        if: inputs.precompile_bridge || inputs.paired_commands
         run: node scripts/prepare-memory-bridge.mts
       - name: Check installation, rollback and the direct Map connection
         if: inputs.precompile_bridge
@@ -307,6 +320,18 @@ jobs:
           cd "$(dirname "$ELPIS_MEMORY_COMPILED_BRIDGE")"
           ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-concurrency=1 test/{delegate-start,approval-review,matilda-mcp,bridge-idle,openai-credits-acp}.test.mts
           ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" test/openai-credits.test.mts
+      - name: Compare current and precompiled commands on the same worker
+        if: inputs.paired_commands
+        env:
+          REPLICA: ${{ matrix.replica }}
+        run: |
+          test -x "${ELPIS_MEMORY_CANDIDATE_ENGINE:?Choose a verified engine}"
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true \
+              ELPIS_MEMORY_REPLICA="$4" ELPIS_MEMORY_COMPILED_BRIDGE="$5" ELPIS_MEMORY_CANDIDATE_ENGINE="$6" \
+              xvfb-run -a node scripts/profile-memory.mts "$6"
+          ' sh "$(id -un)" "$HOME" "$PATH" "$REPLICA" "$ELPIS_MEMORY_COMPILED_BRIDGE" "$ELPIS_MEMORY_CANDIDATE_ENGINE"
       - name: Measure complete application trees and compare workloads
         if: "!cancelled() && inputs.memory"
         env:
@@ -382,7 +407,7 @@ jobs:
             --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
             tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
-    if: inputs.stream_base == '' && !inputs.memory && !inputs.precompile_bridge && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
+    if: inputs.stream_base == '' && !inputs.paired_commands && !inputs.memory && !inputs.precompile_bridge && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
