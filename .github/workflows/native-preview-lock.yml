@@ -1,0 +1,31 @@
+name: Check native surface dependencies
+on:
+  push:
+    branches: [perf/light-chat-dec29]
+    paths: ['.github/workflows/native-preview-lock.yml']
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/elpis-native
+      - name: Resolve only the new window surface while keeping the pinned toolchain
+        working-directory: apps/elpis-native
+        run: |
+          cat > /tmp/surface-deps <<'DEPS'
+          egui-winit = { version = "=0.37.0", default-features = false, features = ["clipboard", "x11", "wayland"] }
+          softbuffer = "=0.4.8"
+          DEPS
+          sed -i '/^\[dependencies\]/r /tmp/surface-deps' Cargo.toml
+          cargo tree --depth 1
+          git diff --stat Cargo.lock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-lock
+          path: apps/elpis-native/Cargo.lock
+          retention-days: 1
