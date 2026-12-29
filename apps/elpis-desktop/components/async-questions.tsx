@@ -29,6 +29,7 @@ export function AsyncQuestions({
 }) {
   const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
   const latest = useRef(drafts);
+  const sending = useRef(new Set<string>());
   const threadId = pending?.threadId;
   const restored = useMemo(() => threadId ? readQuestionDraft(threadId) : null, [threadId]);
   if (!pending || !restored) return null;
@@ -61,7 +62,7 @@ export function AsyncQuestions({
   }
 
   async function submit() {
-    if (busy || draft.reading) return;
+    if (busy || draft.reading || sending.current.has(owner)) return;
     const files: Attachment[] = [];
     const replies = questions.map(question => {
       const value = draft.answers[question.id];
@@ -80,6 +81,7 @@ export function AsyncQuestions({
         answer: includeNote ? [text.trim(), note].filter(Boolean).join(" ") : text,
       };
     });
+    sending.current.add(owner);
     try {
       await send({ threadId: owner, text: questionReplyMessage(replies), files }, "steer");
       save(current => {
@@ -93,6 +95,8 @@ export function AsyncQuestions({
       });
     } catch (error) {
       save(current => ({ ...current, error: errorText(error) }));
+    } finally {
+      sending.current.delete(owner);
     }
   }
   return (

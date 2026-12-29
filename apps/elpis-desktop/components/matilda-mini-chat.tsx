@@ -28,7 +28,7 @@ import { pinnedTalk } from "@/lib/love-spot-talk-events";
 import { usePinnedFollowUps } from "@/lib/pinned-follow-ups";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { BOARD_NOTES_HEADER, loveSpotContextIndices, pinnedPages } from "@/lib/love-spot-context.mts";
-import { fileAttachment } from "@/components/chat-message-parts";
+import { fileAttachment } from "@/lib/user-content";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { noticeOf } from "@/lib/workflow-notice";
 import { isPortraitInstruction } from "@/bridge/matilda-face.cts";

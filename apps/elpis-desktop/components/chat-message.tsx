@@ -21,7 +21,6 @@ import {
   list,
   readable,
   attachmentLabel,
-  fileAttachment,
   RecordedAttachment,
   Activity,
   WorkflowNoticeStep,
@@ -63,8 +62,8 @@ import type { VersionControl } from "@/lib/turn-replacement";
 import { noticeOf } from "@/lib/workflow-notice";
 import { reasoningOf, stepLabel, summarize } from "@/lib/steps";
 // Built into the page, as the board has it: no request that can fail or arrive late (Masih, 23 Oct).
-import { isPortraitInstruction, replyPortrait } from "@/bridge/matilda-face.cts";
-import { loveSpotContextIndices } from "@/lib/love-spot-context.mts";
+import { replyPortrait } from "@/bridge/matilda-face.cts";
+import { userContent } from "@/lib/user-content";
 import type { ConversationSpeaker } from "@/lib/use-love-chat-characters";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Message, MessageAvatar, MessageContent, MessageFooter } from "@/components/ui/message";
@@ -146,14 +145,7 @@ export function ChatMessage({
   const notice = noticeOf(item);
   if (notice) return <WorkflowNoticeStep notice={notice} />;
   if (item.type === "userMessage") {
-    const recorded = list(item.content).map(object),
-      context = loveSpotContextIndices(recorded),
-      visible = recorded.map((part, index) => ({ part, index }))
-        .filter(({ part, index }) => !context?.has(index) && !isPortraitInstruction(part)),
-      content = visible.map(({ part }) => part),
-      attached = visible
-        .map(({ part, index }) => ({ part, index, file: fileAttachment(part) }))
-        .filter(({ part, file }) => part.type !== "text" || file),
+    const { content, attached, text: typed } = userContent(list(item.content).map(object)),
       previews = pendingImageFiles(pendingImages).map(file => ({
         file, label: attachmentLabel({ type: "image", name: file.name }),
       })),
@@ -197,12 +189,7 @@ export function ChatMessage({
           {pendingImages && <li><ImageSendStatus pending={pendingImages} /></li>}
         </ul>
       ) : undefined;
-    const originalBody = routerMessageText(
-        content
-          .filter(part => part.type === "text" && !fileAttachment(part))
-          .map(part => text(part.text))
-          .join("\n"),
-      ),
+    const originalBody = routerMessageText(typed),
       answers = questionReplies(originalBody);
     const body = answers ? questionReplyText(answers) : originalBody;
     const evidence = answers ? null : promptEvidence(originalBody);
@@ -233,9 +220,7 @@ export function ChatMessage({
     const copyText = answers
       ? [
           body,
-          ...content
-            .filter(part => part.type !== "text" || fileAttachment(part))
-            .map(part => (part.type === "text" ? text(part.text) : attachmentLabel(part))),
+          ...attached.map(({ part }) => part.type === "text" ? text(part.text) : attachmentLabel(part)),
         ].join("\n")
       : content.map(part => (part.type === "text" ? text(part.text) : attachmentLabel(part))).join("\n");
     const edit =

@@ -1,4 +1,5 @@
 import type { Entry, Item } from "./api";
+import { userContent } from "./user-content.ts";
 import type { Question } from "./questions";
 
 export type QuestionReply = { questionItemId: string; question: string; answer: string };
@@ -55,7 +56,9 @@ function answerIds(content: Content | undefined, pending: boolean): readonly str
   if (!content?.length) return noAnswers;
   const cached = !pending && answersByContent.get(content);
   if (cached) return cached;
-  const text = content.filter(part => part.type === "text").map(part => part.text).join("\n");
+  // A complete single block cannot be both an answer and a file. Avoid decoding ordinary history.
+  const first = content[0];
+  const text = content.length === 1 ? (first?.type === "text" ? first.text ?? "" : "") : userContent(content).text;
   const ids = questionReplies(text)?.map(reply => reply.questionItemId) ?? noAnswers;
   if (!pending) answersByContent.set(content, ids);
   return ids;

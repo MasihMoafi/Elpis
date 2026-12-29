@@ -50,23 +50,6 @@ export function attachmentLabel(part: Record<string, unknown>) {
   return [label, text(part.name) || text(part.path).split(/[\\/]/).at(-1)].filter(Boolean).join(" · ");
 }
 
-export function fileAttachment(part: Record<string, unknown>): string | null {
-  if (part.type !== "text") return null;
-  const elements = list(part.text_elements ?? part.textElements);
-  if (elements.length !== 1) return null;
-  const element = object(elements[0]),
-    range = object(element.byteRange),
-    placeholder = text(element.placeholder),
-    contents = text(part.text);
-  const name = placeholder.startsWith("Attachment: ") ? placeholder.slice(12) : "";
-  return name &&
-    contents.startsWith(`File: ${name}\n`) &&
-    range.start === 0 &&
-    range.end === new TextEncoder().encode(contents).length
-    ? name
-    : null;
-}
-
 export function RecordedAttachment({
   part,
   index,

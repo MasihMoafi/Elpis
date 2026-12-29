@@ -677,3 +677,21 @@ test('pinned Love Spot Other answer with portrait context stays answered through
   await captureReview(f.page, 'answer-reloaded');
   assert.deepEqual(f.errors, []);
 });
+
+test('an attached answer closes only its own question and a quoted answer stays plain text', async t => {
+  const { attachmentInput } = await import('../bridge/attachments.mts');
+  const question = { ...ask, questions: [...ask.questions, { title: 'What language?', options: null }] };
+  const file = { id: 'note', name: 'Notes.txt', type: 'text', mimeType: 'text/plain', text: 'Keep this document' };
+  const partial = { type: 'userMessage', id: 'partial', content: attachmentInput(envelope([audience]), [file]) };
+  const second = { questionItemId: '["request_user_input_async","ask",1]', question: 'What language?', answer: 'French' };
+  const quote = 'Example: ' + envelope([second]);
+  const f = await using(t, { chat: [['initial', 'Prepare a note', 'Ready.', [question, partial]], ['quote', quote, 'Reviewing.']] });
+  const card = cardOf(f);
+  await card.getByRole('textbox', { name: 'Answer: What language?' }).waitFor();
+  assert.equal(await card.getByRole('radio', { name: 'Customers' }).count(), 0);
+  const messages = f.page.locator('.message.user');
+  await messages.getByText('Customers', { exact: true }).waitFor();
+  assert.match(await messages.last().innerText(), /<send_user_message_question_reply>/);
+  assert.equal(f.posts.some(post => /\/(turns|steer)$/.test(post.path)), false);
+  await require('./controls.cts').captureReview(f.page, 'answer-partial');
+});
