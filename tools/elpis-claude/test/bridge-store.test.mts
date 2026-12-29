@@ -26,6 +26,24 @@ test("saved history survives concurrent listing, replay and an unrelated save", 
   assert.deepEqual(JSON.parse(JSON.stringify((await bridge.loadStore()).prior)), saved.prior);
 });
 
+test("revisiting an old chat after many large replies restores exact text and preserves local edits", async t => {
+  const root = createTestTempDir(path.join(os.tmpdir(), "bridge-revisit-"));
+  t.after(() => removeTestTempDir(root));
+  const file = path.join(root, "sessions.json");
+  const items = Array.from({ length: 80 }, (_, i) => ({
+    type: "agentMessage", text: i + "متن".repeat(7000) + "\ud800",
+  }));
+  await writeFile(file, JSON.stringify({ chat: { turns: [{ items }] } }));
+  const bridge = createBridgeStore(file, new Set(), () => {});
+  const history = (await bridge.loadStoreSnapshot()).chat!.turns![0]!.items;
+  assert.equal(history[0]!.text, items[0]!.text);
+  history[0]!.text = "edited";
+  for (let i = 1; i < history.length; i++) assert.equal(history[i]!.text, items[i]!.text);
+  assert.equal(history[0]!.text, "edited");
+  assert.equal(history[1]!.text, items[1]!.text);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).chat.turns[0].items, items);
+});
+
 test("replaced histories invalidate earlier snapshots and malformed data is never overwritten", async t => {
   const root = createTestTempDir(path.join(os.tmpdir(), "bridge-replace-"));
   t.after(() => removeTestTempDir(root));

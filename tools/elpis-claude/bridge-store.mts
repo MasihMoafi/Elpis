@@ -50,40 +50,38 @@ const isStore = (v: unknown): v is Store => wireObject(v) && Object.entries(v).e
 // Reopening an evicted body reads the original compressed bytes, never the disk.
 const maxBodyUnits = 1_048_576;
 type Body = "text" | "aggregatedOutput";
-function historyReader() {
-  const recent = new Map<Buffer, string>();
-  let units = 0;
-  return (bytes: Buffer) => {
-    const hit = recent.get(bytes);
-    if (hit !== undefined) {
-      recent.delete(bytes);
-      recent.set(bytes, hit);
-      return hit;
-    }
-    const value = inflateRawSync(bytes).toString("utf16le");
-    for (const [key, text] of recent) {
-      if (units + value.length <= maxBodyUnits) break;
-      recent.delete(key);
-      units -= text.length;
-    }
-    recent.set(bytes, value);
-    units += value.length;
-    return value;
-  };
-}
+type Keep = (units: number, release: () => void) => void;
 
-function coldBody(key: Body, bytes: Buffer, read: ReturnType<typeof historyReader>) {
+function coldBody(key: Body, bytes: Buffer, keep: Keep) {
   return {
     configurable: true, enumerable: true,
-    get() { return read(bytes); },
-    set(this: TranscriptItem, value: string) {
+    get(this: TranscriptItem) {
+      const value = inflateRawSync(bytes).toString("utf16le");
       Object.defineProperty(this, key, { value, writable: true, configurable: true, enumerable: true });
+      keep(value.length, () => {
+        // Do not undo an edit made after reading the snapshot.
+        if (this[key] === value) Object.defineProperty(this, key, coldBody(key, bytes, keep));
+      });
+      return value;
     },
   };
 }
 
 async function compactHistory(store: Store) {
-  const read = historyReader();
+  // Promote to a plain property for repeated serialization of the same page.
+  // Only large bodies enter the queue, so it holds at most 64 entries.
+  const recent = new Map<() => void, number>();
+  let decoded = 0;
+  const keep: Keep = (units, release) => {
+    recent.set(release, units);
+    decoded += units;
+    for (const [evict, size] of recent) {
+      if (decoded <= maxBodyUnits) break;
+      recent.delete(evict);
+      decoded -= size;
+      evict();
+    }
+  };
   let processed = 0;
   for (const [id, session] of Object.entries(store)) {
     if (id === "_default" || id === "_delegations") continue;
@@ -96,7 +94,7 @@ async function compactHistory(store: Store) {
           // zlib's larger backing buffers and skip incompressible data.
           const compressed = deflateRawSync(Buffer.from(text, "utf16le"), { level: 1 });
           if (compressed.length < text.length / 2) {
-            Object.defineProperty(item, key, coldBody(key, Buffer.from(compressed), read));
+            Object.defineProperty(item, key, coldBody(key, Buffer.from(compressed), keep));
           }
           processed += text.length;
           if (processed >= 512 * 1024) {
