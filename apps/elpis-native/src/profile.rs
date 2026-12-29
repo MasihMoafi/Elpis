@@ -64,8 +64,18 @@ fn validate(chats: &[Chat], selected: usize, demo: bool) -> io::Result<()> {
     Ok(())
 }
 
+// Old clients discard unknown chat fields. They must refuse a paired
+// workspace rather than erase peer identities on the next draft save.
+fn workspace_version(chats: &[Chat]) -> u32 {
+    if chats.iter().any(|chat| chat.pair.is_some()) {
+        2
+    } else {
+        1
+    }
+}
+
 fn validate_pairs(chats: &[Chat], mode: Mode) -> io::Result<()> {
-    if !chats.iter().any(|c| c.pair.is_some()) {
+    if workspace_version(chats) == 1 {
         return Ok(());
     }
     let by_id: std::collections::HashMap<_, _> = chats
@@ -159,7 +169,7 @@ impl Profile {
             return Ok((Vec::new(), 0));
         }
         let workspace: Workspace<Chat> = serde_json::from_slice(&fs::read(self.path())?)?;
-        if workspace.version != 1 {
+        if workspace.version != workspace_version(&workspace.chats) {
             return Err(invalid("Unsupported workspace version"));
         }
         if workspace.project != self.project
@@ -185,7 +195,7 @@ impl Profile {
         validate(chats, selected, self.mode == Mode::Demo)?;
         validate_pairs(chats, self.mode)?;
         let workspace = Workspace {
-            version: 1,
+            version: workspace_version(chats),
             project: self.project.clone(),
             demo: self.mode == Mode::Demo,
             fx: self.mode == Mode::Fx,

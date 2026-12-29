@@ -175,6 +175,20 @@ impl Mail {
         Ok(config)
     }
 
+    pub fn count(&self, first: &str, second: &str) -> usize {
+        self.0
+            .as_ref()
+            .and_then(|host| {
+                host.shared
+                    .notes
+                    .lock()
+                    .unwrap()
+                    .get(&name(first, second).ok()?)
+                    .map(Vec::len)
+            })
+            .unwrap_or(0)
+    }
+
     pub fn messages(&self, first: &str, second: &str) -> Vec<Note> {
         self.0
             .as_ref()

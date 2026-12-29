@@ -80,7 +80,7 @@ pub(super) fn render(
         .data_mut(|data| data.remove_temp::<Option<Request>>(pending))
         .flatten();
     let mut request = ui.input_mut(|input| shortcut(&mut input.events, state.chats.len()));
-    let pairs=state.mode==crate::session::Mode::Fx;
+    let pairs = state.mode == crate::session::Mode::Fx;
     let compact = ui.available_width() < 680.0;
     let panel = if compact {
         egui::Panel::top("chat-strip").exact_size(ROW + 24.0)
@@ -140,21 +140,26 @@ pub(super) fn render(
 
     if surface == Surface::Chat {
         request = request.or(accepted);
-    } else if (request == Some(Request::Draw) && surface==Surface::Draw) || (request == Some(Request::Map) && surface==Surface::Map) {
+    } else if (request == Some(Request::Draw) && surface == Surface::Draw)
+        || (request == Some(Request::Map) && surface == Surface::Map)
+    {
         request = Some(Request::Select(state.selected));
     }
     match request {
         Some(Request::Browser) => (Some(Action::Browser), surface == Surface::Chat),
         Some(Request::Draw) => (Some(Action::ShowDraw), false),
-        Some(Request::Map) if pairs => (Some(Action::ShowMap),false),
-        Some(Request::Map | Request::Pair) if !pairs => (None,false),
-        Some(Request::Map) => (None,false),
+        Some(Request::Map) if pairs => (Some(Action::ShowMap), false),
+        Some(Request::Map | Request::Pair) if !pairs => (None, false),
+        Some(Request::Map) => (None, false),
         Some(Request::NewChat | Request::Select(_) | Request::Pair) if surface != Surface::Chat => {
             ui.data_mut(|data| data.insert_temp(pending, request));
             ui.ctx().request_repaint();
             (Some(Action::ShowChat), false)
         }
-        Some(Request::Pair)=> {state.new_pair(); (None,true)},
+        Some(Request::Pair) => {
+            state.new_pair();
+            (None, true)
+        }
         Some(Request::NewChat) => {
             state.new_chat();
             (None, true)
@@ -178,9 +183,15 @@ fn chats(
         ScrollArea::horizontal().min_scrolled_width(0.0)
     } else {
         // Keep both tools visible as the conversation list grows.
-        ScrollArea::vertical()
-            .min_scrolled_height(0.0)
-            .max_height((ui.available_height() - if state.mode == crate::session::Mode::Fx {3.0 * ROW + 28.0}else{2.0*ROW+24.0}).max(0.0))
+        ScrollArea::vertical().min_scrolled_height(0.0).max_height(
+            (ui.available_height()
+                - if state.mode == crate::session::Mode::Fx {
+                    3.0 * ROW + 28.0
+                } else {
+                    2.0 * ROW + 24.0
+                })
+            .max(0.0),
+        )
     };
     scroll
         .auto_shrink([false, false])
@@ -247,11 +258,17 @@ fn tools(
     surface: Surface,
     theme: &Theme,
     compact: bool,
-    pairs:bool,
+    pairs: bool,
     request: &mut Option<Request>,
 ) {
     for (label, keys, hint, width, target) in [
-        ("Map","Ctrl+Shift+M","See paired agents and read their messages",54.0,Request::Map),
+        (
+            "Map",
+            "Ctrl+Shift+M",
+            "See paired agents and read their messages",
+            54.0,
+            Request::Map,
+        ),
         (
             "Draw",
             "Ctrl+Shift+D",
@@ -267,8 +284,13 @@ fn tools(
             Request::Browser,
         ),
     ] {
-        if target==Request::Map && !pairs {continue}
-        let selected = matches!((target,surface),(Request::Draw,Surface::Draw)|(Request::Map,Surface::Map));
+        if target == Request::Map && !pairs {
+            continue;
+        }
+        let selected = matches!(
+            (target, surface),
+            (Request::Draw, Surface::Draw) | (Request::Map, Surface::Map)
+        );
         let mut button = Button::new(RichText::new(label).size(14.0));
         let width = if compact {
             width
@@ -276,7 +298,7 @@ fn tools(
             button = button.shortcut_text(keys);
             ui.available_width()
         };
-        if target == Request::Draw || target==Request::Map {
+        if target == Request::Draw || target == Request::Map {
             button = button.selected(selected);
         }
         if row_button(ui, width, nav_row(button, selected, theme), theme)

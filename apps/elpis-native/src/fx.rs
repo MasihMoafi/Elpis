@@ -566,26 +566,40 @@ mod tests {
     #[test]
     fn only_the_current_peer_request_can_be_approved_once() {
         use std::os::unix::fs::PermissionsExt;
-        let dir=tempfile::tempdir().unwrap();
-        std::fs::set_permissions(dir.path(),std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut p=connect(crate::mail::Mail::open(dir.path(),eframe::egui::Context::default()).unwrap());
-        let start=p.route(send("chat-2"),Some("chat-3".into())).0.remove(0);
-        let bound=p.receive(json!({"id":start["id"],"result":{"sessionId":"known"}}));
-        assert!(matches!(bound.1.as_slice(),[Event::Bound{..}]));
-        p.route(send("chat-2"),Some("chat-3".into()));
-        let request=|session:&str,method:&str|json!({"id":42,"method":"session/request_permission","params":{
-            "sessionId":session,"toolCall":{"name":"toolbox","rawInput":{"run":method,"arguments":{}}},
-            "options":[{"optionId":"allow_once","kind":"allow_once"}]
-        }});
-        for forged in [request("foreign","mcp_elpis_inbox"),request("known","shell")] {
-            assert_eq!(p.receive(forged).0[0]["result"]["outcome"]["outcome"],"cancelled");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut p =
+            connect(crate::mail::Mail::open(dir.path(), eframe::egui::Context::default()).unwrap());
+        let start = p.route(send("chat-2"), Some("chat-3".into())).0.remove(0);
+        let bound = p.receive(json!({"id":start["id"],"result":{"sessionId":"known"}}));
+        assert!(matches!(bound.1.as_slice(), [Event::Bound { .. }]));
+        p.route(send("chat-2"), Some("chat-3".into()));
+        let request = |session: &str, method: &str| {
+            json!({"id":42,"method":"session/request_permission","params":{
+                "sessionId":session,"toolCall":{"name":"toolbox","rawInput":{"run":method,"arguments":{}}},
+                "options":[{"optionId":"allow_once","kind":"allow_once"}]
+            }})
+        };
+        for forged in [
+            request("foreign", "mcp_elpis_inbox"),
+            request("known", "shell"),
+        ] {
+            assert_eq!(
+                p.receive(forged).0[0]["result"]["outcome"]["outcome"],
+                "cancelled"
+            );
         }
-        let question=p.receive(request("known","mcp_elpis_inbox"));
-        let [Event::PeerPermission(q)]=question.1.as_slice() else{panic!("missing permission prompt")};
-        assert_eq!(q.to,"chat-3");
-        assert!(p.permit(q.turn+1,true).0.is_empty());
-        assert_eq!(p.permit(q.turn,false).0[0]["result"]["outcome"]["outcome"],"cancelled");
-        assert!(p.permit(q.turn,true).0.is_empty());
+        let question = p.receive(request("known", "mcp_elpis_inbox"));
+        let [Event::PeerPermission(q)] = question.1.as_slice() else {
+            panic!("missing permission prompt")
+        };
+        assert_eq!(q.to, "chat-3");
+        assert!(p.permit(q.turn + 1, true).0.is_empty());
+        assert_eq!(
+            p.permit(q.turn, false).0[0]["result"]["outcome"]["outcome"],
+            "cancelled"
+        );
+        assert!(p.permit(q.turn, true).0.is_empty());
     }
 
     fn chunk(thread: &str, text: &str) -> Value {

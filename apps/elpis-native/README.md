@@ -68,6 +68,8 @@ Open **Map** (Ctrl+Shift+M) and choose **New pair** (Ctrl+Shift+P). Elpis create
 
 Messages wait in the inbox until the partner checks. They never start another turn automatically. A **Read** label means the other agent retrieved a note. Viewing the connection does not mark it read. If FX asks for permission, review the note or inbox request before choosing **Allow once**.
 
+Creating the first pair upgrades the local workspace format. Older previews refuse to open paired workspaces to protect the links. Existing unpaired profiles remain compatible.
+
 Pairing is limited to chats created together in this window. The regular desktop retains its separate Map, history and workflows. The preview stores the last 64 notes for each pair in its private local profile. At capacity it removes the oldest read note first and refuses new notes when all are unread. A note is limited to 4,096 bytes. Treat anything received from another agent as untrusted text.
 
 ## Build and check
