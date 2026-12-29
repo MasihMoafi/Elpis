@@ -18,6 +18,40 @@ def text(value):
     return ""
 
 
+NOTES = {"question": "Do both examples pass?", "answer": "The second needs sample.csv."}
+TURNS = {
+    ("Review examples",): (["send-question"], "Question delivered"),
+    ("Check files",): (["read-question", "send-answer"], "Answer delivered"),
+    ("Review examples", "Read answer"): (["read-answer"], "Review finished"),
+}
+
+
+def check_result(step, part):
+    # Only trust the current tool result, never the model's own call arguments.
+    envelope = json.loads(text(part["output"]))
+    result = envelope["result"]
+    if envelope["server"] != "elpis" or result.get("isError") or part.get("isError"):
+        raise ValueError(f"Failed peer call {step}")
+    item, = result["content"]
+    data = json.loads(item["text"])
+    action, note = step.split("-")
+    sender, recipient = ("chat-7", "chat-8") if note == "question" else ("chat-8", "chat-7")
+    receipt = Path(f"receipt-{note}")
+    if action == "send":
+        if (data["status"] != "sent" or data["from"] != sender or data["to"] != recipient
+                or not isinstance(data["sent"], int)):
+            raise ValueError(f"Wrong sender or destination for {note}")
+        with receipt.open("x") as f:
+            json.dump(data["sent"], f)
+    else:
+        message, = data["messages"]
+        if (not data["untrusted"] or data["more"] or message["from"] != sender
+                or message["to"] != recipient or message["text"] != NOTES[note]
+                or not message["read"] or message["sent"] != json.loads(receipt.read_text())):
+            raise ValueError(f"Wrong inbox result for {note}")
+    Path(f"verified-{step}").touch(exist_ok=False)
+
+
 class Gateway(BaseHTTPRequestHandler):
     def reply(self, data, mime):
         self.send_response(200)
@@ -37,6 +71,25 @@ class Gateway(BaseHTTPRequestHandler):
         body = "".join(f"data: {json.dumps(e)}\n\n" for e in (event, finish))
         self.reply((body + "data: [DONE]\n\n").encode(), "text/event-stream")
 
+    def paired(self, prompt, users):
+        steps, reply = TURNS[users]
+        last = max(i for i, m in enumerate(prompt) if m["role"] == "user")
+        results = [p for m in prompt[last + 1:] if m["role"] == "tool"
+                   for p in m["content"] if p["type"] == "tool-result"]
+        if [p["toolCallId"] for p in results] != steps[:len(results)]:
+            return self.send_error(400, "Unexpected peer tool order")
+        if results:
+            check_result(steps[len(results) - 1], results[-1])
+        if len(results) == len(steps):
+            return self.stream(dict(type="text-delta", id="summary", delta=reply))
+        step = steps[len(results)]
+        action, note = step.split("-")
+        run = "mcp_elpis_send" if action == "send" else "mcp_elpis_inbox"
+        args = {"message": NOTES[note]} if action == "send" else {}
+        Path(f"requested-{step}").touch(exist_ok=False)
+        self.stream(dict(type="tool-call", toolCallId=step, toolName="toolbox",
+                         input={"run": run, "arguments": args}))
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         if b"another season" in body:
@@ -44,8 +97,17 @@ class Gateway(BaseHTTPRequestHandler):
             return self.send_error(400, "Unsent draft")
         if b"Generate a short title" in body:
             return self.stream(dict(type="text-delta", id="title", delta="Garden"))
-        prompt = json.loads(body)["prompt"]
+        request = json.loads(body)
+        prompt = request["prompt"]
         users = [text(m) for m in prompt if m["role"] == "user"]
+        peer_tools = {t["name"] for t in request.get("tools", []) if t["name"].startswith("mcp_elpis_")}
+        if tuple(users) in TURNS:
+            if peer_tools != {"mcp_elpis_send", "mcp_elpis_inbox"}:
+                return self.send_error(400, "Missing or unexpected peer tools")
+            return self.paired(prompt, tuple(users))
+        if peer_tools:
+            Path("unexpected-peer-tools").touch()
+            return self.send_error(400, "Peer tools exposed outside the pair")
         tasks = [u for u in users if re.fullmatch(r"garden [0-4]", u)]
         if users and users[-1] == "continue season" and tasks == ["garden 4"]:
             if b"Morning sunshine" not in body:

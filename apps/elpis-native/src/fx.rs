@@ -69,6 +69,10 @@ struct Pending {
 
 pub struct Protocol {
     project: PathBuf,
+    mail: crate::mail::Mail,
+    peers: HashMap<String, String>,
+    approval: Option<(u64, Value)>,
+    next_approval: u64,
     ready: bool,
     sequence: u64,
     pending: Option<Pending>,
@@ -95,10 +99,18 @@ fn chat(command: &Command) -> &str {
     }
 }
 
+impl Drop for Protocol {
+    fn drop(&mut self) { self.mail.revoke(); }
+}
+
 impl Protocol {
-    pub fn new(project: PathBuf) -> Self {
+    pub fn new(project: PathBuf, mail: crate::mail::Mail) -> Self {
         Self {
             project,
+            mail,
+            peers: HashMap::new(),
+            approval: None,
+            next_approval: 0,
             ready: false,
             sequence: 0,
             pending: None,
@@ -128,7 +140,14 @@ impl Protocol {
         )
     }
 
-    pub fn command(&mut self, command: Command) -> Output {
+    pub fn route(&mut self, command:Command, peer:Option<String>) -> Output {
+        if let Some(peer) = peer {
+            self.peers.entry(chat(&command).to_owned()).or_insert(peer);
+        }
+        self.command(command)
+    }
+
+    fn command(&mut self, command: Command) -> Output {
         if !self.ready {
             return Output::default();
         }
@@ -187,11 +206,29 @@ impl Protocol {
             self.queue.push_back(command);
             return event(progress);
         }
-        (vec![self.dispatch(command)], vec![])
+        self.dispatch(command, vec![])
     }
 
-    fn dispatch(&mut self, command: Command) -> Value {
-        let mut params = json!({"cwd":self.project, "mcpServers":[]});
+    fn dispatch(&mut self, command:Command, mut events:Vec<Event>) -> Output {
+        let id=chat(&command);
+        let mut servers = vec![];
+        if self.active.as_deref()!=Some(id) || matches!(command,Command::Resume{..}) {
+            self.mail.revoke();
+            if let Some(to)=self.peers.get(id) {
+                match self.mail.server(id,to) {
+                    Ok(server)=>servers.push(server),
+                    Err(_)=>{
+                        events.push(error(id.to_owned(),"Could not open the paired mailbox."));
+                        return self.advance(events);
+                    }
+                }
+            }
+        }
+        (vec![self.session_request(command,servers)],events)
+    }
+
+    fn session_request(&mut self, command: Command, servers:Vec<Value>) -> Value {
+        let mut params = json!({"cwd":self.project, "mcpServers":servers});
         match command {
             Command::Resume { id, thread } => {
                 self.active = None;
@@ -230,8 +267,10 @@ impl Protocol {
     }
 
     fn advance(&mut self, events: Vec<Event>) -> Output {
-        let next = self.queue.pop_front().map(|cmd| self.dispatch(cmd));
-        (next.into_iter().collect(), events)
+        match self.queue.pop_front() {
+            Some(command)=>self.dispatch(command,events),
+            None=>(vec![],events),
+        }
     }
 
     fn stop(&mut self, id: String) -> Output {
@@ -251,6 +290,7 @@ impl Protocol {
                 self.pending = None;
                 self.active = None;
                 self.sessions.remove(&id);
+                self.mail.revoke();
                 return self.advance(vec![]);
             }
             Step::New | Step::Switch(_) => pending.stopping = true,
@@ -268,6 +308,10 @@ impl Protocol {
     pub fn receive(&mut self, message: Value) -> Output {
         if let Some(method) = message.get("method") {
             if let Some(id) = message.get("id") {
+                if method == "session/request_permission"
+                    && let Some(question) = self.approval_request(id, &message["params"]) {
+                    return event(question);
+                }
                 let response = if method == "session/request_permission" {
                     json!({"jsonrpc":"2.0", "id":id, "result":{"outcome":{"outcome":"cancelled"}}})
                 } else {
@@ -289,6 +333,7 @@ impl Protocol {
             return Output::default();
         }
         let Pending { id, step, stopping } = self.pending.take().unwrap();
+        self.approval = None;
         let result = &message["result"];
         let ok = result.is_object() && message.get("error").is_none();
         let done = match step {
@@ -371,6 +416,39 @@ impl Protocol {
         self.advance(vec![done])
     }
 
+    fn approval_request(&mut self, id: &Value, params:&Value) -> Option<Event> {
+        let pending=self.pending.as_ref()?;
+        if !matches!(pending.step,Step::Prompt{..}) || pending.stopping || self.approval.is_some()
+            || self.active.as_ref()!=Some(&pending.id)
+            || params["sessionId"].as_str()?!=self.sessions.get(&pending.id)?.as_deref()?
+            || !params["options"].as_array()?.iter().any(|v|v["kind"]=="allow_once" && v["optionId"]=="allow_once") {
+            return None;
+        }
+        let to=self.peers.get(&pending.id)?.clone();
+        let call=&params["toolCall"];
+        let name=call["name"].as_str()?;
+        let raw=&call["rawInput"];
+        let (operation,args)=if name=="toolbox" {
+            (raw["run"].as_str()?,raw["arguments"].as_object()?)
+        } else {(name,raw.as_object()?)};
+        let text=match operation {
+            "mcp_elpis_send" if args.len()==1 => Some(args.get("message")?.as_str()?.to_owned()),
+            "mcp_elpis_inbox" if args.is_empty()=>None,
+            _=>return None
+        };
+        self.next_approval+=1;
+        self.approval=Some((self.next_approval,id.clone()));
+        Some(Event::PeerPermission(crate::session::PeerPermission{turn:self.next_approval,from:pending.id.clone(),to,text}))
+    }
+
+    pub fn permit(&mut self, turn:u64, allow:bool)->Output {
+        if self.approval.as_ref().is_none_or(|(key,_)|*key!=turn) {return Output::default()}
+        let (_,id)=self.approval.take().unwrap();
+        let outcome=if allow {json!({"outcome":"selected","optionId":"allow_once"})}
+            else {json!({"outcome":"cancelled"})};
+        (vec![json!({"jsonrpc":"2.0", "id":id, "result":{"outcome":outcome}})],vec![])
+    }
+
     fn update(&mut self, params: &Value) -> Output {
         let Some(pending) = &mut self.pending else {
             return Output::default();
@@ -441,7 +519,7 @@ mod tests {
     use super::*;
 
     fn ready() -> Protocol {
-        let mut p = Protocol::new("/project".into());
+        let mut p = Protocol::new("/project".into(),Default::default());
         let request = p.initialize();
         let ready = p.receive(json!({"id":request["id"], "result":{
             "protocolVersion":1, "agentCapabilities":{"loadSession":true}

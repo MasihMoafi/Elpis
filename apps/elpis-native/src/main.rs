@@ -7,6 +7,7 @@ mod demo;
 mod engine;
 mod fx;
 mod history;
+mod mail;
 mod paint;
 mod profile;
 mod protocol;
@@ -29,6 +30,7 @@ const USAGE: &str = "elpis-native --profile DIR [--project DIR] [--light] (--dem
 
 struct Desktop {
     surface: Surface,
+    map: chat_ui::Map,
     board: board::Board,
     browser: browser::Browser,
     notice: Option<String>,
@@ -51,7 +53,21 @@ impl Desktop {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(400));
         }
-        let action = chat_ui::render(ui, &mut self.state, self.surface);
+        let mut action = chat_ui::render(ui, &mut self.state, self.surface);
+        if self.surface == Surface::Map {
+            let mail = match &self.backend { Backend::Server(engine)=>Some(&engine.mail),_=>None };
+            let map_action=self.map.show(ui,&mut self.state,mail);
+            action=action.or(map_action);
+        }
+        if let Some(request)=self.state.permission.clone()
+            && let Some(allow)=chat_ui::permission(ui,&self.state,&request)
+            && let Backend::Server(engine)=&self.backend
+        {
+            match engine.permit(request.turn,allow) {
+                Ok(())=>self.state.permission=None,
+                Err(err)=>self.notice=Some(err.to_string()),
+            }
+        }
         if self.surface == Surface::Draw {
             egui::CentralPanel::default().show(ui, |ui| self.board.show(ui));
         }
@@ -61,6 +77,13 @@ impl Desktop {
                 Err(error) => self.notice = Some(error),
             },
             Some(Action::ShowDraw) => self.surface = Surface::Draw,
+            Some(Action::ShowMap) => match self.board.flush() {
+                Ok(()) => {
+                    self.map=Default::default();
+                    self.surface=Surface::Map;
+                }
+                Err(error)=> self.notice=Some(error),
+            },
             Some(Action::Browser) => {
                 self.notice = self.browser.open("").err();
                 ui.ctx()
@@ -228,6 +251,9 @@ fn install_fonts(ctx: &egui::Context) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new("--pair-server")) {
+        return Ok(mail::serve()?);
+    }
     let mut args = std::env::args_os().skip(1);
     let mut directory = None;
     let mut project = None;
@@ -295,6 +321,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             board: board::Board::new(profile.directory_path()),
             browser: browser::Browser::new(directory),
             surface: Surface::Chat,
+            map: Default::default(),
             notice: None,
             state,
             backend,

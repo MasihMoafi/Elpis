@@ -32,8 +32,17 @@ pub enum Command {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerPermission {
+    pub turn: u64,
+    pub from: String,
+    pub to: String,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Ready,
+    PeerPermission(PeerPermission),
     Bound { id: String, thread: String },
     History { id: String, messages: Vec<Message> },
     Delta { id: String, text: String },

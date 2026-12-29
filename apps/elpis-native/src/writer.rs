@@ -20,6 +20,7 @@ impl Snapshot {
                 .iter()
                 .map(|chat| Chat {
                     id: chat.id.clone(),
+                    pair: chat.pair.clone(),
                     title: chat.title.clone(),
                     draft: chat.draft.clone(),
                     messages: if demo {

@@ -60,7 +60,8 @@ await test -s "$scratch/port"
     printf 'export FX_GATEWAY_BASE_URL=http://127.0.0.1:%s\n' "$(cat "$scratch/port")"
     echo 'export FX_GATEWAY_CHAT_URL=$FX_GATEWAY_BASE_URL/v4/ai/language-model'
     echo 'export AI_GATEWAY_API_KEY=fixture-key FX_MODEL=openai/gpt-5 FX_AUTO_UPGRADE=0 FX_SOUND=0'
-    echo 'export PATH=/usr/bin:/bin SHELL=/bin/bash FX_PERMISSION_MODE=full-access'
+    echo 'export PATH=/usr/bin:/bin SHELL=/bin/bash'
+    printf 'if [[ -e %q ]]; then [[ $FX_PERMISSION_MODE == ask ]] || exit 1; else export FX_PERMISSION_MODE=full-access; fi\n' "$scratch/ask"
     printf 'exec %q "$@"\n' "$FX_BIN"
 } >"$ELPIS_TEST_FX"
 chmod 700 "$ELPIS_TEST_FX"
@@ -121,6 +122,49 @@ NODE
 
 saved() {
     [[ -s $state ]] && jq -e "$1" "$state" >/dev/null
+}
+
+peer_step() {
+    local step=$1
+    await test -e "$scratch/requested-$step"
+    # Some tools do not ask. Each Gateway round can approve at most one visible request.
+    step_ready() { [[ -e $scratch/verified-$step ]] || visible 'Allow once'; }
+    await step_ready
+    if [[ ! -e $scratch/verified-$step ]]; then
+        cp "$scratch/frame.png" "frames/fx-allow-$step.png"
+        xdotool key ctrl+shift+y
+        await test -e "$scratch/verified-$step"
+    fi
+    echo "Verified peer tool result $step"
+}
+
+peer_turn() {
+    local index=$1 prompt=$2 reply=$3 step
+    shift 3
+    await saved ".selected == $index"
+    xdotool type --delay 35 "$prompt"
+    await saved ".chats[$index].draft == \"$prompt\""
+    xdotool key Return
+    for step in "$@"; do peer_step "$step"; done
+    await saved ".chats[$index] | .busy == false and .pending == null and (.thread | length > 0)"
+    capture "$step" "$reply"
+}
+
+map_overview() {
+    visible 'Agent map' && ! grep -Fiq -e 'Do both examples pass?' -e 'The second needs sample.csv.' "$scratch/screen"
+}
+
+check_map() {
+    local frame=$1
+    xdotool key ctrl+shift+m
+    await map_overview
+    cp "$scratch/frame.png" "frames/fx-$frame-map.png"
+    xdotool mousemove --window "$window" 682 196 click 1
+    capture "$frame-path" 'Do both examples pass?' 'The second needs sample.csv.'
+    xdotool key Escape
+    await map_overview
+    xdotool key ctrl+8
+    await visible 'Answer delivered'
 }
 
 start_app
@@ -187,7 +231,39 @@ if [[ ${FX_CHECK_RECOVERY:-1} == 1 ]]; then
     capture queued 'Queue delivered'
     xdotool windowsize --sync "$window" 680 480
     capture compact 'Queue delivered'
+    xdotool windowsize --sync "$window" 1100 760
+    quit_app
+    [[ $(wc -l <"$scratch/launches") == 2 && ! -e $scratch/draft-leaked ]]
+
+    # Require the native Ask setting for pairing and recovery. No permission override.
+    touch "$scratch/ask"
+    start_app
+    xdotool windowsize "$window" 1100 760
+    await visible 'Queue delivered'
+    xdotool key ctrl+shift+p
+    await saved '.selected == 6 and (.chats | length) == 8 and
+        [.chats[6,7].id] == ["chat-7","chat-8"] and
+        all(.chats[6,7]; .thread == null and .draft == "" and .pending == null and .busy == false)'
+    peer_turn 6 'Review examples' 'Question delivered' send-question
+    xdotool key ctrl+8
+    peer_turn 7 'Check files' 'Answer delivered' read-question send-answer
+    xdotool key ctrl+7
+    await visible 'Question delivered'
+    peer_turn 6 'Read answer' 'Review finished' read-answer
+    saved '([.chats[].thread] | unique | length) == 8'
+    xdotool key ctrl+8
+    await visible 'Answer delivered'
+    check_map pair
+    quit_app
+    start_app
+    xdotool windowsize "$window" 1100 760
+    await visible 'Answer delivered'
+    check_map restored
+    quit_app
+    [[ $(wc -l <"$scratch/launches") == 4 ]]
+else
+    quit_app
+    [[ $(wc -l <"$scratch/launches") == 2 ]]
 fi
-quit_app
-[[ $(wc -l <"$scratch/launches") == 2 && ! -e $scratch/draft-leaked ]]
+[[ ! -e $scratch/draft-leaked && ! -e $scratch/unexpected-peer-tools ]]
 if [[ -e $scratch/over ]]; then cat "$scratch/over" >&2; exit 1; fi

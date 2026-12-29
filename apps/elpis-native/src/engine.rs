@@ -24,8 +24,14 @@ const MAX_PENDING: usize = 32;
 // Include room for the notification that completes initialization.
 const WRITE_CAPACITY: usize = MAX_PENDING + 1;
 
+enum Request {
+    Chat(Command, Option<String>),
+    Permission(u64, bool),
+}
+
 pub struct Engine {
-    commands: SyncSender<Command>,
+    pub mail: crate::mail::Mail,
+    commands: SyncSender<Request>,
     wake: SyncSender<()>,
     stopping: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -35,7 +41,7 @@ pub struct Engine {
 type Response = Result<Value, &'static str>;
 
 struct Inbox {
-    commands: Receiver<Command>,
+    commands: Receiver<Request>,
     responses: Receiver<Response>,
     wake: Receiver<()>,
     stopping: Arc<AtomicBool>,
@@ -111,6 +117,7 @@ impl Engine {
         let (output, stdout) = UnixStream::pair()?;
         let mut child = std::process::Command::new(binary);
         child.env_clear();
+        let mut mail = crate::mail::Mail::default();
         let protocol = match mode {
             Mode::Server => {
                 child.args(["app-server", "--listen", "stdio://"]);
@@ -122,7 +129,8 @@ impl Engine {
                     .env("FX_PERMISSION_MODE", "ask")
                     .env("FX_SOUND", "0")
                     .env("FX_AUTO_UPGRADE", "0");
-                Wire::Fx(crate::fx::Protocol::new(project.to_owned()))
+                mail = crate::mail::Mail::open(&profile, ctx.clone())?;
+                Wire::Fx(crate::fx::Protocol::new(project.to_owned(), mail.clone()))
             }
             Mode::Demo => return Err(io::Error::other("The demo does not use a process.")),
         };
@@ -206,6 +214,7 @@ impl Engine {
             }
         })?;
         Ok(Self {
+            mail,
             commands,
             wake,
             stopping,
@@ -214,7 +223,12 @@ impl Engine {
         })
     }
 
-    pub fn send(&self, command: Command) -> io::Result<()> {
+    #[cfg(test)]
+    fn send(&self, command: Command) -> io::Result<()> {
+        self.dispatch(command, None)
+    }
+
+    pub fn dispatch(&self, command: Command, peer: Option<String>) -> io::Result<()> {
         let size = match &command {
             Command::Send { id, text } => id.len() + text.len(),
             Command::Resume { id, thread } => id.len() + thread.len(),
@@ -226,7 +240,15 @@ impl Engine {
                 "This chat request is too large.",
             ));
         }
-        self.commands.try_send(command).map_err(|err| match err {
+        self.queue(Request::Chat(command,peer))
+    }
+
+    pub fn permit(&self, key:u64, allow:bool) -> io::Result<()> {
+        self.queue(Request::Permission(key,allow))
+    }
+
+    fn queue(&self, request:Request) -> io::Result<()> {
+        self.commands.try_send(request).map_err(|err| match err {
             TrySendError::Full(_) => io::Error::new(io::ErrorKind::WouldBlock, "Engine busy"),
             TrySendError::Disconnected(_) => {
                 io::Error::new(io::ErrorKind::BrokenPipe, "Engine disconnected")
@@ -315,12 +337,21 @@ fn run(
                 .transpose()?;
             if ready
                 && pending.len() < MAX_PENDING
-                && let Ok(command) = inbox.commands.try_recv()
+                && let Ok(request) = inbox.commands.try_recv()
             {
+                let (command,peer) = match request {
+                    Request::Permission(key, allow) => {
+                        if let Wire::Fx(fx) = &mut protocol {
+                            break fx.permit(key, allow);
+                        }
+                        continue;
+                    }
+                    Request::Chat(command,peer) => (command,peer),
+                };
                 let prompt = matches!(command, Command::Send { .. });
                 let output = match &mut protocol {
                     Wire::Server(server) => server.command(command),
-                    Wire::Fx(fx) => fx.command(command),
+                    Wire::Fx(fx) => fx.route(command,peer),
                 };
                 if prompt && output.0.is_empty() && output.1.is_empty() {
                     return Err("The engine could not accept this message.");
@@ -562,6 +593,7 @@ mod tests {
             assert_eq!(result, Ok(None));
         });
         let engine = Engine {
+            mail: Default::default(),
             commands,
             wake,
             stopping,

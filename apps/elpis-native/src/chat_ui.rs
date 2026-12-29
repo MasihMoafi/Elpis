@@ -1,5 +1,7 @@
 //! Native chat view. The coordinator owns all conversation and transport state.
 mod navigation;
+mod map;
+pub use map::{Map, permission};
 
 use crate::chat_state::{Chat, ChatState};
 use eframe::egui::{
@@ -10,12 +12,14 @@ use eframe::egui::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Chat,
+    Map,
     Draw,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     ShowChat,
+    ShowMap,
     ShowDraw,
     Browser,
 }
@@ -57,13 +61,13 @@ pub fn render(ui: &mut Ui, state: &mut ChatState, surface: Surface) -> Option<Ac
     let theme = Theme::new(ui);
     ui.visuals_mut().override_text_color = Some(theme.ink);
     let (action, refocus) = navigation::render(ui, state, surface, &theme);
-    if surface == Surface::Draw {
+    if surface != Surface::Chat {
         return action;
     }
     let chat = state.chats.get(state.selected)?;
     let editor = Id::unique(("draft", &chat.id));
     let last = Id::unique("last-chat-editor");
-    let leaving = action == Some(Action::ShowDraw);
+    let leaving = matches!(action,Some(Action::ShowDraw | Action::ShowMap));
     if leaving || refocus {
         // Never interpret the key that activated navigation as a submit.
         ui.memory_mut(|memory| memory.surrender_focus(editor));
@@ -88,6 +92,13 @@ pub fn render(ui: &mut Ui, state: &mut ChatState, surface: Surface) -> Option<Ac
                 ui.separator();
                 ui.add(Label::new(RichText::new(&chat.title).size(14.0).strong()).truncate())
                     .on_hover_text(&chat.title);
+                if let Some(pair)=&chat.pair
+                    && let Some(other)=state.chats.iter().find(|other|other.id==pair.peer)
+                {
+                    ui.separator();
+                    ui.add(Label::new(RichText::new(format!("Paired with {}",other.title)).size(13.0).color(theme.accent_text)).truncate())
+                    .on_hover_text("Ask this agent to send a note or check its inbox. Open Map to read the exchange.");
+                }
             });
         });
 

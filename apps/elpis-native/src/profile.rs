@@ -31,6 +31,8 @@ struct Workspace<T> {
 #[derive(Serialize)]
 struct SavedChat<'a> {
     id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pair: Option<&'a crate::chat_state::Pair>,
     title: &'a str,
     draft: &'a str,
     busy: bool,
@@ -58,6 +60,21 @@ fn validate(chats: &[Chat], selected: usize, demo: bool) -> io::Result<()> {
         {
             return Err(invalid("Invalid or repeated engine thread"));
         }
+    }
+    Ok(())
+}
+
+fn validate_pairs(chats: &[Chat], mode: Mode) -> io::Result<()> {
+    if !chats.iter().any(|c| c.pair.is_some()) {return Ok(())}
+    let by_id: std::collections::HashMap<_,_> = chats.iter().enumerate()
+        .map(|(i,c)| (c.id.as_str(), (i,c))).collect();
+    for (i, c) in chats.iter().enumerate() {
+        let Some(link) = &c.pair else {continue};
+        let valid = mode == Mode::Fx && link.peer != c.id
+            && by_id.get(link.parent.as_str()).is_some_and(|(parent,_)| *parent < i)
+            && by_id.get(link.peer.as_str()).and_then(|(_,other)| other.pair.as_ref())
+                .is_some_and(|reverse| reverse.parent == link.parent && reverse.peer == c.id);
+        if !valid {return Err(invalid("Broken agent pairing. Open the original workspace."))}
     }
     Ok(())
 }
@@ -142,6 +159,7 @@ impl Profile {
             workspace.selected,
             self.mode == Mode::Demo,
         )?;
+        validate_pairs(&workspace.chats, self.mode)?;
         if self.mode != Mode::Demo && workspace.chats.iter().any(|chat| !chat.messages.is_empty()) {
             return Err(invalid("Engine messages must come from the engine"));
         }
@@ -151,6 +169,7 @@ impl Profile {
 
     pub fn save(&self, chats: &[Chat], selected: usize) -> io::Result<()> {
         validate(chats, selected, self.mode == Mode::Demo)?;
+        validate_pairs(chats, self.mode)?;
         let workspace = Workspace {
             version: 1,
             project: self.project.clone(),
@@ -161,6 +180,7 @@ impl Profile {
                 .iter()
                 .map(|chat| SavedChat {
                     id: &chat.id,
+                    pair: chat.pair.as_ref(),
                     title: &chat.title,
                     draft: &chat.draft,
                     busy: chat.busy,
@@ -252,6 +272,24 @@ mod tests {
         }
         let restored = Profile::open(&dir, &fixture.0, Mode::Fx).unwrap();
         assert_eq!(restored.load().unwrap().0[0].draft, "unsent");
+    }
+
+    #[test]
+    fn a_pair_survives_restart_and_a_forged_recipient_cannot_replace_it() {
+        let fixture = Fixture::new();
+        let dir = fixture.0.join("profile");
+        let store = Profile::open(&dir, &fixture.0, Mode::Fx).unwrap();
+        let mut state = crate::chat_state::ChatState::new(Mode::Fx, vec![], 0);
+        state.new_pair();
+        assert_eq!(state.selected, 1);
+        assert!(state.chats[0].pair.is_none());
+        store.save(&state.chats, 1).unwrap();
+        let original = state.chats[1].pair.clone();
+        state.chats[1].pair.as_mut().unwrap().peer = "chat-1".into();
+        assert!(store.save(&state.chats, 1).is_err());
+        drop(store);
+        let reopened = Profile::open(&dir, &fixture.0, Mode::Fx).unwrap();
+        assert_eq!(reopened.load().unwrap().0[1].pair, original);
     }
 
     impl Drop for Fixture {

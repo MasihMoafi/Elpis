@@ -11,8 +11,17 @@ pub enum HistoryState {
     Failed,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pair {
+    pub parent: String,
+    pub peer: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Chat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<Pair>,
     pub id: String,
     pub title: String,
     #[serde(default)]
@@ -47,6 +56,7 @@ pub struct ChatState {
     pub status: String,
     pub connected: bool,
     pub dirty: bool,
+    pub permission: Option<crate::session::PeerPermission>,
     commands: Vec<Command>,
     stopping: HashSet<String>,
 }
@@ -73,6 +83,7 @@ impl ChatState {
             connected: false,
             dirty,
             commands: Vec::new(),
+            permission: None,
             stopping: HashSet::new(),
         };
         if state.chats.is_empty() {
@@ -104,6 +115,29 @@ impl ChatState {
     pub fn new_chat(&mut self) {
         self.selected = self.chats.len();
         self.add_chat("New chat", String::new());
+    }
+
+    // Pairing only creates two fresh chats. Existing chats are never enrolled.
+    pub fn new_pair(&mut self) {
+        if self.mode != Mode::Fx { return; }
+        if self.chats.iter().filter(|chat|chat.pair.is_some()).count() >= 2 * crate::mail::PAIRS {
+            self.status = "Pair limit reached.".into();
+            return;
+        }
+        let parent = self.chats[self.selected].id.clone();
+        let left = self.chats.len();
+        self.add_chat("First agent", String::new());
+        self.add_chat("Second agent", String::new());
+        for (index, other) in [(left, left + 1), (left + 1, left)] {
+            let peer = self.chats[other].id.clone();
+            self.chats[index].pair = Some(Pair { parent: parent.clone(), peer });
+        }
+        self.selected = left;
+    }
+
+    pub fn peer(&self, command: &Command) -> Option<String> {
+        let (Command::Send { id, .. } | Command::Resume { id,.. }) = command else {return None};
+        self.chats.iter().find(|chat| &chat.id == id)?.pair.as_ref().map(|pair| pair.peer.clone())
     }
 
     fn add_chat(&mut self, title: &str, draft: String) {
@@ -248,6 +282,9 @@ impl ChatState {
 
     fn finish(&mut self, index: usize) {
         let chat = &mut self.chats[index];
+        if self.permission.as_ref().is_some_and(|p| p.from == chat.id) {
+            self.permission = None;
+        }
         chat.busy = false;
         chat.progress = None;
         self.stopping.remove(&chat.id);
@@ -267,7 +304,12 @@ impl ChatState {
                 }
                 return;
             }
+            Event::PeerPermission(request) => {
+                self.permission = Some(request.clone());
+                return;
+            }
             Event::Disconnect { text } => {
+                self.permission = None;
                 self.connected = false;
                 self.status = text.clone();
                 self.commands.clear();
