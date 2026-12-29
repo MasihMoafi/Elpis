@@ -32,7 +32,7 @@ async function target(browser,which,width,mode){
   const before=await tour.screenshot();
   await page.waitForTimeout(1750);
   const after=await tour.screenshot();
-  console.log('Animation moving',!before.equals(after));
+  console.log('Animation moving',!before.equals(after)); assert.ok(!before.equals(after));
   assert.equal(await article.getByRole('heading',{name:'Map at scale',exact:true}).count(),0);
   assert.equal(await article.locator('img[src*="map-overview.png"]').count(),0);
   const headings=await article.locator('h2').allTextContents();
@@ -49,9 +49,19 @@ async function target(browser,which,width,mode){
   console.log('Labels broken across lines',JSON.stringify(split));
   const thumb=top.locator('img[src*="map-team.png"]').first();
   assert.ok(await thumb.evaluate(img=>img.naturalWidth===1080&&img.naturalHeight===2410));
-  const demoImages=article.locator('img[src*="elpis-demo.gif"], img[src*="workflows-team.gif"]');
-  const demos=await demoImages.evaluateAll(els=>els.filter(el=>el.getBoundingClientRect().width>0).map(el=>el.getAttribute('alt')));
-  assert.equal(demos.length,2);
+  assert.deepEqual(split,[]);
+  assert.deepEqual(broken,[]);
+  for(const asset of ['elpis-demo.gif','workflows-team.gif']){
+    const matches=article.locator('img[src*="'+asset+'"]');
+    const onPage=await matches.evaluateAll(nodes=>nodes.filter(el=>el.getBoundingClientRect().width>0).map(el=>{const r=el.getBoundingClientRect();return [el.alt.slice(0,20),Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height), Math.round(getComputedStyle(el).opacity*100)]}));
+    console.log(asset,'image boxes',JSON.stringify(onPage));
+    const painted=onPage.filter(e=>e[5]>0);
+    assert.equal(new Set(painted.map(a=>a.slice(1,5).join(','))).size,1);
+    const figure=matches.first().locator('xpath=ancestor::p[1]');
+    await figure.scrollIntoViewIfNeeded();
+    await matches.first().evaluate(img=>img.decode());
+    if(width===1440 && mode==='light')await figure.screenshot({path:evidence+asset.slice(0,-4)+'.png'});
+  }
   if(width===390)return;
   if(mode==='light'){
    const disclosures=article.getByText('Other ways to install',{exact:true});
