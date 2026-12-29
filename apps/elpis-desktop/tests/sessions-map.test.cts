@@ -514,7 +514,10 @@ test('siblings have a direct Map path, a readable exchange and separate work rep
     sibling: { ...sent.sibling, sender: 'Curie', recipient: 'Kepler' } };
   const message = 'Run the second example with sample.csv.';
   const report = 'Both examples ran after restoring the sample data.';
-  const f = await fixture({ width: 1240, height: 780, storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
+  const f = await fixture({ width: 1240, height: 780, deviceScaleFactor: 1.8, storage: {
+    'elpis-workflows-view-v1': 'map',
+    'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', interfaceSize: 's', selectedPalette: 'palette-teal', cornerStyle: 'rounded' }),
+  }, routes: {
     '/api/sessions-map': () => siblings,
     '/api/workflows/workspace': () => ({ cwd: '/tmp/parity-fixture' }),
     '/api/workflows/messages': () => ({ messages: [answer, sent], before: null }),
@@ -551,13 +554,29 @@ test('siblings have a direct Map path, a readable exchange and separate work rep
     await page.mouse.click(tip.x, tip.y);
     const panel = map.getByRole('region', { name: 'Sibling messages' });
     const timeline = panel.getByRole('region', { name: 'Delivery history' });
+    const work = panel.getByRole('region', { name: 'Work reports' });
+    const checkColumns = async (state: string) => {
+      await work.getByText(report).waitFor();
+      const history = await timeline.getByRole('list').boundingBox();
+      const firstReport = await work.getByRole('article').first().boundingBox();
+      assert.ok(history && firstReport && history.x < firstReport.x, 'the two columns must be visible');
+      const lines = await work.locator('p').first().evaluate((el: HTMLElement) =>
+        Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+      await captureReview(page, 'sibling-columns-' + state);
+      console.log(state, { history: history.y, report: firstReport.y, width: firstReport.width, lines });
+      assert.equal(lines, 1, 'keep the work report caption on one line at desktop width');
+      assert.ok(Math.abs(history.y - firstReport.y) < 1, 'first delivery and first report start on the same row');
+    };
     await timeline.getByText('Encrypted messages show delivery times only.').waitFor();
+    await page.setViewportSize({ width: 1070, height: 780 });
+    await checkColumns('encrypted');
     assert.equal(await timeline.getByText(message).count(), 0);
     await panel.getByRole('button', { name: 'Messages from Curie to Kepler' }).click();
     await timeline.getByText(message).waitFor();
+    await checkColumns('readable');
     await panel.getByRole('button', { name: 'Show both directions' }).click();
     assert.equal(await timeline.getByRole('listitem').count(), 2);
-    await panel.getByRole('region', { name: 'Work reports' }).getByText(report).waitFor();
+    await checkColumns('both');
     assert.equal(await timeline.getByText(report).count(), 0);
     await captureReview(page, 'sibling-exchange');
     await page.keyboard.press('Escape');
@@ -567,6 +586,8 @@ test('siblings have a direct Map path, a readable exchange and separate work rep
     await panel.getByText('2 of 2 delivered').waitFor();
     await page.setViewportSize({ width: 500, height: 670 });
     assert.equal(await panel.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), true);
+    const stacked = await work.boundingBox(), above = await timeline.boundingBox();
+    assert.ok(stacked && above && stacked.y >= above.y + above.height, 'stack the reports after history in a narrow pane');
     await captureReview(page, 'sibling-narrow');
     await panel.getByRole('button', { name: 'Back to Map' }).click();
     await panel.waitFor({ state: 'detached' });
