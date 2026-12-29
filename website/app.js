@@ -58,6 +58,17 @@ function showExplanation(button, text, pinned = false) {
 
 if (exampleLedger) {
   const sources = CONTEXT_EXAMPLE.sources.map(source => ({ ...source }));
+  const selectionStatus = document.querySelector('[data-selection-status]');
+  const findInstructions = document.querySelector('[data-find-instructions]');
+  const projectRules = exampleLedger.querySelector('[data-ledger-source="Project AGENTS.md"]');
+  if (findInstructions && projectRules) {
+    findInstructions.hidden = false;
+    findInstructions.addEventListener('click', () => {
+      closeExplanations();
+      projectRules.focus({ preventScroll: true });
+      projectRules.closest('.native-source-group').scrollIntoView({ block: 'start', behavior: 'instant' });
+    });
+  }
   exampleLedger.querySelectorAll('[data-ledger-switch]').forEach(button => button.addEventListener('click', () => {
     const enabled = button.getAttribute('aria-pressed') !== 'true';
     button.setAttribute('aria-pressed', String(enabled));
@@ -78,7 +89,13 @@ if (exampleLedger) {
     exampleLedger.querySelector(`[data-source-total="${source.group}"]`).textContent = `≈${compactTokens(sourceProjection(sources.filter(item => item.group === source.group)))} tokens admitted`;
     const pending = sources.some((item,i) => item.admitted !== CONTEXT_EXAMPLE.sources[i].admitted);
     exampleLedger.querySelector('[data-native-total]').textContent = `≈${compactTokens(CONTEXT_EXAMPLE.total)} tokens ${pending ? 'now · changes pending' : 'in context'}`;
-    showExplanation(button, `${source.help || 'Project context available for explicit admission.'} ${pending ? `Selection applies to a future request. This example snapshot stays at ${compactTokens(CONTEXT_EXAMPLE.total)}.` : 'The original selection is restored.'}`, true);
+    // Keep neighboring files visible while readers compare their selections.
+    closeExplanations();
+    if (selectionStatus) {
+      selectionStatus.textContent = pending
+        ? `${source.name} ${source.admitted ? 'included in' : 'excluded from'} the next request.`
+        : 'Original selection restored. No prompt was sent.';
+    }
   }));
   exampleLedger.addEventListener('keydown', event => {
     const controls = [...exampleLedger.querySelectorAll('[data-ledger-switch], [data-ledger-source]')];
