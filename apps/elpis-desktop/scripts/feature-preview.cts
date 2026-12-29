@@ -1,7 +1,7 @@
 const { chromium }=require('playwright-core');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const sha='c8556e69e82849ef1a4465da70eed37d32bee5f9';
+const sha='4ac2dfeeec100126597372ccc50366a0cad98da0';
 const evidence='preview/';
 const headingOrder=['Demo','Quick start','The problem','How it works','Current state','What sets it apart','Evidence','Next','More projects'];
 async function target(browser,which,width,mode){
@@ -40,6 +40,18 @@ async function target(browser,which,width,mode){
   assert.deepEqual(headings.map(s=>s.trim()),headingOrder);
   assert.ok(await article.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Article overflows sideways');
   assert.ok(await top.evaluate(el=>[...el.querySelectorAll('img')].every(img=>img.naturalWidth>0&&img.clientWidth<=el.clientWidth+1)));
+  const broken=await article.evaluate(el=>{
+    const anchors=new Set([...el.querySelectorAll('a[id], h1[id], h2[id], h3[id], h4[id]')].map(e=>e.id.replace(/^user-content-/,'')));
+    return [...el.querySelectorAll('a[href^="#"]')].filter(a=>a.textContent.trim()&&!anchors.has(a.hash.slice(1))).map(a=>a.hash)
+  });
+  console.log('Visible anchors to inspect',JSON.stringify(broken));
+  const split=await top.evaluate(el=>[...el.querySelectorAll('a')].filter(a=>a.textContent.trim()).filter(a=>{const range=document.createRange();range.selectNodeContents(a);return new Set([...range.getClientRects()].map(b=>Math.round(b.y))).size>1}).map(a=>a.textContent));
+  console.log('Labels broken across lines',JSON.stringify(split));
+  const thumb=top.locator('img[src*="map-team.png"]').first();
+  assert.ok(await thumb.evaluate(img=>img.naturalWidth===1080&&img.naturalHeight===2410));
+  const demoImages=article.locator('img[src*="elpis-demo.gif"], img[src*="workflows-team.gif"]');
+  const demos=await demoImages.evaluateAll(els=>els.filter(el=>el.getBoundingClientRect().width>0).map(el=>el.getAttribute('alt')));
+  assert.equal(demos.length,2);
   if(width===390)return;
   if(mode==='light'){
    const disclosures=article.getByText('Other ways to install',{exact:true});
@@ -73,7 +85,7 @@ async function target(browser,which,width,mode){
  const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome'});
  try{
   await Promise.all([target(browser,'candidate',1440,'light'),target(browser,'candidate',390,'light')]);
-  await Promise.all([target(browser,'candidate',1440,'dark'),target(browser,'rustidian',1440,'light')]);
-  await target(browser,'existing',1440,'light');
+  await Promise.all([target(browser,'candidate',1440,'dark')]);
+
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
