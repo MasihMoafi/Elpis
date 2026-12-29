@@ -4,7 +4,7 @@
 
 # Elpis
 
-**Run coding agents in parallel on Linux. See what they say to each other.**
+**Run coding agents in parallel. Read their messages in [Map](#map).**
 
 [**Download for Linux**](https://github.com/MasihMoafi/Elpis/releases/tag/v0.5.5) · [**Quick start**](#quick-start)
 
@@ -13,9 +13,10 @@
   <img src="docs/assets/core-features/team-map.gif" width="800" alt="Ada asks Lin if both examples passed. Click their connection in Map to read Lin’s reply. The second example needs sample.csv.">
 </picture>
 
-In [Map](#map), click the line between Ada and Lin to read their messages.
+**Ada** · Did both examples pass?<br>
+**Lin** · The first passed. The second needs `sample.csv`.
 
-[Project overview](https://elpis.masihmoafi.com) · [Try the Context Ledger](https://elpis.masihmoafi.com/#context) · [Core features](#core-features) · [Compare with Codex](#elpis-vs-codex)
+[Project overview](https://elpis.masihmoafi.com) · [Context Ledger](https://elpis.masihmoafi.com/#context) · [Core features](#core-features) · [Compare with Codex](#elpis-vs-codex)
 
 </div>
 
@@ -112,12 +113,9 @@ Choose **Board → Draw from Ledger**. The two checks can run side by side. Revi
 
 ### Map
 
-Open **Workflows → Map** and click the line from Ada to Lin. Choose **Newer message** to see Lin’s reply.
+Open **Workflows → Map**. Click the line between two agents to read the message they sent. Select **Newer message** to see the reply.
 
-**Ada** · Did both examples pass?<br>
-**Lin** · The first passed. The second needs `sample.csv`.
-
-Give Lin the missing file and retry the second example. The link check keeps its result.
+In the demo, Lin tells Ada that the second example needs `sample.csv`. Give Lin the file and retry just that step. The link check keeps its result.
 
 To find one agent in a larger team, search by task and open its card. **Show all chats** includes independent conversations.
 
@@ -125,11 +123,11 @@ To find one agent in a larger team, search by task and open its card. **Show all
 
 <a href="website/assets/technical/map-team.png"><img src="website/assets/technical/map-team.png" width="21%" alt="The complete release Map. One coordinator branches into ten leads, each with two agents."></a> <a href="website/assets/technical/map-tour.mp4"><img src="website/assets/technical/map-tour.webp" width="76%" alt="Follow the Map from the documentation team at the top to the release team at the bottom."></a>
 
-[Open the full Map](website/assets/technical/map-team.png) · [Watch the 6-second tour](website/assets/technical/map-tour.mp4)
+[Open the full Map](website/assets/technical/map-team.png) · [Watch the tour](website/assets/technical/map-tour.mp4)
 
 </div>
 
-[Find a worker among 18 chats · 26 seconds](website/assets/technical/map-guide.webm) · [Open the team view](website/assets/technical/team-map-poster.png)
+[Find an agent in 18 chats](website/assets/technical/map-guide.webm) · [Team view](website/assets/technical/team-map-poster.png)
 
 <details>
 <summary>Desktop preview · How two agents caught a private mailbox bug</summary>
