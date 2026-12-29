@@ -1,6 +1,6 @@
 //! Native chat view. The coordinator owns all conversation and transport state.
-mod navigation;
 mod map;
+mod navigation;
 pub use map::{Map, permission};
 
 use crate::chat_state::{Chat, ChatState};
@@ -67,7 +67,7 @@ pub fn render(ui: &mut Ui, state: &mut ChatState, surface: Surface) -> Option<Ac
     let chat = state.chats.get(state.selected)?;
     let editor = Id::unique(("draft", &chat.id));
     let last = Id::unique("last-chat-editor");
-    let leaving = matches!(action,Some(Action::ShowDraw | Action::ShowMap));
+    let leaving = matches!(action, Some(Action::ShowDraw | Action::ShowMap));
     if leaving || refocus {
         // Never interpret the key that activated navigation as a submit.
         ui.memory_mut(|memory| memory.surrender_focus(editor));

@@ -65,16 +65,30 @@ fn validate(chats: &[Chat], selected: usize, demo: bool) -> io::Result<()> {
 }
 
 fn validate_pairs(chats: &[Chat], mode: Mode) -> io::Result<()> {
-    if !chats.iter().any(|c| c.pair.is_some()) {return Ok(())}
-    let by_id: std::collections::HashMap<_,_> = chats.iter().enumerate()
-        .map(|(i,c)| (c.id.as_str(), (i,c))).collect();
+    if !chats.iter().any(|c| c.pair.is_some()) {
+        return Ok(());
+    }
+    let by_id: std::collections::HashMap<_, _> = chats
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.as_str(), (i, c)))
+        .collect();
     for (i, c) in chats.iter().enumerate() {
-        let Some(link) = &c.pair else {continue};
-        let valid = mode == Mode::Fx && link.peer != c.id
-            && by_id.get(link.parent.as_str()).is_some_and(|(parent,_)| *parent < i)
-            && by_id.get(link.peer.as_str()).and_then(|(_,other)| other.pair.as_ref())
+        let Some(link) = &c.pair else { continue };
+        let valid = mode == Mode::Fx
+            && link.peer != c.id
+            && by_id
+                .get(link.parent.as_str())
+                .is_some_and(|(parent, _)| *parent < i)
+            && by_id
+                .get(link.peer.as_str())
+                .and_then(|(_, other)| other.pair.as_ref())
                 .is_some_and(|reverse| reverse.parent == link.parent && reverse.peer == c.id);
-        if !valid {return Err(invalid("Broken agent pairing. Open the original workspace."))}
+        if !valid {
+            return Err(invalid(
+                "Broken agent pairing. Open the original workspace.",
+            ));
+        }
     }
     Ok(())
 }

@@ -85,7 +85,7 @@ impl Backend {
         match self {
             Self::Demo(demo) => demo.command(command, state),
             Self::Server(engine) => {
-                if let Err(error) = engine.dispatch(command.clone(),state.peer(&command)) {
+                if let Err(error) = engine.dispatch(command.clone(), state.peer(&command)) {
                     if error.kind() == io::ErrorKind::BrokenPipe {
                         state.event(Event::Disconnect {
                             text: "Engine disconnected. Check the chat before retrying.".into(),

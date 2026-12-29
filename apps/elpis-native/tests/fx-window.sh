@@ -100,14 +100,14 @@ capture() {
 }
 
 sample() {
-    [[ $(wc -l <"$scratch/launches") == 1 ]]
+    [[ -s $scratch/launches ]]
     node --input-type=module - "$pid" "$1" "$scratch" <<'NODE'
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 const { measure } = await import(process.env.ELPIS_MEMORY_MODULE);
 const [root, phase, dir] = process.argv.slice(2);
-const launches = Number(fs.readFileSync(path.join(dir, 'launches'), 'utf8'));
+const launches = Number(fs.readFileSync(path.join(dir, 'launches'), 'utf8').trim().split('\n').at(-1));
 const fx = [];
 const tree = measure(Number(root), '/proc', pid => {
     if (fs.realpathSync('/proc/' + pid + '/exe') === fs.realpathSync(process.env.FX_BIN)) fx.push(pid);
@@ -128,7 +128,9 @@ peer_step() {
     local step=$1
     await test -e "$scratch/requested-$step"
     # Some tools do not ask. Each Gateway round can approve at most one visible request.
-    step_ready() { [[ -e $scratch/verified-$step ]] || visible 'Allow once'; }
+    local heading="Send a message"
+    if [[ $step == read-* ]]; then heading="Check the inbox"; fi
+    step_ready() { [[ -e $scratch/verified-$step ]] || visible "$heading"; }
     await step_ready
     if [[ ! -e $scratch/verified-$step ]]; then
         cp "$scratch/frame.png" "frames/fx-allow-$step.png"
@@ -253,12 +255,18 @@ if [[ ${FX_CHECK_RECOVERY:-1} == 1 ]]; then
     saved '([.chats[].thread] | unique | length) == 8'
     xdotool key ctrl+8
     await visible 'Answer delivered'
+    sample paired
     check_map pair
     quit_app
     start_app
     xdotool windowsize "$window" 1100 760
     await visible 'Answer delivered'
     check_map restored
+    xdotool windowsize --sync "$window" 680 520
+    xdotool key ctrl+shift+m
+    await map_overview
+    xdotool mousemove --window "$window" 442 196 click 1
+    capture paired-compact 'Do both examples pass?' 'The second needs sample.csv.'
     quit_app
     [[ $(wc -l <"$scratch/launches") == 4 ]]
 else

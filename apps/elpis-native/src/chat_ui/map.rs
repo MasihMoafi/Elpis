@@ -20,26 +20,38 @@ fn title<'a>(state: &'a ChatState, id: &str) -> &'a str {
 pub fn permission(ui: &mut Ui, state: &ChatState, question: &PeerPermission) -> Option<bool> {
     let from = title(state, &question.from);
     let to = title(state, &question.to);
-    let decision = egui::Modal::new(Id::unique(("peer-approval",question.turn))).show(ui.ctx(), |ui| {
-        ui.set_width(350.0);
-        ui.heading(if question.text.is_some() { "Send a message?" } else { "Check the inbox?" });
-        ui.add_space(6.0);
+    let theme=Theme::new(ui);
+    let decision = egui::Modal::new(Id::unique(("peer-approval",question.turn)))
+        .frame(Frame::new().fill(theme.surface).stroke((1.0,theme.edge)).corner_radius(12).inner_margin(20))
+        .show(ui.ctx(), |ui| {
+        ui.set_width(386.0);
+        let heading=if question.text.is_some() { "Send a message?" } else { "Check the inbox?" };
+        ui.label(RichText::new(heading).color(theme.ink).strong().size(19.0));
+        ui.add_space(9.0);
+        let description=if question.text.is_some() { format!("From {from} to {to}") }
+            else {format!("{from} wants to read notes from {to}.")};
+        ui.label(RichText::new(description).color(theme.ink).size(14.0));
         if let Some(body) = &question.text {
-            ui.label(format!("{from} → {to}"));
-            ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
-                ui.label(body);
+            ui.add_space(9.0);
+            Frame::new().fill(theme.canvas).corner_radius(7).inner_margin(12).show(ui, |ui|{
+                ui.set_min_width(ui.available_width());
+                ScrollArea::vertical().max_height(115.0).show(ui, |ui| {
+                    ui.add(Label::new(RichText::new(body).color(theme.ink).size(15.0)).wrap().selectable(true));
+                });
             });
-        } else {
-            ui.label(format!("{from} wants to read notes from {to}."));
         }
-        ui.add_space(10.0);
+        ui.add_space(18.0);
         let mut allow=None;
-        ui.horizontal(|ui| {
-            if ui.button("Decline").clicked() {allow=Some(false);}
-            if ui.button("Allow once").on_hover_text("Ctrl+Shift+Y").clicked()
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let ok=Button::new(RichText::new("Allow once").color(egui::Color32::from_gray(20)).strong().size(14.0))
+                .fill(super::AMBER).corner_radius(7);
+            if ui.add_sized([116.0,34.0],ok).on_hover_text("Ctrl+Shift+Y").clicked()
                 || ui.input_mut(|i|i.consume_key(Modifiers::CTRL|Modifiers::SHIFT,Key::Y)) {
                 allow=Some(true);
             }
+            let no=Button::new(RichText::new("Decline").color(theme.ink).size(14.0))
+                .fill(theme.surface).stroke((1.0,theme.edge)).corner_radius(7);
+            if ui.add_sized([88.0,34.0],no).clicked() {allow=Some(false);}
         });
         allow
     });
@@ -78,8 +90,6 @@ impl Map {
                     ui.add_space(10.0);
                     ui.label("Choose New pair, then give each chat a task.");
                     ui.label("Only the two agents you pair can use their shared mailbox.");
-                    ui.add_space(16.0);
-                    create |= ui.button("Create a pair").clicked();
                 });
                 return;
             }
@@ -120,7 +130,7 @@ impl Map {
                         }
                         let caption=match notes.len() {0=>"No notes".to_owned(),1=>"1 note".into(),n=>format!("{n} notes")};
                         let bridge=Rect::from_center_size(mid,vec2(gap-8.0,40.0));
-                        let hit=ui.put(bridge,Button::new(RichText::new(format!("↔  {caption}")).color(mark)).corner_radius(18).fill(theme.surface).stroke((1.0,mark)))
+                        let hit=ui.put(bridge,Button::new(RichText::new(caption).color(mark)).corner_radius(18).fill(theme.surface).stroke((1.0,mark)))
                             .on_hover_text("Inspect messages between these agents");
                         if hit.clicked(){self.open=if open{None}else{Some(a)};}
                         if open {
@@ -167,7 +177,7 @@ fn note_row(ui:&mut Ui,left:&Chat,right:&Chat,note:&Note,theme:&Theme){
             ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                 ui.label(RichText::new(stamp).size(12.0).color(theme.muted));
                 ui.with_layout(Layout::left_to_right(Align::Center),|ui|{
-                    ui.add(Label::new(RichText::new(format!("{} → {}",from.title,to.title)).color(theme.accent_text).strong()).truncate());
+                    ui.add(Label::new(RichText::new(format!("{} to {}",from.title,to.title)).color(theme.accent_text).strong()).truncate());
                 });
             });
         });

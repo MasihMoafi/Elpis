@@ -55,17 +55,20 @@ impl Desktop {
         }
         let mut action = chat_ui::render(ui, &mut self.state, self.surface);
         if self.surface == Surface::Map {
-            let mail = match &self.backend { Backend::Server(engine)=>Some(&engine.mail),_=>None };
-            let map_action=self.map.show(ui,&mut self.state,mail);
-            action=action.or(map_action);
+            let mail = match &self.backend {
+                Backend::Server(engine) => Some(&engine.mail),
+                _ => None,
+            };
+            let map_action = self.map.show(ui, &mut self.state, mail);
+            action = action.or(map_action);
         }
-        if let Some(request)=self.state.permission.clone()
-            && let Some(allow)=chat_ui::permission(ui,&self.state,&request)
-            && let Backend::Server(engine)=&self.backend
+        if let Some(request) = self.state.permission.clone()
+            && let Some(allow) = chat_ui::permission(ui, &self.state, &request)
+            && let Backend::Server(engine) = &self.backend
         {
-            match engine.permit(request.turn,allow) {
-                Ok(())=>self.state.permission=None,
-                Err(err)=>self.notice=Some(err.to_string()),
+            match engine.permit(request.turn, allow) {
+                Ok(()) => self.state.permission = None,
+                Err(err) => self.notice = Some(err.to_string()),
             }
         }
         if self.surface == Surface::Draw {
@@ -79,10 +82,10 @@ impl Desktop {
             Some(Action::ShowDraw) => self.surface = Surface::Draw,
             Some(Action::ShowMap) => match self.board.flush() {
                 Ok(()) => {
-                    self.map=Default::default();
-                    self.surface=Surface::Map;
+                    self.map = Default::default();
+                    self.surface = Surface::Map;
                 }
-                Err(error)=> self.notice=Some(error),
+                Err(error) => self.notice = Some(error),
             },
             Some(Action::Browser) => {
                 self.notice = self.browser.open("").err();
@@ -251,7 +254,7 @@ fn install_fonts(ctx: &egui::Context) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new("--pair-server")) {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pair-server")) {
         return Ok(mail::serve()?);
     }
     let mut args = std::env::args_os().skip(1);

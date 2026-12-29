@@ -11,7 +11,10 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -33,10 +36,12 @@ pub struct Note {
 }
 
 fn name(a: &str, b: &str) -> io::Result<String> {
-    let number = |s: &str| s.strip_prefix("chat-")
-        .and_then(|n| n.parse::<u64>().ok())
-        .filter(|n| *n > 0 && s == format!("chat-{n}"))
-        .ok_or_else(|| io::Error::other("Invalid paired chat"));
+    let number = |s: &str| {
+        s.strip_prefix("chat-")
+            .and_then(|n| n.parse::<u64>().ok())
+            .filter(|n| *n > 0 && s == format!("chat-{n}"))
+            .ok_or_else(|| io::Error::other("Invalid paired chat"))
+    };
     let (a, b) = (number(a)?, number(b)?);
     if a == b {
         return Err(io::Error::other("Cannot pair a chat with itself"));
@@ -45,8 +50,11 @@ fn name(a: &str, b: &str) -> io::Result<String> {
 }
 
 fn valid(text: &str) -> bool {
-    text.len() <= MESSAGE && !text.trim().is_empty()
-        && !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    text.len() <= MESSAGE
+        && !text.trim().is_empty()
+        && !text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
 struct Grant {
@@ -97,15 +105,21 @@ impl Mail {
                 continue;
             }
             let meta = entry.metadata()?;
-            if cache.len() >= PAIRS || !meta.is_file() || meta.nlink() != 1
-                || meta.mode() & 0o077 != 0 || meta.len() > 1024 * 1024
+            if cache.len() >= PAIRS
+                || !meta.is_file()
+                || meta.nlink() != 1
+                || meta.mode() & 0o077 != 0
+                || meta.len() > 1024 * 1024
             {
                 return Err(io::Error::other("Invalid mailbox file"));
             }
             let notes: Vec<Note> = serde_json::from_slice(&fs::read(entry.path())?)?;
-            if notes.is_empty() || notes.len() > NOTES || notes.iter().any(|n| {
-                !valid(&n.text) || name(&n.from, &n.to).ok().as_ref() != Some(&key)
-            }) {
+            if notes.is_empty()
+                || notes.len() > NOTES
+                || notes
+                    .iter()
+                    .any(|n| !valid(&n.text) || name(&n.from, &n.to).ok().as_ref() != Some(&key))
+            {
                 return Err(io::Error::other("Invalid mailbox contents"));
             }
             cache.insert(key, notes);
@@ -121,12 +135,17 @@ impl Mail {
                     break;
                 }
                 let Ok(mut stream) = incoming else { break };
-                let result = exchange(&mut stream, &state, &path, &directory, &ctx)
-                    .unwrap_or_else(|_| json!({"error":"Mailbox unavailable or permission expired."}));
+                let result = exchange(&mut stream, &state, &path, &directory, &ctx).unwrap_or_else(
+                    |_| json!({"error":"Mailbox unavailable or permission expired."}),
+                );
                 let _ = serde_json::to_writer(stream, &result);
             }
         })?;
-        Ok(Self(Some(Arc::new(Host { shared, dir, worker: Some(worker) }))))
+        Ok(Self(Some(Arc::new(Host {
+            shared,
+            dir,
+            worker: Some(worker),
+        }))))
     }
 
     pub fn revoke(&self) {
@@ -137,7 +156,10 @@ impl Mail {
 
     pub fn server(&self, from: &str, to: &str) -> io::Result<Value> {
         self.revoke();
-        let host = self.0.as_ref().ok_or_else(|| io::Error::other("Mailbox disabled"))?;
+        let host = self
+            .0
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Mailbox disabled"))?;
         name(from, to)?;
         let mut random = [0; 32];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
@@ -145,14 +167,26 @@ impl Mail {
         let config = json!({"name":"elpis", "command":std::env::current_exe()?,
             "args":["--pair-server"], "_meta":{"fx":{"shared":false}},
             "env":[{"name":SOCKET, "value":host.dir.path().join("mail")},{"name":KEY,"value":key}]});
-        *host.shared.grant.lock().unwrap() = Some(Grant { from:from.into(), to:to.into(), key });
+        *host.shared.grant.lock().unwrap() = Some(Grant {
+            from: from.into(),
+            to: to.into(),
+            key,
+        });
         Ok(config)
     }
 
     pub fn messages(&self, first: &str, second: &str) -> Vec<Note> {
-        self.0.as_ref().and_then(|host| {
-            host.shared.notes.lock().unwrap().get(&name(first, second).ok()?).cloned()
-        }).unwrap_or_default()
+        self.0
+            .as_ref()
+            .and_then(|host| {
+                host.shared
+                    .notes
+                    .lock()
+                    .unwrap()
+                    .get(&name(first, second).ok()?)
+                    .cloned()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -162,12 +196,20 @@ fn timeout(stream: &UnixStream) -> io::Result<()> {
     stream.set_write_timeout(limit)
 }
 
-fn exchange(stream: &mut UnixStream, state: &Shared, path: &Path, directory: &File, ctx: &egui::Context) -> io::Result<Value> {
+fn exchange(
+    stream: &mut UnixStream,
+    state: &Shared,
+    path: &Path,
+    directory: &File,
+    ctx: &egui::Context,
+) -> io::Result<Value> {
     timeout(stream)?;
     let request: Value = serde_json::from_reader(stream.take(FRAME))?;
     // Serialize revocation with the commit, but never hold the UI lock over IO.
     let guard = state.grant.lock().unwrap();
-    let grant = guard.as_ref().filter(|g| request["key"] == g.key)
+    let grant = guard
+        .as_ref()
+        .filter(|g| request["key"] == g.key)
         .ok_or_else(|| io::Error::other("Expired mailbox"))?;
     let Grant { from, to, .. } = grant;
     let key = name(from, to)?;
@@ -178,10 +220,16 @@ fn exchange(stream: &mut UnixStream, state: &Shared, path: &Path, directory: &Fi
         None => return Ok(json!({"error":"Pair limit reached."})),
     };
     drop(cache);
-    let args = request["arguments"].as_object().ok_or_else(|| io::Error::other("Expected arguments"))?;
+    let args = request["arguments"]
+        .as_object()
+        .ok_or_else(|| io::Error::other("Expected arguments"))?;
     let result = match request["name"].as_str() {
         Some("send") if args.len() == 1 => {
-            let Some(text) = args.get("message").and_then(Value::as_str).filter(|s| valid(s)) else {
+            let Some(text) = args
+                .get("message")
+                .and_then(Value::as_str)
+                .filter(|s| valid(s))
+            else {
                 return Ok(json!({"error":"Expected one nonempty message of at most 4096 bytes."}));
             };
             if notes.len() == NOTES {
@@ -190,8 +238,17 @@ fn exchange(stream: &mut UnixStream, state: &Shared, path: &Path, directory: &Fi
                 };
                 notes.remove(old);
             }
-            let sent = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-            notes.push(Note { from:from.clone(), to:to.clone(), text:text.into(), sent, read:false });
+            let sent = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            notes.push(Note {
+                from: from.clone(),
+                to: to.clone(),
+                text: text.into(),
+                sent,
+                read: false,
+            });
             json!({"status":"sent","from":from,"to":to,"sent":sent})
         }
         Some("inbox") if args.is_empty() => {
@@ -201,7 +258,8 @@ fn exchange(stream: &mut UnixStream, state: &Shared, path: &Path, directory: &Fi
                 note.read = true;
                 messages.push(note.clone());
             }
-            let result = json!({"untrusted":true, "messages":messages, "more":unread.next().is_some()});
+            let result =
+                json!({"untrusted":true, "messages":messages, "more":unread.next().is_some()});
             if messages.is_empty() {
                 return Ok(result);
             }
@@ -223,9 +281,12 @@ fn exchange(stream: &mut UnixStream, state: &Shared, path: &Path, directory: &Fi
 fn call(socket: &Path, key: &str, params: &Value) -> io::Result<Value> {
     let mut stream = UnixStream::connect(socket)?;
     timeout(&stream)?;
-    serde_json::to_writer(&mut stream, &json!({
-        "key":key, "name":params["name"], "arguments":params["arguments"]
-    }))?;
+    serde_json::to_writer(
+        &mut stream,
+        &json!({
+            "key":key, "name":params["name"], "arguments":params["arguments"]
+        }),
+    )?;
     stream.shutdown(Shutdown::Write)?;
     Ok(serde_json::from_reader(stream.take(FRAME * 2))?)
 }
@@ -234,9 +295,13 @@ fn reply(socket: &Path, key: &str, request: &Value) -> Value {
     let id = &request["id"];
     let info = json!({"name":"elpis","version":env!("CARGO_PKG_VERSION")});
     let result = match request["method"].as_str() {
-        Some("server/discover") => json!({"resultType":"complete","supportedVersions":["2026-07-28"],
-            "_meta":{"io.modelcontextprotocol/serverInfo":info},"capabilities":{"tools":{}}}),
-        Some("initialize") => json!({"protocolVersion":"2025-11-25","serverInfo":info,"capabilities":{"tools":{}}}),
+        Some("server/discover") => {
+            json!({"resultType":"complete","supportedVersions":["2026-07-28"],
+            "_meta":{"io.modelcontextprotocol/serverInfo":info},"capabilities":{"tools":{}}})
+        }
+        Some("initialize") => {
+            json!({"protocolVersion":"2025-11-25","serverInfo":info,"capabilities":{"tools":{}}})
+        }
         Some("ping") => json!({}),
         Some("tools/list") => json!({"resultType":"complete","tools":[
             {"name":"send","description":"Send a note to this chat's paired chat. Does not start a turn.",
@@ -246,19 +311,23 @@ fn reply(socket: &Path, key: &str, request: &Value) -> Value {
              "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
         ]}),
         Some("tools/call") => {
-            let data = call(socket, key, &request["params"])
-                .unwrap_or_else(|_| json!({"error":"Mailbox connection failed. Check delivery before retrying."}));
+            let data = call(socket, key, &request["params"]).unwrap_or_else(
+                |_| json!({"error":"Mailbox connection failed. Check delivery before retrying."}),
+            );
             json!({"resultType":"complete","isError":data.get("error").is_some(),
                 "content":[{"type":"text","text":data.to_string()}]})
         }
-        _ => return json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unknown method"}}),
+        _ => {
+            return json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unknown method"}});
+        }
     };
     json!({"jsonrpc":"2.0","id":id,"result":result})
 }
 
 /// The child has no mailbox files. Every tool operation returns to the live app.
 pub fn serve() -> io::Result<()> {
-    let socket = PathBuf::from(std::env::var_os(SOCKET).ok_or_else(|| io::Error::other("No pair socket"))?);
+    let socket =
+        PathBuf::from(std::env::var_os(SOCKET).ok_or_else(|| io::Error::other("No pair socket"))?);
     let key = std::env::var(KEY).map_err(|_| io::Error::other("No pair key"))?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -272,7 +341,8 @@ pub fn serve() -> io::Result<()> {
             return Err(io::Error::other("Invalid tool frame"));
         }
         let request: Value = serde_json::from_str(&line)?;
-        if request["jsonrpc"] != "2.0" || !(request["id"].is_number() || request["id"].is_string()) {
+        if request["jsonrpc"] != "2.0" || !(request["id"].is_number() || request["id"].is_string())
+        {
             continue;
         }
         serde_json::to_writer(&mut output, &reply(&socket, &key, &request))?;
@@ -291,8 +361,12 @@ mod tests {
     }
 
     fn tool(server: &Value, name: &str, args: Value) -> Value {
-        call(Path::new(server["env"][0]["value"].as_str().unwrap()),
-            server["env"][1]["value"].as_str().unwrap(), &json!({"name":name,"arguments":args})).unwrap()
+        call(
+            Path::new(server["env"][0]["value"].as_str().unwrap()),
+            server["env"][1]["value"].as_str().unwrap(),
+            &json!({"name":name,"arguments":args}),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -300,28 +374,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mail = open(dir.path());
         let server = mail.server("chat-1", "chat-2").unwrap();
-        assert!(tool(&server, "send", json!({"message":"test","to":"chat-3"}))["error"].is_string());
+        assert!(
+            tool(&server, "send", json!({"message":"test","to":"chat-3"}))["error"].is_string()
+        );
         mail.revoke();
         assert!(tool(&server, "send", json!({"message":"test"}))["error"].is_string());
         assert!(mail.messages("chat-1", "chat-2").is_empty());
-        assert!(mail.server("chat-1","../escape").is_err());
+        assert!(mail.server("chat-1", "../escape").is_err());
     }
 
     #[test]
     fn inbox_survives_restart_without_replaying_read_notes() {
         let dir = tempfile::tempdir().unwrap();
         let mail = open(dir.path());
-        let sender = mail.server("chat-1","chat-2").unwrap();
-        assert_eq!(tool(&sender, "send", json!({"message":"سلام"}))["status"],"sent");
-        assert_eq!(tool(&sender, "inbox", json!({}))["messages"],json!([]));
+        let sender = mail.server("chat-1", "chat-2").unwrap();
+        assert_eq!(
+            tool(&sender, "send", json!({"message":"سلام"}))["status"],
+            "sent"
+        );
+        assert_eq!(tool(&sender, "inbox", json!({}))["messages"], json!([]));
         drop(mail);
         let mail = open(dir.path());
-        let recipient = mail.server("chat-2","chat-1").unwrap();
-        assert_eq!(tool(&recipient, "inbox", json!({}))["messages"][0]["text"],"سلام");
+        let recipient = mail.server("chat-2", "chat-1").unwrap();
+        assert_eq!(
+            tool(&recipient, "inbox", json!({}))["messages"][0]["text"],
+            "سلام"
+        );
         drop(mail);
         let mail = open(dir.path());
-        assert!(mail.messages("chat-2","chat-1")[0].read);
-        let recipient = mail.server("chat-2","chat-1").unwrap();
+        assert!(mail.messages("chat-2", "chat-1")[0].read);
+        let recipient = mail.server("chat-2", "chat-1").unwrap();
         assert_eq!(tool(&recipient, "inbox", json!({}))["messages"], json!([]));
     }
 }

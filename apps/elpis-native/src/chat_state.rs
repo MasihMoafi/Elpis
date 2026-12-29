@@ -119,8 +119,10 @@ impl ChatState {
 
     // Pairing only creates two fresh chats. Existing chats are never enrolled.
     pub fn new_pair(&mut self) {
-        if self.mode != Mode::Fx { return; }
-        if self.chats.iter().filter(|chat|chat.pair.is_some()).count() >= 2 * crate::mail::PAIRS {
+        if self.mode != Mode::Fx {
+            return;
+        }
+        if self.chats.iter().filter(|chat| chat.pair.is_some()).count() >= 2 * crate::mail::PAIRS {
             self.status = "Pair limit reached.".into();
             return;
         }
@@ -130,14 +132,24 @@ impl ChatState {
         self.add_chat("Second agent", String::new());
         for (index, other) in [(left, left + 1), (left + 1, left)] {
             let peer = self.chats[other].id.clone();
-            self.chats[index].pair = Some(Pair { parent: parent.clone(), peer });
+            self.chats[index].pair = Some(Pair {
+                parent: parent.clone(),
+                peer,
+            });
         }
         self.selected = left;
     }
 
     pub fn peer(&self, command: &Command) -> Option<String> {
-        let (Command::Send { id, .. } | Command::Resume { id,.. }) = command else {return None};
-        self.chats.iter().find(|chat| &chat.id == id)?.pair.as_ref().map(|pair| pair.peer.clone())
+        let (Command::Send { id, .. } | Command::Resume { id, .. }) = command else {
+            return None;
+        };
+        self.chats
+            .iter()
+            .find(|chat| &chat.id == id)?
+            .pair
+            .as_ref()
+            .map(|pair| pair.peer.clone())
     }
 
     fn add_chat(&mut self, title: &str, draft: String) {

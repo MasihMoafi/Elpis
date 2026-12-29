@@ -41,11 +41,11 @@ elpis-native --engine /absolute/path/to/elpis --project /path/to/project \
 
 The engine owns the transcript. Only the selected conversation loads at startup. Other histories load when selected. The window saves chat titles, thread identifiers, selection, drafts and pending text in `workspace.json`. Only one window can write each profile. The window holds the first message until it saves the thread identifier. After an interrupted send, check history before sending a recovered draft. The client never resends one automatically.
 
-Chat supports text and declines requests for approval. Attachments, account setup, full bidirectional editing and the rest of the desktop remain outside this first version.
+The standard engine client supports text and declines requests for approval. FX mode can ask for one paired inbox read or send at a time. Attachments, account setup, full bidirectional editing and the rest of the desktop remain outside this first version.
 
 ## Use FX for lightweight chat
 
-The optional Linux preview runs one [FX](https://github.com/vercel-labs/fx) process via the Agent Client Protocol. Each chat has its own session. While one reply streams, another send waits its turn. You can switch chats, write drafts and press Escape to stop work. The full Elpis desktop, Map and sibling tools stay in the regular app.
+The optional Linux preview runs one [FX](https://github.com/vercel-labs/fx) process via the Agent Client Protocol. Each chat has its own session. While one reply streams, another send waits its turn. You can switch chats, write drafts and press Escape to stop work. Open Map to start a pair of agent chats.
 
 Place the release binary beside `fx-preview`, or set `ELPIS_NATIVE_BIN` to its absolute path. The launcher uses `fx` from your path. Set `ELPIS_FX_BIN` to choose another absolute executable. Run `./fx-preview --demo` to try the window offline. To sign in to a separate FX profile, run the following commands in a terminal.
 
@@ -57,6 +57,18 @@ Place the release binary beside `fx-preview`, or set `ELPIS_NATIVE_BIN` to its a
 The launcher puts FX sessions and drafts under `$XDG_STATE_HOME/elpis-native/fx` and opens the sibling `Workspace` directory. When unset, the state root is `~/.local/state`. This profile starts without your usual FX credentials. Sending a prompt can incur provider charges. The preview requests FX's ask mode and declines approval requests. Use a trusted project. The profile separates files and settings but provides no operating system sandbox.
 
 For a different project choose a fresh profile and sign in with its `home` directory as `HOME`. Start the binary with `--fx /absolute/path/to/fx --project /path/to/project --profile /path/to/profile`. Chat history comes from FX when you select a saved conversation. Missing or incomplete history blocks sending in that chat. After an interruption, check the saved reply before sending a recovered draft again.
+
+## Pair two FX chats
+
+Open **Map** (Ctrl+Shift+M) and choose **New pair** (Ctrl+Shift+P). Elpis creates two empty chats under the selected one. It shares neither the parent’s conversation nor your other chats. Creating or inspecting a pair sends no prompts.
+
+1. In the first chat, ask the agent to send its partner a question.
+2. Open the second chat. Ask it to check its inbox and send back the answer.
+3. Ask the first agent to read its inbox. In **Map**, select the connection to inspect what went each way. Open a card to return to that chat.
+
+Messages wait in the inbox until the partner checks. They never start another turn automatically. A **Read** label means the other agent retrieved a note. Viewing the connection does not mark it read. If FX asks for permission, review the note or inbox request before choosing **Allow once**.
+
+Pairing is limited to chats created together in this window. The regular desktop retains its separate Map, history and workflows. The preview stores the last 64 notes for each pair in its private local profile. At capacity it removes the oldest read note first and refuses new notes when all are unread. A note is limited to 4,096 bytes. Treat anything received from another agent as untrusted text.
 
 ## Build and check
 

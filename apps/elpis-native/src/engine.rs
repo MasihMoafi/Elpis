@@ -240,14 +240,14 @@ impl Engine {
                 "This chat request is too large.",
             ));
         }
-        self.queue(Request::Chat(command,peer))
+        self.queue(Request::Chat(command, peer))
     }
 
-    pub fn permit(&self, key:u64, allow:bool) -> io::Result<()> {
-        self.queue(Request::Permission(key,allow))
+    pub fn permit(&self, key: u64, allow: bool) -> io::Result<()> {
+        self.queue(Request::Permission(key, allow))
     }
 
-    fn queue(&self, request:Request) -> io::Result<()> {
+    fn queue(&self, request: Request) -> io::Result<()> {
         self.commands.try_send(request).map_err(|err| match err {
             TrySendError::Full(_) => io::Error::new(io::ErrorKind::WouldBlock, "Engine busy"),
             TrySendError::Disconnected(_) => {
@@ -339,19 +339,19 @@ fn run(
                 && pending.len() < MAX_PENDING
                 && let Ok(request) = inbox.commands.try_recv()
             {
-                let (command,peer) = match request {
+                let (command, peer) = match request {
                     Request::Permission(key, allow) => {
                         if let Wire::Fx(fx) = &mut protocol {
                             break fx.permit(key, allow);
                         }
                         continue;
                     }
-                    Request::Chat(command,peer) => (command,peer),
+                    Request::Chat(command, peer) => (command, peer),
                 };
                 let prompt = matches!(command, Command::Send { .. });
                 let output = match &mut protocol {
                     Wire::Server(server) => server.command(command),
-                    Wire::Fx(fx) => fx.route(command,peer),
+                    Wire::Fx(fx) => fx.route(command, peer),
                 };
                 if prompt && output.0.is_empty() && output.1.is_empty() {
                     return Err("The engine could not accept this message.");

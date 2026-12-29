@@ -100,7 +100,9 @@ fn chat(command: &Command) -> &str {
 }
 
 impl Drop for Protocol {
-    fn drop(&mut self) { self.mail.revoke(); }
+    fn drop(&mut self) {
+        self.mail.revoke();
+    }
 }
 
 impl Protocol {
@@ -140,7 +142,7 @@ impl Protocol {
         )
     }
 
-    pub fn route(&mut self, command:Command, peer:Option<String>) -> Output {
+    pub fn route(&mut self, command: Command, peer: Option<String>) -> Output {
         if let Some(peer) = peer {
             self.peers.entry(chat(&command).to_owned()).or_insert(peer);
         }
@@ -209,25 +211,25 @@ impl Protocol {
         self.dispatch(command, vec![])
     }
 
-    fn dispatch(&mut self, command:Command, mut events:Vec<Event>) -> Output {
-        let id=chat(&command);
+    fn dispatch(&mut self, command: Command, mut events: Vec<Event>) -> Output {
+        let id = chat(&command);
         let mut servers = vec![];
-        if self.active.as_deref()!=Some(id) || matches!(command,Command::Resume{..}) {
+        if self.active.as_deref() != Some(id) || matches!(command, Command::Resume { .. }) {
             self.mail.revoke();
-            if let Some(to)=self.peers.get(id) {
-                match self.mail.server(id,to) {
-                    Ok(server)=>servers.push(server),
-                    Err(_)=>{
-                        events.push(error(id.to_owned(),"Could not open the paired mailbox."));
+            if let Some(to) = self.peers.get(id) {
+                match self.mail.server(id, to) {
+                    Ok(server) => servers.push(server),
+                    Err(_) => {
+                        events.push(error(id.to_owned(), "Could not open the paired mailbox."));
                         return self.advance(events);
                     }
                 }
             }
         }
-        (vec![self.session_request(command,servers)],events)
+        (vec![self.session_request(command, servers)], events)
     }
 
-    fn session_request(&mut self, command: Command, servers:Vec<Value>) -> Value {
+    fn session_request(&mut self, command: Command, servers: Vec<Value>) -> Value {
         let mut params = json!({"cwd":self.project, "mcpServers":servers});
         match command {
             Command::Resume { id, thread } => {
@@ -268,8 +270,8 @@ impl Protocol {
 
     fn advance(&mut self, events: Vec<Event>) -> Output {
         match self.queue.pop_front() {
-            Some(command)=>self.dispatch(command,events),
-            None=>(vec![],events),
+            Some(command) => self.dispatch(command, events),
+            None => (vec![], events),
         }
     }
 
@@ -309,7 +311,8 @@ impl Protocol {
         if let Some(method) = message.get("method") {
             if let Some(id) = message.get("id") {
                 if method == "session/request_permission"
-                    && let Some(question) = self.approval_request(id, &message["params"]) {
+                    && let Some(question) = self.approval_request(id, &message["params"])
+                {
                     return event(question);
                 }
                 let response = if method == "session/request_permission" {
@@ -416,37 +419,58 @@ impl Protocol {
         self.advance(vec![done])
     }
 
-    fn approval_request(&mut self, id: &Value, params:&Value) -> Option<Event> {
-        let pending=self.pending.as_ref()?;
-        if !matches!(pending.step,Step::Prompt{..}) || pending.stopping || self.approval.is_some()
-            || self.active.as_ref()!=Some(&pending.id)
-            || params["sessionId"].as_str()?!=self.sessions.get(&pending.id)?.as_deref()?
-            || !params["options"].as_array()?.iter().any(|v|v["kind"]=="allow_once" && v["optionId"]=="allow_once") {
+    fn approval_request(&mut self, id: &Value, params: &Value) -> Option<Event> {
+        let pending = self.pending.as_ref()?;
+        if !matches!(pending.step, Step::Prompt { .. })
+            || pending.stopping
+            || self.approval.is_some()
+            || self.active.as_ref() != Some(&pending.id)
+            || params["sessionId"].as_str()? != self.sessions.get(&pending.id)?.as_deref()?
+            || !params["options"]
+                .as_array()?
+                .iter()
+                .any(|v| v["kind"] == "allow_once" && v["optionId"] == "allow_once")
+        {
             return None;
         }
-        let to=self.peers.get(&pending.id)?.clone();
-        let call=&params["toolCall"];
-        let name=call["name"].as_str()?;
-        let raw=&call["rawInput"];
-        let (operation,args)=if name=="toolbox" {
-            (raw["run"].as_str()?,raw["arguments"].as_object()?)
-        } else {(name,raw.as_object()?)};
-        let text=match operation {
-            "mcp_elpis_send" if args.len()==1 => Some(args.get("message")?.as_str()?.to_owned()),
-            "mcp_elpis_inbox" if args.is_empty()=>None,
-            _=>return None
+        let to = self.peers.get(&pending.id)?.clone();
+        let call = &params["toolCall"];
+        let name = call["name"].as_str()?;
+        let raw = &call["rawInput"];
+        let (operation, args) = if name == "toolbox" {
+            (raw["run"].as_str()?, raw["arguments"].as_object()?)
+        } else {
+            (name, raw.as_object()?)
         };
-        self.next_approval+=1;
-        self.approval=Some((self.next_approval,id.clone()));
-        Some(Event::PeerPermission(crate::session::PeerPermission{turn:self.next_approval,from:pending.id.clone(),to,text}))
+        let text = match operation {
+            "mcp_elpis_send" if args.len() == 1 => Some(args.get("message")?.as_str()?.to_owned()),
+            "mcp_elpis_inbox" if args.is_empty() => None,
+            _ => return None,
+        };
+        self.next_approval += 1;
+        self.approval = Some((self.next_approval, id.clone()));
+        Some(Event::PeerPermission(crate::session::PeerPermission {
+            turn: self.next_approval,
+            from: pending.id.clone(),
+            to,
+            text,
+        }))
     }
 
-    pub fn permit(&mut self, turn:u64, allow:bool)->Output {
-        if self.approval.as_ref().is_none_or(|(key,_)|*key!=turn) {return Output::default()}
-        let (_,id)=self.approval.take().unwrap();
-        let outcome=if allow {json!({"outcome":"selected","optionId":"allow_once"})}
-            else {json!({"outcome":"cancelled"})};
-        (vec![json!({"jsonrpc":"2.0", "id":id, "result":{"outcome":outcome}})],vec![])
+    pub fn permit(&mut self, turn: u64, allow: bool) -> Output {
+        if self.approval.as_ref().is_none_or(|(key, _)| *key != turn) {
+            return Output::default();
+        }
+        let (_, id) = self.approval.take().unwrap();
+        let outcome = if allow {
+            json!({"outcome":"selected","optionId":"allow_once"})
+        } else {
+            json!({"outcome":"cancelled"})
+        };
+        (
+            vec![json!({"jsonrpc":"2.0", "id":id, "result":{"outcome":outcome}})],
+            vec![],
+        )
     }
 
     fn update(&mut self, params: &Value) -> Output {
@@ -519,7 +543,11 @@ mod tests {
     use super::*;
 
     fn ready() -> Protocol {
-        let mut p = Protocol::new("/project".into(),Default::default());
+        connect(Default::default())
+    }
+
+    fn connect(mail: crate::mail::Mail) -> Protocol {
+        let mut p = Protocol::new("/project".into(), mail);
         let request = p.initialize();
         let ready = p.receive(json!({"id":request["id"], "result":{
             "protocolVersion":1, "agentCapabilities":{"loadSession":true}
@@ -533,6 +561,31 @@ mod tests {
             id: id.into(),
             text: "hello".into(),
         }
+    }
+
+    #[test]
+    fn only_the_current_peer_request_can_be_approved_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir=tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(),std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut p=connect(crate::mail::Mail::open(dir.path(),eframe::egui::Context::default()).unwrap());
+        let start=p.route(send("chat-2"),Some("chat-3".into())).0.remove(0);
+        let bound=p.receive(json!({"id":start["id"],"result":{"sessionId":"known"}}));
+        assert!(matches!(bound.1.as_slice(),[Event::Bound{..}]));
+        p.route(send("chat-2"),Some("chat-3".into()));
+        let request=|session:&str,method:&str|json!({"id":42,"method":"session/request_permission","params":{
+            "sessionId":session,"toolCall":{"name":"toolbox","rawInput":{"run":method,"arguments":{}}},
+            "options":[{"optionId":"allow_once","kind":"allow_once"}]
+        }});
+        for forged in [request("foreign","mcp_elpis_inbox"),request("known","shell")] {
+            assert_eq!(p.receive(forged).0[0]["result"]["outcome"]["outcome"],"cancelled");
+        }
+        let question=p.receive(request("known","mcp_elpis_inbox"));
+        let [Event::PeerPermission(q)]=question.1.as_slice() else{panic!("missing permission prompt")};
+        assert_eq!(q.to,"chat-3");
+        assert!(p.permit(q.turn+1,true).0.is_empty());
+        assert_eq!(p.permit(q.turn,false).0[0]["result"]["outcome"]["outcome"],"cancelled");
+        assert!(p.permit(q.turn,true).0.is_empty());
     }
 
     fn chunk(thread: &str, text: &str) -> Value {
