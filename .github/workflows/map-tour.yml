@@ -53,10 +53,12 @@ jobs:
             h=$(jq -r '.top * 2' "$mode.json")
             n=$(jq -r '.frames | length' "$mode.json")
             end=$((2160 - h))
-            "$ENCODER" -hide_banner -loglevel error -framerate 60 -i "$mode-map.png" \
-              -filter_complex "format=gbrp,loop=loop=-1:size=1:start=0,trim=end_frame=$n,setpts=N/(60*TB),split[fixed][rest];[fixed]crop=3840:$h:0:0[key];[rest]sendcmd=f=$mode.motion,crop@graph=3840:$end:0:$h[body];[key][body]vstack,scale=1920:1080:flags=lanczos:out_color_matrix=bt709,format=yuv420p" \
-              -c:v libx264 -crf 15 -preset fast -threads 3 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart "$mode.mp4"
+            "$ENCODER" -hide_banner -loglevel error -f image2 -framerate 60 -i "$mode-map.png" \
+              -filter_complex "format=gbrp,loop=loop=-1:size=1:start=0,trim=end_frame=$n,settb=1/60,setpts=N,split[fixed][rest];[fixed]crop=3840:$h:0:0[key];[rest]sendcmd=f=$mode.motion,crop@graph=3840:$end:0:$h[body];[key][body]vstack,scale=1920:1080:flags=lanczos:out_color_matrix=bt709,format=yuv420p" \
+              -r 60 -fps_mode cfr -frames:v "$n" -c:v libx264 -crf 15 -preset fast -threads 3 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart "$mode.mp4"
             "$ENCODER" -hide_banner -loglevel error -i "$mode.mp4" -vf 'fps=1,scale=510:-1,tile=2x4:padding=3:color=gray' -frames:v 1 -q:v 2 "$mode-proof.jpg"
+            "$ENCODER" -hide_banner -loglevel error -ss 4.25 -i "$mode.mp4" -frames:v 1 "$mode-frame.png"
+            "$ENCODER" -hide_banner -loglevel error -i "$mode-map.png" -vf "scale=1440:-2:flags=lanczos" -frames:v 1 "$mode-full.png"
             python ../scripts/check-map-motion.py "$ENCODER" "$mode.mp4" "$mode.json"
           done
           "$ENCODER" -hide_banner -loglevel error -i light.mp4 -vf 'fps=50,scale=960:540:flags=lanczos' -loop 0 -c:v libwebp_anim -quality 78 -compression_level 3 map-tour.webp
