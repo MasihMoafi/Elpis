@@ -1,178 +1,128 @@
-const { fixture, THREADS } = require('../tests/parity-fixture.cts');
-const fs = require('node:fs/promises');
-const assert = require('node:assert/strict');
-const screen = {width:1028,height:530,deviceScaleFactor:2,colorScheme:'light'};
-const preferences = {
-  selectedPalette:'palette-teal', accent:'violet', interfaceSize:'m', interfaceFont:'serif',
-  chatFont:'serif', transcriptSize:'m', cornerStyle:'rounded', transcriptWidth:'compact',
-  codeSize:'m', zenMode:true,
-};
-const appearance = {'elpis-theme':'light','elpis-preferences-v1':JSON.stringify(preferences)};
-const project = { root: '/work/Atlas', name: 'Atlas', usedAt: 1, hasLedger: true, committedAt: 1 };
-const ask='Did both examples pass?';
-const reply='The first passed. The second needs sample.csv.';
-async function mapFixture() {
-  const {sessionMail}=await import('../bridge/session-mail.mts');
-  const {messagePage}=await import('../bridge/roadmap-messages.mts');
-  const home=await fs.mkdtemp('/tmp/elpis-note-');
-  const a='12345678-0000-7000-8000-0123456789ab',b='12345678-0000-7000-8000-0123456789ac';
-  const people=[[a,'Ada · Review'],[b,'Lin · Examples']];
-  const mail=sessionMail({readThreadMetadata:async id=>({id,archived:false,status:{type:'idle'}})},home);
-  for(const [from,to,text] of [[a,b,ask],[b,a,reply]]) {
-    const sent=await mail(from,'session_message',{to,text});
-    assert.equal(sent.startedTurn,false);
-    const received=await mail(to,'session_inbox',{});
-    assert.equal(received.messages[0].text,text);
-    assert.equal(received.messages[0].from,from);
+const { chromium }=require('playwright-core');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const sha='2a8cfbdfcf62ca855a1d4220155e6ec23c791f10';
+const evidence='preview/';
+const headingOrder=['Demo','Quick start','The problem','How it works','Current state','What sets it apart','Evidence','Next','More projects'];
+async function target(browser,which,width,mode){
+ const project=which==='rustidian'?'rustidian':'Elpis';
+ const file=which==='rustidian'?'README.md':'readme.md';
+ const ref=which==='rustidian'||which==='existing'?'main':sha;
+ const page=await browser.newPage({viewport:{width,height:width<600?760:900},colorScheme:mode,reducedMotion:width===360?'reduce':'no-preference'});
+ page.setDefaultTimeout(12500);
+ const base=evidence+which+'-'+width+'-'+mode;
+ try{
+  await page.goto('https://github.com/MasihMoafi/'+project+'/tree/'+ref+'#readme',{waitUntil:'load',timeout:45000});
+  const article=page.locator('article.markdown-body').first();
+  await article.waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  await page.waitForFunction(()=>document.querySelector('article img')?.naturalWidth>0,null,{timeout:16000});
+  const top=article.locator('div[align="center"]').first();
+  const header=which==='existing'?article:top;
+  if(which!=='existing')await top.waitFor();
+  await top.evaluate(e=>e.scrollIntoView({block:'center'}));
+  const images=await header.locator('img').all();
+  for(const image of images.slice(0,4))await image.evaluate(img=>img.decode()).catch(()=>{});
+  const rect=await header.boundingBox();
+  await page.waitForTimeout(900);
+  if(rect&&rect.height<1290)await header.screenshot({path:base+'.png'});
+  else await page.screenshot({path:base+'.png'});
+  console.log(which,width,mode,'Rendered dimensions',await header.evaluate(el=>[Math.round(el.getBoundingClientRect().width),Math.round(el.getBoundingClientRect().height),...Array.from(el.querySelectorAll('img')).filter(i=>i.getBoundingClientRect().width>0).slice(0,4).map(i=>[i.alt.slice(0,17),i.naturalWidth,Math.round(i.getBoundingClientRect().width),Math.round(i.getBoundingClientRect().height)])]));
+  if(which!=='candidate')return;
+  if(width===1440&&mode==='light')await page.screenshot({path:evidence+'repository.png'});
+  const exchange=top.locator('img[src*="team-map.gif"]').first();
+  await exchange.evaluate(img=>img.decode());
+  const source=await exchange.evaluate(el=>[el.currentSrc.split('/').pop().slice(0,60),el.naturalWidth,el.clientWidth]);
+  console.log('Playing at',width,mode,source);
+  const before=await exchange.screenshot();
+  await page.waitForTimeout(1760);
+  const after=await exchange.screenshot();
+  console.log('Animation moving',!before.equals(after));
+  if(width!==360)assert.ok(!before.equals(after));
+  if(width===360)console.log('Reduced frame',before.equals(after),source[0]);
+  assert.equal(await article.locator('img[src*="team-map.gif"]:visible').count(),1);
+  assert.equal(await article.getByRole('heading',{name:'Map at scale',exact:true}).count(),0);
+  assert.equal(await article.locator('img[src*="map-overview.png"]').count(),0);
+  const headings=await article.locator('h2').allTextContents();
+  console.log('Guide order',headings);
+  assert.deepEqual(headings.map(s=>s.trim()),headingOrder);
+  assert.ok(await article.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Article overflows sideways');
+  assert.ok(await top.evaluate(el=>[...el.querySelectorAll('img')].every(img=>img.naturalWidth>0&&img.clientWidth<=el.clientWidth+1)));
+  const broken=await article.evaluate(el=>{
+    const anchors=new Set([...el.querySelectorAll('a[id], h1[id], h2[id], h3[id], h4[id]')].map(e=>e.id.replace(/^user-content-/,'')));
+    return [...el.querySelectorAll('a[href^="#"]')].filter(a=>a.textContent.trim()&&!anchors.has(a.hash.slice(1))).map(a=>a.hash)
+  });
+  console.log('Visible anchors to inspect',JSON.stringify(broken));
+  const split=await top.evaluate(el=>[...el.querySelectorAll('a')].filter(a=>a.textContent.trim()).filter(a=>{const range=document.createRange();range.selectNodeContents(a);return new Set([...range.getClientRects()].map(b=>Math.round(b.y))).size>1}).map(a=>a.textContent));
+  console.log('Labels broken across lines',JSON.stringify(split));
+  await top.getByRole('link',{name:'Map',exact:true}).click();
+  await page.waitForURL(/#map/);
+  const transcript=article.locator('p').filter({hasText:'Did both examples pass?'}).first();
+  await transcript.waitFor();
+  await transcript.scrollIntoViewIfNeeded();
+  assert.ok((await transcript.innerText()).includes('The first passed. The second needs sample.csv.'));
+  await transcript.screenshot({path:base+'-text.png'});
+  console.log('Map link verified',width,mode);
+  const thumb=article.locator('img[src*="map-team.png"]').first();
+  assert.ok(await thumb.evaluate(img=>img.naturalWidth===1080&&img.naturalHeight===2410));
+  assert.deepEqual(split,[]);
+  assert.deepEqual(broken,[]);
+  for(const asset of ['elpis-demo.gif','workflows-team.gif']){
+    const matches=article.locator('img[src*="'+asset+'"]');
+    const onPage=await matches.evaluateAll(nodes=>nodes.filter(el=>el.getBoundingClientRect().width>0).map(el=>{const r=el.getBoundingClientRect();return [el.alt.slice(0,20),Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height), Math.round(getComputedStyle(el).opacity*100)]}));
+    console.log(asset,'image boxes',JSON.stringify(onPage));
+    const painted=onPage.filter(e=>e[5]>0);
+    assert.equal(new Set(painted.map(a=>a.slice(1,5).join(','))).size,1);
+    const figure=matches.first().locator('xpath=ancestor::p[1]');
+    await figure.scrollIntoViewIfNeeded();
+    await matches.first().evaluate(img=>img.decode());
+    if(width===1440 && mode==='light')await figure.screenshot({path:evidence+asset.slice(0,-4)+'.png'});
   }
-  const history=await messagePage(home);
-  assert.deepEqual(history.messages.map(m=>[m.from,m.to,m.text,m.opened]),[[b,a,reply,true],[a,b,ask,true]]);
-  await fs.rm(home,{recursive:true,force:true});
-  const nodes=people.map(([id,title])=>({id:'thread:'+id,threadId:id,title,kind:'agent',state:'idle'}));
-  return fixture({...screen,cwd:project.root,readyThreadId:a,threads:people.map(([id,name])=>({...THREADS[0],id,name,preview:name})),
-    storage:appearance,routes:{
-      '/api/workflows/workspace':()=>({cwd:project.root}),
-      '/api/sessions-map':()=>({nodes,edges:[]}),
-      '/api/workflows/messages':()=>history,
-    }});
+  const tour=article.locator('img[src*="map-tour.webp"]').first();
+  await tour.scrollIntoViewIfNeeded();
+  await tour.evaluate(img=>img.decode());
+  console.log("Tour dimensions",width,await tour.boundingBox(),await thumb.boundingBox());
+  await tour.locator('xpath=ancestor::div[@align="center"][1]').screenshot({path:base+'-tour.png'});
+  if(width===1440&&mode==='light'){
+    const frame=await tour.screenshot();
+    await page.waitForTimeout(900);
+    assert.ok(!frame.equals(await tour.screenshot()));
+  }
+  if(width===360)assert.ok(before.equals(after)&&source[0].includes('map-reply.png'));
+  if(width<600)return;
+  if(mode==='light'){
+   const disclosures=article.getByText('Other ways to install',{exact:true});
+   await disclosures.click();
+   await article.getByText('Ubuntu 24.04 or Debian 13 and later',{exact:true}).waitFor();
+   await disclosures.click();
+   const media=article.locator('img[src*="team-map.gif"]').first();
+   await media.scrollIntoViewIfNeeded();
+   await media.evaluate(img=>img.decode());
+   await media.screenshot({path:evidence+'messages.png'});
+   const disclosures2=article.locator('summary').filter({hasText:'How two agents caught'});
+   await disclosures2.click();
+   const pair=article.locator('img[src*="sibling-review.png"]').first();
+   await pair.scrollIntoViewIfNeeded();
+   await pair.evaluate(img=>img.decode());
+   await pair.screenshot({path:evidence+'review.png'});
+   const links=await article.evaluate(el=>[...el.querySelectorAll('a[href^="#"]')].filter(a=>a.textContent.trim()).map(a=>a.hash));
+   console.log('Jump links',links.join(' '));
+   const quick=top.getByRole('link',{name:'Quick start',exact:true});
+   await quick.click();
+   await page.waitForURL(/#quick-start/);
+   console.log('Install details, message demo, reports and Quick start verified');
+  }
+ }catch(error){
+   console.log('REVIEW ERROR',which,width,mode,String(error).slice(0,330));
+   await page.screenshot({path:base+'-error.png'}).catch(()=>{});
+   process.exitCode=1
+ }finally{await page.close()}
 }
-async function capture(name) {
-  const f=await mapFixture();
-  const p=f.page;
-  try{
-    p.setDefaultTimeout(9500);
-    await p.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
-    await p.locator('.nav-list').getByRole('button',{name:'Workflows',exact:true}).click();
-    await p.getByRole('radio',{name:'Map',exact:true}).click();
-    const mapPane=p.locator('.react-flow').first();
-    await mapPane.waitFor();
-    await p.waitForTimeout(540);
-    await p.getByRole('button',{name:/fit view/i}).click();
-    await p.waitForTimeout(470);
-    const r=await mapPane.boundingBox();
-    const clip={x:Math.ceil(r.x),y:Math.ceil(r.y),width:Math.floor(r.width),height:Math.floor(r.height)};
-    console.log('Map bounds',clip);
-    // Set up the canvas with native panning. Leave room below both connections for the inspector.
-    await p.mouse.move(clip.x+clip.width/2,clip.y+clip.height/2);
-    await p.mouse.wheel(0,168);
-    await p.waitForTimeout(340);
-    const startX=clip.x+clip.width*.60,startY=clip.y+clip.height-52;
-    await p.mouse.move(startX,startY);
-    await p.mouse.down();
-    await p.mouse.move(startX+12,startY-clip.height/2+88,{steps:15});
-    await p.mouse.up();
-    await p.waitForTimeout(300);
-    await p.screenshot({path:'preview/workspace.png'});
-    await fs.mkdir(name);
-    let count=0,x=clip.x+clip.width*.41,y=clip.y+clip.height*.48;
-    await p.evaluate(()=>{
-      const cursor=document.createElement('div');
-      cursor.id='demo-pointer';
-      cursor.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;width:28px;height:28px;display:grid;place-items:center;transform:translate(-50%,-50%);border-radius:50%;background:#146b6726;box-shadow:0 0 0 1px #146b6799';
-      cursor.innerHTML='<svg width="20" height="20" viewBox="0 0 20 20"><path d="M4 2L17 11L11 12L8 18Z" fill="white" stroke="#181818" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-      document.body.append(cursor);
-    });
-    async function shot(n=1,pressed=false) {
-      await p.evaluate(({x,y,pressed})=>{
-        Object.assign(document.querySelector('#demo-pointer').style,{left:x+'px',top:y+'px',background:pressed?'#146b67cf':'#146b6726'});
-      },{x,y,pressed});
-      const data=await p.screenshot({clip});
-      for(let i=0;i<n;i++) await fs.writeFile(name+'/'+String(count++).padStart(4,'0')+'.png',data);
-    }
-    async function choose(loc,hold=8) {
-      await loc.scrollIntoViewIfNeeded();
-      const b=await loc.boundingBox();
-      await clickAt(b.x+b.width/2,b.y+b.height/2,hold,loc);
-    }
-    async function clickAt(cx,cy,hold,control,line){
-      const sx=x,sy=y;
-      for(let i=1;i<=5;i++){
-        const t=(1-Math.cos(Math.PI*i/5))/2;
-        x=sx+(cx-sx)*t;
-        y=sy+(cy-sy)*t;
-        await p.mouse.move(x,y);
-        await shot();
-      }
-      if(control){await shot(2,true);await control.click()}else{
-        // A hovered card or a fit animation can move the wire. Follow the visible stroke.
-        for(let attempt=0;attempt<5;attempt++){
-          const hit=await line.evaluate((el,{x,y})=>{
-            const at=(x,y)=>document.elementFromPoint(x,y);
-            const now=at(x,y);
-            if(now===el)return {ok:true};
-            for(const fraction of [.18,.82,.1,.9,.28,.72]){
-              const pt=el.getPointAtLength(fraction*el.getTotalLength()).matrixTransform(el.getScreenCTM());
-              if(at(pt.x,pt.y)===el)return {x:pt.x,y:pt.y,previous:now?.outerHTML.slice(0,100)};
-            }
-            throw Error('Wire is covered');
-          },{x,y});
-          console.log('Path inspection',hit);
-          if(hit.ok){await shot(2,true);break;}
-          x=hit.x;y=hit.y;
-          await p.mouse.move(x,y);
-          await shot();
-        }
-        assert.ok(await line.evaluate((el,{x,y})=>document.elementFromPoint(x,y)===el,{x,y}));
-        await p.mouse.click(x,y);
-      }
-      for(let i=0;i<2;i++) await shot();
-      await shot(hold);
-    }
-    await shot(3);
-    {
-      const line=p.locator('.react-flow__edge[aria-label="Messages from 12345678-0000-7000-8000-0123456789ab to 12345678-0000-7000-8000-0123456789ac"] .react-flow__edge-interaction');
-      await line.waitFor({state:'attached'});
+(async()=>{
+ const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome'});
+ try{
+  await Promise.all([target(browser,'candidate',1440,'light'),target(browser,'candidate',390,'light')]);
+  await Promise.all([target(browser,'candidate',1440,'dark'),target(browser,'candidate',360,'light')]);
 
-      await p.waitForTimeout(380);
-      const panel=p.getByRole('region',{name:'Message exchange'});
-      // Wait for the fitted graph to stop moving before aiming at the path.
-      await line.evaluate(async el=>{
-        let stable=0,prev;
-        for(let i=0;i<80&&stable<6;i++) {
-          await new Promise(resolve=>requestAnimationFrame(resolve));
-          const cur=el.getScreenCTM().toString();
-          stable=cur===prev?stable+1:0;prev=cur;
-        }
-      });
-      const point=await line.evaluate(el=>{
-        for(const fraction of [.14,.86,.24,.76,.06,.94,.33,.67]){
-          const {x,y}=el.getPointAtLength(fraction*el.getTotalLength()).matrixTransform(el.getScreenCTM());
-          if([-5,0,5].every(dx=>document.elementFromPoint(x+dx,y)===el))return {x,y};
-        }
-        throw Error('Cannot reach a visible point on the message path');
-      });
-      console.log('Clicking the actual path',point);
-      await clickAt(point.x,point.y,2,null,line);
-      await panel.getByText(ask,{exact:true}).waitFor();
-      await panel.getByText('Opened by recipient',{exact:true}).waitFor();
-      console.log('Question',count,await panel.boundingBox());
-      await p.waitForTimeout(240);
-      await p.screenshot({clip,path:'preview/ask.png'});
-      await shot(20);
-      await choose(panel.getByRole('button',{name:'Newer message'}),2);
-      await panel.getByText(reply,{exact:true}).waitFor();
-      await panel.getByText('Opened by recipient',{exact:true}).waitFor();
-      assert.equal(await panel.getByText(ask,{exact:true}).count(),0);
-      console.log('Answer',count,await panel.boundingBox());
-      await p.waitForTimeout(150);
-
-      for(let i=0;i<5;i++){x-=8;y+=9;await p.mouse.move(x,y);await shot();}
-      await p.screenshot({clip,path:'preview/answer.png'});
-      const info=await p.evaluate(()=>[...document.querySelectorAll('.react-flow__node,.react-flow__controls,[aria-label="Message exchange"]')].map(el=>{const r=el.getBoundingClientRect();return [el.classList[0],r.x,r.y,r.width,r.height]}));
-      console.log('Bounds after reply',JSON.stringify(info));
-      const [card,other,controls,inspector]=info;
-      assert.ok(card[1]>controls[1]+controls[3]+20,'Zoom controls must clear the return path');
-      assert.ok(other[1]+other[3]+16 < clip.x+clip.width);
-      assert.ok(card[2]+card[4]+32 < inspector[2]);
-      await shot(35);
-      await p.keyboard.press('Escape');
-      await panel.waitFor({state:'detached'});
-      await shot(2);
-    }
-    console.log(name,count,f.errors);
-  } catch(e) {
-    await p.screenshot({path:'preview/'+name+'-error.png'});
-    throw e;
-  } finally { await f.close(); }
-}
-capture('team-map').catch(e=>{console.error(e);process.exitCode=1});
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
