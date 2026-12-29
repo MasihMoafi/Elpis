@@ -4,7 +4,7 @@ import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useNode
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from "@xyflow/react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { ChatIcon } from "@/components/elpis-icons";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { TeamFilter } from "./team-filter";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -107,12 +107,17 @@ export function SessionsMap({
     setSiblings(conversation);
     select(conversation ? undefined : id);
   }
+  // The toolbar is inert until React commits the reader's removal.
+  const restoreFocus = useRef<HTMLElement | SVGElement | null>(null);
+  useLayoutEffect(() => {
+    if (siblings || selected !== undefined) return;
+    restoreFocus.current?.focus({ preventScroll: true });
+    restoreFocus.current = null;
+  }, [siblings, selected]);
   function close() {
+    restoreFocus.current = trigger.current;
     select(undefined);
     setSiblings(undefined);
-    const original = trigger.current;
-    if (siblings) requestAnimationFrame(() => original?.focus({ preventScroll: true }));
-    else original?.focus({ preventScroll: true });
   }
   const sources = useRef({ messages, runs, threads, teamRoot, waitingIds, filter });
   useEffect(() => {
