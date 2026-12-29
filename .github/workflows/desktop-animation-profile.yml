@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
       precompile_bridge:
-        description: 'Measure precompiled bridge modules with the same verified engine'
+        description: 'Verify compiled modules and rollback, compare both formats when memory is selected'
         type: boolean
         default: false
       renderer_reference:
@@ -174,7 +174,7 @@ jobs:
             exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin CI=true ELPIS_MAIL_RUNTIME_REQUIRED=1 A124_ENGINE="$2" "$3" --test tools/elpis-claude/test/sibling-mail-runtime.test.mts
           ' sh "$(id -un)" "$PWD/engine/elpis-linux-x86_64" "$(command -v node)"
   memory:
-    if: inputs.memory
+    if: inputs.memory || inputs.precompile_bridge
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 50
+          fetch-depth: 120
       - name: Prepare the previous bridge for a matched comparison
         if: inputs.memory_reference != ''
         working-directory: .
@@ -278,8 +278,37 @@ jobs:
       - name: Prepare disposable JavaScript modules
         if: inputs.precompile_bridge
         run: node scripts/prepare-memory-bridge.mts
+      - name: Check installation, rollback and the direct Map connection
+        if: inputs.precompile_bridge
+        working-directory: .
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ripgrep libglib2.0-bin
+          node --test tests/install/install-engine.test.mts
+          cd apps/elpis-desktop
+          ELPIS_CHROMIUM=/usr/bin/google-chrome ELPIS_PLAYWRIGHT_PACKAGE=playwright-core ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/desktop-memory" \
+            node --test --test-name-pattern="siblings have a direct Map path|a recorded exchange|map dialogue follows|two chats can each send" tests/sessions-map.test.cts
+      - name: Verify compiled sibling authorization
+        if: &prepared "!cancelled() && inputs.precompile_bridge && env.ELPIS_MEMORY_COMPILED_BRIDGE != ''"
+        run: |
+          cd "$(dirname "$ELPIS_MEMORY_COMPILED_BRIDGE")"
+          node --test --test-concurrency=1 test/{sibling-mail,sibling-mail-authorization}.test.mts
+      - name: Exchange notes through both private engines offline
+        if: *prepared
+        run: |
+          cd "$(dirname "$ELPIS_MEMORY_COMPILED_BRIDGE")"
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin CI=true ELPIS_MAIL_RUNTIME_REQUIRED=1 A124_ENGINE="$2" "$3" --test test/sibling-mail-runtime.test.mts
+          ' sh "$(id -un)" "${ELPIS_MEMORY_CANDIDATE_ENGINE:-$GITHUB_WORKSPACE/engine/elpis-linux-x86_64}" "$(command -v node)"
+      - name: Exercise the compiled adapters and approval prompts
+        if: *prepared
+        run: |
+          cd "$(dirname "$ELPIS_MEMORY_COMPILED_BRIDGE")"
+          ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-concurrency=1 test/{delegate-start,approval-review,matilda-mcp,bridge-idle,openai-credits-acp}.test.mts
+          ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" test/openai-credits.test.mts
       - name: Measure complete application trees and compare workloads
-        if: "!cancelled()"
+        if: "!cancelled() && inputs.memory"
         env:
           SHARED_ENGINE: ${{ inputs.shared_engine }}
           PRECOMPILE: ${{ inputs.precompile_bridge }}
@@ -307,6 +336,13 @@ jobs:
           path: ${{ runner.temp }}/desktop-memory
           if-no-files-found: error
           retention-days: 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: success() && inputs.memory && inputs.precompile_bridge
+        with:
+          name: bridge-modules
+          path: ${{ runner.temp }}/bridge-modules.json
+          if-no-files-found: error
+          retention-days: 5
   stream:
     if: inputs.stream_base != ''
     runs-on: ubuntu-24.04
@@ -346,7 +382,7 @@ jobs:
             --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
             tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
-    if: inputs.stream_base == '' && !inputs.memory && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
+    if: inputs.stream_base == '' && !inputs.memory && !inputs.precompile_bridge && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

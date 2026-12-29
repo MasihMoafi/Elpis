@@ -6,19 +6,24 @@ WITH_FRONTEND=false
 FRONTEND_ONLY=false
 # --binaries-from <installed version> --reason <text>: the engine binaries (and the prompts built with them) come
 # from that installed version, which is only read; the bridge scripts come from this checkout. Nothing is built.
-FROM='' REASON=''
+FROM='' REASON='' MODULES='' MODULES_SHA=''
 while [ "$#" -gt 1 ]; do
     case "$1" in
         --with-frontend) WITH_FRONTEND=true; shift ;;
         --frontend-only) WITH_FRONTEND=true; FRONTEND_ONLY=true; shift ;;
         --binaries-from) FROM=$2; shift 2 ;;
         --reason) REASON=$2; shift 2 ;;
+        --bridge-modules) MODULES=$2; MODULES_SHA=$3; shift 3 ;;
         *) break ;;
     esac
 done
 NAME_RE='^[[:alnum:]][[:alnum:]_.-]*$'
+if [ -n "$MODULES" ] && { [ "$FRONTEND_ONLY" = true ] || ! [[ "$MODULES_SHA" =~ ^[a-f0-9]{64}$ ]]; }; then
+    printf 'Bridge modules require an engine install and a verified archive checksum.\n' >&2
+    exit 2
+fi
 if [ "$#" -ne 1 ] || ! [[ "$1" =~ $NAME_RE ]] || { [ -n "$FROM" ] && ! [[ "$FROM" =~ $NAME_RE ]]; }; then
-    printf 'usage: %s [--with-frontend | --frontend-only | --binaries-from <installed version> --reason <text>] <bundle-name> (letters, digits, dots, underscores and hyphens)\n' "$0" >&2
+    printf 'usage: %s [--with-frontend | --frontend-only | --binaries-from <installed version> --reason <text>] [--bridge-modules <archive> <sha256>] <bundle-name> (letters, digits, dots, underscores and hyphens)\n' "$0" >&2
     exit 2
 fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -118,6 +123,9 @@ NODE
 cp -a "$PROMPTS" "$NEW/codex-rs/"
 if [ "$FRONTEND_ONLY" = false ]; then
     cp -a "$OLD/tools/elpis-claude" "$NEW/tools/"
+    if [ -f "$OLD/compiled-bridge.sha256" ]; then
+        node "$HERE/bridge-modules.mts" clear "$NEW/tools/elpis-claude"
+    fi
     while IFS= read -r -d '' file; do
         case "$file" in *.test.mjs|*.test.mts|*-e2e.mjs|*-e2e.mts|*/probe.mts|*/install-local.sh|*/elpis-wrapper|*/.gitignore) continue ;; esac
         mkdir -p "$(dirname "$NEW/$file")"
@@ -132,6 +140,10 @@ if [ "$FRONTEND_ONLY" = false ]; then
     mkdir -p "$NEW/tools/elpis-claude/matilda"
     cp "$R/apps/elpis-desktop/bridge/matilda-goals.mts" "$NEW/tools/elpis-claude/matilda/"
     cp "$R/apps/elpis-desktop/bridge/router/executor/discovery.mts" "$NEW/tools/elpis-claude/matilda/matilda-sessions.mts"
+    if [ -n "$MODULES" ]; then
+        node "$HERE/bridge-modules.mts" apply "$NEW/$BRIDGE" "$MODULES" "$HEADC" "$MODULES_SHA"
+        printf '%s\n' "$MODULES_SHA" > "$NEW/compiled-bridge.sha256"
+    fi
 fi
 # The live launcher is the template: the bundle's own copy can be older (21 Oct: it lacked the
 # pinned TUI frontend and the shared bridge). Frontend changes require the explicit flag below.

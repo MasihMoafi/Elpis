@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -467,4 +468,38 @@ test('frontend-only selection routes interactive launches without replacing the 
   assert.equal(rollback().status,0);
   assert.equal(readFileSync(f.bin+'/elpis','utf8'),wrapper);
   assert.equal(readlinkSync(f.bin+'/elpis-next'),oldEngine);
+});
+
+test('compiled bridge follows the chosen source through rollback and a later source-only install', t => {
+  const f = fixture(t, true);
+  const tool = path.join(path.dirname(installer), 'bridge-modules.mts');
+  const bridge = path.join(f.source, 'tools/elpis-claude');
+  const archive = path.join(f.home, 'modules.json');
+  const shared = path.join(f.source, 'apps/elpis-desktop/bridge');
+  mkdirSync(path.join(bridge, 'matilda'));
+  copyFileSync(path.join(shared, 'matilda-goals.mts'), path.join(bridge, 'matilda/matilda-goals.mts'));
+  copyFileSync(path.join(shared, 'router/executor/discovery.mts'), path.join(bridge, 'matilda/matilda-sessions.mts'));
+  const entry = path.join(bridge, 'runtime.mts');
+  writeFileSync(entry, "import { value } from './value.mts'; console.log(value);\n");
+  writeFileSync(path.join(bridge, 'value.mts'), "export const value: string = 'compiled';\n");
+  f.git('add', 'tools/elpis-claude/runtime.mts', 'tools/elpis-claude/value.mts');
+  f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'with dependency');
+  const rev = f.git('rev-parse', 'HEAD').toString().trim();
+  execFileSync(process.execPath, [tool, 'build', bridge, archive, rev], { env: { ...process.env, CI: 'true' } });
+  const sha = createHash('sha256').update(readFileSync(archive)).digest('hex');
+  const start = () => execFileSync(process.execPath, [f.bundle() + '/tools/elpis-claude/runtime.mts'], { encoding: 'utf8' }).trim();
+  const first = f.run('--bridge-modules', archive, sha, 'compiled');
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(start(), 'compiled');
+  const installed = f.bundle();
+  assert.equal(f.run('--bridge-modules', archive, '0'.repeat(64), 'tampered').status, 1);
+  writeFileSync(entry, "console.log('replacement');\n");
+  assert.equal(f.run('--bridge-modules', archive, sha, 'stale').status, 1);
+  assert.equal(f.bundle(), installed);
+  const next = f.run('replacement');
+  assert.equal(next.status, 0, next.stderr);
+  assert.equal(start(), 'replacement');
+  execFileSync('bash', [f.bundle() + '/rollback.sh'], { env: { ...process.env, HOME: f.home } });
+  assert.equal(f.bundle(), installed);
+  assert.equal(start(), 'compiled');
 });
