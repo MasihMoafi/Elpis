@@ -115,6 +115,14 @@ test("public chart provenance matches the frozen source", async () => {
   // The charts' only copy is the website's since b1bbd7381 (5 Nov), so there is no docs/assets copy to compare.
 });
 
+test("guide links to repository files that ship with this checkout", async () => {
+  const article = await read("technical.html");
+  const paths = [...article.matchAll(/href="https:\/\/github\.com\/MasihMoafi\/Elpis\/(?:blob|tree)\/main\/([^"#?]+)[^"]*"/g)];
+  assert.ok(paths.length, "The guide should link to the project documentation");
+  const missing = paths.map(([, path]) => path).filter(path => !existsSync(new URL("../" + path, root)));
+  assert.deepEqual([...new Set(missing)], [], "Remove stale links when a repository document moves");
+});
+
 test("technical page was generated from the maintained article, README and template", async () => {
   const digest = createHash("sha256").update(await read("../readme.md"))
     .update(await read("technical.md"))

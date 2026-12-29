@@ -100,14 +100,14 @@ Elpis keeps OpenAI Codex's Rust turn loop, tool execution, patch handling, sessi
 | Capability | Upstream Codex | Elpis |
 | --- | --- | --- |
 | Context admission | Loads instruction context automatically, without a per-item admission view in the terminal. | **Context Ledger** (`admission.toml`) shows every instruction file, memory, and chosen file with its token estimate and lets you include or exclude each row. |
-| Large tool outputs | Keeps raw outputs in history until truncation or compaction rewrites the conversation. | **Smart Prune** (experimental) shortens eligible fresh tool outputs before first admission, leaves earlier turns untouched so prompt caches stay valid, writes an fsynced audit log first, and returns the exact original output on any error. |
-| Multi-agent orchestration | Has helper agents, but no deterministic folder-scoped dependency graph. | **Work graphs** validate the dependency graph before execution, run dependency-ready agents in waves, isolate writers in worktrees and folder scopes, and keep checker evidence explicit. |
+| Large tool outputs | Keeps raw outputs in history until truncation or compaction rewrites the conversation. | **Smart Prune** (experimental) can shorten a new tool result without changing the earlier prompt prefix. It records the original before using a shorter version. A failed attempt keeps the original. |
+| Multi-agent orchestration | Has helper agents, but no deterministic folder-scoped dependency graph. | **Work graphs** check dependencies and write scopes before starting tasks. Writers can run in separate Git worktrees when you choose isolation. |
 | Model providers | Centers on OpenAI-compatible local use. | GPT, Claude, Gemini, and OpenRouter share one thread state through Elpis's provider adapters. |
 | Apps and observability | A terminal-first local interface. | One Rust engine backs the terminal app and the Linux desktop app, with a per-request timeline of tokens, tool calls, and cache hits. |
 
 ### How Smart Prune works inside the turn loop
 
-`codex-rs/core/src/session/turn.rs` gathers completed tool results in `drain_in_flight`; admitted items are then written into history. Elpis inserts `optimize_pending_outputs` from `codex-rs/core/src/session/smart_prune.rs` directly between those two steps:
+In [Elpis 0.5.5](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/codex-rs/core/src/session/turn.rs#L3398-L3408), `drain_in_flight` collects completed tool results. With Smart Prune enabled, `optimize_pending_outputs` sees the results before `record_step_items` writes them to history.
 
 1. Finished tool outputs enter a temporary pending list before touching conversation history.
 2. Deterministic gates skip non-text items, outputs under 1,024 estimated tokens, runtime failures, and post-tool hook feedback. Batches stay under 24,000 estimated tokens.
@@ -241,7 +241,9 @@ Check which files stay included and how the estimated token count changes. The e
 
 In a live conversation, [excluding a source](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/docs/context.md#1-admission-requirements)
 can change an earlier instruction section in the next request. That can reduce cache reuse.
-It does not revoke access to the file or retract anything already sent.
+Excluding a file leaves its access permissions alone. It cannot retract anything already sent.
+
+[See the six-turn test](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/scripts/continuity-admission-runtime.test.cts#L384-L466). It puts a different marker in each source and captures requests at a local mock provider. After the project instructions are excluded, their marker disappears from the next request. The earlier user and developer messages are still there.
 
 Development rules are ordinary Markdown Ledger rows, not skills: newly discovered rules start included and an
 explicit exclusion persists. A nonempty configured development-rule root list replaces the managed fallback; an
@@ -276,60 +278,39 @@ Recorded usage may be incomplete; unavailable subscription prices are shown expl
 
 ### Sessions and continuity
 
-Elpis keeps a working checkpoint alongside the runtime's conversation history. That checkpoint carries the goal, decisions, changed files, verification, blockers and next step into later work.
+Two chats in the same repository can have different goals. Elpis keeps each chat’s generated goal and checkpoint in [its own folder](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/docs/sessions.md#3-portable-checkpoint-layout).
 
 #### Resume and handoff
 
-Exact resume reopens the original runtime thread. A portable checkpoint supplies a compact working state; it does not reproduce the complete transcript. Elpis refreshes admitted context between turns so changes to included sources can reach the next request.
-
-The October 10 local candidate isolates generated goals and checkpoints by thread, including simultaneous chats in the same workspace. A fresh thread does not automatically inherit another chat's generated state. A handoff explicitly admits the desired checkpoint.
-
-The local candidate also restores the inherited review and worktree workflows. These changes and their validation are described in the [continuity contract](https://github.com/MasihMoafi/Elpis/blob/main/docs/specs/continuity-workflows.md). The screenshot above shows a local candidate; published release behavior is documented separately.
+To continue the same conversation, resume the original thread. To hand work to a fresh thread, use `/add` to include the checkpoint you want it to read. The checkpoint can carry decisions, changed files, evidence and the next step. The new thread does not automatically inherit the old transcript.
 
 #### Multi-agent work
 
-The agents view makes the hierarchy and each agent's model visible. Experimental work graphs add task dependencies, bounded write scopes, concurrency limits and a required verifier for writable tasks. They are off by default; recorded checks do not guarantee a correct result.
-
-See the [session contract](https://github.com/MasihMoafi/Elpis/blob/main/docs/sessions.md) and [work-graph contract](https://github.com/MasihMoafi/Elpis/blob/main/docs/WORK_GRAPHS.md).
+The [Map](https://elpis.masihmoafi.com/#team-map) shows who is working on each task. The work graph determines which tasks can start. For example, two reviews can run together, while a final report waits for both.
 
 ### Memory
 
-The responding agent can explicitly save useful knowledge and the workspace checkpoint through a guarded local tool. Saving makes information durable; the Context Ledger separately decides whether it enters future working context.
+Saving a fact and sending it to a model are separate choices.
 
 #### Control over recall
 
-Admitting `MEMORY.md` includes up to 8,000 trimmed Unicode characters in the working context. Excluding it stops that admission. A saved fact still needs source evidence and correction when circumstances change.
+When a workspace opts in to saving, the agent answering the main chat can use `save_memory`. Subagents do not get that tool. In the Context Ledger, turn on `MEMORY.md` to include up to 8,000 trimmed characters in the next request. Turn it off to keep the file on disk without including it.
 
-The former extraction and consolidation pipeline is superseded. Current memory does not depend on a second model summarizing conversations in the background. Available verification covers specific save, correction and recall paths; it does not establish a general improvement in coding quality.
-
-See the [current README](https://github.com/MasihMoafi/Elpis#included) and the [memory section of the context contract](https://github.com/MasihMoafi/Elpis/blob/main/docs/context.md).
+See [memory and checkpoints](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/docs/context.md#3-memory-and-checkpoints) for the workspace setting and the limits on each file.
 
 ### Deterministic work graphs
 
-A coordinator can fan work out to several agents under an engine that validates the plan
-before anything runs. This is Elpis's own; it is not part of the Codex foundation.
+[Work graphs are on by default in 0.5.5](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/codex-rs/features/src/lib.rs#L1954-L1960). Set `enable_fanout = false` under `[features]` to turn them off. Drawing a plan on the Board starts no workers.
 
 ![Elpis deterministic work graph](docs/assets/elpis-work-graph.svg)
 
-The coordinator submits a complete task graph — tasks, dependencies, write scopes,
-acceptance criteria, and environments. Elpis then owns the scheduling:
+Before dispatch, Elpis rejects dependency cycles and checks the folders each task can change. Every task that writes files needs a verifier in the same environment. A failed or blocked prerequisite stops the tasks that depend on it.
 
-- **Cycles cannot be scheduled.** Kahn's topological algorithm proves the graph is acyclic
-  and rejects it otherwise, so no worker is created for a plan that could only deadlock.
-- **Write conflicts are caught by construction.** Path-prefix intersection detects
-  overlapping write scopes, and all writable tasks in one environment are serialized even
-  when their declared prefixes do not overlap.
-- **Verification is not optional.** A writable task without a directly dependent `verify`
-  task in the same environment is rejected before dispatch.
-- **Evidence gates progress.** Dependent work is released only after an accepted result;
-  a failed, cancelled, or blocked prerequisite blocks its descendants.
+**In a shared workspace**, writers take turns even if they edit different folders. The graph runner leaves branch management to you.
 
-Elpis never creates, merges, rebases, deletes, or pushes branches or worktrees. Preparing
-and integrating them stays coordinator-owned, because those operations change durable user
-state and deserve deliberate review.
+**With [worktree isolation](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/docs/WORK_GRAPHS.md#worktree-isolation)**, writers can run in parallel. Each gets a separate Git worktree and branch. After verification, Elpis can commit those changes and merge the results into your checked-out branch. The runner uses `--no-verify` for commits and disables commit signing. It does not push to a remote.
 
-Off by default. Enable with `enable_fanout = true` under `[features]`; there is no slash
-command. Full rules and the graph schema are in [docs/WORK_GRAPHS.md](docs/WORK_GRAPHS.md).
+Elpis tries the merge in a scratch worktree first. If the merge conflicts or would overwrite an uncommitted change, [Elpis leaves your branch unchanged](https://github.com/MasihMoafi/Elpis/blob/v0.5.5/codex-rs/core/src/tools/handlers/work_graph_worktrees.rs#L390-L429). The run report lists any worktrees kept for review.
 
 ### Bring your own provider
 
@@ -347,10 +328,8 @@ See the [current README](https://github.com/MasihMoafi/Elpis) and [provider cont
 
 ### Integrations and tools
 
-Extend Elpis with external capabilities that stay in their own processes through MCP:
-
-- **Workspace retrieval:** [rag-mcp](https://github.com/MasihMoafi/rag-mcp) provides local LanceDB/Tantivy search over your documents.
-- **Voice transcription:** [WhisperType](https://github.com/MasihMoafi/Voice-commander) provides local speech-to-text without adding its model/runtime dependencies to Elpis core.
+- [rag-mcp](https://github.com/MasihMoafi/rag-mcp) searches a local index of your documents.
+- [WhisperType](https://github.com/MasihMoafi/WhisperType#recordings-and-privacy) sends your recording to Codex or OpenRouter for transcription and keeps an audio copy on your computer.
 
 ### Privacy and ownership
 
