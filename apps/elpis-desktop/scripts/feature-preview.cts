@@ -1,7 +1,7 @@
 const { chromium }=require('playwright-core');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const sha='2a8cfbdfcf62ca855a1d4220155e6ec23c791f10';
+const sha='8a5cf471fb17a321ec1b784b0e75276337c42ada';
 const evidence='preview/';
 const headingOrder=['Demo','Quick start','The problem','How it works','Current state','What sets it apart','Evidence','Next','More projects'];
 async function target(browser,which,width,mode){
@@ -24,7 +24,7 @@ async function target(browser,which,width,mode){
   const images=await header.locator('img').all();
   for(const image of images.slice(0,4))await image.evaluate(img=>img.decode()).catch(()=>{});
   const rect=await header.boundingBox();
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(width===1440&&mode==="dark"?2450:900);
   if(rect&&rect.height<1290)await header.screenshot({path:base+'.png'});
   else await page.screenshot({path:base+'.png'});
   console.log(which,width,mode,'Rendered dimensions',await header.evaluate(el=>[Math.round(el.getBoundingClientRect().width),Math.round(el.getBoundingClientRect().height),...Array.from(el.querySelectorAll('img')).filter(i=>i.getBoundingClientRect().width>0).slice(0,4).map(i=>[i.alt.slice(0,17),i.naturalWidth,Math.round(i.getBoundingClientRect().width),Math.round(i.getBoundingClientRect().height)])]));
@@ -55,13 +55,15 @@ async function target(browser,which,width,mode){
   console.log('Visible anchors to inspect',JSON.stringify(broken));
   const split=await top.evaluate(el=>[...el.querySelectorAll('a')].filter(a=>a.textContent.trim()).filter(a=>{const range=document.createRange();range.selectNodeContents(a);return new Set([...range.getClientRects()].map(b=>Math.round(b.y))).size>1}).map(a=>a.textContent));
   console.log('Labels broken across lines',JSON.stringify(split));
-  await top.getByRole('link',{name:'Map',exact:true}).click();
-  await page.waitForURL(/#map/);
+
   const transcript=article.locator('p').filter({hasText:'Did both examples pass?'}).first();
   await transcript.waitFor();
   await transcript.scrollIntoViewIfNeeded();
-  assert.ok((await transcript.innerText()).includes('The first passed. The second needs sample.csv.'));
+  assert.ok((await transcript.innerText()).replace(/\s+/g,' ').includes('The first passed. The second needs sample.csv.'));
   await transcript.screenshot({path:base+'-text.png'});
+  await top.getByRole('link',{name:'Map',exact:true}).click();
+  await page.waitForURL(/#map/);
+  await article.getByText('Click the line between two agents',{exact:false}).first().waitFor();
   console.log('Map link verified',width,mode);
   const thumb=article.locator('img[src*="map-team.png"]').first();
   assert.ok(await thumb.evaluate(img=>img.naturalWidth===1080&&img.naturalHeight===2410));
@@ -71,11 +73,17 @@ async function target(browser,which,width,mode){
     const matches=article.locator('img[src*="'+asset+'"]');
     const onPage=await matches.evaluateAll(nodes=>nodes.filter(el=>el.getBoundingClientRect().width>0).map(el=>{const r=el.getBoundingClientRect();return [el.alt.slice(0,20),Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height), Math.round(getComputedStyle(el).opacity*100)]}));
     console.log(asset,'image boxes',JSON.stringify(onPage));
-    const painted=onPage.filter(e=>e[5]>0);
+    const painted=width===360?onPage:onPage.filter(e=>e[5]>0);
     assert.equal(new Set(painted.map(a=>a.slice(1,5).join(','))).size,1);
     const figure=matches.first().locator('xpath=ancestor::p[1]');
     await figure.scrollIntoViewIfNeeded();
     await matches.first().evaluate(img=>img.decode());
+    if(width===360){
+      await figure.screenshot({path:evidence+'reduced-'+asset.slice(0,-4)+'.png'});
+      const wrappers=await figure.evaluate(el=>[...el.querySelectorAll('button,canvas,[role="button"],img')].map(n=>[n.nodeName,n.getAttribute("aria-label"),n.clientWidth,n.clientHeight,getComputedStyle(n).opacity]));
+      console.log('Reduced player',JSON.stringify(wrappers).slice(0,300));
+      assert.ok((await figure.boundingBox()).height>125);
+    }
     if(width===1440 && mode==='light')await figure.screenshot({path:evidence+asset.slice(0,-4)+'.png'});
   }
   const tour=article.locator('img[src*="map-tour.webp"]').first();
