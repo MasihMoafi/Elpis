@@ -629,7 +629,10 @@ mod tests {
         let id = state.chats[0].id.clone();
         state.send();
         state.take_commands();
-        state.event(Event::Bound { id: id.clone(), thread: "temporary".into() });
+        state.event(Event::Bound {
+            id: id.clone(),
+            thread: "temporary".into(),
+        });
         state.stop();
         assert_eq!(state.take_commands(), [Command::Stop { id }]);
         assert!(state.chats[0].thread.is_none());

@@ -43,6 +43,21 @@ The engine owns the transcript. Only the selected conversation loads at startup.
 
 Chat supports text and declines requests for approval. Attachments, account setup, full bidirectional editing and the rest of the desktop remain outside this first version.
 
+## Use FX for lightweight chat
+
+The optional Linux preview runs one [FX](https://github.com/vercel-labs/fx) process via the Agent Client Protocol. Each chat has its own session. While one reply streams, another send waits its turn. You can switch chats, write drafts and press Escape to stop work. The full Elpis desktop, Map and sibling tools stay in the regular app.
+
+Place the release binary beside `fx-preview`, or set `ELPIS_NATIVE_BIN` to its absolute path. The launcher uses `fx` from your path. Set `ELPIS_FX_BIN` to choose another absolute executable. Run `./fx-preview --demo` to try the window offline. To sign in to a separate FX profile, run the following commands in a terminal.
+
+```sh
+./fx-preview --login
+./fx-preview
+```
+
+The launcher puts FX sessions and drafts under `$XDG_STATE_HOME/elpis-native/fx` and opens the sibling `Workspace` directory. When unset, the state root is `~/.local/state`. This profile starts without your usual FX credentials. Sending a prompt can incur provider charges. The preview requests FX's ask mode and declines approval requests. Use a trusted project. The profile separates files and settings but provides no operating system sandbox.
+
+For a different project choose a fresh profile and sign in with its `home` directory as `HOME`. Start the binary with `--fx /absolute/path/to/fx --project /path/to/project --profile /path/to/profile`. Chat history comes from FX when you select a saved conversation. Missing or incomplete history blocks sending in that chat. After an interruption, check the saved reply before sending a recovered draft again.
+
 ## Build and check
 
 From this directory on a Linux build worker, use `cargo build --locked` and `cargo test --locked`. The window paints before starting the engine. A single background writer combines edits that arrive during a save. Sending waits for a successful save while Stop remains available. The [native workflow](../../.github/workflows/elpis-native.yml) drives the compiled window on a private display, then connects it to both engines with a scripted loopback provider. It limits the stripped release window to 12 MiB. This excludes the separate engine, browser and drawing plugin. The checks use synthetic data.

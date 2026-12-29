@@ -29,20 +29,27 @@ impl History {
         if self.bytes > MAX_TEXT || !valid_key(key) {
             self.invalid = true;
         } else if let Some(last) = self.messages.last_mut()
-            && self.last == *key && last.role == role
+            && self.last == *key
+            && last.role == role
         {
             last.text.push_str(text);
         } else if self.messages.len() >= MAX_MESSAGES {
             self.invalid = true;
         } else {
             self.last = key.clone();
-            self.messages.push(Message { role: role.into(), text: text.into() });
+            self.messages.push(Message {
+                role: role.into(),
+                text: text.into(),
+            });
         }
     }
 }
 
 fn valid_key(key: &Value) -> bool {
-    key.is_u64() || key.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 256)
+    key.is_u64()
+        || key
+            .as_str()
+            .is_some_and(|s| !s.is_empty() && s.len() <= 256)
 }
 
 enum Step {
@@ -76,7 +83,10 @@ fn event(event: Event) -> Output {
 }
 
 fn error(id: String, reason: &str) -> Event {
-    Event::Error { id, text: reason.into() }
+    Event::Error {
+        id,
+        text: reason.into(),
+    }
 }
 
 fn chat(command: &Command) -> &str {
@@ -100,13 +110,19 @@ impl Protocol {
 
     fn request(&mut self, id: String, step: Step, method: &str, params: Value) -> Value {
         self.sequence += 1;
-        self.pending = Some(Pending { id, step, stopping: false });
+        self.pending = Some(Pending {
+            id,
+            step,
+            stopping: false,
+        });
         json!({"jsonrpc":"2.0", "id":self.sequence, "method":method, "params":params})
     }
 
     pub fn initialize(&mut self) -> Value {
         self.request(
-            String::new(), Step::Initialize, "initialize",
+            String::new(),
+            Step::Initialize,
+            "initialize",
             json!({"protocolVersion":1, "clientCapabilities":{"session":{"notices":{}}},
                 "clientInfo":{"name":"elpis-native","version":env!("CARGO_PKG_VERSION")}}),
         )
@@ -142,22 +158,32 @@ impl Protocol {
                     return Output::default();
                 }
                 self.sessions.insert(id.clone(), None);
-                if thread.trim().is_empty() || thread.len() > 256
+                if thread.trim().is_empty()
+                    || thread.len() > 256
                     || self.sessions.values().flatten().any(|s| s == thread)
-                    || self.queue.iter().any(|cmd| matches!(cmd, Command::Resume {thread: t, ..} if t == thread))
+                    || self
+                        .queue
+                        .iter()
+                        .any(|cmd| matches!(cmd, Command::Resume {thread: t, ..} if t == thread))
                 {
                     return event(error(id.clone(), "Invalid or repeated FX session."));
                 }
             }
             Command::Send { id, text } => {
                 if text.trim().is_empty() || matches!(self.sessions.get(id), Some(None)) {
-                    return event(error(id.clone(), "Check the draft and reopen the chat before sending."));
+                    return event(error(
+                        id.clone(),
+                        "Check the draft and reopen the chat before sending.",
+                    ));
                 }
             }
             Command::Stop { .. } => unreachable!(),
         }
         if self.pending.is_some() {
-            let progress = Event::Progress { id: id.into(), text: "Waiting for FX…".into() };
+            let progress = Event::Progress {
+                id: id.into(),
+                text: "Waiting for FX…".into(),
+            };
             self.queue.push_back(command);
             return event(progress);
         }
@@ -190,8 +216,17 @@ impl Protocol {
     }
 
     fn prompt(&mut self, id: String, text: String) -> Value {
-        let params = json!({"sessionId":self.sessions[&id], "prompt":[{"type":"text","text":text}]});
-        self.request(id, Step::Prompt { bytes: 0, last: Value::Null }, "session/prompt", params)
+        let params =
+            json!({"sessionId":self.sessions[&id], "prompt":[{"type":"text","text":text}]});
+        self.request(
+            id,
+            Step::Prompt {
+                bytes: 0,
+                last: Value::Null,
+            },
+            "session/prompt",
+            params,
+        )
     }
 
     fn advance(&mut self, events: Vec<Event>) -> Output {
@@ -200,7 +235,11 @@ impl Protocol {
     }
 
     fn stop(&mut self, id: String) -> Output {
-        if let Some(index) = self.queue.iter().position(|cmd| matches!(cmd, Command::Send {id: queued,..} if queued == &id)) {
+        if let Some(index) = self
+            .queue
+            .iter()
+            .position(|cmd| matches!(cmd, Command::Send {id: queued,..} if queued == &id))
+        {
             self.queue.remove(index);
             return event(error(id, "Stopped before sending."));
         }
@@ -242,7 +281,10 @@ impl Protocol {
             return Output::default();
         }
         if message["id"].as_u64() != Some(self.sequence)
-            || self.pending.as_ref().is_none_or(|p| matches!(p.step, Step::AwaitSave))
+            || self
+                .pending
+                .as_ref()
+                .is_none_or(|p| matches!(p.step, Step::AwaitSave))
         {
             return Output::default();
         }
@@ -251,8 +293,13 @@ impl Protocol {
         let ok = result.is_object() && message.get("error").is_none();
         let done = match step {
             Step::Initialize => {
-                if !ok || result["protocolVersion"] != 1 || result["agentCapabilities"]["loadSession"] != true {
-                    return event(Event::Disconnect { text: "FX could not initialize chat history.".into() });
+                if !ok
+                    || result["protocolVersion"] != 1
+                    || result["agentCapabilities"]["loadSession"] != true
+                {
+                    return event(Event::Disconnect {
+                        text: "FX could not initialize chat history.".into(),
+                    });
                 }
                 self.ready = true;
                 Event::Ready
@@ -260,32 +307,55 @@ impl Protocol {
             Step::New if stopping => Event::Done { id, stopped: true },
             Step::New => {
                 let Some(thread) = result["sessionId"].as_str().filter(|s| {
-                    ok && !s.trim().is_empty() && s.len() <= 256
+                    ok && !s.trim().is_empty()
+                        && s.len() <= 256
                         && !self.sessions.values().flatten().any(|t| t == *s)
-                        && !self.queue.iter().any(|cmd| matches!(cmd, Command::Resume {thread, ..} if thread == *s))
+                        && !self
+                            .queue
+                            .iter()
+                            .any(|cmd| matches!(cmd, Command::Resume {thread, ..} if thread == *s))
                 }) else {
                     return self.advance(vec![error(id, "FX could not start the chat.")]);
                 };
                 self.active = Some(id.clone());
                 self.sessions.insert(id.clone(), Some(thread.into()));
-                self.pending = Some(Pending { id: id.clone(), step: Step::AwaitSave, stopping: false });
-                return event(Event::Bound { id, thread: thread.into() });
+                self.pending = Some(Pending {
+                    id: id.clone(),
+                    step: Step::AwaitSave,
+                    stopping: false,
+                });
+                return event(Event::Bound {
+                    id,
+                    thread: thread.into(),
+                });
             }
             Step::Load(history) => {
                 let meta = &result["_meta"]["fx"];
-                if !ok || history.invalid || meta["historyDamaged"] == true || !meta["historyCursor"].is_null()
-                    || result.get("sessionId").is_some_and(|s| s.as_str() != self.sessions[&id].as_deref())
+                if !ok
+                    || history.invalid
+                    || meta["historyDamaged"] == true
+                    || !meta["historyCursor"].is_null()
+                    || result
+                        .get("sessionId")
+                        .is_some_and(|s| s.as_str() != self.sessions[&id].as_deref())
                 {
                     self.sessions.insert(id.clone(), None);
                     error(id, "FX could not restore the complete chat.")
                 } else {
                     self.active = Some(id.clone());
-                    Event::History { id, messages: history.messages }
+                    Event::History {
+                        id,
+                        messages: history.messages,
+                    }
                 }
             }
             Step::Switch(_) if stopping => error(id, "Stopped before sending."),
             Step::Switch(text) => {
-                if ok && result.get("sessionId").is_none_or(|s| s.as_str() == self.sessions[&id].as_deref()) {
+                if ok
+                    && result
+                        .get("sessionId")
+                        .is_none_or(|s| s.as_str() == self.sessions[&id].as_deref())
+                {
                     self.active = Some(id.clone());
                     return (vec![self.prompt(id, text)], vec![]);
                 }
@@ -330,7 +400,9 @@ impl Protocol {
             _ => return Output::default(),
         };
         let content = &update["content"];
-        let text = content["text"].as_str().filter(|_| content["type"] == "text");
+        let text = content["text"]
+            .as_str()
+            .filter(|_| content["type"] == "text");
         match &mut pending.step {
             Step::Load(history) => match text {
                 Some(text) => history.push(role, update, text),
@@ -343,11 +415,20 @@ impl Protocol {
                 let key = &update["messageId"];
                 *bytes += text.len();
                 if *bytes > MAX_TEXT || !valid_key(key) {
-                    return event(Event::Disconnect { text: "Oversized or invalid FX reply.".into() });
+                    return event(Event::Disconnect {
+                        text: "Oversized or invalid FX reply.".into(),
+                    });
                 }
-                let separator = if !last.is_null() && *last != *key { "\n\n" } else { "" };
+                let separator = if !last.is_null() && *last != *key {
+                    "\n\n"
+                } else {
+                    ""
+                };
                 *last = key.clone();
-                return event(Event::Delta { id: id.clone(), text: format!("{separator}{text}") });
+                return event(Event::Delta {
+                    id: id.clone(),
+                    text: format!("{separator}{text}"),
+                });
             }
             _ => {}
         }
@@ -370,7 +451,10 @@ mod tests {
     }
 
     fn send(id: &str) -> Command {
-        Command::Send { id: id.into(), text: "hello".into() }
+        Command::Send {
+            id: id.into(),
+            text: "hello".into(),
+        }
     }
 
     fn chunk(thread: &str, text: &str) -> Value {
@@ -388,36 +472,63 @@ mod tests {
         assert!(p.command(send("b")).0.is_empty());
         let bound = p.receive(json!({"id":new["id"],"result":{"sessionId":"one"}}));
         assert!(bound.0.is_empty());
-        assert_eq!(bound.1, [Event::Bound { id: "a".into(), thread: "one".into() }]);
+        assert_eq!(
+            bound.1,
+            [Event::Bound {
+                id: "a".into(),
+                thread: "one".into()
+            }]
+        );
         let prompt = p.command(send("a")).0.remove(0);
         assert_eq!(prompt["params"]["sessionId"], "one");
         assert_eq!(prompt["params"]["prompt"][0]["text"], "hello");
-        let notice = p.receive(json!({"method":"session/update","params":{"sessionId":"one",
-            "update":{"sessionUpdate":"notice","title":"Connecting"}}}));
+        let notice = p.receive(
+            json!({"method":"session/update","params":{"sessionId":"one",
+            "update":{"sessionUpdate":"notice","title":"Connecting"}}}),
+        );
         assert!(matches!(notice.1.as_slice(), [Event::Progress { .. }]));
-        assert!(p.receive(chunk("other","wrong")).1.is_empty());
+        assert!(p.receive(chunk("other", "wrong")).1.is_empty());
         let denied = p.receive(json!({"method":"session/request_permission","id":prompt["id"]}));
         assert_eq!(denied.0[0]["result"]["outcome"]["outcome"], "cancelled");
         let stop = p.command(Command::Stop { id: "a".into() });
         assert_eq!(stop.0[0]["method"], "session/cancel");
         assert!(stop.1.is_empty());
         let done = p.receive(json!({"id":prompt["id"],"result":{"stopReason":"cancelled"}}));
-        assert_eq!(done.1, [Event::Done { id: "a".into(), stopped: true }]);
+        assert_eq!(
+            done.1,
+            [Event::Done {
+                id: "a".into(),
+                stopped: true
+            }]
+        );
         assert_eq!(done.0[0]["method"], "session/new");
     }
 
     #[test]
     fn restores_history_once_and_reselects_session_before_followup() {
         let mut p = ready();
-        for id in ["a","b","c","d","e"] {
-            let load = p.command(Command::Resume { id: id.into(), thread: id.into() }).0.remove(0);
+        for id in ["a", "b", "c", "d", "e"] {
+            let load = p
+                .command(Command::Resume {
+                    id: id.into(),
+                    thread: id.into(),
+                })
+                .0
+                .remove(0);
             assert_eq!(load["method"], "session/load");
-            assert!(p.receive(chunk(id,"hel")).1.is_empty());
-            assert!(p.receive(chunk(id,"lo")).1.is_empty());
+            assert!(p.receive(chunk(id, "hel")).1.is_empty());
+            assert!(p.receive(chunk(id, "lo")).1.is_empty());
             let history = p.receive(json!({"id":load["id"], "result":{}}));
-            assert_eq!(history.1, [Event::History { id: id.into(), messages: vec![Message {
-                role: "assistant".into(), text: "hello".into()
-            }] }]);
+            assert_eq!(
+                history.1,
+                [Event::History {
+                    id: id.into(),
+                    messages: vec![Message {
+                        role: "assistant".into(),
+                        text: "hello".into()
+                    }]
+                }]
+            );
         }
         let switch = p.command(send("a")).0.remove(0);
         assert_eq!(switch["method"], "session/resume");
@@ -430,9 +541,16 @@ mod tests {
     #[test]
     fn damaged_load_cannot_fork_or_send_the_draft() {
         let mut p = ready();
-        let load = p.command(Command::Resume { id: "a".into(), thread: "one".into() }).0.remove(0);
-        p.receive(chunk("one","partial"));
-        let result = p.receive(json!({"id":load["id"],"result":{"_meta":{"fx":{"historyDamaged":true}}}}));
+        let load = p
+            .command(Command::Resume {
+                id: "a".into(),
+                thread: "one".into(),
+            })
+            .0
+            .remove(0);
+        p.receive(chunk("one", "partial"));
+        let result =
+            p.receive(json!({"id":load["id"],"result":{"_meta":{"fx":{"historyDamaged":true}}}}));
         assert!(matches!(result.1.as_slice(), [Event::Error { .. }]));
         assert!(p.command(send("a")).0.is_empty());
     }

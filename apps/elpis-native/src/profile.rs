@@ -137,7 +137,11 @@ impl Profile {
         {
             return Err(invalid("Profile belongs to another project or mode"));
         }
-        validate(&workspace.chats, workspace.selected, self.mode == Mode::Demo)?;
+        validate(
+            &workspace.chats,
+            workspace.selected,
+            self.mode == Mode::Demo,
+        )?;
         if self.mode != Mode::Demo && workspace.chats.iter().any(|chat| !chat.messages.is_empty()) {
             return Err(invalid("Engine messages must come from the engine"));
         }
@@ -162,7 +166,11 @@ impl Profile {
                     busy: chat.busy,
                     thread: chat.thread.as_deref(),
                     pending: chat.pending.as_deref(),
-                    messages: if self.mode == Mode::Demo { &chat.messages } else { &[] },
+                    messages: if self.mode == Mode::Demo {
+                        &chat.messages
+                    } else {
+                        &[]
+                    },
                 })
                 .collect(),
         };
@@ -214,7 +222,11 @@ mod tests {
         }
 
         fn open(&self, demo: bool) -> io::Result<Profile> {
-            Profile::open(&self.0.join("profile"), &self.0, if demo { Mode::Demo } else { Mode::Server })
+            Profile::open(
+                &self.0.join("profile"),
+                &self.0,
+                if demo { Mode::Demo } else { Mode::Server },
+            )
         }
 
         fn file(&self) -> PathBuf {

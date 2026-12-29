@@ -47,6 +47,25 @@ class Gateway(BaseHTTPRequestHandler):
         prompt = json.loads(body)["prompt"]
         users = [text(m) for m in prompt if m["role"] == "user"]
         tasks = [u for u in users if re.fullmatch(r"garden [0-4]", u)]
+        if users and users[-1] == "continue season" and tasks == ["garden 4"]:
+            if b"Morning sunshine" not in body:
+                return self.send_error(400, "Wrong resumed conversation")
+            Path("continued").touch(exist_ok=False)
+            return self.stream(dict(type="text-delta", id="continued", delta="New growth"))
+        if users and users[-1] == "hold season" and tasks == ["garden 4"]:
+            Path("held").touch(exist_ok=False)
+            self.connection.settimeout(25)
+            try:
+                self.connection.recv(1)
+            except OSError:
+                pass
+            self.close_connection = True
+            return
+        if users == ["queued season"]:
+            if not Path("held").exists():
+                return self.send_error(400, "Unexpected dispatch order")
+            Path("released").touch(exist_ok=False)
+            return self.stream(dict(type="text-delta", id="queued", delta="Queue delivered"))
         if len(tasks) != 1:
             return self.send_error(400, "Missing or mixed chat prompts")
         n = int(tasks[0][-1])

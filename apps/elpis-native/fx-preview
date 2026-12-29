@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Standalone preview. Never read the default FX sign-in or Elpis workspace.
+set -euo pipefail
+umask 077
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+bin=${ELPIS_NATIVE_BIN:-$here/elpis-native}
+fx=${ELPIS_FX_BIN:-$(command -v fx || printf '%s' "$HOME/.local/bin/fx")}
+base=${XDG_STATE_HOME:-$HOME/.local/state}/elpis-native
+mode=${1:-}
+case "$mode" in
+    --demo)
+        shift
+        mkdir -p "$base/Workspace"
+        exec "$bin" --demo --profile "$base/offline" --project "$base/Workspace" "$@"
+        ;;
+    --help|-h)
+        echo 'Usage: fx-preview [--light | --login [provider] | --demo [--light]]'
+        exit 0 ;;
+esac
+if [[ $fx != /* || ! -x $fx ]]; then
+    echo 'Set ELPIS_FX_BIN to the absolute path of your FX executable.' >&2
+    exit 1
+fi
+profile="$base/fx"
+mkdir -p "$profile/home" "$base/Workspace"
+if [[ $mode == --login ]]; then
+    shift
+    cd "$base/Workspace"
+    exec env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u FX_HOME HOME="$profile/home" FX_AUTO_UPGRADE=0 "$fx" login "$@"
+fi
+exec "$bin" --fx "$fx" --profile "$profile" --project "$base/Workspace" "$@"

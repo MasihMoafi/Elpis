@@ -7,11 +7,13 @@ mod demo;
 mod engine;
 mod fx;
 mod history;
+mod paint;
 mod profile;
 mod protocol;
 #[cfg(test)]
 mod protocol_tests;
 mod session;
+mod window;
 mod writer;
 
 use chat_state::ChatState;
@@ -23,8 +25,7 @@ use profile::Profile;
 use session::{Command, Event, Mode};
 use std::path::PathBuf;
 
-const USAGE: &str =
-    "elpis-native --profile DIR [--project DIR] [--light] (--demo | --engine ABSOLUTE_PATH | --fx ABSOLUTE_PATH)";
+const USAGE: &str = "elpis-native --profile DIR [--project DIR] [--light] (--demo | --engine ABSOLUTE_PATH | --fx ABSOLUTE_PATH)";
 
 struct Desktop {
     surface: Surface,
@@ -121,6 +122,12 @@ impl Desktop {
 
 impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+}
+
+impl Desktop {
+    fn frame(&mut self, ui: &mut egui::Ui) {
         if self.discard {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -238,7 +245,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 project = Some(PathBuf::from(args.next().ok_or(USAGE)?))
             }
             Some(flag @ ("--engine" | "--fx")) if mode.is_none() => {
-                mode = Some(if flag == "--fx" { Mode::Fx } else { Mode::Server });
+                mode = Some(if flag == "--fx" {
+                    Mode::Fx
+                } else {
+                    Mode::Server
+                });
                 engine = Some(PathBuf::from(args.next().ok_or(USAGE)?))
             }
             Some("--help" | "-h") => {
@@ -268,36 +279,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_min_inner_size([560.0, 400.0]),
         ..Default::default()
     };
+    let create = move |ctx: &egui::Context| -> std::io::Result<Desktop> {
+        if light {
+            ctx.set_theme(egui::Theme::Light);
+        }
+        install_fonts(ctx);
+        let backend = if let Some(binary) = engine {
+            Backend::Launch(binary, directory.clone(), project)
+        } else {
+            state.event(Event::Ready);
+            state.status = "Local replies only".into();
+            Backend::Demo(Demo::default())
+        };
+        Ok(Desktop {
+            board: board::Board::new(profile.directory_path()),
+            browser: browser::Browser::new(directory),
+            surface: Surface::Chat,
+            notice: None,
+            state,
+            backend,
+            writer: writer::Writer::start(profile, mode == Mode::Demo, ctx.clone())?,
+            manual_save: false,
+            quitting: false,
+            discard: false,
+            save_failed: false,
+            confirm_close: false,
+        })
+    };
+    if mode == Mode::Fx {
+        let ctx = egui::Context::default();
+        return window::run(create(&ctx)?, ctx, options.viewport);
+    }
     eframe::run_native(
         "Elpis Native",
         options,
-        Box::new(move |cc| {
-            if light {
-                cc.egui_ctx.set_theme(egui::Theme::Light);
-            }
-            install_fonts(&cc.egui_ctx);
-            let backend = if let Some(binary) = engine {
-                Backend::Launch(binary, directory.clone(), project)
-            } else {
-                state.event(Event::Ready);
-                state.status = "Local replies only".into();
-                Backend::Demo(Demo::default())
-            };
-            Ok(Box::new(Desktop {
-                board: board::Board::new(profile.directory_path()),
-                browser: browser::Browser::new(directory),
-                surface: Surface::Chat,
-                notice: None,
-                state,
-                backend,
-                writer: writer::Writer::start(profile, mode == Mode::Demo, cc.egui_ctx.clone())?,
-                manual_save: false,
-                quitting: false,
-                discard: false,
-                save_failed: false,
-                confirm_close: false,
-            }))
-        }),
+        Box::new(move |cc| Ok(Box::new(create(&cc.egui_ctx)?))),
     )?;
     Ok(())
 }

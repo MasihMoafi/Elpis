@@ -11,10 +11,10 @@ cd "$(dirname "$0")/.."
 mkdir -p frames
 umask 077
 scratch=$(mktemp -d)
-profile=$scratch/profile
+profile=$scratch/state/elpis-native/fx
 state=$profile/workspace.json
 ELPIS_TEST_FX=$scratch/fx
-mkdir -p "$profile/home" "$scratch"/{runtime,home,project}
+mkdir -p "$scratch"/{runtime,home}
 clean=(env -i PATH=/usr/bin:/bin HOME="$scratch/home" LANG=C.UTF-8)
 
 cleanup() {
@@ -67,9 +67,9 @@ chmod 700 "$ELPIS_TEST_FX"
 
 start_app() {
     setsid "${clean[@]}" DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
-        XDG_RUNTIME_DIR="$scratch/runtime" LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER="${GALLIUM_DRIVER:-llvmpipe}" \
-        "$ELPIS_NATIVE_BIN" --fx "$ELPIS_TEST_FX" --profile "$profile" \
-        --project "$scratch/project" >>"$scratch/app.log" 2>&1 &
+        XDG_RUNTIME_DIR="$scratch/runtime" \
+        XDG_STATE_HOME="$scratch/state" ELPIS_FX_BIN="$ELPIS_TEST_FX" ELPIS_NATIVE_BIN="$ELPIS_NATIVE_BIN" \
+        ./fx-preview >>"$scratch/app.log" 2>&1 &
     pid=$!
     window=$(timeout 20 xdotool search --sync --onlyvisible --pid "$pid" --limit 1)
     xdotool windowfocus --sync "$window"
@@ -139,8 +139,10 @@ for n in 0 1 2 3 4; do
     capture "chat-$n" "${replies[n]}"
 done
 saved '([.chats[].thread] | unique | length) == 5'
-sleep 18
-sample settled
+if [[ ${FX_CHECK_RECOVERY:-1} == 1 ]]; then
+    sleep 18
+    sample settled
+fi
 
 xdotool key ctrl+1
 await visible "${replies[0]}"
@@ -152,6 +154,38 @@ capture restored-first "${replies[0]}" 'another season'
 xdotool key ctrl+5
 capture restored-fifth "${replies[4]}"
 await saved '.selected == 4 and .chats[0].draft == "another season" and .chats[4].draft == ""'
+if [[ ${FX_CHECK_RECOVERY:-1} == 1 ]]; then
+    # Return to a loaded but inactive session. A follow-up must stay in the old history.
+    xdotool key ctrl+3
+    await visible "${replies[2]}"
+    xdotool key ctrl+5
+    await visible "${replies[4]}"
+    xdotool type --delay 35 'continue season'
+    await saved '.chats[4].draft == "continue season"'
+    xdotool key Return
+    await test -e "$scratch/continued"
+    capture continued 'New growth'
+    xdotool type --delay 35 'hold season'
+    await saved '.chats[4].draft == "hold season"'
+    xdotool key Return
+    await test -e "$scratch/held"
+    xdotool key ctrl+n
+    await saved '.selected == 5'
+    xdotool type --delay 35 'queued season'
+    await saved '.chats[5].draft == "queued season"'
+    xdotool key Return
+    await saved '.chats[4].busy and .chats[5].busy'
+    await visible 'Waiting for FX'
+    [[ ! -f $scratch/released ]]
+    xdotool key ctrl+5
+    await saved '.selected == 4'
+    xdotool key Escape
+    await test -e "$scratch/released"
+    await saved '.chats[4].busy == false and .chats[5].busy == false'
+    capture stopped 'Reply stopped'
+    xdotool key ctrl+6
+    capture queued 'Queue delivered'
+fi
 quit_app
 [[ $(wc -l <"$scratch/launches") == 2 && ! -e $scratch/draft-leaked ]]
-if [[ -e $scratch/over && ${CHECK_BUDGET:-1} == 1 ]]; then cat "$scratch/over" >&2; exit 1; fi
+if [[ -e $scratch/over ]]; then cat "$scratch/over" >&2; exit 1; fi

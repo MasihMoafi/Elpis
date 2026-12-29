@@ -106,7 +106,8 @@ impl Engine {
                 Wire::Server(Protocol::new(project.to_owned()))
             }
             Mode::Fx => {
-                child.arg("acp")
+                child
+                    .arg("acp")
                     .env("FX_PERMISSION_MODE", "ask")
                     .env("FX_SOUND", "0")
                     .env("FX_AUTO_UPGRADE", "0");

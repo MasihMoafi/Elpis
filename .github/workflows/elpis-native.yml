@@ -37,7 +37,9 @@ jobs:
             ~/.cargo/registry
             apps/elpis-native/target
           key: linux-native-release-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
-          restore-keys: linux-native-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
+          restore-keys: |
+            linux-native-${{ hashFiles('apps/elpis-native/Cargo.lock') }}
+            linux-native-release-
       - name: Prepare formatting review
         run: cargo fmt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -87,10 +89,12 @@ jobs:
           nproc
           sudo unshare --net -- sh -ec '
             ip link set lo up
-            for driver in softpipe llvmpipe; do
-              echo "Software renderer $driver"
+            for trial in 1 2 3 4 5; do
+              echo "FX run $trial"
+              recovery=0
+              if [ "$trial" = 1 ]; then recovery=1; fi
               runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true FX_BIN="$4" ELPIS_NATIVE_BIN="$5" ELPIS_MEMORY_MODULE="$6" \
-                GALLIUM_DRIVER="$driver" CHECK_BUDGET=0 timeout 180s xvfb-run -a -s "-screen 0 1440x1000x24" bash tests/fx-window.sh
+                FX_CHECK_RECOVERY="$recovery" timeout 180s xvfb-run -a -s "-screen 0 1440x1000x24" bash tests/fx-window.sh
             done
           ' sh "$(id -un)" "$HOME" "$PATH" "$FX_BIN" "$ELPIS_NATIVE_BIN" "$ELPIS_MEMORY_MODULE"
       - name: Drive the window offline
