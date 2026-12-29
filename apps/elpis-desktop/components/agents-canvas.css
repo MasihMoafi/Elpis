@@ -154,9 +154,6 @@
 .canvas-board .react-flow__edge.canvas-edge-alongside .react-flow__edge-path { stroke-dasharray:7 5; }
 /* Chevrons on every wire point the way the work flows; on a live wire they stream (FlowEdge). */
 .canvas-board .react-flow__edge-path { stroke-width:1.6; }
-/* Stable categories on every accent palette. The same tokens drive the key, wires, tips and message controls. */
-.sessions-map { --map-chat:#086895; --map-agents:#7141b1; }
-.dark .sessions-map { --map-chat:#77d4ff; --map-agents:#cfaaff; }
 .sessions-map .map-key-line { display:inline-block; width:20px; border-top:3px solid; }
 .sessions-map .map-key-line[data-kind="team"] { border-width:1.5px; }
 .sessions-map .map-key-line[data-kind="dependency"] { border-width:2px; border-top-style:dashed; }

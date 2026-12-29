@@ -83,6 +83,9 @@ html { font-size:var(--interface-size, 16px); }
 :root[data-accent="teal"] { --accent-light:#146b67; --accent-dark:#68d4c7; }
 :root[data-accent="green"] { --accent-light:#29683f; --accent-dark:#8bd49f; }
 :root[data-accent="violet"] { --accent-light:#6b44ac; --accent-dark:#c1a0fa; }
+/* Stable categories on every accent palette. The same tokens drive the key, wires, tips and message controls. */
+:root { --map-chat:#086895; --map-agents:#7141b1; }
+.dark { --map-chat:#77d4ff; --map-agents:#cfaaff; }
 :root[data-accent="rose"] { --accent-light:#a73459; --accent-dark:#f39cbb; }
 :root[data-accent="orange"] { --accent-light:var(--brand-accent); --accent-dark:var(--brand-accent); }
 :root:not(.dark):not([data-custom-palette]):is(:not([data-accent]), [data-accent="amber"], [data-accent="orange"]) {
