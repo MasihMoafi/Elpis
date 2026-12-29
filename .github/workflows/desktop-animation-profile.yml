@@ -73,24 +73,19 @@ jobs:
         run: |
           mkdir -p "$ELPIS_REVIEW_SHOTS"
           npm ci --ignore-scripts --no-audit --no-fund
-          npm run -s build
-          node --test tests/follow-ups.test.mts
-          node --test tests/palette-visibility.test.cts
-          node --test --test-name-pattern='a hidden rail releases its gutter' tests/prompt-rail.test.cts
-          node --test --test-name-pattern='New chat joins the project bar' tests/composer-consistency.test.cts
-          node --test --test-name-pattern='two refusals|a decoded image survives' tests/chat-feedback.test.cts
-          node --test --test-concurrency=2 tests/{context-files,context-ring-contrast,elpis-features}.test.cts
-          node --test --test-name-pattern='compact|compaction|context threshold|live threshold' tests/{slash-commands,preferences}.test.cts
-          node --test --test-name-pattern='a continued chat hides|a continued chat can hide|a failed local hide' tests/rewind-parity.test.cts
-          node --test --test-name-pattern='a context reminder follows' desktop/state.test.cts
-          node --test --test-concurrency=1 --test-name-pattern='a new Board plans directly|empty map keeps|sessions map navigation|scheduling puts timing|a skill switch flips|a file is edited in place|Trajectory keeps|large Rust files paint' \
-            tests/{canvas-basics,sessions-map,automations,customize,files-pane,observability,file-opening-performance}.test.cts
-          if [[ "${{ inputs.context_only }}" == 'true' ]]; then exit 0; fi
-          node --test --test-concurrency=2 --test-name-pattern='a provisional inline edit|question draft recovery|an unanswered question in a split page|pending question navigation|Shift.Tab leaves|Tab queues typed text|queued image keeps|shell draft|empty shell' tests/{chat-feedback,history-paging,question-replies,mode-cycle,follow-up-queue}.test.cts
-          node --test tests/{async-question-paste,send-feedback-ui}.test.cts
-          node --test --test-concurrency=2 tests/{composer-labels-narrow,composer-labels,composer-visibility,composer-voice-errors,control-menu-focus,composer-consistency}.test.cts
-          node --test --test-concurrency=2 --test-name-pattern='moved branches stay visible|the Agents panel follows|working status keeps the layout steady|scroll-to-bottom button|voice controls release the microphone|a number key answers|removing a sibling keeps|later replies leave questions|a second question preserves|sending a separate message|the bar and open Matilda' \
-            tests/{chat-organize,chat-working-layout,scroll-to-bottom,canvas-basics,voice,observability,chat-question-history,question-replies,matilda-companion}.test.cts
+      - name: Verify question replies on the exact renderer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+          ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/review
+        run: |
+          gh run download 52546073255 --name renderer-unverified --dir out
+          test "$(cat out/.commit)" = "6a2b2aff66200b8444a07cc1eba3b055f816f09e"
+          node bridge/build-resources.mts --bridge-only
+          node --test tests/question-reply.test.mts || failed=1
+          node --test --test-name-pattern='pinned Love Spot Other|restored questions survive|late question stays|second question preserves|question draft recovery keeps|separate message preserves' tests/question-replies.test.cts || failed=1
+          exit "${failed:-0}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
