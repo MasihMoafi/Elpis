@@ -1,7 +1,7 @@
 const { fixture, THREADS } = require('../tests/parity-fixture.cts');
 const fs = require('node:fs/promises');
 const assert = require('node:assert/strict');
-const screen = {width:930,height:556,deviceScaleFactor:2,colorScheme:'light'};
+const screen = {width:1028,height:530,deviceScaleFactor:2,colorScheme:'light'};
 const preferences = {
   selectedPalette:'palette-teal', accent:'violet', interfaceSize:'m', interfaceFont:'serif',
   chatFont:'serif', transcriptSize:'m', cornerStyle:'rounded', transcriptWidth:'compact',
@@ -52,9 +52,16 @@ async function capture(name) {
     const r=await mapPane.boundingBox();
     const clip={x:Math.ceil(r.x),y:Math.ceil(r.y),width:Math.floor(r.width),height:Math.floor(r.height)};
     console.log('Map bounds',clip);
+    // Set up the canvas with native panning. Leave room below both connections for the inspector.
+    const startX=clip.x+clip.width*.60,startY=clip.y+clip.height-52;
+    await p.mouse.move(startX,startY);
+    await p.mouse.down();
+    await p.mouse.move(startX,startY-clip.height/2+84,{steps:15});
+    await p.mouse.up();
+    await p.waitForTimeout(300);
     await p.screenshot({path:'preview/workspace.png'});
     await fs.mkdir(name);
-    let count=0,x=clip.x+clip.width*.37,y=clip.y+clip.height*.73;
+    let count=0,x=clip.x+clip.width*.37,y=clip.y+clip.height*.38;
     await p.evaluate(()=>{
       const cursor=document.createElement('div');
       cursor.id='demo-pointer';
@@ -108,7 +115,7 @@ async function capture(name) {
       for(let i=0;i<2;i++) await shot();
       await shot(hold);
     }
-    await shot(4);
+    await shot(3);
     {
       const line=p.locator('.react-flow__edge[aria-label="Messages from 12345678-0000-7000-8000-0123456789ab to 12345678-0000-7000-8000-0123456789ac"] .react-flow__edge-interaction');
       await line.waitFor({state:'attached'});
@@ -145,8 +152,12 @@ async function capture(name) {
       assert.equal(await panel.getByText(ask,{exact:true}).count(),0);
       console.log('Answer',count,await panel.boundingBox());
       await p.waitForTimeout(150);
+
+      for(let i=0;i<5;i++){x-=8;y+=9;await p.mouse.move(x,y);await shot();}
       await p.screenshot({clip,path:'preview/answer.png'});
-      await shot(39);
+      const info=await p.evaluate(()=>[...document.querySelectorAll('.react-flow__node,.react-flow__controls,[aria-label="Message exchange"]')].map(el=>{const r=el.getBoundingClientRect();return [el.classList[0],r.x,r.y,r.width,r.height]}));
+      console.log('Bounds after reply',JSON.stringify(info));
+      await shot(35);
       await p.keyboard.press('Escape');
       await panel.waitFor({state:'detached'});
       await shot(2);
@@ -157,25 +168,4 @@ async function capture(name) {
     throw e;
   } finally { await f.close(); }
 }
-async function compare() {
- const {chromium}=require('playwright-core');
- const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome'});
- try {
- await Promise.all(['astral-sh/uv','zed-industries/zed','MasihMoafi/rustidian','charmbracelet/crush'].map(async repo=>{
-  const page=await browser.newPage({viewport:{width:1440,height:1000}});
-  try {
-   await page.goto('https://github.com/'+repo,{waitUntil:'domcontentloaded',timeout:22000});
-   const art=page.locator('article.markdown-body').first();
-   await art.waitFor({timeout:9500});
-   const r=await art.boundingBox();
-   await art.evaluate(el=>el.scrollIntoView({block:'start'}));
-   await page.evaluate(()=>document.fonts.ready);
-   await page.waitForTimeout(1100);
-   const clip=await art.evaluate(el=>{const r=el.getBoundingClientRect();return {x:Math.round(r.x+scrollX),y:Math.round(r.y+scrollY),width:Math.round(r.width),height:635}});
-   console.log(repo,clip);
-   await page.screenshot({path:'preview/ref-'+repo.split('/')[1]+'.png',clip,fullPage:true});
-  }catch(e){console.log('Reference',repo,String(e).slice(0,126))} finally {await page.close()}
- }));
- }finally{await browser.close()}
-}
-Promise.all([capture('team-map'),compare()]).catch(e=>{console.error(e);process.exitCode=1});
+capture('team-map').catch(e=>{console.error(e);process.exitCode=1});
