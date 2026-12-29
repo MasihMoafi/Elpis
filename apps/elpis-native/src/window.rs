@@ -23,22 +23,48 @@ struct WindowState {
 }
 
 impl WindowState {
-    fn open(el: &ActiveEventLoop, ctx: &Context, viewport: &ViewportBuilder) -> Result<Self, Box<dyn Error>> {
+    fn open(
+        el: &ActiveEventLoop,
+        ctx: &Context,
+        viewport: &ViewportBuilder,
+    ) -> Result<Self, Box<dyn Error>> {
         let window = Rc::new(egui_winit::create_window(ctx, el, viewport)?);
         let display = softbuffer::Context::new(window.clone())?;
         let surface = softbuffer::Surface::new(&display, window.clone())?;
-        let mut input = State::new(ctx.clone(), ViewportId::ROOT, window.as_ref(),
-            Some(window.scale_factor() as f32), window.theme(), Some(8192));
-        let info = input.egui_input_mut().viewports.entry(ViewportId::ROOT).or_default();
+        let mut input = State::new(
+            ctx.clone(),
+            ViewportId::ROOT,
+            window.as_ref(),
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            Some(8192),
+        );
+        let info = input
+            .egui_input_mut()
+            .viewports
+            .entry(ViewportId::ROOT)
+            .or_default();
         egui_winit::update_viewport_info(info, ctx, &window, true);
         window.request_redraw();
-        Ok(Self { surface, input, painter: Painter::default(), closing: false })
+        Ok(Self {
+            surface,
+            input,
+            painter: Painter::default(),
+            closing: false,
+        })
     }
 
-    fn draw(&mut self, el: &ActiveEventLoop, ctx: &Context, app: &mut Desktop) -> Result<(), Box<dyn Error>> {
+    fn draw(
+        &mut self,
+        el: &ActiveEventLoop,
+        ctx: &Context,
+        app: &mut Desktop,
+    ) -> Result<(), Box<dyn Error>> {
         let window = self.surface.window().clone();
         let size = window.inner_size();
-        let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
+        let (Some(width), Some(height)) =
+            (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+        else {
             return Ok(());
         };
         self.surface.resize(width, height)?;
@@ -52,13 +78,22 @@ impl WindowState {
         let output = ctx.run_ui(raw, |ui| app.frame(ui));
         let meshes = ctx.tessellate(output.shapes, output.pixels_per_point);
         buffer.fill(0);
-        self.painter.paint(&mut buffer, size.width as usize, size.height as usize,
-            output.pixels_per_point, &meshes, output.textures_delta)?;
+        self.painter.paint(
+            &mut buffer,
+            size.width as usize,
+            size.height as usize,
+            output.pixels_per_point,
+            &meshes,
+            output.textures_delta,
+        )?;
         window.pre_present_notify();
         buffer.present()?;
-        self.input.handle_platform_output_with_event_loop(&window, el, output.platform_output);
+        self.input
+            .handle_platform_output_with_event_loop(&window, el, output.platform_output);
         for (id, viewport) in output.viewport_output {
-            if id != ViewportId::ROOT { continue; }
+            if id != ViewportId::ROOT {
+                continue;
+            }
             let mut commands = Vec::new();
             for command in viewport.commands {
                 match command {
@@ -70,7 +105,9 @@ impl WindowState {
             let info = self.input.egui_input_mut().viewports.entry(id).or_default();
             egui_winit::process_viewport_commands(ctx, info, commands, &window, &mut Vec::new());
         }
-        if self.closing { el.exit(); }
+        if self.closing {
+            el.exit();
+        }
         Ok(())
     }
 }
@@ -86,7 +123,9 @@ struct Preview {
 
 impl ApplicationHandler<Instant> for Preview {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.state.is_some() { return; }
+        if self.state.is_some() {
+            return;
+        }
         match WindowState::open(el, &self.ctx, &self.viewport) {
             Ok(state) => self.state = Some(state),
             Err(err) => {
@@ -97,9 +136,13 @@ impl ApplicationHandler<Instant> for Preview {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        let Some(state) = self.state.as_mut() else { return; };
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
         let window = state.surface.window().clone();
-        if id != window.id() { return; }
+        if id != window.id() {
+            return;
+        }
         let response = state.input.on_window_event(&window, &event);
         if matches!(event, WindowEvent::CloseRequested) {
             state.closing = true;
@@ -142,7 +185,14 @@ pub fn run(app: Desktop, ctx: Context, viewport: ViewportBuilder) -> Result<(), 
             let _ = proxy.send_event(at);
         }
     });
-    let mut preview = Preview { app, ctx, viewport, state: None, wake: None, error: None };
+    let mut preview = Preview {
+        app,
+        ctx,
+        viewport,
+        state: None,
+        wake: None,
+        error: None,
+    };
     event_loop.run_app(&mut preview)?;
     match preview.error {
         Some(err) => Err(err),

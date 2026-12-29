@@ -51,9 +51,20 @@ struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.input.shutdown(Shutdown::Both);
+        // Give the engine a bounded chance to see EOF and reap its own helpers.
+        // Keep the kill fallback for a wedged engine or inherited descriptors.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            match self.child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) => thread::sleep(Duration::from_millis(5)),
+            }
+        }
         let _ = self.output.shutdown(Shutdown::Both);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
@@ -406,6 +417,28 @@ mod tests {
         assert_eq!(
             engine.events.recv_timeout(Duration::from_secs(3)).unwrap(),
             Event::Ready
+        );
+    }
+
+    #[test]
+    fn closing_a_window_lets_the_engine_clean_up_before_termination() {
+        let fixture = Fixture::new(
+            r#"
+            IFS= read -r line
+            echo '{"id":1,"result":{}}'
+            while IFS= read -r line; do :; done
+            echo closed > cleanup
+        "#,
+        );
+        let engine = fixture.open().unwrap();
+        assert_eq!(
+            engine.events.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Event::Ready
+        );
+        drop(engine);
+        assert_eq!(
+            fs::read_to_string(fixture.0.join("cleanup")).unwrap().trim(),
+            "closed"
         );
     }
 

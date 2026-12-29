@@ -1,6 +1,9 @@
 //! Software rendering for Elpis and the board's egui meshes. All channels stay
 //! in premultiplied gamma space, including texture filtering and compositing.
-use eframe::egui::{self, Color32, ColorImage, TextureId, epaint::{Primitive, Vertex}};
+use eframe::egui::{
+    self, Color32, ColorImage, TextureId,
+    epaint::{Primitive, Vertex},
+};
 use std::{collections::HashMap, sync::Arc};
 
 #[derive(Default)]
@@ -32,7 +35,10 @@ impl Painter {
                     return Err("Invalid texture size");
                 }
                 if let Some([x, y]) = update.pos {
-                    let target = self.textures.get_mut(&id).ok_or("Missing texture for patch")?;
+                    let target = self
+                        .textures
+                        .get_mut(&id)
+                        .ok_or("Missing texture for patch")?;
                     let [stride, rows] = target.size;
                     if w > stride.saturating_sub(x) || h > rows.saturating_sub(y) {
                         return Err("Texture patch out of bounds");
@@ -51,9 +57,15 @@ impl Painter {
             let Primitive::Mesh(mesh) = &item.primitive else {
                 return Err("Software painting requires a mesh");
             };
-            let texture = self.textures.get(&mesh.texture_id).ok_or("Missing mesh texture")?;
+            let texture = self
+                .textures
+                .get(&mesh.texture_id)
+                .ok_or("Missing mesh texture")?;
             let corner = |p: egui::Pos2| {
-                [((p.x * scale).round() as usize).min(width), ((p.y * scale).round() as usize).min(height)]
+                [
+                    ((p.x * scale).round() as usize).min(width),
+                    ((p.y * scale).round() as usize).min(height),
+                ]
             };
             let clip = [corner(item.clip_rect.min), corner(item.clip_rect.max)];
             if !mesh.is_valid() || !mesh.indices.len().is_multiple_of(3) {
@@ -86,18 +98,16 @@ fn sample(image: &ColorImage, u: f32, v: f32) -> Rgba {
     };
     let (x, right, tx) = axis(u, w);
     let (y, bottom, ty) = axis(v, h);
-    let mix = |a: Rgba, b: Rgba, t: f32| -> Rgba {
-        std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
-    };
+    let mix =
+        |a: Rgba, b: Rgba, t: f32| -> Rgba { std::array::from_fn(|i| a[i] + t * (b[i] - a[i])) };
     let row = |j| mix(channels(image[(x, j)]), channels(image[(right, j)]), tx);
     mix(row(y), row(bottom), ty)
 }
 
 fn over(src: Rgba, dst: u32) -> u32 {
     let keep = 1.0 - src[3] / 255.0;
-    let channel = |i: usize, shift: u32| {
-        (src[i] + keep * ((dst >> shift) & 255) as f32 + 0.5) as u8
-    };
+    let channel =
+        |i: usize, shift: u32| (src[i] + keep * ((dst >> shift) & 255) as f32 + 0.5) as u8;
     u32::from_be_bytes([0, channel(0, 16), channel(1, 8), channel(2, 0)])
 }
 
@@ -162,10 +172,15 @@ fn triangle(
             let s = cross(b, c, p) as f32 * inv;
             let t = cross(c, a, p) as f32 * inv;
             let interpolate = |x: f32, y: f32, z: f32| z + s * (x - z) + t * (y - z);
-            let mut src: Rgba = std::array::from_fn(|k| interpolate(colors[0][k], colors[1][k], colors[2][k]));
+            let mut src: Rgba =
+                std::array::from_fn(|k| interpolate(colors[0][k], colors[1][k], colors[2][k]));
             if !plain {
                 let [u, v, w] = vertices.map(|v| v.uv);
-                let texel = sample(texture, interpolate(u.x, v.x, w.x), interpolate(u.y, v.y, w.y));
+                let texel = sample(
+                    texture,
+                    interpolate(u.x, v.x, w.x),
+                    interpolate(u.y, v.y, w.y),
+                );
                 for k in 0..4 {
                     src[k] *= texel[k] / 255.0;
                 }
@@ -192,12 +207,18 @@ mod tests {
             primitive: Primitive::Mesh(mesh),
         };
         let mut delta = egui::TexturesDelta::default();
-        delta.push(TextureId::default(), ImageDelta::full(
-            ColorImage::filled([1, 1], Color32::WHITE), TextureOptions::LINEAR,
-        ));
+        delta.push(
+            TextureId::default(),
+            ImageDelta::full(
+                ColorImage::filled([1, 1], Color32::WHITE),
+                TextureOptions::LINEAR,
+            ),
+        );
         let mut pixels = [0x0000ff; 16];
-        Painter::default().paint(&mut pixels, 4, 4, 2.0, &[item], delta).unwrap();
-        for row in pixels.chunks_exact(4) {
+        Painter::default()
+            .paint(&mut pixels, 4, 4, 2.0, &[item], delta)
+            .unwrap();
+        for row in pixels.as_chunks::<4>().0 {
             assert_eq!(row, &[0x0000ff, 0x80007f, 0x80007f, 0x80007f]);
         }
     }
@@ -208,15 +229,35 @@ mod tests {
         let mut mesh = Mesh::with_texture(id);
         let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         mesh.add_rect_with_uv(rect, rect, Color32::GREEN);
-        let items = [ClippedPrimitive { clip_rect: rect, primitive: Primitive::Mesh(mesh) }];
+        let items = [ClippedPrimitive {
+            clip_rect: rect,
+            primitive: Primitive::Mesh(mesh),
+        }];
         let mut delta = egui::TexturesDelta::default();
-        delta.push(id, ImageDelta::full(ColorImage::filled([2, 1], Color32::TRANSPARENT), TextureOptions::LINEAR));
-        delta.push(id, ImageDelta::partial([1, 0], ColorImage::filled([1, 1], Color32::WHITE), TextureOptions::LINEAR));
+        delta.push(
+            id,
+            ImageDelta::full(
+                ColorImage::filled([2, 1], Color32::TRANSPARENT),
+                TextureOptions::LINEAR,
+            ),
+        );
+        delta.push(
+            id,
+            ImageDelta::partial(
+                [1, 0],
+                ColorImage::filled([1, 1], Color32::WHITE),
+                TextureOptions::LINEAR,
+            ),
+        );
         delta.free(id);
         let mut painter = Painter::default();
         let mut pixel = [0];
         painter.paint(&mut pixel, 1, 1, 1.0, &items, delta).unwrap();
         assert_eq!(pixel, [0x008000]);
-        assert!(painter.paint(&mut pixel, 1, 1, 1.0, &items, Default::default()).is_err());
+        assert!(
+            painter
+                .paint(&mut pixel, 1, 1, 1.0, &items, Default::default())
+                .is_err()
+        );
     }
 }

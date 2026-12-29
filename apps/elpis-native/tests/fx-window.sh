@@ -185,6 +185,8 @@ if [[ ${FX_CHECK_RECOVERY:-1} == 1 ]]; then
     capture stopped 'Reply stopped'
     xdotool key ctrl+6
     capture queued 'Queue delivered'
+    xdotool windowsize --sync "$window" 680 480
+    capture compact 'Queue delivered'
 fi
 quit_app
 [[ $(wc -l <"$scratch/launches") == 2 && ! -e $scratch/draft-leaked ]]
