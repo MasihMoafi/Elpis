@@ -27,7 +27,7 @@ jobs:
           ELPIS_NATIVE_BIN: ${{ github.workspace }}/window/elpis-native
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb xauth xdotool imagemagick jq tesseract-ocr fonts-noto-core libgl1-mesa-dri
+          sudo apt-get install -y xvfb xauth xdotool xclip imagemagick jq tesseract-ocr fonts-noto-core libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dri
           curl -fsSL --retry 3 https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-x86_64-unknown-linux-musl.zst -o "$ELPIS_TEST_ENGINE.zst"
           echo "41ab5ebc88aabcbb53c854431142fbff32feb89a575f8a4a69699ed516a6fb6e  $ELPIS_TEST_ENGINE.zst" | sha256sum -c -
           zstd -d "$ELPIS_TEST_ENGINE.zst" -o "$ELPIS_TEST_ENGINE"
