@@ -277,15 +277,7 @@ jobs:
           ELPIS_TEST_NATIVE_TOOLS=1 node --test --test-name-pattern="desktop tools sleep|an advertised MCP tool" ../../tools/elpis-claude/test/openai-credits.test.mts
       - name: Prepare disposable JavaScript modules
         if: inputs.precompile_bridge
-        run: |
-          node scripts/prepare-memory-bridge.mts
-          node scripts/prepare-memory-desktop.mts
-      - name: Check compiled sandbox scripts alongside the source package
-        if: inputs.precompile_bridge
-        run: |
-          node --test desktop/preload-path.test.cts
-          cp desktop/preload-path.test.cts "$ELPIS_MEMORY_COMPILED_DESKTOP/desktop/"
-          node --test "$ELPIS_MEMORY_COMPILED_DESKTOP/desktop/preload-path.test.cts"
+        run: node scripts/prepare-memory-bridge.mts
       - name: Check installation, rollback and the direct Map connection
         if: inputs.precompile_bridge
         working-directory: .
@@ -293,8 +285,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ripgrep libglib2.0-bin
           node --test tests/install/install-engine.test.mts
-          (cd apps/elpis-desktop && ELPIS_CHROMIUM=/usr/bin/google-chrome ELPIS_PLAYWRIGHT_PACKAGE=playwright-core \
-            node --test --test-name-pattern="siblings have a direct Map path" tests/sessions-map.test.cts)
+          cd apps/elpis-desktop
+          ELPIS_CHROMIUM=/usr/bin/google-chrome ELPIS_PLAYWRIGHT_PACKAGE=playwright-core ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/desktop-memory" \
+            node --test --test-name-pattern="siblings have a direct Map path|a recorded exchange|map dialogue follows|two chats can each send" tests/sessions-map.test.cts
       - name: Verify compiled sibling authorization
         if: &prepared "!cancelled() && inputs.precompile_bridge && env.ELPIS_MEMORY_COMPILED_BRIDGE != ''"
         run: |
@@ -332,13 +325,12 @@ jobs:
           sudo unshare --net -- sh -ec '
             ip link set lo up
             exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true \
-              ELPIS_MEMORY_COMPILED_DESKTOP="${10}" \
               ELPIS_MEMORY_SHOTS="$8" ELPIS_MEMORY_COMPILED_BRIDGE="$9" \
               ELPIS_MEMORY_REFERENCE_BRIDGE="$4" ELPIS_MEMORY_REFERENCE_OUT="$5" ELPIS_MEMORY_CANDIDATE_ENGINE="$6" \
               xvfb-run -a bash -ec "node scripts/profile-credit-context.mts ../../engine/elpis-linux-x86_64 && node scripts/profile-memory.mts \"$7\""
-          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT" "$ELPIS_MEMORY_CANDIDATE_ENGINE" "$baseline" "$screens" "$ELPIS_MEMORY_COMPILED_BRIDGE" "$ELPIS_MEMORY_COMPILED_DESKTOP"
+          ' sh "$(id -un)" "$HOME" "$PATH" "$ELPIS_MEMORY_REFERENCE_BRIDGE" "$ELPIS_MEMORY_REFERENCE_OUT" "$ELPIS_MEMORY_CANDIDATE_ENGINE" "$baseline" "$screens" "$ELPIS_MEMORY_COMPILED_BRIDGE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && inputs.memory && inputs.precompile_bridge
+        if: always() && inputs.precompile_bridge
         with:
           name: desktop-memory
           path: ${{ runner.temp }}/desktop-memory
@@ -390,7 +382,7 @@ jobs:
             --test-name-pattern='streamed|a stopped turn edits|an intentional edit|a late question stays' \
             tests/chat-horizontal-overflow.test.cts tests/rewind-parity.test.cts tests/question-replies.test.cts
   profile:
-    if: inputs.stream_base == '' && !inputs.memory && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
+    if: inputs.stream_base == '' && !inputs.memory && !inputs.precompile_bridge && !inputs.controls && !inputs.context_only && !inputs.sibling_mail
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

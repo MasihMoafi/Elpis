@@ -13,9 +13,6 @@ let directory: string | undefined;
 
 function preloadPathImpl(name: string): string {
   if (!names.has(name)) throw new Error(`Unknown preload: ${name}`);
-  // A worker-built package can ship the same sandbox script ready to read.
-  const prepared = path.join(__dirname, `${name}.cjs`);
-  if (fs.existsSync(prepared)) return prepared;
   if (!directory) {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "elpis-preload-"));
     const temporaryDirectory = directory;
@@ -39,5 +36,4 @@ function preloadPathImpl(name: string): string {
 }
 
 export declare const preloadPath: typeof preloadPathImpl;
-export declare const preloadNames: readonly string[];
-module.exports = { preloadPath: preloadPathImpl, preloadNames: [...names] };
+module.exports = { preloadPath: preloadPathImpl };

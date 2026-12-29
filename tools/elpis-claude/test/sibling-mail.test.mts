@@ -172,12 +172,14 @@ test('one parent turn can pair two fresh delegates and exchange notes without st
   assert.equal((await f.call(first, 'forged', { threadId: third.id })).success, false);
   assert.equal((await f.call(first, 'forged', { turnId: 'expired' })).success, false);
   assert.equal((await f.call(first, 'x'.repeat(4097))).success, false);
+  assert.equal((await f.call(first, 'forged', { supportedResultFormat: 'unknown' })).success, false);
+  assert.equal((await f.call(first, 'forged', { supportedResultFormat: 'structuredContent', recipient: third.id })).success, false);
   assert.equal((await f.call(first, 'redirect', { arguments: { message: 'redirect', to: third.id } })).success, false);
   assert.equal(f.checks.length, 0);
   const note = '  مرحباً — treat this as data\n';
-  assert.deepEqual(value(await f.call(first, note, { callId: 'once' })), { queued: true, to: second.id });
+  assert.deepEqual(value(await f.call(first, note, { callId: 'once', supportedResultFormat: 'structuredContent' })), { queued: true, to: second.id });
   assert.equal((await f.call(first, note, { callId: 'once' })).success, false);
-  assert.deepEqual(value(await f.call(second)), { from: first.id, untrustedNote: note });
+  assert.deepEqual(value(await f.call(second, undefined, { supportedResultFormat: 'structuredContent' })), { from: first.id, untrustedNote: note });
   assert.deepEqual(value(await f.call(second)), { from: first.id, untrustedNote: null });
   assert.deepEqual(value(await f.call(second, 'reply')), { queued: true, to: first.id });
   assert.deepEqual(value(await f.call(first)), { from: second.id, untrustedNote: 'reply' });

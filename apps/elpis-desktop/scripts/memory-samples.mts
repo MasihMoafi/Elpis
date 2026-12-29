@@ -71,7 +71,7 @@ export function wholeAppMiB(phase: string, binary: string, desktop: Tree, backen
   return desktop.mib + backend.mib + tools.mib;
 }
 
-export function reportMemory(results: ReadonlyMap<string, number[]>, ...experiments: string[]) {
+export function reportMemory(results: ReadonlyMap<string, number[]>, experiment?: string) {
   function range(key: string) {
     const sorted = [...(results.get(key) ?? [])].sort((a, b) => a - b);
     assert.ok(sorted.length === 3 && sorted.every(n => Number.isSafeInteger(n * 1024) && n > 0),
@@ -83,7 +83,7 @@ export function reportMemory(results: ReadonlyMap<string, number[]>, ...experime
   for (const phase of ['startup', 'one-chat', 'five-chats', 'settled', 'idle']) {
     const node = range('node ' + phase);
     const rust = range('rust ' + phase);
-    for (const experiment of experiments) range(experiment + ' ' + phase);
+    if (experiment) range(experiment + ' ' + phase);
     assert.ok(rust.min <= node.max, `${phase}: every native run used more memory than every Node run`);
     if (phase === 'five-chats') {
       assert.ok(rust.max < node.min, 'five-chats: overlapping memory ranges, savings inconclusive');

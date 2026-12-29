@@ -5,14 +5,12 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 const scratch = process.env.RUNNER_TEMP!;
-const root = fs.mkdtempSync(path.join(scratch, 'bridge-js-'));
 const source = path.resolve('../../tools/elpis-claude');
-const output = path.join(root, 'tools/elpis-claude');
+// Use the real desktop paths. The stdio helpers compare argv[1] with their module URL.
+const output = fs.mkdtempSync(path.join(path.dirname(source), 'bridge-js-'));
 fs.mkdirSync(path.join(output, 'matilda'), { recursive: true });
 fs.cpSync(source, output, { recursive: true, filter: file => path.basename(file) !== 'node_modules' });
 fs.symlinkSync(path.join(source, 'node_modules'), path.join(output, 'node_modules'), 'dir');
-fs.symlinkSync(path.resolve('../../codex-rs'), path.join(root, 'codex-rs'), 'dir');
-fs.symlinkSync(path.resolve('..'), path.join(root, 'apps'), 'dir');
 fs.copyFileSync('bridge/matilda-goals.mts', path.join(output, 'matilda/matilda-goals.mts'));
 fs.copyFileSync('bridge/router/executor/discovery.mts', path.join(output, 'matilda/matilda-sessions.mts'));
 const archive = path.join(scratch, 'bridge-modules.json');
