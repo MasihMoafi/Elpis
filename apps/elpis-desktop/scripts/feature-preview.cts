@@ -1,32 +1,79 @@
 const { chromium }=require('playwright-core');
 const assert=require('node:assert/strict');
-async function check(){
+const fs=require('node:fs');
+const sha='c8556e69e82849ef1a4465da70eed37d32bee5f9';
+const evidence='preview/';
+const headingOrder=['Demo','Quick start','The problem','How it works','Current state','What sets it apart','Evidence','Next','More projects'];
+async function target(browser,which,width,mode){
+ const project=which==='rustidian'?'rustidian':'Elpis';
+ const file=which==='rustidian'?'README.md':'readme.md';
+ const ref=which==='rustidian'||which==='existing'?'main':sha;
+ const page=await browser.newPage({viewport:{width,height:width===390?844:1000},colorScheme:mode,reducedMotion:'no-preference'});
+ page.setDefaultTimeout(12500);
+ const base=evidence+which+'-'+width+'-'+mode;
+ try{
+  await page.goto('https://github.com/MasihMoafi/'+project+'/blob/'+ref+'/'+file,{waitUntil:'load',timeout:45000});
+  const article=page.locator('article.markdown-body').first();
+  await article.waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  await page.waitForFunction(()=>document.querySelector('article img')?.naturalWidth>0,null,{timeout:16000});
+  const top=article.locator('div[align="center"]').first();
+  const header=which==='existing'?article:top;
+  if(which!=='existing')await top.waitFor();
+  const images=await header.locator('img').all();
+  for(const image of images.slice(0,4))await image.evaluate(img=>img.decode()).catch(()=>{});
+  const rect=await header.boundingBox();
+  if(rect&&rect.height<1290)await header.screenshot({path:base+'.png'});
+  else await page.screenshot({path:base+'.png'});
+  console.log(which,width,mode,'Rendered dimensions',await header.evaluate(el=>[Math.round(el.getBoundingClientRect().width),Math.round(el.getBoundingClientRect().height),...Array.from(el.querySelectorAll('img')).filter(i=>i.getBoundingClientRect().width>0).slice(0,4).map(i=>[i.alt.slice(0,17),i.naturalWidth,Math.round(i.getBoundingClientRect().width),Math.round(i.getBoundingClientRect().height)])]));
+  if(which!=='candidate')return;
+  const tour=top.locator('img[src*="map-tour.webp"]').first();
+  await tour.evaluate(img=>img.decode());
+  const before=await tour.screenshot();
+  await page.waitForTimeout(1750);
+  const after=await tour.screenshot();
+  console.log('Animation moving',!before.equals(after));
+  assert.equal(await article.getByRole('heading',{name:'Map at scale',exact:true}).count(),0);
+  assert.equal(await article.locator('img[src*="map-overview.png"]').count(),0);
+  const headings=await article.locator('h2').allTextContents();
+  console.log('Guide order',headings);
+  assert.deepEqual(headings.map(s=>s.trim()),headingOrder);
+  assert.ok(await article.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Article overflows sideways');
+  assert.ok(await top.evaluate(el=>[...el.querySelectorAll('img')].every(img=>img.naturalWidth>0&&img.clientWidth<=el.clientWidth+1)));
+  if(width===390)return;
+  if(mode==='light'){
+   const disclosures=article.getByText('Other ways to install',{exact:true});
+   await disclosures.click();
+   await article.getByText('Ubuntu 24.04 or Debian 13 and later',{exact:true}).waitFor();
+   await disclosures.click();
+   const media=article.locator('img[src*="team-map.gif"]').first();
+   await media.scrollIntoViewIfNeeded();
+   await media.evaluate(img=>img.decode());
+   await media.screenshot({path:evidence+'messages.png'});
+   const disclosures2=article.locator('summary').filter({hasText:'How two agents caught'});
+   await disclosures2.click();
+   const pair=article.locator('img[src*="sibling-review.png"]').first();
+   await pair.scrollIntoViewIfNeeded();
+   await pair.evaluate(img=>img.decode());
+   await pair.screenshot({path:evidence+'review.png'});
+   const links=await article.evaluate(el=>[...el.querySelectorAll('a[href^="#"]')].filter(a=>a.textContent.trim()).map(a=>a.hash));
+   console.log('Jump links',links.join(' '));
+   const quick=top.getByRole('link',{name:'Quick start',exact:true});
+   await quick.click();
+   await page.waitForURL(/#quick-start/);
+   console.log('Install details, message demo, reports and Quick start verified');
+  }
+ }catch(error){
+   console.log('REVIEW ERROR',which,width,mode,String(error).slice(0,330));
+   await page.screenshot({path:base+'-error.png'}).catch(()=>{});
+   process.exitCode=1
+ }finally{await page.close()}
+}
+(async()=>{
  const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome'});
  try{
-  for(const width of [1440,390]){
-   const page=await browser.newPage({viewport:{width,height:1120},reducedMotion:'reduce'});
-   await page.goto('https://github.com/MasihMoafi/Elpis/blob/90e79c8d29d5e02c8600fdcada052a0266ecbf5c/readme.md#sibling-messages',{waitUntil:'load'});
-   const article=page.locator('article').filter({hasText:'Two agents exchanged 12 messages'}).first();
-   await article.waitFor({timeout:15000});
-   const photo=article.getByRole('img',{name:/Nietzsche sent five messages/}).first();
-   const heading=article.getByRole('heading',{name:'Sibling messages',exact:true});
-   const secondary=article.getByRole('link',{name:/See how Erdos and Lagrange/});
-   await heading.waitFor();
-   await photo.waitFor({state:'visible'});
-   await photo.evaluate(el=>el.scrollIntoView({block:'center'}));
-   const info=await photo.evaluate(async el=>{await el.decode();return [el.naturalWidth,el.naturalHeight,el.getBoundingClientRect().width];});
-   console.log(width,info);assert.ok(info[0]>1300&&info[2]>210&&info[2]<width);
-   await page.evaluate(()=>document.fonts.ready);
-   await photo.screenshot({path:'preview/readme-'+width+'.png'});
-   assert.equal(await article.getByRole('link',{name:/Watch the Map/}).count(),1);
-   console.log(width,info,'Map link preserved');
-   if(width===1440){
-     await secondary.click();
-     await page.waitForURL(/sibling-contrast\.png/);
-     console.log('Contrast picture opened',await page.url());
-   }
-   await page.close();
-  }
+  await Promise.all([target(browser,'candidate',1440,'light'),target(browser,'candidate',390,'light')]);
+  await Promise.all([target(browser,'candidate',1440,'dark'),target(browser,'rustidian',1440,'light')]);
+  await target(browser,'existing',1440,'light');
  }finally{await browser.close()}
-}
-check().catch(error=>{console.error(error);process.exitCode=1});
+})().catch(e=>{console.error(e);process.exitCode=1});
