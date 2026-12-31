@@ -582,12 +582,15 @@ test('the bar and open Matilda thread share follow-ups before recording without 
     });
     await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-heart-narrow.png' });
   }
-  await page.keyboard.press('Escape');
+  await portrait.click();
   await pinned.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1376, height: 776 });
   await checkSignals(false);
   await portrait.click();
   await pinned.waitFor();
+  await page.getByRole('button', { name: 'Stop response', exact: true }).click();
+  await full.getByText('Stopping…', { exact: true }).waitFor();
+  assert.equal(await full.locator('svg').count(), 0);
   f.emitLoveTalk({ ...snapshot, busy: false, activeTurnId: null });
   f.emit('message', { method: 'turn/completed', params: { threadId: thread.id, turn: { id: 't4', status: 'interrupted' } } });
   await pinned.waitFor({ state: 'detached' });
