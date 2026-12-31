@@ -11,7 +11,7 @@ Elpis carries work, goals, decisions and evidence across restarts, model switche
 | **Provider mobility** | Bound to the originating provider thread. | Provider-neutral: the checkpoint is plain Markdown, so a provider switch keeps it. |
 | **Evidence** | Provider transcript on disk. | Provider transcript on disk, plus the checkpoint. |
 
-Elpis does not switch modes automatically; the threshold is a [deferred decision](GUIDE.md#deferred-decisions).
+Elpis does not switch modes automatically. To hand work to a new thread, follow the [checkpoint instructions](#3-portable-checkpoint-layout).
 
 ## 2. How Lean Continuation Is Delivered
 

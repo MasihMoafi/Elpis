@@ -1,12 +1,12 @@
 # Elpis Technical Guide
 
-This guide holds the architecture of Elpis and the contracts its parts keep. The [README](../readme.md) introduces the product; [ES.md](../ES.md) holds the current state and acceptance, and [REQUESTS.md](../REQUESTS.md) the open requests. A behaviour is accepted through the user-visible checks of its feature.
+This guide explains how the engine, terminal and desktop work together. Start with the [project overview](../readme.md) or [try the Context Ledger](https://elpis.masihmoafi.com/#context) without signing in. Check the [release status](../readme.md#current-state) and [open issues](https://github.com/MasihMoafi/Elpis/issues) for known limitations.
 
 See the [engineering principles](../AGENTS.md#engineering-principles) for design and verification rules, including [optimistic UI](../AGENTS.md#optimistic-ui).
 
 ## Requirements
 
-These are the confirmed product requirements. Implementation state belongs in [ES.md](../ES.md). Requirements per feature: [terminal](TUI_SPEC.md) and [desktop](../apps/elpis-desktop/SPEC.md).
+The [terminal](TUI_SPEC.md) and [desktop](../apps/elpis-desktop/SPEC.md) specifications describe each feature. Verify each requirement in the running app before marking it complete.
 
 ### Confirmed Requirements
 
