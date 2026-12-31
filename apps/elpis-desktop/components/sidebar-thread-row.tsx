@@ -5,6 +5,7 @@ import { ReorderItem, type useReorder } from "@/components/reorder";
 import { ThreadActions, type ThreadOpenActions } from "@/components/thread-actions";
 import { Button } from "@/components/ui/button";
 import { WorkingMark } from "@/components/working-mark";
+import { LoveSpotWorkingMark } from "@/components/elpis-icons";
 import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
 import { modelLogo } from "@/lib/model-logos";
@@ -167,8 +168,6 @@ export function createSidebarThreadRow({
       >
         <span aria-hidden="true" className="thread-dot" data-state={state} />
       </Button>
-    ) : state === "working" && origin === "Love Spot" ? (
-      <span className="sr-only" role="status" data-state="working">{stateLabels[state]}</span>
     ) : (
       <span
         className="thread-dot conversation-status"
@@ -177,7 +176,7 @@ export function createSidebarThreadRow({
         aria-label={stateLabels[state]}
         title={state === "working" ? undefined : stateLabels[state]}
       >
-        {state === "working" && <WorkingMark threadId={thread.id} animatedEdges={false} />}
+        {state === "working" && (origin === "Love Spot" ? <LoveSpotWorkingMark /> : <WorkingMark threadId={thread.id} animatedEdges={false} />)}
       </span>
     );
     return (
