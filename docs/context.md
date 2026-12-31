@@ -1,6 +1,6 @@
 # Elpis Context Sovereignty
 
-See the [product overview](../readme.md#why-elpis), [runtime architecture](GUIDE.md#runtime-architecture), [sessions](sessions.md), [providers](providers.md), [work graphs](WORK_GRAPHS.md), and [desktop context requirements](../apps/elpis-desktop/SPEC.md#context-goals-and-files).
+See the [product overview](../readme.md#the-problem), [runtime architecture](GUIDE.md#runtime-architecture), [sessions](sessions.md), [providers](providers.md), [work graphs](WORK_GRAPHS.md), and [desktop context requirements](../apps/elpis-desktop/SPEC.md#context-goals-and-files).
 
 ## 1. Admission requirements
 
@@ -52,7 +52,7 @@ Memory must be searchable, attributable, reviewable, deletable and bounded. Keep
 
 ### Saving
 
-See the [terminal overview](../readme.md#the-terminal-app). A workspace opts in to saving with `$ELPIS_HOME/context/workspaces/<workspace>/memory-autosave.json` containing `{"enabled":true}`; otherwise saving is off. In an opted-in root thread, the responding agent may call `save_memory` before its final answer. Subagents and internal threads are not offered the tool, and no auxiliary model saves after the response or before compaction. The Ledger controls admission to later requests. [Extension](../codex-rs/core/src/elpis_memory.rs).
+See the [Context Ledger overview](../readme.md#context-ledger). Saving is off by default. To enable it for a workspace, put `{"enabled":true}` in `$ELPIS_HOME/context/workspaces/<workspace>/memory-autosave.json`. In an opted-in root thread, the responding agent may call `save_memory` before its final answer. Subagents and internal threads are not offered the tool, and no auxiliary model saves after the response or before compaction. The Ledger controls admission to later requests. [Extension](../codex-rs/core/src/elpis_memory.rs).
 
 The tool accepts exact append, replace or remove edits to `MEMORY.md` and an optional replacement of ES's Consolidated State. The model-facing contract assigns stable global user preferences to memory and thread/project state to ES; this guidance does not verify scope or truth. Each new memory or checkpoint output is limited to 6,000 characters. [Contract and validation](../codex-rs/core/src/memory_save.rs).
 
