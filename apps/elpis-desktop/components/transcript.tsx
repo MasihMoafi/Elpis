@@ -32,13 +32,13 @@ export type Draw = {
 };
 type ObserveTurn = (element: HTMLElement, show: (visible: boolean) => boolean) => () => void;
 export const HasEarlierHistory = createContext(false);
-export const WorkingPlacement = createContext<{ host: HTMLElement | null; stopping: boolean }>({ host: null, stopping: false });
+export const WorkingPlacement = createContext<{ host: HTMLElement | null; stopping: boolean; loveSpot: boolean }>({ host: null, stopping: false, loveSpot: false });
 function WorkingStatus({ threadId, since }: { threadId?: string | undefined; since?: number | undefined }) {
-  const { host, stopping } = useContext(WorkingPlacement);
+  const { host, stopping, loveSpot } = useContext(WorkingPlacement);
   const status = (
     <div className="turn-working" role="status">
       <LiveStep label={stopping ? "Stopping…" : "Working"} since={since}
-        mark={<WorkingMark threadId={threadId} />} />
+        mark={loveSpot ? null : <WorkingMark threadId={threadId} />} />
     </div>
   );
   return host ? createPortal(status, host) : status;

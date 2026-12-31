@@ -52,6 +52,7 @@ type Props = {
   models: Model[];
   chatConversation: React.ReactNode;
   workingHost: HTMLDivElement | null;
+  selectedLoveChat: boolean;
   activeTurn: string | undefined;
   proposedPlan: string | null | undefined;
   permissionMode: PermissionMode;
@@ -87,6 +88,7 @@ export function WorkspaceTranscript({
   models,
   chatConversation,
   workingHost,
+  selectedLoveChat,
   activeTurn,
   proposedPlan,
   permissionMode,
@@ -116,7 +118,7 @@ export function WorkspaceTranscript({
   } = session;
   const { ready, connected, stoppedTurns, failedTurns, approvals } = runtime;
   const stopping = !!selected && runtime.stopping(selected.id);
-  const placement = useMemo(() => ({ host: workingHost, stopping }), [workingHost, stopping]);
+  const placement = useMemo(() => ({ host: workingHost, stopping, loveSpot: selectedLoveChat }), [workingHost, stopping, selectedLoveChat]);
   const { hasEarlier, historyGaps } = history;
   const { project, projects } = projectState;
   const { setRecordedWorkflow, setWorkflowTab } = pages;

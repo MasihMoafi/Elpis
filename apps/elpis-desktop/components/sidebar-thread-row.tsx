@@ -167,6 +167,8 @@ export function createSidebarThreadRow({
       >
         <span aria-hidden="true" className="thread-dot" data-state={state} />
       </Button>
+    ) : state === "working" && origin === "Love Spot" ? (
+      <span className="sr-only" role="status" data-state="working">{stateLabels[state]}</span>
     ) : (
       <span
         className="thread-dot conversation-status"
