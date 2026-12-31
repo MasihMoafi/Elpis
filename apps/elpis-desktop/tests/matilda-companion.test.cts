@@ -511,15 +511,32 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
   const heart = await page.locator('[data-section="love"] svg:not(.section-chevron) path').getAttribute('d');
   assert.ok(heart);
-  const checkSignals = async (open: boolean) => {
-    assert.equal(await hearts.count(), open ? 1 : 0, 'only the floating popup may show a working heart');
-    assert.equal(await row.locator('.thread-dot, .elpis-working-mark, .conversation-state-slot svg, .conversation-state-slot img').count(), 0);
-    const status = row.getByRole('status');
-    assert.equal(await status.textContent(), 'Working');
-    assert.ok(await status.evaluate(el => el.getBoundingClientRect().width <= 1));
+  const checkSidebar = async () => {
+    const status = row.getByRole('img', { name: 'Working', exact: true });
+    const symbol = status.locator('.love-spot-working-mark');
+    assert.equal(await symbol.count(), 1);
+    assert.ok(await symbol.isVisible());
+    assert.equal(await symbol.locator('path').getAttribute('d'), heart);
+    const paint = await symbol.evaluate(icon => {
+      const holder = icon.parentElement!;
+      const box = icon.getBoundingClientRect();
+      return {
+        opacity: [holder, icon, icon.querySelector('path')!].map(el => getComputedStyle(el).opacity),
+        fill: getComputedStyle(icon.querySelector('path')!).fill,
+        size: [box.width, box.height],
+        motion: holder.getAnimations({ subtree: true }).length,
+      };
+    });
+    const red = await page.locator('[data-section="love"] svg:not(.section-chevron) path').evaluate(el => getComputedStyle(el).fill);
+    assert.deepEqual(paint, { opacity: ['1', '1', '1'], fill: red, size: [16, 16], motion: 0 });
+    assert.equal(await row.locator('.elpis-working-mark').count(), 0);
     assert.equal(await row.locator('.thread-disclosure').isVisible(), true);
     assert.equal(await row.locator('.thread-actions').count(), 1);
     assert.equal(await title.evaluate(el => el.getBoundingClientRect().left), nameX);
+  };
+  const checkSignals = async (open: boolean) => {
+    assert.equal(await hearts.count(), open ? 2 : 1, 'one static sidebar heart and only the open pin may pulse');
+    await checkSidebar();
     assert.equal(await full.locator('svg, .turn-working-signal').count(), 0);
     assert.equal(await full.getAttribute('role'), 'status');
     assert.equal(await full.locator('.live-label').innerText(), 'Working');
@@ -591,6 +608,7 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   await page.getByRole('button', { name: 'Stop response', exact: true }).click();
   await full.getByText('Stopping…', { exact: true }).waitFor();
   assert.equal(await full.locator('svg').count(), 0);
+  await checkSidebar();
   f.emitLoveTalk({ ...snapshot, busy: false, activeTurnId: null });
   f.emit('message', { method: 'turn/completed', params: { threadId: thread.id, turn: { id: 't4', status: 'interrupted' } } });
   await pinned.waitFor({ state: 'detached' });
@@ -598,8 +616,9 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   const read = row.locator('button[data-slot="thread-dot"]');
   await read.waitFor();
   assert.equal(await title.evaluate(el => el.getBoundingClientRect().left), nameX);
-  assert.equal(await row.getByRole('status').count(), 0);
+  assert.equal(await row.getByRole('img', { name: 'Working' }).count(), 0);
   assert.equal(await read.isEnabled(), true);
+  assert.match(await read.getAttribute('aria-label') ?? '', /Mark as (un)?read/);
   await require('./controls.cts').captureReview(page, 'violet-idle');
   assert.equal(await hearts.count(), 0);
   assert.equal(await page.locator('[data-section="love"] svg:not(.section-chevron) path').getAttribute('d'), heart);
