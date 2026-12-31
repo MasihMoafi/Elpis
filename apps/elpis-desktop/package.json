@@ -71,7 +71,7 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@tailwindcss/postcss": "4.3.5",
     "@types/jsdom": "30.0.0",
-    "@types/node": "^22",
+    "@types/node": "^26",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/ws": "^8.18.2",
