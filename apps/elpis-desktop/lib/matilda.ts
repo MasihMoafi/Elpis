@@ -5,10 +5,10 @@ import { readPreferences } from "@/lib/preferences";
 import { readCustomCharacters, updateCharacterPersonality } from "@/lib/custom-characters";
 
 export const MATILDA_CHANGED = "elpis:matilda-changed";
-// Opening the bar or switching chats must not restart the working signal out of phase.
+// Reopening the floating chat keeps the pulse on the same timeline.
 export function alignMatildaSignal(element: HTMLSpanElement | null) {
   for (const animation of element?.getAnimations({ subtree: true }) ?? []) {
-    if (animation instanceof CSSAnimation && (animation.animationName === "matilda-pulse" || animation.animationName === "spin")) animation.startTime = 0;
+    if (animation instanceof CSSAnimation && animation.animationName === "matilda-pulse") animation.startTime = 0;
   }
 }
 const NOTICES_READ = "elpis:matilda-notices-read";

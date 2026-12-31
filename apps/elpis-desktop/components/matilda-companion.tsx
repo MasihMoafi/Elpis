@@ -238,7 +238,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           onPointerCancel={cancelMove}
         >
           {alert}
-          <MatildaMiniChat chat={mini} onNavigate={() => setChatOpen(false)} />
+          <MatildaMiniChat pinned chat={mini} onNavigate={() => setChatOpen(false)} />
           <Tooltip content="Resize chat" detail="Drag this corner or move it with arrow keys. Double-click or press Enter to reset.">
             <Button type="button" variant="ghost" size="icon-xs" className="matilda-chat-grip" aria-label="Resize chat" {...panelGrip} />
           </Tooltip>

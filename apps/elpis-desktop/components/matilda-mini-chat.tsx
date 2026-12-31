@@ -19,6 +19,7 @@ import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies, type MatildaProfile } from "@/components/matilda-mini-voice";
+import { WorkingMark } from "@/components/working-mark";
 import { AttachIcon, LoveSpotWorkingMark, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 import { GeneratedPicture, pictureUrl } from "@/components/matilda-generated-picture";
 import { MarkdownText } from "@/components/markdown-text";
@@ -411,7 +412,8 @@ function latestExchange(earlier: Entry[]) {
   return exchange.filter(entry => entry === prompt || entry === answer || entry.item.type === "imageGeneration");
 }
 
-export function MatildaMiniChat({ chat, onNavigate }: {
+export function MatildaMiniChat({ chat, onNavigate, pinned = false }: {
+  pinned?: boolean;
   chat: ReturnType<typeof useMatildaMiniChat>;
   onNavigate?: () => void;
 }) {
@@ -695,7 +697,9 @@ export function MatildaMiniChat({ chat, onNavigate }: {
       )}
       {(chat.posting || chat.conversation.busy) && (
         <p className="matilda-mini-status" role="status">
-          {bb && <span ref={alignMatildaSignal} className="matilda-signal" aria-hidden="true"><LoveSpotWorkingMark /></span>}
+          {bb && (pinned
+            ? <span ref={alignMatildaSignal} className="matilda-signal" aria-hidden="true"><LoveSpotWorkingMark /></span>
+            : <WorkingMark threadId={threadId} />)}
           <span className={bb ? "sr-only" : undefined}>{name} is replying…</span>
         </p>
       )}

@@ -5,11 +5,9 @@ import { ReorderItem, type useReorder } from "@/components/reorder";
 import { ThreadActions, type ThreadOpenActions } from "@/components/thread-actions";
 import { Button } from "@/components/ui/button";
 import { WorkingMark } from "@/components/working-mark";
-import { LoveSpotWorkingMark } from "@/components/elpis-icons";
 import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
 import { modelLogo } from "@/lib/model-logos";
-import { alignMatildaSignal } from "@/lib/matilda";
 import { isAgent, isAgentRun, type Thread } from "@/lib/api";
 import { chatOrigin, originLabel } from "@/lib/love-activity";
 import type { useLoveActivity } from "@/lib/use-love-activity";
@@ -171,14 +169,13 @@ export function createSidebarThreadRow({
       </Button>
     ) : (
       <span
-        ref={state === "working" && origin === "Love Spot" ? alignMatildaSignal : undefined}
         className="thread-dot conversation-status"
         role="img"
         data-state={state}
         aria-label={stateLabels[state]}
         title={state === "working" ? undefined : stateLabels[state]}
       >
-        {state === "working" && (origin === "Love Spot" ? <LoveSpotWorkingMark /> : <WorkingMark threadId={thread.id} animatedEdges={false} />)}
+        {state === "working" && <WorkingMark threadId={thread.id} animatedEdges={false} />}
       </span>
     );
     return (

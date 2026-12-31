@@ -224,7 +224,7 @@ export const LoveSpotIcon = icon(
   "var(--love-red)",
 );
 
-/** Love Spot uses its own upright mark even before a new chat has an ID. */
+/** Only the floating companion's reply status pulses. The navigation heart stays static. */
 export function LoveSpotWorkingMark() {
   return <LoveSpotIcon className="love-spot-working-mark" data-shape="heart" />;
 }
