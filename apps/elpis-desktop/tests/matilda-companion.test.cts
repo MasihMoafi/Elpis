@@ -497,44 +497,51 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   t.after(() => f.close());
   await f.open(thread.id);
   const page = f.page as unknown as Page;
-  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
-  const signal = await page.locator('.matilda-signal').elementHandle();
+  const portrait = page.getByRole('button', { name: 'Chat with Matilda', exact: true });
   const mark = page.locator('.thread-row.love-chat .thread-dot[data-state="working"]');
-  await mark.waitFor();
-  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
   const full = page.locator('.composer-working .turn-working-signal');
+  const pinned = page.locator('.matilda-mini-popup .matilda-signal');
+  const hearts = page.locator('.love-spot-working-mark, svg[data-shape="heart"]');
+  await mark.waitFor();
   await full.waitFor();
-  await page.waitForFunction(() => {
-    const signals = document.querySelectorAll('.thread-row.love-chat .thread-dot[data-state="working"], .matilda-signal, .composer-working .turn-working-signal');
-    return signals.length === 3 && Array.from(signals).every(node =>
-      node.getAnimations().some(animation => animation.startTime === 0));
-  });
-  // Synchrony alone let three identical generic spinners pass. Compare the painted
-  // glyph with the Love Spot navigation heart, independently of the thread ID.
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
   const heart = await page.locator('[data-section="love"] svg:not(.section-chevron) path').getAttribute('d');
   assert.ok(heart);
-  const marks = await full.evaluate(chat => [chat, document.querySelector('.matilda-signal')!,
-    document.querySelector('.thread-row.love-chat .thread-dot[data-state="working"]')!].map(node => ({
-    path: node.querySelector('svg path')?.getAttribute('d'),
-    opacity: Number(getComputedStyle(node).opacity),
-    animation: node.getAnimations({ subtree: true }).map(animation => [animation.startTime, animation.effect?.getTiming().duration]),
-  })));
-  assert.equal(marks[1]?.path, heart, 'the pinned reply uses the Love Spot heart');
-  assert.deepEqual(marks[0]?.animation, [[0, 1200]]);
-  assert.deepEqual(marks[1], marks[0], 'opening the bar keeps the upright heart in sync with the full chat');
-  assert.deepEqual(marks[2], marks[0], 'the sidebar shows the same working signal as the full chat');
-  assert.equal(await page.locator('.composer-working .live-label').evaluate(label => getComputedStyle(label).opacity), '1');
+  const checkSignals = async (open: boolean) => {
+    assert.equal(await hearts.count(), open ? 1 : 0, 'only the floating popup may show a working heart');
+    assert.equal(await mark.getAttribute('aria-label'), 'Working');
+    assert.equal(await page.locator('.composer-working .live-label').evaluate(label => getComputedStyle(label).opacity), '1');
+    const shapes = [];
+    for (const host of [full, mark]) {
+      const spinner = host.locator('.elpis-working-mark');
+      await spinner.waitFor();
+      const shape = await spinner.getAttribute('data-shape');
+      assert.ok(shape && shape !== 'heart');
+      shapes.push(shape);
+      assert.equal(await host.evaluate(el => getComputedStyle(el).animationName), 'none');
+      assert.deepEqual(await spinner.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.animationName, style.animationDuration, style.animationPlayState, el.clientWidth, el.clientHeight];
+      }), ['spin', '4s', 'running', 16, 16]);
+    }
+    assert.equal(shapes[0], shapes[1]);
+    if (!open) return;
+    await pinned.waitFor();
+    assert.equal(await pinned.locator('svg path').getAttribute('d'), heart);
+    const pulse = await pinned.evaluate(node => node.getAnimations({ subtree: true }).map(animation =>
+      [animation.startTime, animation.effect?.getTiming().duration, animation.playState]));
+    assert.deepEqual(pulse, [[0, 1200, 'running']]);
+    await page.locator('.matilda-mini-popup [role="status"]').filter({ hasText: 'Matilda is replying' }).waitFor();
+  };
+  await checkSignals(false);
+  await portrait.click();
+  const signal = await pinned.elementHandle();
+  await checkSignals(true);
   if (process.env.ELPIS_REVIEW_SHOTS) {
-    // Capture the upright mark at full opacity, independent of the current pulse phase.
-    const signals = page.locator('.matilda-signal, .composer-working .turn-working-signal, .thread-row.love-chat .thread-dot[data-state="working"]');
-    await signals.evaluateAll(nodes => nodes.forEach(node => {
-      for (const pulse of node.getAnimations()) { pulse.pause(); pulse.currentTime = 0; }
-    }));
+    await pinned.evaluate(node => { const pulse = node.getAnimations()[0]!; pulse.pause(); pulse.currentTime = 0; });
     await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals-light.png' });
     await page.locator('.matilda-mini-popup').screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/pinned-heart.png' });
-    await signals.evaluateAll(nodes => nodes.forEach(node => {
-      for (const pulse of node.getAnimations()) { pulse.play(); pulse.startTime = 0; }
-    }));
+    await pinned.evaluate(node => { const pulse = node.getAnimations()[0]!; pulse.play(); pulse.startTime = 0; });
   }
   const bar = page.locator('.matilda-mini-messages');
   const main = page.locator('.chat-scroll');
@@ -557,29 +564,15 @@ test('the bar and open Matilda thread share follow-ups before recording without 
   assert.ok(await signal?.evaluate(node => node.isConnected), 'acknowledging messages never restarts the pulse');
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
   await page.waitForFunction(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const cues = await mark.evaluate(row => [row, document.querySelector('.matilda-signal')!,
-    document.querySelector('.composer-working .turn-working-signal')!].map(node => {
-    const icon = node.querySelector('svg')!;
-    const { width, height } = icon.getBoundingClientRect();
-    const animations = node.getAnimations({ subtree: true });
-    return { width, height, shape: icon.dataset.shape, pulse: animations.map(a => [a.startTime, a.playState]) };
-  }));
-  assert.equal(cues[0]?.shape, 'heart');
-  assert.ok(cues[0] && cues[0].width > 0);
-  assert.deepEqual(cues[0].pulse, [[0, 'running']]);
-  assert.deepEqual(cues[1], cues[0], 'same working mark and pulse, without rotation');
-  assert.deepEqual(cues[2], cues[0], 'the full chat keeps the same pulse without rotation');
-  if (process.env.ELPIS_REVIEW_SHOTS) {
-    console.log('Love Spot reply indicators', JSON.stringify(cues));
+  await checkSignals(true);
+  if (process.env.ELPIS_REVIEW_SHOTS)
     await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-signals.png' });
-  }
   for (const view of [bar, main]) {
     const rendered = await view.innerText();
     assert.ok(rendered.indexOf(words[0]!) < rendered.indexOf(words[1]!));
     for (const text of words) assert.equal(rendered.split(text).length, 2);
   }
   await page.setViewportSize({ width: 877, height: 480 });
-  const pinned = page.locator('.matilda-signal');
   assert.equal(await pinned.locator('svg path').getAttribute('d'), heart);
   if (process.env.ELPIS_REVIEW_SHOTS) {
     await pinned.evaluate(node => {
@@ -588,6 +581,18 @@ test('the bar and open Matilda thread share follow-ups before recording without 
     });
     await page.screenshot({ path: process.env.ELPIS_REVIEW_SHOTS + '/matilda-heart-narrow.png' });
   }
+  await page.keyboard.press('Escape');
+  await pinned.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1376, height: 776 });
+  await checkSignals(false);
+  await portrait.click();
+  await pinned.waitFor();
+  f.emitLoveTalk({ ...snapshot, busy: false, activeTurnId: null });
+  f.emit('message', { method: 'turn/completed', params: { threadId: thread.id, turn: { id: 't4', status: 'interrupted' } } });
+  await pinned.waitFor({ state: 'detached' });
+  await full.waitFor({ state: 'detached' });
+  assert.equal(await hearts.count(), 0);
+  assert.equal(await page.locator('[data-section="love"] svg:not(.section-chevron) path').getAttribute('d'), heart);
   assert.deepEqual(f.errors, []);
 });
 
@@ -796,4 +801,23 @@ for (const zenMode of [false, true]) test(`chats outside projects never prompt M
     assert.equal(f.posts.some(post => post.path === '/api/mother-agent/tidy'), false);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
+});
+
+test('the unpinned first Love Spot conversation uses a regular spinner and retains the reply status', async t => {
+  const { fixture }: typeof import('./parity-fixture.cts') = require('./parity-fixture.cts');
+  const f = await fixture({ routes: {
+    '/api/love-spot/companion': () => ({ pinned: false, threadId: null, reason: '' }),
+    '/api/love-spot/talk': () => ({ busy: true, entries: [], thread: null }),
+    '/api/love-spot/voice/settings': () => ({ muted: true, enabled: false }),
+  } });
+  t.after(() => f.close());
+  const page = f.page as unknown as Page;
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Love Spot', exact: true }).click();
+  await page.getByRole('button', { name: 'Love Spot chat', exact: true }).click();
+  const status = page.locator('.love-first-chat [role="status"]').filter({ hasText: 'Matilda is replying' });
+  await status.waitFor();
+  assert.equal(await page.locator('.matilda-signal, .love-spot-working-mark').count(), 0);
+  await status.locator('.elpis-working-mark').waitFor();
+  await require('./controls.cts').captureReview(page, 'first-chat-working');
+  assert.deepEqual(f.errors, []);
 });
