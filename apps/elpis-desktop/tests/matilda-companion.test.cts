@@ -850,3 +850,47 @@ test('the unpinned first Love Spot conversation uses a regular spinner and retai
   await require('./controls.cts').captureReview(page, 'first-chat-working');
   assert.deepEqual(f.errors, []);
 });
+
+test('pinned /compact 150 with Tab queues once for its busy thread, even above threshold', async t => {
+  const { fixture }: typeof import('./parity-fixture.cts') = require('./parity-fixture.cts');
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const thread = { id: 'chat-a' };
+  const f = await fixture({ running: true, width: 1100, height: 760, routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: thread.id, reason: '' }),
+    '/api/love-spot/talk': () => ({ thread, entries: [], busy: true, activeTurnId: 't4' }),
+    '/api/threads/chat-a/context': () => ({ threadId: thread.id, ledger: { used: 248000, window: 800000, categories: [] } }),
+    '/api/threads/chat-a/compact': () => ({}),
+  } });
+  t.after(() => f.close());
+  const page = f.page as unknown as Page;
+  await f.open('chat-b');
+  await f.composer.fill('Unrelated draft');
+  const face = page.getByRole('button', { name: 'Chat with Matilda', exact: true });
+  await face.click();
+  const pin = page.locator('.matilda-mini-popup');
+  await pin.getByText('Matilda is replying…').waitFor();
+  const input = pin.getByRole('textbox', { name: 'Message Matilda' });
+  const posts = () => f.posts.filter(p => /\/(compact|turns|steer|talk)$/.test(p.path));
+  await input.fill('/compact 150');
+  await input.press('Tab');
+  assert.equal(await input.inputValue(), '');
+  const queued = pin.getByText('Compaction queued for the end of this reply.', { exact: true });
+  await queued.waitFor();
+  await input.fill('/compact 150k');
+  await input.press('Enter');
+  await input.fill('Another draft');
+  await face.click();
+  await face.click();
+  await queued.waitFor();
+  assert.equal(await input.inputValue(), 'Another draft');
+  assert.equal(await f.composer.inputValue(), 'Unrelated draft');
+  assert.deepEqual(posts(), []);
+  await require('./controls.cts').captureReview(page, 'pinned-compact');
+  const started = page.waitForResponse(r => r.url().endsWith('/api/threads/chat-a/compact'));
+  f.emitLoveTalk({ thread, entries: [], busy: false, activeTurnId: null });
+  f.emit('message', { method: 'turn/completed', params: { threadId: thread.id, turn: { id: 't4', status: 'completed' } } });
+  await started;
+  await queued.waitFor({ state: 'detached' });
+  assert.deepEqual(posts(), [{ path: '/api/threads/chat-a/compact', body: {} }]);
+  assert.deepEqual(f.errors, []);
+});

@@ -573,3 +573,26 @@ test('a live threshold belongs to the original chat after switching and is consu
     assert.equal(turns().length, 0);
   } finally { await context.close(); }
 });
+
+test('/compact 150 Tab arms once, then reports crossing while busy without sending a message', async () => {
+  const { page, context, composer, openChat } = await open();
+  try {
+    await openChat();
+    emit('turn/started', { threadId: 'chat', turn: { id: 'working' } });
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+    await composer.fill('/compact 150');
+    await composer.press('Tab');
+    assert.equal(await composer.inputValue(), '');
+    await page.getByText('Compacts this chat once at 150,000 tokens', { exact: false }).waitFor();
+    usage(149999);
+    await composer.fill('Preserve this draft');
+    usage(150001);
+    await page.getByText('Compaction queued for the end of this reply.', { exact: true }).waitFor();
+    await require('./controls.cts').captureReview(page, 'threshold-crossed');
+    assert.equal(sentTo('/api/threads/chat/compact').length, 0);
+    emit('turn/completed', { threadId: 'chat', turn: { id: 'working', status: 'completed' } });
+    assert.deepEqual(await posted('/api/threads/chat/compact', 1), {});
+    assert.equal(await composer.inputValue(), 'Preserve this draft');
+    assert.equal(turns().length + sentTo('/api/threads/chat/steer').length, 0);
+  } finally { await context.close(); }
+});
