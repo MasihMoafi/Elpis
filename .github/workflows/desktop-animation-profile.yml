@@ -83,7 +83,7 @@ jobs:
           gh run download 53012412254 --name renderer-unverified --dir out
           test "$(cat out/.commit)" = "42a72ab4d891b4bf11e21727bc108348eb44f9f6"
           node bridge/build-resources.mts --bridge-only
-          node --test --test-concurrency=2 --test-name-pattern='/compact|compaction|live threshold|armed threshold|Tab queues typed|pin handles /clear' tests/{matilda-companion,slash-commands,follow-up-queue,context-files}.test.cts
+          node --test --test-concurrency=2 --test-name-pattern='compact|compaction|live threshold|armed threshold|Tab queues typed|pin handles /clear' tests/{matilda-companion,slash-commands,follow-up-queue,context-files}.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
