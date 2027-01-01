@@ -4,7 +4,11 @@ import { entryKey, rememberSubmittedMessages, type SubmittedMessage } from "./su
 import type { useConversationSession } from "./use-conversation-session";
 
 type Session = Pick<ReturnType<typeof useConversationSession>, "submissions" | "setSubmissions" | "displayedThreadId" | "entries">;
-export const FollowUpContext = createContext<{ session: Session; active: Record<string, string> } | null>(null);
+export const FollowUpContext = createContext<{
+  session: Session;
+  active: Record<string, string>;
+  compact: (threadId: string, args: string | undefined, report: (message: string) => void) => void;
+} | null>(null);
 
 // The engine can accept several follow-ups before emitting their user items. The two
 // views must agree on submission order even when their history snapshots differ.

@@ -97,6 +97,17 @@ export function useCompactionPlan(threadId?: string) {
   return useSyncExternalStore(subscribe, () => threadId ? compactionPlans.get(threadId) : undefined, () => undefined);
 }
 
+export const queuedCompactionLabel = "Compaction queued for the end of this reply.";
+
+// Follow the plan itself so typing, switching chats and closing the pin cannot erase its status.
+export function useCompactionNotice(threadId?: string) {
+  const plan = useCompactionPlan(threadId);
+  if (plan === "queued") return queuedCompactionLabel;
+  return typeof plan === "number"
+    ? `Compacts this chat once at ${plan.toLocaleString("en-US")} tokens this session. Use /compact cancel to cancel.`
+    : "";
+}
+
 export function useNextCompaction<T extends { threadId: string }>(idle: T[]) {
   return useSyncExternalStore(subscribe, () => idle.find(({ threadId }) =>
     !pending.has(threadId) && !acceptedFollowUps.has(threadId) && !awaitingCompaction(threadId)), () => undefined);

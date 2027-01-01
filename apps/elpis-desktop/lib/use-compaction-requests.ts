@@ -74,36 +74,35 @@ export function useCompactionRequests(
     for (const threadId of pendingCompactions.keys()) setCompactionPlan(threadId, null);
   }, []);
 
-  return (threadId: string, args?: string) => {
+  return (threadId: string, args?: string, report: (message: string) => void = notice) => {
     if (args?.toLowerCase() === "cancel") {
       if (typeof pendingCompactions.get(threadId) === "number") {
         stopReading(threadId);
         setCompactionPlan(threadId, null);
-        notice("Context threshold cancelled.");
-      } else notice("No context threshold set.");
+        report("Context threshold cancelled.");
+      } else report("No context threshold set.");
       return;
     }
     if (awaitingCompaction(threadId)) {
-      notice("Compaction already requested.");
+      report("Compaction already requested.");
       return;
     }
     if (args && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*[k%]?$/i.test(args)) {
       const whole = /^(\d+)k?$/i.exec(args);
       const tokens = Number(whole?.[1]) * 1000;
       if (!Number.isSafeInteger(tokens) || tokens <= 0) {
-        notice("Use a positive whole number in thousands, such as /compact 200k.");
+        report("Use a positive whole number in thousands, such as /compact 200k.");
         return;
       }
       if (pendingCompactions.get(threadId) === "queued") {
-        notice("Compaction already requested.");
+        report("Compaction already requested.");
         return;
       }
       setCompactionPlan(threadId, tokens);
-      notice(`Compacts this chat once at ${tokens.toLocaleString("en-US")} tokens this session. Use /compact cancel to cancel.`);
       void read(threadId);
       return;
     }
     enqueue(threadId, args);
-    if (!idle) notice("Compacts when Elpis finishes this turn.");
+    if (!idle && report === notice) report("Compacts when Elpis finishes this turn.");
   };
 }

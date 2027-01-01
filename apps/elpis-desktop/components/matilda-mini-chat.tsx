@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Message, MessageContent } from "@/components/ui/message";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,8 @@ import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
 import { acknowledgeNotices, alignMatildaSignal, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
-import { usePinnedFollowUps } from "@/lib/pinned-follow-ups";
+import { useCompactionNotice } from "@/lib/follow-ups";
+import { FollowUpContext, usePinnedFollowUps } from "@/lib/pinned-follow-ups";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { BOARD_NOTES_HEADER, loveSpotContextIndices, pinnedPages } from "@/lib/love-spot-context.mts";
 import { fileAttachment } from "@/lib/user-content";
@@ -421,9 +422,24 @@ export function MatildaMiniChat({ chat, onNavigate, pinned = false }: {
   // pinned version").
   const bb = chat.profile === "bb";
   const name = bb ? "Matilda" : "Outreach";
+  const compact = useContext(FollowUpContext)?.compact;
+  const threadId = bb ? chat.conversation.thread?.id : undefined;
+  const compactNotice = useCompactionNotice(threadId);
   const slash = useSlashMenu(
     bb ? chat.draft.trim() : "",
-    [{ name: "clear", description: "Start a fresh chat", run: () => void chat.startFresh() }],
+    [
+      { name: "clear", description: "Start a fresh chat", run: () => void chat.startFresh() },
+      { name: "compact", description: "Compact after this reply or set a one-time threshold with /compact 150k", args: true,
+        run: args => {
+          if (!threadId || !compact) return chat.setCommandNotice("Open an existing conversation before compacting.");
+          if (chat.pictures.pending.current || chat.pictures.images.length)
+            return chat.setCommandNotice("Remove attachments before compacting.");
+          chat.setDraft("");
+          chat.setCommandNotice("");
+          compact(threadId, args, chat.setCommandNotice);
+        },
+      },
+    ],
     null, undefined, "matilda-slash-menu",
   );
   const showMenu = !chat.commandNotice && !chat.startingFresh;
@@ -506,7 +522,6 @@ export function MatildaMiniChat({ chat, onNavigate, pinned = false }: {
       return () => clearTimeout(timer);
     }
   }, [voiceError]);
-  const threadId = bb ? chat.conversation.thread?.id : undefined;
   const [past, setPast] = useState<{ id: string; page: number; entries: Entry[]; more: boolean }>();
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState("");
@@ -723,6 +738,7 @@ export function MatildaMiniChat({ chat, onNavigate, pinned = false }: {
         </p>
       )}
       {chat.pictures.notice && <p className="matilda-mini-error" role="alert">{chat.pictures.notice}</p>}
+      {!chat.commandNotice && compactNotice && <p className="matilda-mini-status" role="status">{compactNotice}</p>}
       {chat.commandNotice && <p className="matilda-mini-status" role="alert">{chat.commandNotice}</p>}
       {chat.startingFresh && <p className="matilda-mini-status" role="status">Starting a fresh chat…</p>}
       <form

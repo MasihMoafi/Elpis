@@ -5,6 +5,7 @@ import { BackgroundProcesses } from "@/components/background-processes";
 import { BranchChip } from "@/components/branch-chip";
 import { ElpisFeatures } from "@/components/elpis-features";
 import { EnvironmentMenu, ProjectMenu } from "@/components/project-picker";
+import { useCompactionNotice } from "@/lib/follow-ups";
 import { QueuedFollowUps } from "@/components/queued-follow-ups";
 import type { SettingsDestination } from "@/components/settings-view";
 import { SideChat } from "@/components/side-chat";
@@ -113,6 +114,8 @@ export function WorkspaceComposer({
   const { selected, busy, loading } = session;
   const { ready, connected, plans, activeTurns, historyOnly } = runtime;
   const { projects, project } = projectState;
+  const compactNotice = useCompactionNotice(selected?.id);
+  const notice = visibleSlashNotice || compactNotice;
   const selectedPlan = selected ? plans[selected.id] : undefined;
   const folder = (path?: string | null) => (path ? path.split("/").filter(Boolean).at(-1) || path : "");
   return (
@@ -165,9 +168,9 @@ export function WorkspaceComposer({
         )}
         {panel === "diff" && selected && <DiffPanel threadId={selected.id} onClose={closePanel} />}
       </ViewBoundary>
-      {visibleSlashNotice && (
+      {notice && (
         <p
-          key={visibleSlashNotice}
+          key={notice}
           role="status"
           data-fast-notice={fastSuccess ? "" : undefined}
           onAnimationEnd={
@@ -175,7 +178,7 @@ export function WorkspaceComposer({
           }
           className="mx-auto mb-2 w-full max-w-[var(--transcript-width,740px)] px-1 text-sm text-muted-foreground"
         >
-          {visibleSlashNotice}
+          {notice}
         </p>
       )}
       {selected && selectedPlan && (

@@ -54,7 +54,12 @@ export function useSlashMenu(text: string, commands: SlashCommand[], clear: (() 
   function onKeyDown(event: KeyboardEvent) {
     if (event.nativeEvent.isComposing) return false;
     if (!open) {
-      if (event.key !== "Enter" || event.shiftKey || !submit()) return false;
+      // Tab accepts a complete numeric /compact command even after its arguments close the menu.
+      // Never steal ordinary traversal, shifted Tab, or free-form summary guidance.
+      const threshold = event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
+        !event.repeat && !event.defaultPrevented && event.keyCode !== 229 && /^\/compact[ \t]+\d+k?[ \t]*$/i.test(text) &&
+        event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.selectionStart === event.currentTarget.value.length;
+      if ((!threshold && (event.key !== "Enter" || event.shiftKey)) || !submit()) return false;
       event.preventDefault();
       return true;
     }

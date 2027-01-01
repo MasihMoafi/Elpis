@@ -210,5 +210,5 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     setSlashNotice("");
   }, mention);
   useComposerPanelScope(panels, composer, selected?.id, view);
-  return { ...previous, chatFolder, personal, conversationCommands, startReview, sessionRows, slash, mention };
+  return { ...previous, chatFolder, personal, requestCompaction, conversationCommands, startReview, sessionRows, slash, mention };
 }

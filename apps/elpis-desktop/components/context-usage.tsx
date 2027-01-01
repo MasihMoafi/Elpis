@@ -13,7 +13,7 @@ import { measureContextReminder, REMINDER_LABEL, REMINDER_TOKENS, setContextRemi
 import { ContextFiles, contextRequest, contextSaveIssue, type ContextSaveIssue } from "@/components/context-files";
 import { retryableReadError } from "@/lib/api";
 import { cacheUse, reconciledCategories } from "@/bridge/token-accounting.mts";
-import { beginCompaction, useAwaitingCompaction, useCompactionPlan } from "@/lib/follow-ups";
+import { beginCompaction, queuedCompactionLabel, useAwaitingCompaction, useCompactionPlan } from "@/lib/follow-ups";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
 import { useComposerDisplay } from "@/components/use-composer-display";
@@ -151,7 +151,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   const plan = useCompactionPlan(threadId);
   const starting = useAwaitingCompaction(threadId ?? "");
   const compactionStatus = plan === "queued"
-    ? "Compaction queued for the end of this reply."
+    ? queuedCompactionLabel
     : typeof plan === "number" ? `Compacts once at ${plan.toLocaleString("en-US")} tokens.` : null;
   const reminder = useContextReminder(threadId);
   const watching = Boolean(threadId) && (showContextUsage || opened || reminder !== null);
